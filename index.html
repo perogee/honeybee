@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Honeybee</title>
+<meta name="description" content="A personal fork based on Azahar, meant to run on iOS.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+  :root { color-scheme: light dark; --back: #fffaf0; --text: #2b1f14; --quiet: #6f5d49; --line: #e3d3b5; }
+  @media (prefers-color-scheme: dark) {
+    :root { --back: #1b140d; --text: #f7ecd9; --quiet: #b8a48a; --line: #43331f; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 32px 24px;
+    background: var(--back); color: var(--text); font: 17px/1.45 system-ui, sans-serif; text-align: center;
+  }
+  main { width: 100%; max-width: 360px; }
+  img { width: 128px; height: 128px; }
+  h1 { margin: 12px 0 4px; font-size: 32px; }
+  p { margin: 0; color: var(--quiet); }
+  .install {
+    display: block; margin: 28px 0 10px; padding: 15px; border-radius: 14px;
+    background: #f7b32b; color: #2b1f14; font-weight: 650; text-decoration: none;
+  }
+  .more { display: flex; gap: 10px; margin-bottom: 28px; }
+  .more a {
+    flex: 1; padding: 11px 4px; border: 1px solid var(--line); border-radius: 12px;
+    color: inherit; font-size: 15px; text-decoration: none;
+  }
+  a:focus-visible { outline: 3px solid #d98a00; outline-offset: 2px; }
+  small { color: var(--quiet); font-size: 14px; }
+  small a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icon.svg" alt="">
+  <h1>Honeybee</h1>
+  <p id="version">Looking for the latest build…</p>
+  <a class="install" href="livecontainer://source?url=https://raw.githubusercontent.com/perogee/honeybee/gh-pages/source.json">Add to LiveContainer</a>
+  <div class="more">
+    <a href="sidestore://source?url=https://raw.githubusercontent.com/perogee/honeybee/gh-pages/source.json">SideStore</a>
+    <a href="altstore-classic://source?url=https://raw.githubusercontent.com/perogee/honeybee/gh-pages/source.json">AltStore</a>
+    <a id="download" href="https://github.com/perogee/honeybee/releases">Download</a>
+  </div>
+  <small>A personal fork based on <a href="https://azahar-emu.org">Azahar</a>.
+    <a href="https://github.com/perogee/honeybee">Source code</a></small>
+</main>
+<script>
+  // Every build updates source.json, which is also what the buttons hand to the apps. It's read from
+  // the branch because GitHub doesn't publish this page again when a workflow changes it.
+  const version = document.getElementById("version");
+  fetch("https://raw.githubusercontent.com/perogee/honeybee/gh-pages/source.json", { cache: "no-cache" })
+    .then((response) => (response.ok ? response.json() : Promise.reject()))
+    .then((source) => {
+      const app = source.apps[0];
+      const date = new Date(app.versionDate).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+      version.textContent = `Version ${app.version}, ${date}`;
+      document.getElementById("download").href = app.downloadURL;
+    })
+    .catch(() => { version.textContent = "There's no build to install yet."; });
+</script>
+</body>
+</html>
