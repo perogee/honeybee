@@ -112,9 +112,6 @@
 [submodule "dynarmic-fmt"]
 	path = externals/dynarmic/externals/fmt
 	url = https://github.com/fmtlib/fmt.git
-[submodule "dynarmic-mcl"]
-	path = externals/dynarmic/externals/mcl
-	url = https://github.com/azahar-emu/mcl.git
 [submodule "dynarmic-oaknut"]
 	path = externals/dynarmic/externals/oaknut
 	url = https://github.com/merryhime/oaknut.git
