@@ -46,7 +46,7 @@
     <a href="altstore-classic://source?url=https://raw.githubusercontent.com/perogee/honeybee/gh-pages/source.json">AltStore</a>
     <a id="download" href="https://github.com/perogee/honeybee/releases">Download</a>
   </div>
-  <small>A personal fork based on <a href="https://azahar-emu.org">Azahar</a>.
+  <small>Personal fork based on <a href="https://azahar-emu.org">Azahar</a>!
     <a href="https://github.com/perogee/honeybee">Source code</a></small>
 </main>
 <script>
@@ -61,7 +61,7 @@
       version.textContent = `Version ${app.version}, ${date}`;
       document.getElementById("download").href = app.downloadURL;
     })
-    .catch(() => { version.textContent = "There's no build to install yet."; });
+    .catch(() => { version.textContent = "No builds available!"; });
 </script>
 </body>
 </html>
