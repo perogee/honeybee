@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.5",
-          "buildVersion": "0.1.5",
-          "date": "2026-12-12T20:19:18Z",
-          "localizedDescription": "Fix the crash when a game starts on an iPhone\n\n- MoltenVK patch: read the color attachment by its own index. Metal was told to\n  read one that doesn't exist, so no self-blending pipeline compiled\n- A pipeline that fails to compile is logged and its draws are skipped, instead\n  of ending the app",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.5/Honeybee.ipa",
-          "size": 9833120,
+          "version": "0.1.6",
+          "buildVersion": "0.1.6",
+          "date": "2026-12-12T21:54:36Z",
+          "localizedDescription": "Fix the shading in Star Fox 64 3D\n\nIts copy of Nintendo's quaternion routine skips the fallback only when b0 is set, which the game uses for something else, so normals were overwritten with wrong ones.",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.6/Honeybee.ipa",
+          "size": 9833916,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.5",
-      "versionDate": "2026-12-12T20:19:18Z",
-      "versionDescription": "Fix the crash when a game starts on an iPhone\n\n- MoltenVK patch: read the color attachment by its own index. Metal was told to\n  read one that doesn't exist, so no self-blending pipeline compiled\n- A pipeline that fails to compile is logged and its draws are skipped, instead\n  of ending the app",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.5/Honeybee.ipa",
-      "size": 9833120
+      "version": "0.1.6",
+      "versionDate": "2026-12-12T21:54:36Z",
+      "versionDescription": "Fix the shading in Star Fox 64 3D\n\nIts copy of Nintendo's quaternion routine skips the fallback only when b0 is set, which the game uses for something else, so normals were overwritten with wrong ones.",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.6/Honeybee.ipa",
+      "size": 9833916
     }
   ],
   "news": []
