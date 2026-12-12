@@ -1,0 +1,43 @@
+{
+  "name": "Honeybee",
+  "identifier": "io.github.perogee.honeybee.source",
+  "sourceURL": "https://raw.githubusercontent.com/perogee/honeybee/gh-pages/source.json",
+  "subtitle": "3DS emulator for iPhones",
+  "description": "A personal fork based on Azahar, meant to run on iOS.",
+  "iconURL": "https://raw.githubusercontent.com/perogee/honeybee/gh-pages/icon.png",
+  "website": "https://perogee.github.io/honeybee/",
+  "tintColor": "f7b32b",
+  "apps": [
+    {
+      "name": "Honeybee",
+      "bundleIdentifier": "io.github.perogee.honeybee",
+      "developerName": "perogee",
+      "subtitle": "3DS emulator",
+      "localizedDescription": "A personal fork based on Azahar, meant to run on iOS.",
+      "iconURL": "https://raw.githubusercontent.com/perogee/honeybee/gh-pages/icon.png",
+      "tintColor": "f7b32b",
+      "category": "games",
+      "versions": [
+        {
+          "version": "0.1.4",
+          "buildVersion": "0.1.4",
+          "date": "2026-12-12T19:52:42Z",
+          "localizedDescription": "Add a missing include to the iPhone app",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.4/Honeybee.ipa",
+          "size": 9833616,
+          "minOSVersion": "14.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      },
+      "version": "0.1.4",
+      "versionDate": "2026-12-12T19:52:42Z",
+      "versionDescription": "Add a missing include to the iPhone app",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.4/Honeybee.ipa",
+      "size": 9833616
+    }
+  ],
+  "news": []
+}
