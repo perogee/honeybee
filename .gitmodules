@@ -10,9 +10,6 @@
 [submodule "catch2"]
 	path = externals/catch2
 	url = https://github.com/catchorg/Catch2
-[submodule "dynarmic"]
-	path = externals/dynarmic
-	url = https://github.com/azahar-emu/dynarmic.git
 [submodule "xbyak"]
 	path = externals/xbyak
 	url = https://github.com/herumi/xbyak.git
@@ -106,3 +103,30 @@
 [submodule "externals/cryptopp"]
 	path = externals/cryptopp
 	url = https://github.com/cryptopp-modern/cryptopp-modern.git
+[submodule "dynarmic-biscuit"]
+	path = externals/dynarmic/externals/biscuit
+	url = https://github.com/lioncash/biscuit.git
+[submodule "dynarmic-catch"]
+	path = externals/dynarmic/externals/catch
+	url = https://github.com/catchorg/Catch2.git
+[submodule "dynarmic-fmt"]
+	path = externals/dynarmic/externals/fmt
+	url = https://github.com/fmtlib/fmt.git
+[submodule "dynarmic-mcl"]
+	path = externals/dynarmic/externals/mcl
+	url = https://github.com/azahar-emu/mcl.git
+[submodule "dynarmic-oaknut"]
+	path = externals/dynarmic/externals/oaknut
+	url = https://github.com/merryhime/oaknut.git
+[submodule "dynarmic-robin-map"]
+	path = externals/dynarmic/externals/robin-map
+	url = https://github.com/Tessil/robin-map.git
+[submodule "dynarmic-xbyak"]
+	path = externals/dynarmic/externals/xbyak
+	url = https://github.com/herumi/xbyak.git
+[submodule "dynarmic-zycore"]
+	path = externals/dynarmic/externals/zycore
+	url = https://github.com/zyantific/zycore-c.git
+[submodule "dynarmic-zydis"]
+	path = externals/dynarmic/externals/zydis
+	url = https://github.com/zyantific/zydis.git
