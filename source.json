@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.11",
-          "buildVersion": "0.1.11",
-          "date": "2026-12-13T12:51:13Z",
-          "localizedDescription": "Draw new surfaces with a quick shader first\n\n- A new surface gets a quick shader, made from one whose source code was read already. Its own shader replaces that once there is nothing else to compile\n- The frame log counts the draws with quick shaders\n- Wait for running compiles before switching to another game's shader cache",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.11/Honeybee.ipa",
-          "size": 9848875,
+          "version": "0.1.12",
+          "buildVersion": "0.1.12",
+          "date": "2026-12-13T13:10:44Z",
+          "localizedDescription": "Support controllers and motion\n\n- Game controllers work without any setup. The buttons have the same places as on the 3DS\n- The touchpad of a DualSense or DualShock 4 moves a cursor on the bottom screen. Pressing the touchpad touches there\n- Motion comes from the controller, or from the phone while there is no controller\n- The buttons on the screen hide while a controller is connected",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.12/Honeybee.ipa",
+          "size": 9861132,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.11",
-      "versionDate": "2026-12-13T12:51:13Z",
-      "versionDescription": "Draw new surfaces with a quick shader first\n\n- A new surface gets a quick shader, made from one whose source code was read already. Its own shader replaces that once there is nothing else to compile\n- The frame log counts the draws with quick shaders\n- Wait for running compiles before switching to another game's shader cache",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.11/Honeybee.ipa",
-      "size": 9848875
+      "version": "0.1.12",
+      "versionDate": "2026-12-13T13:10:44Z",
+      "versionDescription": "Support controllers and motion\n\n- Game controllers work without any setup. The buttons have the same places as on the 3DS\n- The touchpad of a DualSense or DualShock 4 moves a cursor on the bottom screen. Pressing the touchpad touches there\n- Motion comes from the controller, or from the phone while there is no controller\n- The buttons on the screen hide while a controller is connected",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.12/Honeybee.ipa",
+      "size": 9861132
     }
   ],
   "news": []
