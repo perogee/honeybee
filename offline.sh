@@ -1,83 +1,67 @@
 # Apple's offline compiler can build the GPU code for an iPhone: the A15 (iPhone 13 Pro) is
-# applegpu_g14p, the A19 applegpu_g18p. Prints the fastest of several tries in milliseconds.
-x="xcrun -sdk iphoneos"
-bin="$(dirname "$($x -f metal)")"
+# applegpu_g14p, the A19 applegpu_g18p. Builds all shaders at once, so that starting the compiler
+# doesn't count.
+bin="$(dirname "$(xcrun -sdk iphoneos -f metal)")"
 export SDKROOT="$(xcrun -sdk iphoneos --show-sdk-path)"
-man_dir="$bin/../share/man"
-cat > fastest.py <<'P'
-import subprocess, sys, time
-best = 1e9
-for i in range(5):
-    t = time.time(); r = subprocess.run(sys.argv[1:], capture_output=True, text=True); best = min(best, time.time() - t)
-    if r.returncode: print("failed:", r.stderr[:300].replace("\n", " ")); sys.exit()
-print(round(best * 1000), end=" ")
-P
-salt() {
-  m=$(grep -o '[_a-z0-9A-Z]* \[\[color(0)\]\]' shaders/$1.metal | head -1 | cut -d' ' -f1)
-  sed "s/return out;/out.$m.x += 0.00$2; return out;/" shaders/$1.metal
-}
+man "$bin/../share/man/man5/metal-pipelines-script.5" | col -b | sed -n 55,66p
 $bin/metal -c -w -std=metal3.0 shaders/vertex.metal -o vertex.air
-cat > shaders/empty.metal <<'M'
-#include <metal_stdlib>
-using namespace metal;
-struct main0_out
-{
-    float4 c [[color(0)]];
-};
-fragment main0_out main0()
-{
-    main0_out out = {};
-    return out;
-}
-M
-cat > t.mtlp-json <<J
-{"libraries":{"paths":[{"label":"lib","path":"t.metallib"}]},
- "pipelines":{"render_pipelines":[{"vertex_function":"alias:lib#vs","fragment_function":"alias:lib#main0",
- "color_attachments":[{"pixel_format":"RGBA8Unorm"}],"depth_attachment_pixel_format":"Depth32Float"}]}}
-J
-for s in empty s00 s01 s02 s04 s06 s09 s11 s22 s23 uberunlit uberlit; do
-  salt $s 1 > t.metal
-  printf "%-10s read " $s
-  python3 fastest.py $bin/metal -c -w -std=metal3.0 t.metal -o t.air
-  $bin/metallib t.air vertex.air -o t.metallib
-  for gpu in applegpu_g14p applegpu_g18p; do
-    printf " $gpu "
-    python3 fastest.py $bin/metal-tt -arch $gpu t.metallib t.mtlp-json -o gpu.metallib
-    printf "(%s bytes)" $(wc -c < gpu.metallib 2>&1 | tail -c 12)
-  done
-  echo
-done
-cat > spec.py <<'P'
-# Writes a script that builds shaders from the one with switches.
-import struct, sys
-from json import dump
-names = sys.argv[1:]
+cat > offline.py <<'P'
+import glob, json, os, re, resource, struct, subprocess, sys, time
+B = sys.argv[1]
+def run(*a):
+    u = resource.getrusage(resource.RUSAGE_CHILDREN); t = time.time()
+    r = subprocess.run(a, capture_output=True, text=True); t = time.time() - t
+    v = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return r, t, v.ru_utime + v.ru_stime - u.ru_utime - u.ru_stime
+def best(*a):
+    b = None
+    for i in range(3):
+        r, t, c = run(*a)
+        if r.returncode: return None, r.stderr[:260]
+        b = min(b, (c, t)) if b else (c, t)
+    return b, None
+names = [f"s{i:02}" for i in range(48)]
+lights = {l.split(",")[0]: int(l.split(",")[1]) for l in open("shaders/list.csv")}
+def air(src, dst, fn):
+    t = open(f"shaders/{src}.metal").read()
+    t = re.sub(r"\bmain0\(", fn + "(", t)
+    open("t.metal", "w").write(t)
+    r, _, _ = run(f"{B}/metal", "-c", "-w", "-std=metal3.0", "t.metal", "-o", dst)
+    if r.returncode: print(r.stderr[:300])
+def pipe(vs, fs):
+    return {"vertex_function": vs, "fragment_function": fs, "color_attachments": [{"pixel_format": "RGBA8Unorm"}], "depth_attachment_pixel_format": "Depth32Float"}
 def values(n):
     d = open(f"shaders/{n}.cfg", "rb").read(); r = []
     for i in range(144):
         v = i // 4; f = v in (20, 21, 34); u = v < 6
         x = struct.unpack_from("<f" if f else "<I" if u else "<i", d, i * 4)[0]
-        r.append({"id_type": "FunctionConstantIndex", "id": {"data": i},
-                  "value_type": "ConstantFloat" if f else "ConstantUInt" if u else "ConstantInt", "value": {"data": x}})
+        r.append({"id_type": "FunctionConstantIndex", "id": {"data": i}, "value_type": "ConstantFloat" if f else "ConstantUInt" if u else "ConstantInt", "value": {"data": x}})
     return r
-dump({"libraries": {"paths": [{"label": "lib", "path": "t.metallib"}],
-      "specialized_libraries": [{"label": "S" + n, "function": "alias:lib#main0", "specialized_name": "f_" + n, "constant_values": values(n)} for n in names]},
-      "pipelines": {"render_pipelines": [{"vertex_function": "alias:lib#vs", "fragment_function": f"alias:S{n}#f_{n}",
-      "color_attachments": [{"pixel_format": "RGBA8Unorm"}], "depth_attachment_pixel_format": "Depth32Float"} for n in names]}}, open("s.mtlp-json", "w"))
+def show(what, n, script, base):
+    json.dump(script, open("s.mtlp-json", "w")); out = []
+    for gpu in ("applegpu_g14p", "applegpu_g18p"):
+        b, err = best(f"{B}/metal-tt", "-arch", gpu, "t.metallib", "s.mtlp-json", "-o", "gpu.metallib")
+        if err: print(what, "failed:", err); return None
+        z = os.path.getsize("gpu.metallib")
+        out.append(b[0])
+        each = f"{(b[0] - base[len(out) - 1]) / n * 1000:6.1f} ms each" if base else ""
+        print(f"{what:34} {gpu} cpu {b[0]:.2f} s, real {b[1]:.2f} s, {z} bytes {each}")
+    sys.stdout.flush()
+    return out
+for n in names: air(n, n + ".air", n)
+subprocess.run([f"{B}/metallib", "vertex.air"] + [n + ".air" for n in names] + ["-o", "t.metallib"])
+lib = {"paths": [{"label": "lib", "path": "t.metallib"}]}
+def normal(ns): return {"libraries": lib, "pipelines": {"render_pipelines": [pipe("alias:lib#vs", f"alias:lib#{n}") for n in ns]}}
+lit = [n for n in names if lights[n]]; unlit = [n for n in names if not lights[n]]
+base = show("one shader", 1, normal([unlit[2]]), None)
+show("own shaders, unlit", len(unlit), normal(unlit), base)
+show("own shaders, lit", len(lit), normal(lit), base)
+for u, ns in (("uberunlit_const", unlit), ("uberlit_const", lit)):
+    air(u, "u.air", "main0")
+    subprocess.run([f"{B}/metallib", "vertex.air", "u.air", "-o", "t.metallib"])
+    for key in ("specialized_functions", "specialized_function_libraries", "specialized_function_descriptors", "function_constants"):
+        s = {"libraries": dict(lib, **{key: [{"label": "S" + n, "function": "alias:lib#main0", "specialized_name": "f_" + n, "constant_values": values(n)} for n in ns]}),
+             "pipelines": {"render_pipelines": [pipe("alias:lib#vs", f"alias:S{n}#f_{n}") for n in ns]}}
+        if show("with switches, " + u[4:-6], len(ns), s, base): break
 P
-echo "From the shader with switches:"
-for s in s00 s01 s02 s04 s06 s09 s11 s22 s23; do
-  u=uberlit_const; case $s in s00|s01|s02) u=uberunlit_const;; esac
-  salt $u 2 > t.metal
-  $bin/metal -c -w -std=metal3.0 t.metal -o t.air
-  $bin/metallib t.air vertex.air -o t.metallib
-  python3 spec.py $s
-  printf "%-10s" $s
-  for gpu in applegpu_g14p applegpu_g18p; do
-    printf " $gpu "
-    python3 fastest.py $bin/metal-tt -arch $gpu t.metallib s.mtlp-json -o gpu.metallib
-    printf "(%s bytes)" $(wc -c < gpu.metallib 2>&1 | tail -c 12)
-  done
-  echo
-done
-man "$man_dir/man5/metal-pipelines-script.5" | col -b | grep -n -A12 "value (required)" | grep -v "^--" | head -30
+python3 offline.py "$bin"
