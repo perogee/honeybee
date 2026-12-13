@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.10",
-          "buildVersion": "0.1.10",
-          "date": "2026-12-13T11:53:11Z",
-          "localizedDescription": "Compile shaders at the same time\n\n- MoltenVK made the threads that compile shaders wait for each other. Now they work at the same time\n- The frame log shows how long each step of compiling takes\n- Optional: fragment shaders made from one shader with specialization constants, so that its source code is only read once (AZAHAR_CONSTANT_SHADERS=1, off by default)",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.10/Honeybee.ipa",
-          "size": 9851439,
+          "version": "0.1.11",
+          "buildVersion": "0.1.11",
+          "date": "2026-12-13T12:51:13Z",
+          "localizedDescription": "Draw new surfaces with a quick shader first\n\n- A new surface gets a quick shader, made from one whose source code was read already. Its own shader replaces that once there is nothing else to compile\n- The frame log counts the draws with quick shaders\n- Wait for running compiles before switching to another game's shader cache",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.11/Honeybee.ipa",
+          "size": 9848875,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.10",
-      "versionDate": "2026-12-13T11:53:11Z",
-      "versionDescription": "Compile shaders at the same time\n\n- MoltenVK made the threads that compile shaders wait for each other. Now they work at the same time\n- The frame log shows how long each step of compiling takes\n- Optional: fragment shaders made from one shader with specialization constants, so that its source code is only read once (AZAHAR_CONSTANT_SHADERS=1, off by default)",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.10/Honeybee.ipa",
-      "size": 9851439
+      "version": "0.1.11",
+      "versionDate": "2026-12-13T12:51:13Z",
+      "versionDescription": "Draw new surfaces with a quick shader first\n\n- A new surface gets a quick shader, made from one whose source code was read already. Its own shader replaces that once there is nothing else to compile\n- The frame log counts the draws with quick shaders\n- Wait for running compiles before switching to another game's shader cache",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.11/Honeybee.ipa",
+      "size": 9848875
     }
   ],
   "news": []
