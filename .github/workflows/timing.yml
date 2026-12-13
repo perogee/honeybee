@@ -1,0 +1,31 @@
+# Times how long Metal needs to compile Honeybee's shaders.
+name: Shader timing
+on:
+  push:
+    branches: [shader-timing]
+permissions:
+  contents: read
+jobs:
+  timing:
+    runs-on: macos-26
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile in the app's way
+        run: |
+          { clang++ -std=c++20 -O2 -fobjc-arc -w timing.mm -framework Foundation -framework Metal -o timing &&
+            ./timing shaders; } 2>&1 | tee results.txt || true
+      - name: Compile offline
+        run: bash offline.sh 2>&1 | tee offline.txt || true
+      # Shown on the run's page, which anyone can read. The whole log needs an account.
+      - name: Show the results
+        if: always()
+        run: |
+          show() { awk -v t="$1" '{gsub(/%/,"%25"); printf "%s%%0A", $0} END {print ""}' "$2" | sed "s/^/::notice title=$1::/"; }
+          show Results results.txt
+          head -c 14000 offline.txt > o.txt; show Offline o.txt
