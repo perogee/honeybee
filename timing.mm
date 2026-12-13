@@ -184,6 +184,18 @@ int main(int argc, char** argv) {
             }
         }
 
+        r.clear();
+        for (const auto& c : cases) {
+            std::string x = c.text;
+            const std::string inc = "#include <simd/simd.h>\n";
+            if (const size_t p = x.find(inc); p != std::string::npos) x.erase(p, inc.size());
+            r.push_back(Compile(x, Fast));
+        }
+        Report("without simd.h", r);
+        r.clear();
+        for (const auto& c : cases) r.push_back(Compile(c.text, Fast));
+        Report("fast math again", r);
+
         // The same function again with another blend mode and format.
         std::vector<double> blend, format, same;
         for (int i = 0; i < 12; i++) {

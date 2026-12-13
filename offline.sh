@@ -56,12 +56,21 @@ lit = [n for n in names if lights[n]]; unlit = [n for n in names if not lights[n
 base = show("one shader", 1, normal([unlit[2]]), None)
 show("own shaders, unlit", len(unlit), normal(unlit), base)
 show("own shaders, lit", len(lit), normal(lit), base)
+# The values written into the shader, which leaves the same code as setting the switches does.
+def baked(u, n):
+    t = open(f"shaders/{u}.metal").read()
+    for i, v in enumerate(values(n)):
+        x = v["value"]["data"]; x = f"{x:.9g}" if v["value_type"] == "ConstantFloat" else str(x) + ("u" if v["value_type"] == "ConstantUInt" else "")
+        if "Float" in v["value_type"] and "." not in x and "e" not in x: x += ".0"
+        t = re.sub(rf"^constant (\w+) c{i}_tmp .*$", "", t, flags=re.M)
+        t = re.sub(rf"^constant (\w+) c{i} = .*$", lambda m: f"constant {m[1]} c{i} = {x};", t, flags=re.M)
+    open(f"shaders/b_{n}.metal", "w").write(t)
 for u, ns in (("uberunlit_const", unlit), ("uberlit_const", lit)):
-    air(u, "u.air", "main0")
-    subprocess.run([f"{B}/metallib", "vertex.air", "u.air", "-o", "t.metallib"])
-    for key in ("specialized_functions", "specialized_function_libraries", "specialized_function_descriptors", "function_constants"):
-        s = {"libraries": dict(lib, **{key: [{"label": "S" + n, "function": "alias:lib#main0", "specialized_name": "f_" + n, "constant_values": values(n)} for n in ns]}),
-             "pipelines": {"render_pipelines": [pipe("alias:lib#vs", f"alias:S{n}#f_{n}") for n in ns]}}
-        if show("with switches, " + u[4:-6], len(ns), s, base): break
+    for n in ns: baked(u, n); air("b_" + n, n + ".air", n)
+    subprocess.run([f"{B}/metallib", "vertex.air"] + [n + ".air" for n in ns] + ["-o", "t.metallib"])
+    show("from switches, " + u[4:-6], len(ns), normal(ns), base)
+r, _, _ = run(f"{B}/metal", "-c", "-w", "-std=metal3.0", "-ftime-report", "shaders/s11.metal", "-o", "x.air")
+for l in r.stderr.splitlines():
+    if re.search(r"Total|Front|Code ?[Gg]en|Backend|Optimizer|===.*[A-Za-z]|\.\.\. ", l): print(l[:118])
 P
 python3 offline.py "$bin"
