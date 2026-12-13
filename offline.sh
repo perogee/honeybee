@@ -2,6 +2,7 @@
 # applegpu_g14p, the A19 applegpu_g18p. Prints the fastest of several tries in milliseconds.
 x="xcrun -sdk iphoneos"
 bin="$(dirname "$($x -f metal)")"
+export SDKROOT="$(xcrun -sdk iphoneos --show-sdk-path)"
 man_dir="$bin/../share/man"
 cat > fastest.py <<'P'
 import subprocess, sys, time
@@ -15,7 +16,7 @@ salt() {
   m=$(grep -o '[_a-z0-9A-Z]* \[\[color(0)\]\]' shaders/$1.metal | head -1 | cut -d' ' -f1)
   sed "s/return out;/out.$m.x += 0.00$2; return out;/" shaders/$1.metal
 }
-$bin/metal -c -target air64-apple-ios17.0 -w -std=metal3.0 shaders/vertex.metal -o vertex.air
+$bin/metal -c -w -std=metal3.0 shaders/vertex.metal -o vertex.air
 cat > shaders/empty.metal <<'M'
 #include <metal_stdlib>
 using namespace metal;
@@ -37,12 +38,12 @@ J
 for s in empty s00 s01 s02 s04 s06 s09 s11 s22 s23 uberunlit uberlit; do
   salt $s 1 > t.metal
   printf "%-10s read " $s
-  python3 fastest.py $bin/metal -c -target air64-apple-ios17.0 -w -std=metal3.0 t.metal -o t.air
+  python3 fastest.py $bin/metal -c -w -std=metal3.0 t.metal -o t.air
   $bin/metallib t.air vertex.air -o t.metallib
   for gpu in applegpu_g14p applegpu_g18p; do
     printf " $gpu "
     python3 fastest.py $bin/metal-tt -arch $gpu t.metallib t.mtlp-json -o gpu.metallib
-    printf "(%s bytes)" $(wc -c < gpu.metallib)
+    printf "(%s bytes)" $(wc -c < gpu.metallib 2>&1 | tail -c 12)
   done
   echo
 done
@@ -68,14 +69,14 @@ echo "From the shader with switches:"
 for s in s00 s01 s02 s04 s06 s09 s11 s22 s23; do
   u=uberlit_const; case $s in s00|s01|s02) u=uberunlit_const;; esac
   salt $u 2 > t.metal
-  $bin/metal -c -target air64-apple-ios17.0 -w -std=metal3.0 t.metal -o t.air
+  $bin/metal -c -w -std=metal3.0 t.metal -o t.air
   $bin/metallib t.air vertex.air -o t.metallib
   python3 spec.py $s
   printf "%-10s" $s
   for gpu in applegpu_g14p applegpu_g18p; do
     printf " $gpu "
     python3 fastest.py $bin/metal-tt -arch $gpu t.metallib s.mtlp-json -o gpu.metallib
-    printf "(%s bytes)" $(wc -c < gpu.metallib)
+    printf "(%s bytes)" $(wc -c < gpu.metallib 2>&1 | tail -c 12)
   done
   echo
 done
