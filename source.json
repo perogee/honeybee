@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.8",
-          "buildVersion": "0.1.8",
-          "date": "2026-12-13T09:48:14Z",
-          "localizedDescription": "Make the shader fallback much faster\n\n- The GPU can skip hidden surfaces again: the vertex shaders apply the depth range, the GPU does the scissor test, and blending that only copies the new color counts as opaque\n- Leaner versions of the ubershader for opaque and unlit surfaces\n- New materials keep the compiled vertex shader while their own shader compiles\n- Background compiling no longer runs at the highest priority on iPhones\n- The frame log has the GPU time of each frame",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.8/Honeybee.ipa",
-          "size": 9841401,
+          "version": "0.1.9",
+          "buildVersion": "0.1.9",
+          "date": "2026-12-13T10:08:47Z",
+          "localizedDescription": "Get new shaders ready sooner\n\n- Configurations that generate the same shader code share one compiled shader and its pipelines. Resident Evil Revelations asked for 426 vertex shaders, of which 22 are different\n- The shaders that the game draws with the most are compiled first",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.9/Honeybee.ipa",
+          "size": 9846839,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.8",
-      "versionDate": "2026-12-13T09:48:14Z",
-      "versionDescription": "Make the shader fallback much faster\n\n- The GPU can skip hidden surfaces again: the vertex shaders apply the depth range, the GPU does the scissor test, and blending that only copies the new color counts as opaque\n- Leaner versions of the ubershader for opaque and unlit surfaces\n- New materials keep the compiled vertex shader while their own shader compiles\n- Background compiling no longer runs at the highest priority on iPhones\n- The frame log has the GPU time of each frame",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.8/Honeybee.ipa",
-      "size": 9841401
+      "version": "0.1.9",
+      "versionDate": "2026-12-13T10:08:47Z",
+      "versionDescription": "Get new shaders ready sooner\n\n- Configurations that generate the same shader code share one compiled shader and its pipelines. Resident Evil Revelations asked for 426 vertex shaders, of which 22 are different\n- The shaders that the game draws with the most are compiled first",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.9/Honeybee.ipa",
+      "size": 9846839
     }
   ],
   "news": []
