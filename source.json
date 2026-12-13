@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.7",
-          "buildVersion": "0.1.7",
-          "date": "2026-12-13T01:29:54Z",
-          "localizedDescription": "Fix normals flipping on iPhones\n\nLit triangles need their corners' quaternions to have matching signs before they are interpolated. MoltenVK has neither geometry shaders nor per-vertex inputs, so that was never done there. The fragment shaders now work out the corners' values from the barycentric coordinates and correct the signs themselves.",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.7/Honeybee.ipa",
-          "size": 9836561,
+          "version": "0.1.8",
+          "buildVersion": "0.1.8",
+          "date": "2026-12-13T09:48:14Z",
+          "localizedDescription": "Make the shader fallback much faster\n\n- The GPU can skip hidden surfaces again: the vertex shaders apply the depth range, the GPU does the scissor test, and blending that only copies the new color counts as opaque\n- Leaner versions of the ubershader for opaque and unlit surfaces\n- New materials keep the compiled vertex shader while their own shader compiles\n- Background compiling no longer runs at the highest priority on iPhones\n- The frame log has the GPU time of each frame",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.8/Honeybee.ipa",
+          "size": 9841401,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.7",
-      "versionDate": "2026-12-13T01:29:54Z",
-      "versionDescription": "Fix normals flipping on iPhones\n\nLit triangles need their corners' quaternions to have matching signs before they are interpolated. MoltenVK has neither geometry shaders nor per-vertex inputs, so that was never done there. The fragment shaders now work out the corners' values from the barycentric coordinates and correct the signs themselves.",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.7/Honeybee.ipa",
-      "size": 9836561
+      "version": "0.1.8",
+      "versionDate": "2026-12-13T09:48:14Z",
+      "versionDescription": "Make the shader fallback much faster\n\n- The GPU can skip hidden surfaces again: the vertex shaders apply the depth range, the GPU does the scissor test, and blending that only copies the new color counts as opaque\n- Leaner versions of the ubershader for opaque and unlit surfaces\n- New materials keep the compiled vertex shader while their own shader compiles\n- Background compiling no longer runs at the highest priority on iPhones\n- The frame log has the GPU time of each frame",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.8/Honeybee.ipa",
+      "size": 9841401
     }
   ],
   "news": []
