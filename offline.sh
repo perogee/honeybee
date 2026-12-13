@@ -15,7 +15,7 @@ salt() {
   m=$(grep -o '[_a-z0-9A-Z]* \[\[color(0)\]\]' shaders/$1.metal | head -1 | cut -d' ' -f1)
   sed "s/return out;/out.$m.x += 0.00$2; return out;/" shaders/$1.metal
 }
-$bin/metal -c -std=metal3.0 shaders/vertex.metal -o vertex.air
+$bin/metal -c -target air64-apple-ios17.0 -std=metal3.0 shaders/vertex.metal -o vertex.air
 cat > shaders/empty.metal <<'M'
 #include <metal_stdlib>
 using namespace metal;
@@ -37,14 +37,46 @@ J
 for s in empty s00 s01 s02 s04 s06 s09 s11 s22 s23 uberunlit uberlit; do
   salt $s 1 > t.metal
   printf "%-10s read " $s
-  python3 fastest.py $bin/metal -c -std=metal3.0 t.metal -o t.air
+  python3 fastest.py $bin/metal -c -target air64-apple-ios17.0 -std=metal3.0 t.metal -o t.air
   $bin/metallib t.air vertex.air -o t.metallib
   for gpu in applegpu_g14p applegpu_g18p; do
     printf " $gpu "
     python3 fastest.py $bin/metal-tt -arch $gpu t.metallib t.mtlp-json -o gpu.metallib
+    printf "(%s bytes)" $(wc -c < gpu.metallib)
   done
   echo
 done
-salt s11 7 > t.metal
-$bin/metal -c -std=metal3.0 -ftime-report t.metal -o t.air 2>&1 | grep -E "Total|seconds|Front|Optim|Code Gen|Clang" | cut -c1-120 | head -24
-man "$man_dir/man5/metal-pipelines-script.5" | col -b | grep -n -i -A14 "constant" | cut -c1-100 | head -150
+cat > spec.py <<'P'
+# Writes a script that builds shaders from the one with switches.
+import struct, sys
+from json import dump
+names = sys.argv[1:]
+def values(n):
+    d = open(f"shaders/{n}.cfg", "rb").read(); r = []
+    for i in range(144):
+        v = i // 4; f = v in (20, 21, 34); u = v < 6
+        x = struct.unpack_from("<f" if f else "<I" if u else "<i", d, i * 4)[0]
+        r.append({"id_type": "FunctionConstantIndex", "id": {"data": i},
+                  "value_type": "ConstantFloat" if f else "ConstantUInt" if u else "ConstantInt", "value": {"data": x}})
+    return r
+dump({"libraries": {"paths": [{"label": "lib", "path": "t.metallib"}],
+      "specialized_libraries": [{"label": "S" + n, "function": "alias:lib#main0", "specialized_name": "f_" + n, "constant_values": values(n)} for n in names]},
+      "pipelines": {"render_pipelines": [{"vertex_function": "alias:lib#vs", "fragment_function": f"alias:S{n}#f_{n}",
+      "color_attachments": [{"pixel_format": "RGBA8Unorm"}], "depth_attachment_pixel_format": "Depth32Float"} for n in names]}}, open("s.mtlp-json", "w"))
+P
+echo "From the shader with switches:"
+for s in s00 s01 s02 s04 s06 s09 s11 s22 s23; do
+  u=uberlit_const; case $s in s00|s01|s02) u=uberunlit_const;; esac
+  salt $u 2 > t.metal
+  $bin/metal -c -target air64-apple-ios17.0 -std=metal3.0 t.metal -o t.air
+  $bin/metallib t.air vertex.air -o t.metallib
+  python3 spec.py $s
+  printf "%-10s" $s
+  for gpu in applegpu_g14p applegpu_g18p; do
+    printf " $gpu "
+    python3 fastest.py $bin/metal-tt -arch $gpu t.metallib s.mtlp-json -o gpu.metallib
+    printf "(%s bytes)" $(wc -c < gpu.metallib)
+  done
+  echo
+done
+man "$man_dir/man5/metal-pipelines-script.5" | col -b | grep -n -A12 "value (required)" | grep -v "^--" | head -30
