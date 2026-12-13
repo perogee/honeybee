@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.6",
-          "buildVersion": "0.1.6",
-          "date": "2026-12-12T21:54:36Z",
-          "localizedDescription": "Fix the shading in Star Fox 64 3D\n\nIts copy of Nintendo's quaternion routine skips the fallback only when b0 is set, which the game uses for something else, so normals were overwritten with wrong ones.",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.6/Honeybee.ipa",
-          "size": 9833916,
+          "version": "0.1.7",
+          "buildVersion": "0.1.7",
+          "date": "2026-12-13T01:29:54Z",
+          "localizedDescription": "Fix normals flipping on iPhones\n\nLit triangles need their corners' quaternions to have matching signs before they are interpolated. MoltenVK has neither geometry shaders nor per-vertex inputs, so that was never done there. The fragment shaders now work out the corners' values from the barycentric coordinates and correct the signs themselves.",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.7/Honeybee.ipa",
+          "size": 9836561,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.6",
-      "versionDate": "2026-12-12T21:54:36Z",
-      "versionDescription": "Fix the shading in Star Fox 64 3D\n\nIts copy of Nintendo's quaternion routine skips the fallback only when b0 is set, which the game uses for something else, so normals were overwritten with wrong ones.",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.6/Honeybee.ipa",
-      "size": 9833916
+      "version": "0.1.7",
+      "versionDate": "2026-12-13T01:29:54Z",
+      "versionDescription": "Fix normals flipping on iPhones\n\nLit triangles need their corners' quaternions to have matching signs before they are interpolated. MoltenVK has neither geometry shaders nor per-vertex inputs, so that was never done there. The fragment shaders now work out the corners' values from the barycentric coordinates and correct the signs themselves.",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.7/Honeybee.ipa",
+      "size": 9836561
     }
   ],
   "news": []
