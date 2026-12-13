@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.12",
-          "buildVersion": "0.1.12",
-          "date": "2026-12-13T13:10:44Z",
-          "localizedDescription": "Support controllers and motion\n\n- Game controllers work without any setup. The buttons have the same places as on the 3DS\n- The touchpad of a DualSense or DualShock 4 moves a cursor on the bottom screen. Pressing the touchpad touches there\n- Motion comes from the controller, or from the phone while there is no controller\n- The buttons on the screen hide while a controller is connected",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.12/Honeybee.ipa",
-          "size": 9861132,
+          "version": "0.1.13",
+          "buildVersion": "0.1.13",
+          "date": "2026-12-13T14:57:20Z",
+          "localizedDescription": "Replace quick shaders sooner\n\n- Two quick shaders at a time get replaced by their own shaders instead of one, those that the game draws with the most first\n- Tilting a DualSense is right from the start, not only after a while",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.13/Honeybee.ipa",
+          "size": 9860896,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.12",
-      "versionDate": "2026-12-13T13:10:44Z",
-      "versionDescription": "Support controllers and motion\n\n- Game controllers work without any setup. The buttons have the same places as on the 3DS\n- The touchpad of a DualSense or DualShock 4 moves a cursor on the bottom screen. Pressing the touchpad touches there\n- Motion comes from the controller, or from the phone while there is no controller\n- The buttons on the screen hide while a controller is connected",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.12/Honeybee.ipa",
-      "size": 9861132
+      "version": "0.1.13",
+      "versionDate": "2026-12-13T14:57:20Z",
+      "versionDescription": "Replace quick shaders sooner\n\n- Two quick shaders at a time get replaced by their own shaders instead of one, those that the game draws with the most first\n- Tilting a DualSense is right from the start, not only after a while",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.13/Honeybee.ipa",
+      "size": 9860896
     }
   ],
   "news": []
