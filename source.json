@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.9",
-          "buildVersion": "0.1.9",
-          "date": "2026-12-13T10:08:47Z",
-          "localizedDescription": "Get new shaders ready sooner\n\n- Configurations that generate the same shader code share one compiled shader and its pipelines. Resident Evil Revelations asked for 426 vertex shaders, of which 22 are different\n- The shaders that the game draws with the most are compiled first",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.9/Honeybee.ipa",
-          "size": 9846839,
+          "version": "0.1.10",
+          "buildVersion": "0.1.10",
+          "date": "2026-12-13T11:53:11Z",
+          "localizedDescription": "Compile shaders at the same time\n\n- MoltenVK made the threads that compile shaders wait for each other. Now they work at the same time\n- The frame log shows how long each step of compiling takes\n- Optional: fragment shaders made from one shader with specialization constants, so that its source code is only read once (AZAHAR_CONSTANT_SHADERS=1, off by default)",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.10/Honeybee.ipa",
+          "size": 9851439,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.9",
-      "versionDate": "2026-12-13T10:08:47Z",
-      "versionDescription": "Get new shaders ready sooner\n\n- Configurations that generate the same shader code share one compiled shader and its pipelines. Resident Evil Revelations asked for 426 vertex shaders, of which 22 are different\n- The shaders that the game draws with the most are compiled first",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.9/Honeybee.ipa",
-      "size": 9846839
+      "version": "0.1.10",
+      "versionDate": "2026-12-13T11:53:11Z",
+      "versionDescription": "Compile shaders at the same time\n\n- MoltenVK made the threads that compile shaders wait for each other. Now they work at the same time\n- The frame log shows how long each step of compiling takes\n- Optional: fragment shaders made from one shader with specialization constants, so that its source code is only read once (AZAHAR_CONSTANT_SHADERS=1, off by default)",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.10/Honeybee.ipa",
+      "size": 9851439
     }
   ],
   "news": []
