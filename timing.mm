@@ -169,88 +169,70 @@ int main(int argc, char** argv) {
         std::printf("first compile ever: %.1f ms\n", r[0].Total());
         Report("empty shader", r);
 
-        for (Mode m : {Fast, Safe, Small}) {
-            const char* names[] = {"fast math", "safe math", "optimized for size"};
+        // What makes a small shader slow to read?
+        struct Part { const char* name; const char* decl; const char* args; const char* body; };
+        const Part parts[] = {
+            {"nothing", "", "", ""},
+            {"math", "", "float4 p [[position]]", "o.c = fast::clamp(round(p * 255.0) * 0.0039, 0.0, 1.0); o.c.x = fma(o.c.y, o.c.z, p.x);"},
+            {"constant buffer", "struct B { float4 a[8]; int i; };\n", "constant B& b [[buffer(0)]]", "o.c = b.a[b.i];"},
+            {"argument buffer", "struct B { float4 a[8]; int i; };\nstruct S { constant B* b [[id(0)]]; };\n", "constant S& s [[buffer(0)]]", "o.c = (*s.b).a[(*s.b).i];"},
+            {"stage input", "struct I { float4 a [[user(locn1)]]; float2 b [[user(locn2)]]; };\n", "I i [[stage_in]]", "o.c = i.a + i.b.xyxy;"},
+            {"texture sample", "", "texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], float4 p [[position]]", "o.c = t.sample(s, p.xy);"},
+            {"texture sample, level", "", "texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], float4 p [[position]]", "o.c = t.sample(s, p.xy, level(p.z));"},
+            {"texture sample, bias", "", "texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], float4 p [[position]]", "o.c = t.sample(s, p.xy, bias(p.z));"},
+            {"texture size", "", "texture2d<float> t [[texture(0)]]", "o.c = float4(t.get_width(), t.get_height(), 0, 1);"},
+            {"texture read", "", "texture2d<float> t [[texture(0)]], float4 p [[position]]", "o.c = t.read(uint2(p.xy));"},
+            {"texture buffer read", "", "texture_buffer<float> t [[texture(0)]], float4 p [[position]]", "o.c = t.read(uint(p.x));"},
+            {"derivatives", "", "float4 p [[position]]", "o.c = dfdx(p) + dfdy(p.yxzw);"},
+            {"discard", "", "float4 p [[position]]", "o.c = p; if (p.x > 5.0) discard_fragment();"},
+        };
+        auto small = [&](const std::string& inc, const Part& p) {
+            return inc + "using namespace metal;\nstruct main0_out\n{\n    float4 c [[color(0)]];\n};\n" + p.decl + "fragment main0_out main0(" + p.args +
+                   ")\n{\n    main0_out out = {};\n    main0_out o = {};\n    " + p.body + "\n    out.c = o.c;\n    return out;\n}\n";
+        };
+        auto measure = [&](const std::string& name, const std::string& text) {
             r.clear();
-            for (const auto& c : cases) r.push_back(Compile(c.text, m));
-            Report(names[m], r);
-            for (int lo : {0, 1, 3, 5}) {
-                const int hi = lo == 0 ? 0 : lo == 1 ? 2 : lo == 3 ? 4 : 6;
-                std::vector<Times> part;
-                for (size_t i = 0; i < cases.size(); i++)
-                    if (cases[i].lights >= lo && cases[i].lights <= hi) part.push_back(r[i]);
-                char n[64]; std::snprintf(n, 64, "    %d-%d lights", lo, hi);
-                Report(n, part);
-            }
+            for (int i = 0; i < 15; i++) r.push_back(Compile(text, Fast));
+            Report(name.c_str(), r);
+        };
+        auto measure_if = [&](const std::string& name, const std::string& text) {
+            NSError* err = nil;
+            if (![dev newLibraryWithSource:@(text.c_str()) options:Options(Fast) error:&err]) { std::printf("%s: doesn't compile: %.160s\n", name.c_str(), err.localizedDescription.UTF8String); return; }
+            measure(name, text);
+        };
+        for (int warm = 0; warm < 2; warm++) measure("(warming up)", cases[11].text);
+        const std::string all = "#include <metal_stdlib>\n";
+        for (const auto& p : parts) measure_if(p.name, small(all, p));
+        const std::string few = "#include <metal_types>\n#include <metal_math>\n#include <metal_common>\n#include <metal_geometric>\n#include <metal_graphics>\n#include <metal_texture>\n#include <metal_matrix>\n#include <metal_relational>\n#include <metal_integer>\n";
+        measure_if("few headers, texture sample", small(few, parts[5]));
+        for (int i : {0, 4, 11}) {
+            std::string x = cases[i].text;
+            measure(cases[i].name, x);
+            for (const char* h : {"#include <metal_stdlib>\n", "#include <simd/simd.h>\n"})
+                if (const size_t p = x.find(h); p != std::string::npos) x.replace(p, strlen(h), h[10] == 'm' ? few : "");
+            measure_if(cases[i].name + " with few headers", x);
         }
-
-        r.clear();
-        for (const auto& c : cases) {
-            std::string x = c.text;
-            const std::string inc = "#include <simd/simd.h>\n";
-            if (const size_t p = x.find(inc); p != std::string::npos) x.erase(p, inc.size());
-            r.push_back(Compile(x, Fast));
-        }
-        Report("without simd.h", r);
-        r.clear();
-        for (const auto& c : cases) r.push_back(Compile(c.text, Fast));
-        Report("fast math again", r);
-
-        // The same function again with another blend mode and format.
-        std::vector<double> blend, format, same;
-        for (int i = 0; i < 12; i++) {
-            id<MTLFunction> f;
-            Compile(cases[i].text, Fast, &f);
-            same.push_back(Pipeline(f));
-            blend.push_back(Pipeline(f, false));
-            format.push_back(Pipeline(f, true, MTLPixelFormatRGBA16Float));
-        }
-        std::printf("same function again %.1f ms, other blending %.1f ms, other format %.1f ms\n",
-                    Median(same), Median(blend), Median(format));
-
-        for (const char* name : {"uberunlit", "uberlit"}) {
-            r = {Compile(Read(dir + "/" + name + ".metal"), Fast)};
-            Report(name, r);
-            for (Mode m : {Fast, Small}) {
-                const std::string text = Salted(Read(dir + "/" + name + "_const.metal"));
-                const auto t = Clock::now();
-                id<MTLLibrary> l = Library(text, m);
-                std::printf("%s with switches%s, read once: %.1f ms\n", name, m == Small ? " (size)" : "", Ms(t));
-                r.clear();
-                for (const auto& c : cases) {
-                    if ((c.lights != 0) != (std::string(name) == "uberlit")) continue;
-                    @autoreleasepool {
-                        Times x;
-                        id<MTLFunction> f = Specialize(l, c, x.function);
-                        x.pipeline = Pipeline(f);
-                        r.push_back(x);
-                    }
+        // Several shaders in one text: is it the text or starting on it that takes the time?
+        {
+            std::vector<double> v;
+            for (int k = 0; k < 8; k++) {
+                @autoreleasepool {
+                    std::string x;
+                    for (int i = 0; i < 8; i++) x += "namespace n" + std::to_string(i) + " {\n" + Salted(cases[i + 3].text) + "\n}\n";
+                    // Headers can't be inside a namespace.
+                    for (const char* h : {"#include <metal_stdlib>\n", "#include <simd/simd.h>\n"})
+                        for (size_t p; (p = x.find(h)) != std::string::npos;) x.erase(p, strlen(h));
+                    x = "#include <metal_stdlib>\n#include <simd/simd.h>\n" + x;
+                    NSError* err = nil;
+                    const auto t = Clock::now();
+                    id<MTLLibrary> l = [dev newLibraryWithSource:@(x.c_str()) options:Options(Fast) error:&err];
+                    v.push_back(Ms(t));
+                    if (!l) { std::printf("8 in one: %.300s\n", err.localizedDescription.UTF8String); break; }
                 }
-                Report("    each shader from it", r);
             }
+            double sum = 0;
+            for (int i = 0; i < 8; i++) sum += Compile(cases[i + 3].text, Fast).library;
+            std::printf("8 shaders in one text: %.1f ms, one by one: %.1f ms\n", Median(v), sum);
         }
-
-        for (int n : {1, 2, 3, 4, 6}) {
-            std::atomic<size_t> next{0};
-            std::vector<std::thread> threads;
-            const auto t = Clock::now();
-            for (int i = 0; i < n; i++)
-                threads.emplace_back([&] {
-                    for (size_t k; (k = next++) < cases.size();) Compile(cases[k].text, Fast);
-                });
-            for (auto& th : threads) th.join();
-            const double ms = Ms(t);
-            std::printf("%d threads: %.0f ms for %zu shaders, %.1f per second\n", n, ms, cases.size(), cases.size() * 1000.0 / ms);
-            std::fflush(stdout);
-        }
-
-        // For Apple's offline compiler, which can build for an iPhone's GPU.
-        NSError* err = nil;
-        id<MTLBinaryArchive> archive = [dev newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&err];
-        id<MTLFunction> f;
-        Compile(cases[11].text, Fast, &f);
-        [archive addRenderPipelineFunctionsWithDescriptor:Descriptor(f, true, MTLPixelFormatRGBA8Unorm) error:&err];
-        [archive serializeToURL:[NSURL fileURLWithPath:@"archive.metallib"] error:&err];
-        if (err) std::printf("archive: %s\n", err.localizedDescription.UTF8String);
     }
 }
