@@ -28,4 +28,5 @@ jobs:
         run: |
           show() { awk -v t="$1" '{gsub(/%/,"%25"); printf "%s%%0A", $0} END {print ""}' "$2" | sed "s/^/::notice title=$1::/"; }
           show Results results.txt
-          head -c 14000 offline.txt > o.txt; show Offline o.txt
+          head -c 100000 offline.txt | split -b 24000 - part.
+          for p in part.*; do show "Offline $p" "$p"; done

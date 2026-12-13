@@ -88,7 +88,7 @@ static double Pipeline(id<MTLFunction> f, bool blend = true, MTLPixelFormat fmt 
     return ms;
 }
 
-static Times Compile(const std::string& text, Mode m, id<MTLFunction>* out = nullptr) {
+static Times Compile(const std::string& text, Mode m, __strong id<MTLFunction>* out = nullptr) {
     @autoreleasepool {
         const std::string s = Salted(text);
         Times r;
