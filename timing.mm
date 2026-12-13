@@ -48,14 +48,14 @@ static std::string Salted(std::string t) {
     return t;
 }
 
-enum Mode { Fast, Safe, Size };
+enum Mode { Fast, Safe, Small };
 static MTLCompileOptions* Options(Mode m) {
     MTLCompileOptions* o = [MTLCompileOptions new];
     o.languageVersion = MTLLanguageVersion3_0;
     o.mathMode = m == Safe ? MTLMathModeSafe : MTLMathModeFast;
     o.mathFloatingPointFunctions =
         m == Safe ? MTLMathFloatingPointFunctionsPrecise : MTLMathFloatingPointFunctionsFast;
-    o.optimizationLevel = m == Size ? MTLLibraryOptimizationLevelSize : MTLLibraryOptimizationLevelDefault;
+    o.optimizationLevel = m == Small ? MTLLibraryOptimizationLevelSize : MTLLibraryOptimizationLevelDefault;
     return o;
 }
 
@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
         std::printf("first compile ever: %.1f ms\n", r[0].Total());
         Report("empty shader", r);
 
-        for (Mode m : {Fast, Safe, Size}) {
+        for (Mode m : {Fast, Safe, Small}) {
             const char* names[] = {"fast math", "safe math", "optimized for size"};
             r.clear();
             for (const auto& c : cases) r.push_back(Compile(c.text, m));
@@ -199,11 +199,11 @@ int main(int argc, char** argv) {
         for (const char* name : {"uberunlit", "uberlit"}) {
             r = {Compile(Read(dir + "/" + name + ".metal"), Fast)};
             Report(name, r);
-            for (Mode m : {Fast, Size}) {
+            for (Mode m : {Fast, Small}) {
                 const std::string text = Salted(Read(dir + "/" + name + "_const.metal"));
                 const auto t = Clock::now();
                 id<MTLLibrary> l = Library(text, m);
-                std::printf("%s with switches%s, read once: %.1f ms\n", name, m == Size ? " (size)" : "", Ms(t));
+                std::printf("%s with switches%s, read once: %.1f ms\n", name, m == Small ? " (size)" : "", Ms(t));
                 r.clear();
                 for (const auto& c : cases) {
                     if ((c.lights != 0) != (std::string(name) == "uberlit")) continue;
