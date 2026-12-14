@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.13",
-          "buildVersion": "0.1.13",
-          "date": "2026-12-13T14:57:20Z",
-          "localizedDescription": "Replace quick shaders sooner\n\n- Two quick shaders at a time get replaced by their own shaders instead of one, those that the game draws with the most first\n- Tilting a DualSense is right from the start, not only after a while",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.13/Honeybee.ipa",
-          "size": 9860896,
+          "version": "0.1.14",
+          "buildVersion": "0.1.14",
+          "date": "2026-12-14T02:27:31Z",
+          "localizedDescription": "Add honeycombs and landscape\n\n- The layout of the screen comes from a file now, called a honeycomb. The controls that were always there are the default one\n- Landscape, with one screen or both side by side\n- Swipe a game and choose Options to create a honeycomb for it\n- Edit Honeycomb in the menu switches between them. Every game remembers its last one\n- Moving and changing the controls isn't possible yet",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.14/Honeybee.ipa",
+          "size": 9920127,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.13",
-      "versionDate": "2026-12-13T14:57:20Z",
-      "versionDescription": "Replace quick shaders sooner\n\n- Two quick shaders at a time get replaced by their own shaders instead of one, those that the game draws with the most first\n- Tilting a DualSense is right from the start, not only after a while",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.13/Honeybee.ipa",
-      "size": 9860896
+      "version": "0.1.14",
+      "versionDate": "2026-12-14T02:27:31Z",
+      "versionDescription": "Add honeycombs and landscape\n\n- The layout of the screen comes from a file now, called a honeycomb. The controls that were always there are the default one\n- Landscape, with one screen or both side by side\n- Swipe a game and choose Options to create a honeycomb for it\n- Edit Honeycomb in the menu switches between them. Every game remembers its last one\n- Moving and changing the controls isn't possible yet",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.14/Honeybee.ipa",
+      "size": 9920127
     }
   ],
   "news": []
