@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.15",
-          "buildVersion": "0.1.15",
-          "date": "2026-12-14T05:52:48Z",
-          "localizedDescription": "Add mirrors, gestures, macros and stacks to honeycombs\n\n- Mirrors show a live piece of the lower screen. They can be just to look at, set off anything like a button, or be touched like the lower screen itself\n- New regions: a joystick that appears under your finger, a trackpad that pushes a stick with inertia, and one that stands for a part of the lower screen\n- Buttons can stay on, know single, double and triple taps and holding, press several buttons at once, and play macros\n- Swipes and taps on a region\n- Images and text\n- Stacks of cells that appear and go away when others are switched on, like a menu\n- Test Honeycomb has one of everything: Menu, Edit Honeycomb, Options, Switch Honeycomb",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.15/Honeybee.ipa",
-          "size": 9963213,
+          "version": "0.1.16",
+          "buildVersion": "0.1.16",
+          "date": "2026-12-14T06:26:21Z",
+          "localizedDescription": "Add an editor for honeycombs\n\n- Menu, Edit Honeycomb: tap a cell to select it, drag it to move it, and pull the round handle to resize it. It snaps to the other cells\n- The button at its corner has Settings, Copy and Delete\n- Tap cells while another finger is on the screen to select several, and change them together\n- The bar adds cells, undoes changes, moves the selection by tiny steps and lets you try everything out without leaving the editor\n- Settings: what a cell does, its text, image and opacity, and which piece of the lower screen it shows or touches\n- Changing one of the default honeycombs makes a copy for that game\n- Macros, stacks and conditions can't be edited yet",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.16/Honeybee.ipa",
+          "size": 10041653,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.15",
-      "versionDate": "2026-12-14T05:52:48Z",
-      "versionDescription": "Add mirrors, gestures, macros and stacks to honeycombs\n\n- Mirrors show a live piece of the lower screen. They can be just to look at, set off anything like a button, or be touched like the lower screen itself\n- New regions: a joystick that appears under your finger, a trackpad that pushes a stick with inertia, and one that stands for a part of the lower screen\n- Buttons can stay on, know single, double and triple taps and holding, press several buttons at once, and play macros\n- Swipes and taps on a region\n- Images and text\n- Stacks of cells that appear and go away when others are switched on, like a menu\n- Test Honeycomb has one of everything: Menu, Edit Honeycomb, Options, Switch Honeycomb",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.15/Honeybee.ipa",
-      "size": 9963213
+      "version": "0.1.16",
+      "versionDate": "2026-12-14T06:26:21Z",
+      "versionDescription": "Add an editor for honeycombs\n\n- Menu, Edit Honeycomb: tap a cell to select it, drag it to move it, and pull the round handle to resize it. It snaps to the other cells\n- The button at its corner has Settings, Copy and Delete\n- Tap cells while another finger is on the screen to select several, and change them together\n- The bar adds cells, undoes changes, moves the selection by tiny steps and lets you try everything out without leaving the editor\n- Settings: what a cell does, its text, image and opacity, and which piece of the lower screen it shows or touches\n- Changing one of the default honeycombs makes a copy for that game\n- Macros, stacks and conditions can't be edited yet",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.16/Honeybee.ipa",
+      "size": 10041653
     }
   ],
   "news": []
