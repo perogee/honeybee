@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.17",
-          "buildVersion": "0.1.17",
-          "date": "2026-12-14T08:33:57Z",
-          "localizedDescription": "Simplify button settings and add layers to the editor\n\n- A button is either pressed or toggled. Choose the spot on the touchscreen or the controller buttons by touching them\n- Tap modifiers: a double and a triple tap can press something else, without delaying the first press\n- Arrows next to a selected cell move it in front of the cells it overlaps, or behind them\n- New cells start on top of all others\n- Mirrors cover what's behind them\n- The editor's bar isn't cut off anymore after trying something out\n- Simpler settings for mirrors",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.17/Honeybee.ipa",
-          "size": 10061071,
+          "version": "0.1.18",
+          "buildVersion": "0.1.18",
+          "date": "2026-12-14T12:39:17Z",
+          "localizedDescription": "Add stacks and behavior triggers to the editor\n\n- Stacks are folders for cells, with a striped outline. Make an empty one with +, or one from selected cells, and add cells to it later\n- Tap the outline to move, resize, copy, open, name or reorder a stack, or to take it apart\n- Behavior triggers show cells and stacks, or switch toggles on and off, when other cells are there, pressed or on\n- Buttons can press nothing in the game, for opening menus\n- All cells are visible while editing\n- Honeycombs saved with this version can't be opened by older ones",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.18/Honeybee.ipa",
+          "size": 10120830,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.17",
-      "versionDate": "2026-12-14T08:33:57Z",
-      "versionDescription": "Simplify button settings and add layers to the editor\n\n- A button is either pressed or toggled. Choose the spot on the touchscreen or the controller buttons by touching them\n- Tap modifiers: a double and a triple tap can press something else, without delaying the first press\n- Arrows next to a selected cell move it in front of the cells it overlaps, or behind them\n- New cells start on top of all others\n- Mirrors cover what's behind them\n- The editor's bar isn't cut off anymore after trying something out\n- Simpler settings for mirrors",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.17/Honeybee.ipa",
-      "size": 10061071
+      "version": "0.1.18",
+      "versionDate": "2026-12-14T12:39:17Z",
+      "versionDescription": "Add stacks and behavior triggers to the editor\n\n- Stacks are folders for cells, with a striped outline. Make an empty one with +, or one from selected cells, and add cells to it later\n- Tap the outline to move, resize, copy, open, name or reorder a stack, or to take it apart\n- Behavior triggers show cells and stacks, or switch toggles on and off, when other cells are there, pressed or on\n- Buttons can press nothing in the game, for opening menus\n- All cells are visible while editing\n- Honeycombs saved with this version can't be opened by older ones",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.18/Honeybee.ipa",
+      "size": 10120830
     }
   ],
   "news": []
