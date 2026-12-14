@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.18",
-          "buildVersion": "0.1.18",
-          "date": "2026-12-14T12:39:17Z",
-          "localizedDescription": "Add stacks and behavior triggers to the editor\n\n- Stacks are folders for cells, with a striped outline. Make an empty one with +, or one from selected cells, and add cells to it later\n- Tap the outline to move, resize, copy, open, name or reorder a stack, or to take it apart\n- Behavior triggers show cells and stacks, or switch toggles on and off, when other cells are there, pressed or on\n- Buttons can press nothing in the game, for opening menus\n- All cells are visible while editing\n- Honeycombs saved with this version can't be opened by older ones",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.18/Honeybee.ipa",
-          "size": 10120830,
+          "version": "0.1.19",
+          "buildVersion": "0.1.19",
+          "date": "2026-12-14T12:54:27Z",
+          "localizedDescription": "Make the trackpad joystick five times as sensitive\n\n- A finger needs only a fifth of the speed for the same push",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.19/Honeybee.ipa",
+          "size": 10121177,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.18",
-      "versionDate": "2026-12-14T12:39:17Z",
-      "versionDescription": "Add stacks and behavior triggers to the editor\n\n- Stacks are folders for cells, with a striped outline. Make an empty one with +, or one from selected cells, and add cells to it later\n- Tap the outline to move, resize, copy, open, name or reorder a stack, or to take it apart\n- Behavior triggers show cells and stacks, or switch toggles on and off, when other cells are there, pressed or on\n- Buttons can press nothing in the game, for opening menus\n- All cells are visible while editing\n- Honeycombs saved with this version can't be opened by older ones",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.18/Honeybee.ipa",
-      "size": 10120830
+      "version": "0.1.19",
+      "versionDate": "2026-12-14T12:54:27Z",
+      "versionDescription": "Make the trackpad joystick five times as sensitive\n\n- A finger needs only a fifth of the speed for the same push",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.19/Honeybee.ipa",
+      "size": 10121177
     }
   ],
   "news": []
