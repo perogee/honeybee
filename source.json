@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.25",
-          "buildVersion": "0.1.25",
-          "date": "2026-12-15T11:57:33Z",
-          "localizedDescription": "Clean up the source and use Honeybee's name throughout\n\n- The game's text prompt is now titled \"Input Text\"\n- Everything named after Azahar or Citra is named after Honeybee: test switches, build targets and options, folders, namespaces, messages and translations\n- The Android app is removed, and so is the desktop app's import of data from older emulators\n- Honeybee's own code follows the project's coding standard",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.25/Honeybee.ipa",
-          "size": 10352480,
+          "version": "0.1.26",
+          "buildVersion": "0.1.26",
+          "date": "2026-12-15T15:00:05Z",
+          "localizedDescription": "Draw with less waiting and fewer render passes\n- Each frame no longer waits for the graphics thread before the game goes on\n- Fewer render passes on the iPhone: drawing to another part of the same picture, or without depth, no longer starts a new one\n- The frame log shows waits for the graphics thread and render passes\n- Test replays on a PC run as an old 3DS and can answer the game's text prompt",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.26/Honeybee.ipa",
+          "size": 10356442,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.25",
-      "versionDate": "2026-12-15T11:57:33Z",
-      "versionDescription": "Clean up the source and use Honeybee's name throughout\n\n- The game's text prompt is now titled \"Input Text\"\n- Everything named after Azahar or Citra is named after Honeybee: test switches, build targets and options, folders, namespaces, messages and translations\n- The Android app is removed, and so is the desktop app's import of data from older emulators\n- Honeybee's own code follows the project's coding standard",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.25/Honeybee.ipa",
-      "size": 10352480
+      "version": "0.1.26",
+      "versionDate": "2026-12-15T15:00:05Z",
+      "versionDescription": "Draw with less waiting and fewer render passes\n- Each frame no longer waits for the graphics thread before the game goes on\n- Fewer render passes on the iPhone: drawing to another part of the same picture, or without depth, no longer starts a new one\n- The frame log shows waits for the graphics thread and render passes\n- Test replays on a PC run as an old 3DS and can answer the game's text prompt",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.26/Honeybee.ipa",
+      "size": 10356442
     }
   ],
   "news": []
