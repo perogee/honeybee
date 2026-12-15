@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.0",
-          "buildVersion": "1.0.0",
-          "date": "2026-12-15T17:54:28Z",
-          "localizedDescription": "Honeybee 1.0\n\n- Plays 3DS games on iPhones without a JIT, drawing with Metal through MoltenVK\n- Games start once their shaders and code are ready, behind a loading screen\n- Honeycombs: on-screen controls you lay out yourself for each game, with an editor: buttons, d-pads, sticks, a trackpad joystick, mirrors of the touchscreen, gestures, macros, stacks and triggers that react to the game\n- Controllers with motion, and the DualSense touchpad\n- Renders at up to 3x and upscales to the screen with FSR 1\n- Its own keyboard when iOS would show its keyboard on its side",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.0/Honeybee.ipa",
-          "size": 10361571,
+          "version": "1.0.1",
+          "buildVersion": "1.0.1",
+          "date": "2026-12-15T20:20:18Z",
+          "localizedDescription": "Show the picture again while the game is paused\n\n- The trigger picker shows the game's screens again\n- Mirrors deleted in the editor disappear at once\n- While playing, each frame reaches the screen without waiting for the next one's work",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.1/Honeybee.ipa",
+          "size": 10361253,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.0",
-      "versionDate": "2026-12-15T17:54:28Z",
-      "versionDescription": "Honeybee 1.0\n\n- Plays 3DS games on iPhones without a JIT, drawing with Metal through MoltenVK\n- Games start once their shaders and code are ready, behind a loading screen\n- Honeycombs: on-screen controls you lay out yourself for each game, with an editor: buttons, d-pads, sticks, a trackpad joystick, mirrors of the touchscreen, gestures, macros, stacks and triggers that react to the game\n- Controllers with motion, and the DualSense touchpad\n- Renders at up to 3x and upscales to the screen with FSR 1\n- Its own keyboard when iOS would show its keyboard on its side",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.0/Honeybee.ipa",
-      "size": 10361571
+      "version": "1.0.1",
+      "versionDate": "2026-12-15T20:20:18Z",
+      "versionDescription": "Show the picture again while the game is paused\n\n- The trigger picker shows the game's screens again\n- Mirrors deleted in the editor disappear at once\n- While playing, each frame reaches the screen without waiting for the next one's work",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.1/Honeybee.ipa",
+      "size": 10361253
     }
   ],
   "news": []
