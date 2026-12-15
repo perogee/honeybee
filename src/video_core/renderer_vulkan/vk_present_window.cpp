@@ -295,6 +295,9 @@ void PresentWindow::Present(Frame* frame) {
         present_queue.push(frame);
         frame_cv.notify_one();
     });
+    // Hands it to the worker now. Otherwise the frame waits for the next work, and while the game
+    // stands still nothing more comes.
+    scheduler.DispatchWork();
 }
 
 void PresentWindow::WaitPresent() {
