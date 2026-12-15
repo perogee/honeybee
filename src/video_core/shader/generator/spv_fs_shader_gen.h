@@ -213,6 +213,9 @@ private:
         return ConstantComposite(type, constituents);
     }
 
+    /// Same as CorrectQuaternion of the GLSL shaders.
+    Id CorrectQuaternion(Id quat);
+
     void DefineArithmeticTypes();
     void DefineEntryPoint();
     void DefineUniformStructs();
@@ -224,6 +227,8 @@ private:
     const Profile& profile;
 
     bool use_fragment_shader_barycentric{};
+    bool use_quaternion_derivatives{};
+    bool writes_depth{};
 
     Id void_id{};
     Id bool_id{};

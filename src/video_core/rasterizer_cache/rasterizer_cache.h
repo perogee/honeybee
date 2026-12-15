@@ -14,6 +14,7 @@
 #include "common/settings.h"
 #include "core/memory.h"
 #include "video_core/custom_textures/custom_tex_manager.h"
+#include "video_core/perf_counters.h"
 #include "video_core/pica/regs_external.h"
 #include "video_core/pica/regs_internal.h"
 #include "video_core/rasterizer_cache/rasterizer_cache_base.h"
@@ -776,13 +777,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
         color_level = color_surface->LevelOf(color_params.addr);
         color_surface->flags |= SurfaceFlagBits::RenderTarget;
         ValidateSurface(color_id, boost::icl::first(color_vp_interval),
-                        boost::icl::length(color_vp_interval));
+                        boost::icl::length(color_vp_interval), true);
     }
     if (depth_id) {
         depth_level = depth_surface->LevelOf(depth_params.addr);
         depth_surface->flags |= SurfaceFlagBits::RenderTarget;
         ValidateSurface(depth_id, boost::icl::first(depth_vp_interval),
-                        boost::icl::length(depth_vp_interval));
+                        boost::icl::length(depth_vp_interval), true);
     }
 
     const FramebufferParams fb_params = {
@@ -962,7 +963,8 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch 
 }
 
 template <class T>
-void RasterizerCache<T>::ValidateSurface(SurfaceId surface_id, PAddr addr, u32 size) {
+void RasterizerCache<T>::ValidateSurface(SurfaceId surface_id, PAddr addr, u32 size,
+                                         bool render_target) {
     if (size == 0) [[unlikely]] {
         return;
     }
@@ -1017,7 +1019,7 @@ void RasterizerCache<T>::ValidateSurface(SurfaceId surface_id, PAddr addr, u32 s
 
         // Try to find surface in cache with different format
         // that can can be reinterpreted to the requested format.
-        if (ValidateByReinterpretation(surface, params, interval)) {
+        if (ValidateByReinterpretation(surface, params, interval, render_target)) {
             notify_validated(interval);
             continue;
         }
@@ -1039,6 +1041,8 @@ void RasterizerCache<T>::ValidateSurface(SurfaceId surface_id, PAddr addr, u32 s
 template <class T>
 void RasterizerCache<T>::UploadSurface(Surface& surface, SurfaceInterval interval) {
     MICROPROFILE_SCOPE(RasterizerCache_UploadSurface);
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.upload_us};
+    VideoCore::Bump(VideoCore::g_perf_counters.uploads);
 
     const SurfaceParams load_info = surface.FromInterval(interval);
     ASSERT(load_info.addr >= surface.addr && load_info.end <= surface.end);
@@ -1138,6 +1142,7 @@ bool RasterizerCache<T>::UploadCustomSurface(SurfaceId surface_id, SurfaceInterv
 template <class T>
 void RasterizerCache<T>::DownloadSurface(Surface& surface, SurfaceInterval interval) {
     MICROPROFILE_SCOPE(RasterizerCache_DownloadSurface);
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.download_us};
 
     const SurfaceParams flush_info = surface.FromInterval(interval);
     const u32 flush_start = boost::icl::first(interval);
@@ -1199,7 +1204,8 @@ void RasterizerCache<T>::DownloadFillSurface(Surface& surface, SurfaceInterval i
 
 template <class T>
 bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfaceParams params,
-                                                    const SurfaceInterval& interval) {
+                                                    const SurfaceInterval& interval,
+                                                    bool render_target) {
     SurfaceId reinterpret_id =
         FindMatch<MatchFlags::Reinterpret>(params, ScaleMatch::Ignore, interval);
     if (reinterpret_id) {
@@ -1229,14 +1235,108 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
     // No surfaces were found in the cache that had a matching bit-width.
     // Before entering the slow path, check if part of the interval is owned
     // by a gpu modified surface with a different stride than ours. This is indicative
-    // of texture aliasing by the guest, which for the vast majority of cases we don't
-    // need to validate.
-    // TODO: While this works for the vast majority of cases, in Fire Emblem: Shadows of Valentia
-    // the warping effect when running in dugeons relies on this stride reinterpretation.
-    // In the future this transformation should be properly implemented with a GPU shader.
+    // of texture aliasing by the guest. Flushing it to memory would stall, so rearrange the
+    // tiles on the GPU instead. Render targets are skipped: games that reuse memory for another
+    // one almost always draw over all of it.
     const auto it = dirty_regions.find(interval);
-    return it != dirty_regions.end() && it->second &&
-           slot_surfaces[it->second].stride != surface.stride;
+    if (it == dirty_regions.end() || !it->second ||
+        slot_surfaces[it->second].stride == surface.stride) {
+        return false;
+    }
+    ClearUndefined(surface, interval);
+    if (!render_target) {
+        CopyFromOtherStrides(surface, interval);
+    }
+    return true;
+}
+
+template <typename T>
+void RasterizerCache<T>::ClearUndefined(Surface& surface, const SurfaceInterval& interval) {
+    // What the host's memory held before must not show: it changes from run to run, and games can
+    // read the result back (Kid Icarus: Uprising measures the scene's brightness this way).
+    const SurfaceRegions undefined = surface.undefined_regions & interval;
+    for (const auto& region : undefined) {
+        const SurfaceParams params = surface.FromInterval(region);
+        const TextureClear clear = {
+            .texture_level = surface.LevelOf(boost::icl::first(region)),
+            .texture_rect = surface.GetScaledSubRect(params),
+            .value = {},
+        };
+        runtime.ClearTexture(surface, clear);
+    }
+}
+
+template <typename T>
+void RasterizerCache<T>::CopyFromOtherStrides(Surface& surface, const SurfaceInterval& interval) {
+    if (!surface.is_tiled || surface.IsCustom() || surface.stride % 8 != 0 ||
+        surface.LevelOf(boost::icl::first(interval)) != 0) {
+        return;
+    }
+
+    // Tiles are stored one after the other, so a different stride only changes where a tile is
+    // in the image, not what is in it.
+    const u32 tile_size = surface.BytesInPixels(8 * 8);
+    const u32 dst_tiles = surface.stride / 8;
+    boost::container::small_vector<TextureCopy, 128> copies;
+    for (const auto& [region, owner_id] : RangeFromInterval(dirty_regions, interval)) {
+        if (!owner_id) {
+            continue;
+        }
+        Surface& owner = slot_surfaces[owner_id];
+        if (&owner == &surface || owner.pixel_format != surface.pixel_format || !owner.is_tiled ||
+            owner.IsCustom() || owner.stride % 8 != 0 || owner.type == SurfaceType::Fill) {
+            continue;
+        }
+
+        const auto overlap = region & interval & owner.LevelInterval(0);
+        if (boost::icl::is_empty(overlap)) {
+            continue;
+        }
+        const u32 src_tiles = owner.stride / 8;
+        const u32 begin = boost::icl::first(overlap) - surface.addr;
+        PAddr tile_addr = surface.addr + Common::AlignUp(begin, tile_size);
+        const PAddr end_addr = boost::icl::last_next(overlap);
+        if (tile_addr < owner.addr || (tile_addr - owner.addr) % tile_size != 0) {
+            continue;
+        }
+
+        if (owner.res_scale > surface.res_scale) {
+            surface.ScaleUp(owner.res_scale);
+        }
+        if (owner.res_scale != surface.res_scale) {
+            continue;
+        }
+        const u32 scale = surface.res_scale;
+
+        copies.clear();
+        while (tile_addr + tile_size <= end_addr) {
+            const u32 src_tile = (tile_addr - owner.addr) / tile_size;
+            const u32 dst_tile = (tile_addr - surface.addr) / tile_size;
+            const u32 src_x = src_tile % src_tiles;
+            const u32 dst_x = dst_tile % dst_tiles;
+            const u32 src_y = (src_tile / src_tiles + 1) * 8;
+            const u32 dst_y = (dst_tile / dst_tiles + 1) * 8;
+            const u32 tiles = std::min({src_tiles - src_x, dst_tiles - dst_x,
+                                        static_cast<u32>(end_addr - tile_addr) / tile_size});
+            // The end of a row can be outside of the image, when the stride is wider.
+            const u32 visible = std::min({tiles * 8, owner.width - std::min(owner.width, src_x * 8),
+                                          surface.width - std::min(surface.width, dst_x * 8)});
+            if (visible != 0 && src_y <= owner.height && dst_y <= surface.height) {
+                copies.push_back({
+                    .src_level = 0,
+                    .dst_level = 0,
+                    .src_offset = {src_x * 8 * scale, (owner.height - src_y) * scale},
+                    .dst_offset = {dst_x * 8 * scale, (surface.height - dst_y) * scale},
+                    .extent = {visible * scale, 8 * scale},
+                });
+            }
+            tile_addr += tiles * tile_size;
+        }
+        if (!copies.empty()) {
+            runtime.CopyTextures(owner, surface, copies);
+            Bump(g_perf_counters.stride_copies);
+        }
+    }
 }
 
 template <class T>
@@ -1250,8 +1350,9 @@ void RasterizerCache<T>::ClearAll(bool flush) {
     for (auto& pair : RangeFromInterval(cached_pages, flush_interval)) {
         const auto interval = pair.first & flush_interval;
 
-        const PAddr interval_start_addr = boost::icl::first(interval) << Memory::CITRA_PAGE_BITS;
-        const PAddr interval_end_addr = boost::icl::last_next(interval) << Memory::CITRA_PAGE_BITS;
+        const PAddr interval_start_addr = boost::icl::first(interval) << Memory::HONEYBEE_PAGE_BITS;
+        const PAddr interval_end_addr = boost::icl::last_next(interval)
+                                        << Memory::HONEYBEE_PAGE_BITS;
         const u32 interval_size = interval_end_addr - interval_start_addr;
 
         memory.RasterizerMarkRegionCached(interval_start_addr, interval_size, false);
@@ -1391,6 +1492,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
         surface.ScaleUp(params.res_scale);
     }
     surface.MarkInvalid(surface.GetInterval());
+    surface.undefined_regions = SurfaceRegions{surface.GetInterval()};
     return surface_id;
 }
 
@@ -1417,14 +1519,14 @@ void RasterizerCache<T>::UnregisterSurface(SurfaceId surface_id) {
     ForEachPage(surface.addr, surface.size, [this, surface_id](u64 page) {
         const auto page_it = page_table.find(page);
         if (page_it == page_table.end()) {
-            ASSERT_MSG(false, "Unregistering unregistered page=0x{:x}", page << CITRA_PAGEBITS);
+            ASSERT_MSG(false, "Unregistering unregistered page=0x{:x}", page << HONEYBEE_PAGEBITS);
             return;
         }
         std::vector<SurfaceId>& surfaces = page_it.value();
         const auto vector_it = std::find(surfaces.begin(), surfaces.end(), surface_id);
         if (vector_it == surfaces.end()) {
             ASSERT_MSG(false, "Unregistering unregistered surface in page=0x{:x}",
-                       page << CITRA_PAGEBITS);
+                       page << HONEYBEE_PAGEBITS);
             return;
         }
         surfaces.erase(vector_it);
@@ -1453,9 +1555,9 @@ void RasterizerCache<T>::UnregisterAll() {
 
 template <class T>
 void RasterizerCache<T>::UpdatePagesCachedCount(PAddr addr, u32 size, int delta) {
-    const u32 num_pages =
-        ((addr + size - 1) >> Memory::CITRA_PAGE_BITS) - (addr >> Memory::CITRA_PAGE_BITS) + 1;
-    const u32 page_start = addr >> Memory::CITRA_PAGE_BITS;
+    const u32 num_pages = ((addr + size - 1) >> Memory::HONEYBEE_PAGE_BITS) -
+                          (addr >> Memory::HONEYBEE_PAGE_BITS) + 1;
+    const u32 page_start = addr >> Memory::HONEYBEE_PAGE_BITS;
     const u32 page_end = page_start + num_pages;
 
     // Interval maps will erase segments if count reaches 0, so if delta is negative we have to
@@ -1469,8 +1571,9 @@ void RasterizerCache<T>::UpdatePagesCachedCount(PAddr addr, u32 size, int delta)
         const auto interval = pair.first & pages_interval;
         const int count = pair.second;
 
-        const PAddr interval_start_addr = boost::icl::first(interval) << Memory::CITRA_PAGE_BITS;
-        const PAddr interval_end_addr = boost::icl::last_next(interval) << Memory::CITRA_PAGE_BITS;
+        const PAddr interval_start_addr = boost::icl::first(interval) << Memory::HONEYBEE_PAGE_BITS;
+        const PAddr interval_end_addr = boost::icl::last_next(interval)
+                                        << Memory::HONEYBEE_PAGE_BITS;
         const u32 interval_size = interval_end_addr - interval_start_addr;
 
         if (delta > 0 && count == delta) {

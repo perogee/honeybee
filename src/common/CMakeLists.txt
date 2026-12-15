@@ -1,6 +1,6 @@
 include(GenerateSCMRev)
 
-add_library(citra_common STATIC EXCLUDE_FROM_ALL
+add_library(honeybee_common STATIC EXCLUDE_FROM_ALL
     aarch64/cpu_detect.cpp
     aarch64/cpu_detect.h
     aarch64/oaknut_abi.h
@@ -110,19 +110,19 @@ add_library(citra_common STATIC EXCLUDE_FROM_ALL
     zstd_compression.h
 )
 
-target_include_directories(citra_common PUBLIC ${CMAKE_BINARY_DIR}/src)
+target_include_directories(honeybee_common PUBLIC ${CMAKE_BINARY_DIR}/src)
 
 if (UNIX AND NOT APPLE)
-  target_sources(citra_common PRIVATE
+  target_sources(honeybee_common PRIVATE
     linux/gamemode.cpp
     linux/gamemode.h
   )
 
-  target_link_libraries(citra_common PRIVATE gamemode)
+  target_link_libraries(honeybee_common PRIVATE gamemode)
 endif()
 
 if (APPLE AND NOT ENABLE_LIBRETRO)
-  target_sources(citra_common PUBLIC
+  target_sources(honeybee_common PRIVATE
     apple_authorization.h
     apple_authorization.cpp
     apple_utils.cpp
@@ -133,14 +133,14 @@ endif()
 
 # Android storage is only used for non-libretro Android builds
 if (ANDROID AND NOT ENABLE_LIBRETRO)
-  target_sources(citra_common PRIVATE
+  target_sources(honeybee_common PRIVATE
     android_utils.cpp
     android_utils.h
   )
 endif()
 
 if (MSVC)
-  target_compile_options(citra_common PRIVATE
+  target_compile_options(honeybee_common PRIVATE
     /W4
 
     /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
@@ -148,32 +148,32 @@ if (MSVC)
     /we4800 # Implicit conversion from 'type' to bool. Possible information loss
   )
 else()
-  target_compile_options(citra_common PRIVATE
+  target_compile_options(honeybee_common PRIVATE
     $<$<CXX_COMPILER_ID:Clang>:-fsized-deallocation>
   )
 endif()
 
-create_target_directory_groups(citra_common)
+create_target_directory_groups(honeybee_common)
 
-target_link_libraries(citra_common PUBLIC fmt library-headers microprofile Boost::boost Boost::serialization Boost::iostreams)
-target_link_libraries(citra_common PRIVATE cryptopp zstd)
+target_link_libraries(honeybee_common PUBLIC fmt library-headers microprofile Boost::boost Boost::serialization Boost::iostreams)
+target_link_libraries(honeybee_common PRIVATE cryptopp zstd)
 
 if ("x86_64" IN_LIST ARCHITECTURE)
-    target_link_libraries(citra_common PRIVATE xbyak)
+    target_link_libraries(honeybee_common PRIVATE xbyak)
 endif()
 
 if ("arm64" IN_LIST ARCHITECTURE)
-    target_link_libraries(citra_common PRIVATE oaknut)
+    target_link_libraries(honeybee_common PRIVATE oaknut)
 endif()
 
-if (CITRA_USE_PRECOMPILED_HEADERS)
-    target_precompile_headers(citra_common PRIVATE precompiled_headers.h)
+if (HONEYBEE_USE_PRECOMPILED_HEADERS)
+    target_precompile_headers(honeybee_common PRIVATE precompiled_headers.h)
 endif()
 
 find_library(BACKTRACE_LIBRARY backtrace)
 if (BACKTRACE_LIBRARY AND ${CMAKE_SYSTEM_NAME} STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL GNU)
-    target_link_libraries(citra_common PRIVATE ${BACKTRACE_LIBRARY} dl)
-    target_compile_definitions(citra_common PRIVATE CITRA_LINUX_GCC_BACKTRACE)
+    target_link_libraries(honeybee_common PRIVATE ${BACKTRACE_LIBRARY} dl)
+    target_compile_definitions(honeybee_common PRIVATE HONEYBEE_LINUX_GCC_BACKTRACE)
 endif()
 
-target_link_libraries(citra_common PUBLIC xxHash::xxhash)
+target_link_libraries(honeybee_common PUBLIC xxHash::xxhash)

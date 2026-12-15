@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include "common/assert.h"
+#include "video_core/perf_counters.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_render_manager.h"
@@ -23,6 +24,9 @@ RenderManager::~RenderManager() = default;
 
 void RenderManager::BeginRendering(const Framebuffer* framebuffer,
                                    Common::Rectangle<u32> draw_rect) {
+    if (instance.UsesWholeRenderAreas()) {
+        draw_rect = {0, framebuffer->Extent().height, framebuffer->Extent().width, 0};
+    }
     const vk::Rect2D render_area = {
         .offset{
             .x = static_cast<s32>(draw_rect.left),
@@ -50,6 +54,16 @@ void RenderManager::BeginRendering(const RenderPass& new_pass) {
     if (pass == new_pass) [[likely]] {
         num_draws++;
         return;
+    }
+
+    auto& counters = VideoCore::g_perf_counters;
+    VideoCore::Bump(counters.render_passes);
+    VideoCore::Bump(counters.pass_pixels, static_cast<u64>(new_pass.render_area.extent.width) *
+                                              new_pass.render_area.extent.height);
+    if (pass.render_pass && pass.framebuffer == new_pass.framebuffer) {
+        VideoCore::Bump(counters.pass_area_restarts);
+    } else if (!pass.render_pass && last_framebuffer == new_pass.framebuffer) {
+        VideoCore::Bump(counters.pass_resumes);
     }
 
     EndRendering();
@@ -124,6 +138,7 @@ void RenderManager::EndRendering() {
     });
 
     // Reset state.
+    last_framebuffer = pass.framebuffer;
     pass.render_pass = VK_NULL_HANDLE;
     images = {};
     aspects = {};
@@ -135,6 +150,16 @@ void RenderManager::EndRendering() {
         scheduler.Flush();
         num_draws = 0;
     }
+}
+
+void RenderManager::AttachmentFetchBarrier(vk::CommandBuffer cmdbuf) {
+    const vk::MemoryBarrier barrier = {
+        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        .dstAccessMask = vk::AccessFlagBits::eInputAttachmentRead,
+    };
+    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                           vk::PipelineStageFlagBits::eFragmentShader,
+                           vk::DependencyFlagBits::eByRegion, barrier, {}, {});
 }
 
 vk::RenderPass RenderManager::GetRenderpass(VideoCore::PixelFormat color,
@@ -211,14 +236,35 @@ vk::UniqueRenderPass RenderManager::CreateRenderPass(vk::Format color, vk::Forma
         use_depth = true;
     }
 
+    // The color attachment doubles as an input attachment when the ubershader does its own
+    // blending. Every render pass has it then, so that all pipelines stay compatible.
+    const bool fetch_color = use_color && instance.IsAttachmentFetchSupported();
+    vk::SubpassDescriptionFlags subpass_flags{};
+    if (fetch_color && instance.UsesRasterizationOrderAccess()) {
+        subpass_flags |=
+            vk::SubpassDescriptionFlagBits::eRasterizationOrderAttachmentColorAccessEXT;
+    }
+
     const vk::SubpassDescription subpass = {
+        .flags = subpass_flags,
         .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
-        .inputAttachmentCount = 0,
-        .pInputAttachments = nullptr,
+        .inputAttachmentCount = fetch_color ? 1u : 0u,
+        .pInputAttachments = fetch_color ? &color_attachment_ref : nullptr,
         .colorAttachmentCount = use_color ? 1u : 0u,
         .pColorAttachments = &color_attachment_ref,
         .pResolveAttachments = 0,
         .pDepthStencilAttachment = use_depth ? &depth_attachment_ref : nullptr,
+    };
+
+    // Lets AttachmentFetchBarrier make earlier color writes visible inside the render pass.
+    const vk::SubpassDependency self_dependency = {
+        .srcSubpass = 0,
+        .dstSubpass = 0,
+        .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        .dstStageMask = vk::PipelineStageFlagBits::eFragmentShader,
+        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        .dstAccessMask = vk::AccessFlagBits::eInputAttachmentRead,
+        .dependencyFlags = vk::DependencyFlagBits::eByRegion,
     };
 
     const vk::RenderPassCreateInfo renderpass_info = {
@@ -226,8 +272,8 @@ vk::UniqueRenderPass RenderManager::CreateRenderPass(vk::Format color, vk::Forma
         .pAttachments = attachments.data(),
         .subpassCount = 1,
         .pSubpasses = &subpass,
-        .dependencyCount = 0,
-        .pDependencies = nullptr,
+        .dependencyCount = fetch_color ? 1u : 0u,
+        .pDependencies = fetch_color ? &self_dependency : nullptr,
     };
 
     return instance.GetDevice().createRenderPassUnique(renderpass_info);

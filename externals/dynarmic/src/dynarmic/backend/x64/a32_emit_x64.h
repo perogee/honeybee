@@ -41,7 +41,8 @@ struct A32EmitContext final : public EmitContext {
 
 class A32EmitX64 final : public EmitX64 {
 public:
-    A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_interface);
+    /// `aot_main`: when set, this emitter compiles ahead of time for that one (see EmitX64).
+    A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_interface, A32EmitX64* aot_main = nullptr);
     ~A32EmitX64() override;
 
     /**
@@ -53,6 +54,13 @@ public:
     void ClearCache() override;
 
     void InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges);
+
+    /// Registers a block emitted ahead of time (ending before end_pc) and links it.
+    void AdoptBlock(AotBlock& aot_block, u32 end_pc);
+    void ReserveBlocks(size_t count) {
+        EmitX64::ReserveBlocks(count);
+        block_ranges.Reserve(count / 32);
+    }
 
 protected:
     const A32::UserConfig conf;
@@ -69,6 +77,9 @@ protected:
     static constexpr u64 fast_dispatch_table_mask = 0xFFFF0;
     static constexpr size_t fast_dispatch_table_size = 0x10000;
     std::array<FastDispatchEntry, fast_dispatch_table_size> fast_dispatch_table;
+    /// The table the terminal handlers use: this emitter's, or the main emitter's for an AOT one
+    /// (only the main emitter's is cleared on invalidation).
+    FastDispatchEntry* fast_dispatch_table_ptr;
     void ClearFastDispatchTable();
 
     void (*memory_read_128)() = nullptr;   // Dummy
@@ -80,6 +91,7 @@ protected:
     void GenFastmemFallbacks();
 
     const void* terminal_handler_pop_rsb_hint;
+    const void* terminal_handler_link_miss = nullptr;
     const void* terminal_handler_fast_dispatch_hint = nullptr;
     FastDispatchEntry& (*fast_dispatch_table_lookup)(u64) = nullptr;
     void GenTerminalHandlers();

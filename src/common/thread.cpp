@@ -9,6 +9,7 @@
 #include "common/thread.h"
 #ifdef __APPLE__
 #include <mach/mach.h>
+#include <pthread/qos.h>
 #elif defined(_WIN32)
 #include <windows.h>
 #include "common/string_util.h"
@@ -58,6 +59,16 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
     SetThreadPriority(handle, windows_priority);
 }
 
+#elif defined(__APPLE__)
+
+void SetCurrentThreadPriority(ThreadPriority new_priority) {
+    // Darwin picks the core and its clock by the quality of service class. Setting a POSIX priority
+    // instead would take the thread out of that system.
+    const bool is_high = new_priority >= ThreadPriority::High;
+    pthread_set_qos_class_self_np(is_high ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_USER_INITIATED,
+                                  0);
+}
+
 #else
 
 void SetCurrentThreadPriority(ThreadPriority new_priority) {
@@ -66,7 +77,7 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
     const auto scheduling_type = SCHED_OTHER;
     s32 max_prio = sched_get_priority_max(scheduling_type);
     s32 min_prio = sched_get_priority_min(scheduling_type);
-    u32 level = std::max(static_cast<u32>(new_priority) + 1, 4U);
+    u32 level = std::min(static_cast<u32>(new_priority) + 1, 4U);
 
     struct sched_param params;
     if (max_prio > min_prio) {

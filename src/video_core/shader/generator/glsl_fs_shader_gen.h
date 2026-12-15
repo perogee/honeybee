@@ -20,6 +20,9 @@ private:
     /// Undos the host perspective transformation and applies the PICA one
     void WriteDepth();
 
+    /// Whether the shader has to write the depth (see Profile::has_vertex_depth_range).
+    bool WritesDepth() const;
+
     /// Emits code to emulate the scissor rectangle
     void WriteScissor();
 
@@ -90,7 +93,11 @@ private:
     bool use_blend_fallback{};
     bool use_fragment_shader_interlock{};
     bool use_fragment_shader_barycentric{};
+    bool use_quaternion_derivatives{};
 };
+
+/// Defines CorrectQuaternion, for Profile::has_only_barycentric_coordinates.
+extern const std::string_view QuaternionDerivativesDef;
 
 /**
  * Generates the GLSL fragment shader program source code for the current Pica state

@@ -44,6 +44,7 @@
 #include "core/hle/kernel/wait_object.h"
 #include "core/hle/result.h"
 #include "core/hle/service/plgldr/plgldr.h"
+#include "core/hle/service/service.h"
 
 namespace Kernel {
 
@@ -79,11 +80,11 @@ enum class KernelState {
      */
     KERNEL_STATE_REBOOT = 7,
 
-    // Special Citra only states.
+    // Special Honeybee only states.
     /**
      * Sets the emulation speed percentage. A value of 0 means unthrottled.
      */
-    KERNEL_STATE_CITRA_EMULATION_SPEED = 0x20000 ///
+    KERNEL_STATE_HONEYBEE_EMULATION_SPEED = 0x20000 ///
 };
 
 struct PageInfo {
@@ -133,10 +134,10 @@ enum class SystemInfoType {
      */
     NEW_3DS_INFO = 0x10001,
     /**
-     * Gets citra related information. This parameter is not available on real systems,
+     * Gets honeybee related information. This parameter is not available on real systems,
      * but can be used by homebrew applications to get some emulator info.
      */
-    CITRA_INFORMATION = 0x20000,
+    HONEYBEE_INFORMATION = 0x20000,
 };
 
 enum class ProcessInfoType {
@@ -286,16 +287,16 @@ enum class SystemInfoLumaCFWInformation {
 };
 
 /**
- * Accepted by svcGetSystemInfo param with CITRA_INFORMATION type. Selects which information
- * to fetch from Citra. Some string params don't fit in 7 bytes, so they are split.
+ * Accepted by svcGetSystemInfo param with HONEYBEE_INFORMATION type. Selects which information
+ * to fetch from Honeybee. Some string params don't fit in 7 bytes, so they are split.
  */
 enum class SystemInfoEmulatorInformation {
-    EMULATOR_ID = 0,       // Always set the output to 1, signaling the app is running on Citra.
+    EMULATOR_ID = 0,       // Always set the output to 1, signaling the app is running on Honeybee.
     HOST_TICK = 1,         // Tick reference from the host in ns, unaffected by lag or cpu speed.
     EMULATION_SPEED = 2,   // Gets the emulation speed set by the user or by KernelSetState.
     BUILD_NAME = 10,       // (ie: Nightly, Canary).
     BUILD_VERSION = 11,    // Build version.
-    BUILD_PLATFORM = 12,   // Build platform, see SystemInfoCitraPlatform.
+    BUILD_PLATFORM = 12,   // Build platform, see SystemInfoHoneybeePlatform.
     BUILD_DATE_PART1 = 20, // Build date first 7 characters.
     BUILD_DATE_PART2 = 21, // Build date next 7 characters.
     BUILD_DATE_PART3 = 22, // Build date next 7 characters.
@@ -311,14 +312,13 @@ enum class SystemInfoEmulatorInformation {
  */
 enum class EmulatorIDs {
     NONE = 0,
-    CITRA_EMULATOR = 1,
-    AZAHAR_EMULATOR = 2,
+    HONEYBEE_EMULATOR = 2, ///< What homebrew checks for. 1 belongs to an older emulator.
 };
 
 /**
  * Current officially supported platforms.
  */
-enum class SystemInfoCitraPlatform {
+enum class SystemInfoHoneybeePlatform {
     PLATFORM_UNKNOWN = 0,
     PLATFORM_WINDOWS = 1,
     PLATFORM_LINUX = 2,
@@ -520,9 +520,9 @@ Result SVC::ControlMemory(u32* out_addr, u32 addr0, u32 addr1, u32 size, u32 ope
               "size=0x{:X}, permissions=0x{:08X}",
               operation, addr0, addr1, size, permissions);
 
-    R_UNLESS((addr0 & Memory::CITRA_PAGE_MASK) == 0, ResultMisalignedAddress);
-    R_UNLESS((addr1 & Memory::CITRA_PAGE_MASK) == 0, ResultMisalignedAddress);
-    R_UNLESS((size & Memory::CITRA_PAGE_MASK) == 0, ResultMisalignedSize);
+    R_UNLESS((addr0 & Memory::HONEYBEE_PAGE_MASK) == 0, ResultMisalignedAddress);
+    R_UNLESS((addr1 & Memory::HONEYBEE_PAGE_MASK) == 0, ResultMisalignedAddress);
+    R_UNLESS((size & Memory::HONEYBEE_PAGE_MASK) == 0, ResultMisalignedSize);
 
     const u32 region = operation & MEMOP_REGION_MASK;
     operation &= ~MEMOP_REGION_MASK;
@@ -676,12 +676,27 @@ Result SVC::SendSyncRequest(Handle handle) {
     const bool is_hle =
         session->parent->server != nullptr && session->parent->server->hle_handler != nullptr;
 
+    // Command header, read before the handler replaces it with the reply (for the slow-call log).
+    const u32 command_header = is_hle ? memory.Read32(thread->GetCommandBufferAddress()) : 0;
+    const auto ipc_start = std::chrono::steady_clock::now();
     if (is_hle) {
         system.perf_stats->BeginIPCProcessing();
     }
     const auto res = session->SendSyncRequest(thread);
     if (is_hle) {
         system.perf_stats->EndIPCProcessing();
+        // An HLE service call runs on the emulation thread, so a slow one is a hitch. Name it.
+        const auto ms = std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - ipc_start)
+                            .count() /
+                        1000.0;
+        if (ms >= 20.0) {
+            const auto* service = dynamic_cast<const Service::ServiceFrameworkBase*>(
+                session->parent->server->hle_handler.get());
+            LOG_WARNING(Kernel_SVC, "Slow HLE call: {:.1f} ms in {} (session {}), command 0x{:08X}",
+                        ms, service ? service->GetServiceName() : "?", session->GetName(),
+                        command_header);
+        }
     }
 
     return res;
@@ -1477,8 +1492,8 @@ Result SVC::KernelSetState(u32 kernel_state, u32 varg1, u32 varg2) {
         system.RequestShutdown();
         break;
 
-    // Citra specific states.
-    case KernelState::KERNEL_STATE_CITRA_EMULATION_SPEED: {
+    // Honeybee specific states.
+    case KernelState::KERNEL_STATE_HONEYBEE_EMULATION_SPEED: {
         u16 new_value = static_cast<u16>(varg1);
         if (new_value == 0xFFFF) {
             Settings::is_temporary_frame_limit = false;
@@ -1696,7 +1711,7 @@ Result SVC::GetHandleInfo(s64* out, Handle handle, u32 type) {
 /// Creates a memory block at the specified address with the specified permissions and size
 Result SVC::CreateMemoryBlock(Handle* out_handle, u32 addr, u32 size, u32 my_permission,
                               u32 other_permission) {
-    R_UNLESS(size % Memory::CITRA_PAGE_SIZE == 0, ResultMisalignedSize);
+    R_UNLESS(size % Memory::HONEYBEE_PAGE_SIZE == 0, ResultMisalignedSize);
 
     std::shared_ptr<SharedMemory> shared_memory = nullptr;
 
@@ -1863,10 +1878,10 @@ Result SVC::GetSystemInfo(s64* out, u32 type, s32 param) {
         LOG_ERROR(Kernel_SVC, "unimplemented GetSystemInfo type=65537 param={}", param);
         *out = 0;
         return (system.GetNumCores() == 4) ? ResultSuccess : ResultInvalidEnumValue;
-    case SystemInfoType::CITRA_INFORMATION:
+    case SystemInfoType::HONEYBEE_INFORMATION:
         switch ((SystemInfoEmulatorInformation)param) {
         case SystemInfoEmulatorInformation::EMULATOR_ID:
-            *out = static_cast<s64>(EmulatorIDs::AZAHAR_EMULATOR);
+            *out = static_cast<s64>(EmulatorIDs::HONEYBEE_EMULATOR);
             break;
         case SystemInfoEmulatorInformation::HOST_TICK:
             *out = static_cast<s64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1884,15 +1899,15 @@ Result SVC::GetSystemInfo(s64* out, u32 type, s32 param) {
             break;
         case SystemInfoEmulatorInformation::BUILD_PLATFORM: {
 #if defined(_WIN32)
-            *out = static_cast<s64>(SystemInfoCitraPlatform::PLATFORM_WINDOWS);
+            *out = static_cast<s64>(SystemInfoHoneybeePlatform::PLATFORM_WINDOWS);
 #elif defined(ANDROID)
-            *out = static_cast<s64>(SystemInfoCitraPlatform::PLATFORM_ANDROID);
+            *out = static_cast<s64>(SystemInfoHoneybeePlatform::PLATFORM_ANDROID);
 #elif defined(__linux__)
-            *out = static_cast<s64>(SystemInfoCitraPlatform::PLATFORM_LINUX);
+            *out = static_cast<s64>(SystemInfoHoneybeePlatform::PLATFORM_LINUX);
 #elif defined(__APPLE__)
-            *out = static_cast<s64>(SystemInfoCitraPlatform::PLATFORM_APPLE);
+            *out = static_cast<s64>(SystemInfoHoneybeePlatform::PLATFORM_APPLE);
 #else
-            *out = static_cast<s64>(SystemInfoCitraPlatform::PLATFORM_UNKNOWN);
+            *out = static_cast<s64>(SystemInfoHoneybeePlatform::PLATFORM_UNKNOWN);
 #endif
             break;
         }
@@ -1929,7 +1944,7 @@ Result SVC::GetSystemInfo(s64* out, u32 type, s32 param) {
                            sizeof(s64));
             break;
         default:
-            LOG_ERROR(Kernel_SVC, "unknown GetSystemInfo citra info param={}", param);
+            LOG_ERROR(Kernel_SVC, "unknown GetSystemInfo honeybee info param={}", param);
             *out = 0;
             break;
         }
@@ -1957,7 +1972,7 @@ Result SVC::GetProcessInfo(s64* out, Handle process_handle, u32 type) {
         // TODO(yuriks): Type 0 returns a slightly higher number than type 2, but I'm not sure
         // what's the difference between them.
         *out = process->memory_used;
-        if (*out % Memory::CITRA_PAGE_SIZE != 0) {
+        if (*out % Memory::HONEYBEE_PAGE_SIZE != 0) {
             LOG_ERROR(Kernel_SVC, "called, memory size not page-aligned");
             return ResultMisalignedSize;
         }
@@ -2062,6 +2077,7 @@ Result SVC::InvalidateInstructionCacheRange(u32 addr, u32 size) {
 }
 
 Result SVC::InvalidateEntireInstructionCache() {
+    LOG_INFO(Kernel_SVC, "Guest requested a full instruction cache invalidation (JIT cache clear)");
     for (size_t i = 0; i < system.GetNumCores(); i++) {
         system.GetCore(i).ClearInstructionCache();
     }
@@ -2104,7 +2120,7 @@ Result SVC::MapProcessMemoryEx(Handle dst_process_handle, u32 dst_address,
     R_UNLESS(dst_process && src_process, ResultInvalidHandle);
 
     if (size & 0xFFF) {
-        size = (size & ~0xFFF) + Memory::CITRA_PAGE_SIZE;
+        size = (size & ~0xFFF) + Memory::HONEYBEE_PAGE_SIZE;
     }
 
     // TODO(PabloMK7) Fix-up this svc.
@@ -2138,7 +2154,7 @@ Result SVC::UnmapProcessMemoryEx(Handle process, u32 dst_address, u32 size) {
     R_UNLESS(dst_process, ResultInvalidHandle);
 
     if (size & 0xFFF) {
-        size = (size & ~0xFFF) + Memory::CITRA_PAGE_SIZE;
+        size = (size & ~0xFFF) + Memory::HONEYBEE_PAGE_SIZE;
     }
 
     // Only linear memory supported

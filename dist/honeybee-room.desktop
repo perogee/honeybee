@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Honeybee Room
+Comment=Multiplayer room host for Honeybee
+Icon=io.github.perogee.Honeybee
+TryExec=honeybee-room
+Exec=honeybee-room %f
+Categories=Game;Emulator;
+Keywords=3DS;Nintendo

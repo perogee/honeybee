@@ -25,7 +25,7 @@ handle_Bx: {
     state_.thumb_mode = (target & 1) != 0;
     SET_PC(target & ~1u);
     executed += inst->ticks;
-    goto chain;
+    goto chain_indirect;
 }
 
 handle_Blx: {
@@ -37,7 +37,7 @@ handle_Blx: {
     state_.thumb_mode = (target & 1) != 0;
     SET_PC(target & ~1u);
     executed += inst->ticks;
-    goto chain;
+    goto chain_indirect;
 }
 
 handle_BlxImm: {

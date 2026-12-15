@@ -3,7 +3,7 @@
 // Refer to the license.txt file included.
 
 #include "audio_core/libretro_sink.h"
-#include "citra_libretro/environment.h"
+#include "honeybee_libretro/environment.h"
 
 namespace AudioCore {
 
@@ -16,7 +16,7 @@ unsigned int LibRetroSink::GetNativeSampleRate() const {
 }
 
 void LibRetroSink::PushSamples(const void* data, std::size_t num_samples) {
-    // libretro calls stereo pairs "frames", Azahar calls them "samples"
+    // libretro calls stereo pairs "frames", Honeybee calls them "samples"
     LibRetro::SubmitAudio(static_cast<const s16*>(data), num_samples);
 }
 

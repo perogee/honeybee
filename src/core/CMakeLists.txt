@@ -1,4 +1,4 @@
-add_library(citra_core STATIC EXCLUDE_FROM_ALL
+add_library(honeybee_core STATIC EXCLUDE_FROM_ALL
     3ds.h
     arm/arm_interface.h
     arm/exception_handler.cpp
@@ -36,6 +36,8 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
     cheats/gateway_cheat.h
     core.cpp
     core.h
+    sampling_profiler.cpp
+    sampling_profiler.h
     core_timing.cpp
     core_timing.h
     dumping/backend.cpp
@@ -468,6 +470,8 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
     hw/unique_data.h
     hw/y2r.cpp
     hw/y2r.h
+    input_override.cpp
+    input_override.h
     loader/3dsx.cpp
     loader/3dsx.h
     loader/artic.cpp
@@ -493,28 +497,28 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
     savestate.h
     system_titles.cpp
     system_titles.h
-    tracer/citrace.h
+    tracer/gpu_trace.h
     tracer/recorder.cpp
     tracer/recorder.h
 )
 
 if (ENABLE_BUILTIN_KEYBLOB)
-    target_sources(citra_core PRIVATE hw/default_keys.h)
+    target_sources(honeybee_core PRIVATE hw/default_keys.h)
 endif()
 
-create_target_directory_groups(citra_core)
+create_target_directory_groups(honeybee_core)
 
-target_link_libraries(citra_core PUBLIC citra_common PRIVATE audio_core network video_core)
-target_link_libraries(citra_core PRIVATE Boost::boost Boost::serialization Boost::iostreams httplib)
-target_link_libraries(citra_core PUBLIC dds-ktx PRIVATE cryptopp fmt lodepng open_source_archives)
+target_link_libraries(honeybee_core PUBLIC honeybee_common PRIVATE audio_core network video_core)
+target_link_libraries(honeybee_core PRIVATE Boost::boost Boost::serialization Boost::iostreams httplib)
+target_link_libraries(honeybee_core PUBLIC dds-ktx PRIVATE cryptopp fmt lodepng open_source_archives)
 
 if (ENABLE_WEB_SERVICE)
-    target_link_libraries(citra_core PRIVATE web_service)
+    target_link_libraries(honeybee_core PRIVATE web_service)
 endif()
 
 if (ENABLE_SCRIPTING)
-    target_compile_definitions(citra_core PUBLIC -DENABLE_SCRIPTING)
-    target_sources(citra_core PRIVATE
+    target_compile_definitions(honeybee_core PUBLIC -DENABLE_SCRIPTING)
+    target_sources(honeybee_core PRIVATE
         rpc/packet.cpp
         rpc/packet.h
         rpc/rpc_server.cpp
@@ -527,8 +531,8 @@ if (ENABLE_SCRIPTING)
 endif()
 
 if (ENABLE_GDBSTUB)
-    target_compile_definitions(citra_core PUBLIC -DENABLE_GDBSTUB)
-    target_sources(citra_core PRIVATE
+    target_compile_definitions(honeybee_core PUBLIC -DENABLE_GDBSTUB)
+    target_sources(honeybee_core PRIVATE
         gdbstub/gdbstub.cpp
         gdbstub/gdbstub.h
         gdbstub/hio.cpp
@@ -537,7 +541,9 @@ if (ENABLE_GDBSTUB)
 endif()
 
 if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
-    target_sources(citra_core PRIVATE
+    target_sources(honeybee_core PRIVATE
+        arm/dynarmic/arm_aot.cpp
+        arm/dynarmic/arm_aot.h
         arm/dynarmic/arm_dynarmic.cpp
         arm/dynarmic/arm_dynarmic.h
         arm/dynarmic/arm_dynarmic_cp15.cpp
@@ -547,23 +553,51 @@ if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
         arm/dynarmic/arm_tick_counts.cpp
         arm/dynarmic/arm_tick_counts.h
     )
-    target_link_libraries(citra_core PRIVATE dynarmic)
+    target_link_libraries(honeybee_core PRIVATE dynarmic)
 endif()
 
 # FastInterp's dispatch loop requires GCC/Clang computed goto; MSVC builds
 # fall back to DynCom when the JIT is off.
 if (NOT MSVC)
-    target_compile_definitions(citra_core PUBLIC HAVE_FASTINTERP)
-    target_sources(citra_core PRIVATE
+    target_compile_definitions(honeybee_core PUBLIC HAVE_FASTINTERP)
+    target_sources(honeybee_core PRIVATE
         arm/fastinterp/fastinterp.cpp
         arm/fastinterp/fastinterp.h
         arm/fastinterp/fastinterp_cache.h
         arm/fastinterp/fastinterp_decode.cpp
+        arm/fastinterp/fastinterp_decode.h
         arm/fastinterp/fastinterp_flags.h
+        arm/fastinterp/fastinterp_fpu.h
+        arm/fastinterp/fastinterp_pieces.cpp
+        arm/fastinterp/fastinterp_pieces.h
+        arm/fastinterp/fastinterp_pieces_env.h
+        arm/fastinterp/fastinterp_trace.cpp
+        arm/fastinterp/fastinterp_trace.h
+        arm/fastinterp/fastinterp_trace_exec.cpp
+        arm/fastinterp/fastinterp_trace_ops.h
         arm/fastinterp/fastinterp_types.h
+        arm/fastinterp/pieces/part0.cpp
+        arm/fastinterp/pieces/part1.cpp
+        arm/fastinterp/pieces/part2.cpp
+        arm/fastinterp/pieces/part3.cpp
+    )
+    # VMLA rounds twice; don't let the compiler use fused multiply-add instructions for it.
+    set_source_files_properties(
+        arm/fastinterp/fastinterp.cpp
+        arm/fastinterp/fastinterp_trace_exec.cpp
+        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
+    )
+    # Stack protection would give many of these tiny functions a stack frame.
+    set_source_files_properties(
+        arm/fastinterp/fastinterp_pieces.cpp
+        arm/fastinterp/pieces/part0.cpp
+        arm/fastinterp/pieces/part1.cpp
+        arm/fastinterp/pieces/part2.cpp
+        arm/fastinterp/pieces/part3.cpp
+        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-stack-protector"
     )
 endif()
 
-if (CITRA_USE_PRECOMPILED_HEADERS)
-    target_precompile_headers(citra_core PRIVATE precompiled_headers.h)
+if (HONEYBEE_USE_PRECOMPILED_HEADERS)
+    target_precompile_headers(honeybee_core PRIVATE precompiled_headers.h)
 endif()

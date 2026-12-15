@@ -89,7 +89,7 @@ public:
 NCCHCryptoFile::NCCHCryptoFile(const std::string& out_file, bool encrypted_content) {
     if (encrypted_content) {
         // A console unique crypto file is used to store the decrypted NCCH file. This is done
-        // to prevent Azahar being used as a tool to download easy shareable decrypted contents
+        // to prevent Honeybee being used as a tool to download easy shareable decrypted contents
         // from the eshop.
         file = HW::UniqueData::OpenUniqueCryptoFile(out_file, "wb",
                                                     HW::UniqueData::UniqueCryptoFileID::NCCH);
@@ -3411,7 +3411,7 @@ void Module::Interface::BeginImportProgram(Kernel::HLERequestContext& ctx) {
     }
 
     // Create our CIAFile handle for the app to write to, and while the app writes
-    // Citra will store contents out to sdmc/nand
+    // Honeybee will store contents out to sdmc/nand
     const FileSys::Path cia_path = {};
     auto file = std::make_shared<Service::FS::File>(
         am->system.Kernel(), std::make_unique<CIAFile>(am->system, media_type), cia_path);
@@ -3437,8 +3437,8 @@ void Module::Interface::BeginImportProgramTemporarily(Kernel::HLERequestContext&
 
     // Note: This function should register the title in the temp_i.db database, but we can get away
     // with not doing that because we traverse the file system to detect installed titles.
-    // Create our CIAFile handle for the app to write to, and while the app writes Citra will store
-    // contents out to sdmc/nand
+    // Create our CIAFile handle for the app to write to, and while the app writes Honeybee will
+    // store contents out to sdmc/nand
     const FileSys::Path cia_path = {};
     std::shared_ptr<Service::FS::File> file;
     {
@@ -3544,7 +3544,7 @@ void Module::Interface::GetProgramInfoFromCia(Kernel::HLERequestContext& ctx) {
 
     // TODO(shinyquagsire23): Sizes allegedly depend on the mediatype, and will double
     // on some mediatypes. Since this is more of a required install size we'll report
-    // what Citra needs, but it would be good to be more accurate here.
+    // what Honeybee needs, but it would be good to be more accurate here.
     title_info.tid = tmd.GetTitleID();
     title_info.size = tmd.GetContentSizeByIndex(FileSys::TMDContentIndex::Main);
     title_info.version = tmd.GetTitleVersion();
@@ -3706,7 +3706,7 @@ void Module::Interface::GetRequiredSizeFromCia(Kernel::HLERequestContext& ctx) {
 
     // TODO(shinyquagsire23): Sizes allegedly depend on the mediatype, and will double
     // on some mediatypes. Since this is more of a required install size we'll report
-    // what Citra needs, but it would be good to be more accurate here.
+    // what Honeybee needs, but it would be good to be more accurate here.
     IPC::RequestBuilder rb = rp.MakeBuilder(3, 0);
     rb.Push(ResultSuccess);
     rb.Push(container.GetTitleMetadata().GetContentSizeByIndex(FileSys::TMDContentIndex::Main));

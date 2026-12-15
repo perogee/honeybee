@@ -6,6 +6,7 @@
 #include "dynarmic/backend/x64/reg_alloc.h"
 
 #include <algorithm>
+#include <bit>
 #include <numeric>
 #include <utility>
 
@@ -140,7 +141,12 @@ void HostLocInfo::ReleaseAll() {
 }
 
 bool HostLocInfo::ContainsValue(const IR::Inst* inst) const {
-    return std::find(values.begin(), values.end(), inst) != values.end();
+    for (const IR::Inst* value : values) {
+        if (value == inst) {
+            return true;
+        }
+    }
+    return false;
 }
 
 size_t HostLocInfo::GetMaxBitWidth() const {
@@ -309,7 +315,7 @@ OpArg RegAlloc::UseOpArg(Argument& arg) {
 void RegAlloc::Use(Argument& arg, HostLoc host_loc) {
     ASSERT(!arg.allocated);
     arg.allocated = true;
-    UseImpl(arg.value, {host_loc});
+    UseImpl(arg.value, std::span<const HostLoc>{&host_loc, 1});
 }
 
 Xbyak::Reg64 RegAlloc::UseScratchGpr(Argument& arg) {
@@ -327,7 +333,7 @@ Xbyak::Xmm RegAlloc::UseScratchXmm(Argument& arg) {
 void RegAlloc::UseScratch(Argument& arg, HostLoc host_loc) {
     ASSERT(!arg.allocated);
     arg.allocated = true;
-    UseScratchImpl(arg.value, {host_loc});
+    UseScratchImpl(arg.value, std::span<const HostLoc>{&host_loc, 1});
 }
 
 void RegAlloc::DefineValue(IR::Inst* inst, const Xbyak::Reg& reg) {
@@ -353,7 +359,7 @@ Xbyak::Reg64 RegAlloc::ScratchGpr() {
 }
 
 Xbyak::Reg64 RegAlloc::ScratchGpr(HostLoc desired_location) {
-    return HostLocToReg64(ScratchImpl({desired_location}));
+    return HostLocToReg64(ScratchImpl(std::span<const HostLoc>{&desired_location, 1}));
 }
 
 Xbyak::Xmm RegAlloc::ScratchXmm() {
@@ -361,10 +367,10 @@ Xbyak::Xmm RegAlloc::ScratchXmm() {
 }
 
 Xbyak::Xmm RegAlloc::ScratchXmm(HostLoc desired_location) {
-    return HostLocToXmm(ScratchImpl({desired_location}));
+    return HostLocToXmm(ScratchImpl(std::span<const HostLoc>{&desired_location, 1}));
 }
 
-HostLoc RegAlloc::UseImpl(IR::Value use_value, const std::vector<HostLoc>& desired_locations) {
+HostLoc RegAlloc::UseImpl(IR::Value use_value, std::span<const HostLoc> desired_locations) {
     if (use_value.IsImmediate()) {
         return LoadImmediate(use_value, ScratchImpl(desired_locations));
     }
@@ -396,7 +402,7 @@ HostLoc RegAlloc::UseImpl(IR::Value use_value, const std::vector<HostLoc>& desir
     return destination_location;
 }
 
-HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>& desired_locations) {
+HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, std::span<const HostLoc> desired_locations) {
     if (use_value.IsImmediate()) {
         return LoadImmediate(use_value, ScratchImpl(desired_locations));
     }
@@ -423,7 +429,7 @@ HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>
     return destination_location;
 }
 
-HostLoc RegAlloc::ScratchImpl(const std::vector<HostLoc>& desired_locations) {
+HostLoc RegAlloc::ScratchImpl(std::span<const HostLoc> desired_locations) {
     const HostLoc location = SelectARegister(desired_locations);
     MoveOutOfTheWay(location);
     LocInfo(location).WriteLock();
@@ -485,7 +491,7 @@ void RegAlloc::HostCall(IR::Inst* result_def,
     }
 
     for (HostLoc caller_saved : other_caller_save) {
-        ScratchImpl({caller_saved});
+        ScratchImpl(std::span<const HostLoc>{&caller_saved, 1});
     }
 }
 
@@ -504,8 +510,15 @@ void RegAlloc::ReleaseStackSpace(size_t stack_space) {
 }
 
 void RegAlloc::EndOfAllocScope() {
-    for (auto& iter : hostloc_info) {
-        iter.ReleaseAll();
+    // Every mutation goes through the non-const LocInfo, which records the location, and
+    // ReleaseAll is idempotent, so locations untouched since the last scope need no work.
+    for (size_t word = 0; word < scope_touched.size(); word++) {
+        u64 bits = std::exchange(scope_touched[word], 0);
+        while (bits != 0) {
+            const size_t bit = static_cast<size_t>(std::countr_zero(bits));
+            bits &= bits - 1;
+            hostloc_info[word * 64 + bit].ReleaseAll();
+        }
     }
 }
 
@@ -519,28 +532,31 @@ void RegAlloc::EmitVerboseDebuggingOutput() {
     }
 }
 
-HostLoc RegAlloc::SelectARegister(const std::vector<HostLoc>& desired_locations) const {
-    std::vector<HostLoc> candidates = desired_locations;
+HostLoc RegAlloc::SelectARegister(std::span<const HostLoc> desired_locations) const {
+    // Same selection as before, on a stack copy instead of a heap-allocated vector.
+    std::array<HostLoc, NonSpillHostLocCount> candidates;
+    ASSERT(desired_locations.size() <= candidates.size());
+    const auto begin = candidates.begin();
+    auto end = std::copy(desired_locations.begin(), desired_locations.end(), begin);
 
     // Find all locations that have not been allocated..
-    const auto allocated_locs = std::partition(candidates.begin(), candidates.end(), [this](auto loc) {
+    end = std::partition(begin, end, [this](auto loc) {
         return !this->LocInfo(loc).IsLocked();
     });
-    candidates.erase(allocated_locs, candidates.end());
-    ASSERT_MSG(!candidates.empty(), "All candidate registers have already been allocated");
+    ASSERT_MSG(begin != end, "All candidate registers have already been allocated");
 
     // Selects the best location out of the available locations.
     // TODO: Actually do LRU or something. Currently we just try to pick something without a value if possible.
 
-    std::partition(candidates.begin(), candidates.end(), [this](auto loc) {
+    std::partition(begin, end, [this](auto loc) {
         return this->LocInfo(loc).IsEmpty();
     });
 
-    return candidates.front();
+    return *begin;
 }
 
 std::optional<HostLoc> RegAlloc::ValueLocation(const IR::Inst* value) const {
-    for (size_t i = 0; i < hostloc_info.size(); i++) {
+    for (size_t i = 0; i < active_locations; i++) {
         if (hostloc_info[i].ContainsValue(value)) {
             return static_cast<HostLoc>(i);
         }
@@ -651,6 +667,7 @@ void RegAlloc::SpillRegister(HostLoc loc) {
     ASSERT_MSG(!LocInfo(loc).IsLocked(), "Registers that have been allocated must not be spilt");
 
     const HostLoc new_loc = FindFreeSpill();
+    active_locations = std::max(active_locations, static_cast<size_t>(new_loc) + 1);
     Move(new_loc, loc);
 }
 
@@ -667,7 +684,10 @@ HostLoc RegAlloc::FindFreeSpill() const {
 
 HostLocInfo& RegAlloc::LocInfo(HostLoc loc) {
     ASSERT(loc != HostLoc::RSP && loc != HostLoc::R15);
-    return hostloc_info[static_cast<size_t>(loc)];
+    const size_t index = static_cast<size_t>(loc);
+    static_assert(NonSpillHostLocCount + SpillCount <= 128);
+    scope_touched[index / 64] |= u64{1} << (index % 64);
+    return hostloc_info[index];
 }
 
 const HostLocInfo& RegAlloc::LocInfo(HostLoc loc) const {

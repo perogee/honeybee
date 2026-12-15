@@ -16,6 +16,7 @@
 #include "core/hle/service/gsp/gsp.h"
 #include "core/hle/service/hid/hid.h"
 #include "core/memory.h"
+#include "core/movie.h"
 
 namespace HLE::Applets {
 
@@ -62,7 +63,7 @@ Result SoftwareKeyboard::ReceiveParameterImpl(Service::APT::MessageParameter con
 
         case SoftwareKeyboardCallbackResult::Close:
             // Let the frontend display error and quit
-            frontend_applet->ShowError(Common::UTF16BufferToUTF8(config.callback_msg));
+            ShowError(Common::UTF16BufferToUTF8(config.callback_msg));
             config.return_code = SoftwareKeyboardResult::BannedInput;
             config.text_offset = config.text_length = 0;
             Finalize();
@@ -71,8 +72,8 @@ Result SoftwareKeyboard::ReceiveParameterImpl(Service::APT::MessageParameter con
         case SoftwareKeyboardCallbackResult::Continue:
             // Let the frontend display error and get input again
             // The input will be sent for validation again on next Update().
-            frontend_applet->ShowError(Common::UTF16BufferToUTF8(config.callback_msg));
-            frontend_applet->Execute(ToFrontendConfig(config));
+            ShowError(Common::UTF16BufferToUTF8(config.callback_msg));
+            AskForText();
             return ResultSuccess;
 
         default:
@@ -102,17 +103,40 @@ Result SoftwareKeyboard::Start(Service::APT::MessageParameter const& parameter) 
     frontend_applet = system.GetSoftwareKeyboard();
     ASSERT(frontend_applet);
 
-    frontend_applet->Execute(ToFrontendConfig(config));
+    AskForText();
 
     return ResultSuccess;
 }
 
-void SoftwareKeyboard::Update() {
-    if (!frontend_applet->DataReady())
-        return;
+void SoftwareKeyboard::AskForText() {
+    answer_from_movie = system.Movie().HasKeyboardAnswer();
+    if (!answer_from_movie) {
+        frontend_applet->Execute(ToFrontendConfig(config));
+    }
+}
 
+void SoftwareKeyboard::ShowError(const std::string& error) {
+    if (answer_from_movie) {
+        LOG_WARNING(Applet_SWKBD, "The game refused the recorded text: {}", error);
+        return;
+    }
+    frontend_applet->ShowError(error);
+}
+
+void SoftwareKeyboard::Update() {
     using namespace Frontend;
-    const KeyboardData& data = frontend_applet->ReceiveData();
+    KeyboardData data;
+    if (answer_from_movie) {
+        if (!system.Movie().PlayKeyboardAnswer(data.text, data.button)) {
+            return;
+        }
+    } else {
+        if (!frontend_applet->DataReady()) {
+            return;
+        }
+        data = frontend_applet->ReceiveData();
+        system.Movie().RecordKeyboardAnswer(data.text, data.button);
+    }
     std::u16string text = Common::UTF8ToUTF16(data.text);
     // Include a null terminator
     std::memcpy(text_memory->GetPointer(), text.c_str(), (text.length() + 1) * sizeof(char16_t));

@@ -86,6 +86,7 @@ public:
     void DoProgramCodeFixup();
 
     inline void UpdateProgramCode(size_t offset, u32 value) {
+        value = FixInstruction(offset, value);
         u32& inst = program_code[offset];
         u32 old = inst;
 
@@ -165,6 +166,9 @@ public:
     // bool has_fixup = false;
 
 private:
+    /// Corrects an instruction a game gets wrong, given the ones before it.
+    u32 FixInstruction(size_t offset, u32 value) const;
+
     ProgramCode program_code{};
     SwizzleData swizzle_data{};
     bool program_code_hash_dirty{true};

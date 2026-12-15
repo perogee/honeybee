@@ -23,7 +23,13 @@
 #include "common/logging/log.h"
 #include "common/settings.h"
 #include "core/frontend/emu_window.h"
+#include "video_core/perf_counters.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
+
+#ifdef HONEYBEE_STATIC_MOLTENVK
+extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance,
+                                                                          const char* name);
+#endif
 
 namespace Vulkan {
 
@@ -105,7 +111,9 @@ std::shared_ptr<Common::DynamicLibrary> OpenLibrary(
     }
 #endif
     auto library = std::make_shared<Common::DynamicLibrary>();
-#ifdef __APPLE__
+#ifdef HONEYBEE_STATIC_MOLTENVK
+    // Nothing to load: MoltenVK is linked into the app.
+#elif defined(__APPLE__)
     const std::string filename = Common::DynamicLibrary::GetLibraryName("vulkan");
     if (!library->Load(filename)) {
         // Fall back to directly loading bundled MoltenVK library.
@@ -288,6 +296,9 @@ vk::InstanceCreateFlags GetInstanceFlags() {
 vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
                                   Frontend::WindowSystemType window_type, bool enable_validation,
                                   bool dump_command_buffers) {
+#ifdef HONEYBEE_STATIC_MOLTENVK
+    VULKAN_HPP_DEFAULT_DISPATCHER.init(&::vkGetInstanceProcAddr);
+#else
     if (!library.IsLoaded()) {
         throw std::runtime_error("Failed to load Vulkan driver library");
     }
@@ -298,6 +309,7 @@ vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
         throw std::runtime_error("Failed GetSymbol vkGetInstanceProcAddr");
     }
     VULKAN_HPP_DEFAULT_DISPATCHER.init(vkGetInstanceProcAddr);
+#endif
 
     const u32 available_version = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateInstanceVersion
                                       ? vk::enumerateInstanceVersion()
@@ -312,9 +324,9 @@ vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
     const auto extensions = GetInstanceExtensions(window_type, enable_validation);
 
     const vk::ApplicationInfo application_info = {
-        .pApplicationName = "Citra",
+        .pApplicationName = "Honeybee",
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
-        .pEngineName = "Citra Vulkan",
+        .pEngineName = "Honeybee Vulkan",
         .engineVersion = VK_MAKE_VERSION(1, 0, 0),
         .apiVersion = TargetVulkanApiVersion,
     };
@@ -362,6 +374,8 @@ vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
     constexpr auto resume_lost_device = true;
     // Maximize concurrency to improve shader compilation performance.
     constexpr auto maximize_concurrent_compilation = true;
+    // For the compile times in the per-frame log.
+    const vk::Bool32 performance_tracking = VideoCore::PerfLogEnabled();
 
     constexpr auto layer_name = "MoltenVK";
     const vk::LayerSettingEXT layer_settings[] = {
@@ -371,6 +385,8 @@ vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
          &resume_lost_device},
         {layer_name, "MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION",
          vk::LayerSettingTypeEXT::eBool32, 1, &maximize_concurrent_compilation},
+        {layer_name, "MVK_CONFIG_PERFORMANCE_TRACKING", vk::LayerSettingTypeEXT::eBool32, 1,
+         &performance_tracking},
     };
     const vk::LayerSettingsCreateInfoEXT layer_settings_ci = {
         .pNext = nullptr,

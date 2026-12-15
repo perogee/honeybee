@@ -4,8 +4,10 @@
 
 #pragma once
 
+#include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include "common/alignment.h"
 #include "common/common_funcs.h"
@@ -192,13 +194,27 @@ private:
 
     void AcquireNewChunk();
 
-private:
+    /// Adds the GPU time of the submissions that have finished to the performance counters.
+    void CollectGpuTime();
+
+    /// Two timestamps for each submission in flight.
+    struct GpuTimer {
+        static constexpr u32 NumSlots = 64;
+        vk::UniqueQueryPool pool;
+        std::deque<std::pair<u64, u32>> submitted; ///< Tick and slot
+        std::optional<u32> current;                ///< Slot of the buffer being recorded
+        u32 next = 0;
+        u64 last_end = 0;
+    };
+
+    const Instance& instance;
     std::unique_ptr<MasterSemaphore> master_semaphore;
     CommandPool command_pool;
     std::unique_ptr<CommandChunk> chunk;
     std::queue<std::unique_ptr<CommandChunk>> work_queue;
     std::vector<std::unique_ptr<CommandChunk>> chunk_reserve;
     vk::CommandBuffer current_cmdbuf;
+    std::unique_ptr<GpuTimer> gpu_timer; ///< Only used by the worker thread
     StateFlags state{};
     std::function<void()> on_submit;
     std::function<void()> on_dispatch;

@@ -8,12 +8,12 @@
 #include "common/logging/log.h"
 #include "core/tracer/recorder.h"
 
-namespace CiTrace {
+namespace GpuTrace {
 
 Recorder::Recorder(const InitialState& initial_state) : initial_state(initial_state) {}
 
 void Recorder::Finish(const std::string& filename) {
-    // Setup CiTrace header
+    // Setup GpuTrace header
     CTHeader header;
     std::memcpy(header.magic, CTHeader::ExpectedMagicWord(), 4);
     header.version = CTHeader::ExpectedVersion();
@@ -153,7 +153,7 @@ void Recorder::Finish(const std::string& filename) {
                 throw "Failed to write stream element";
         }
     } catch (const char* str) {
-        LOG_ERROR(HW_GPU, "Writing CiTrace file failed: {}", str);
+        LOG_ERROR(HW_GPU, "Writing GpuTrace file failed: {}", str);
     }
 }
 
@@ -189,4 +189,4 @@ void Recorder::RegisterWritten(u32 physical_address, u32 value) {
     stream.push_back(element);
 }
 
-} // namespace CiTrace
+} // namespace GpuTrace

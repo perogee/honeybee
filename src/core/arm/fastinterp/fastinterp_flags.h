@@ -27,6 +27,9 @@ namespace Core::FastInterp {
 // (GetC() is the single-bit shortcut the barrel shifter uses).
 // ============================================================================
 
+/// DecodedInst::dp.flags of logical operations: nothing reads the flags they leave as they were.
+constexpr u8 DP_KEPT_FLAGS_DEAD = 0x80;
+
 /// Types of operations that can produce flags
 enum class FlagOp : u8 {
     None = 0, // No pending flag computation (flags are current)
@@ -147,6 +150,11 @@ struct LazyFlags {
         op = FlagOp::None;
     }
 
+    /// Z without computing the other flags.
+    bool IsZero() const {
+        return op == FlagOp::None ? (nzcv & (1u << 30)) != 0 : result == 0;
+    }
+
     bool GetC() {
         Materialize();
         return (nzcv >> 29) & 1;
@@ -155,6 +163,14 @@ struct LazyFlags {
     u32 GetPacked() {
         Materialize();
         return nzcv;
+    }
+
+    /**
+     * The flags that an operation that only sets some of them starts from. If nothing reads the
+     * ones it keeps, they needn't be computed.
+     */
+    u32 GetKept(bool dead) {
+        return dead ? nzcv : GetPacked();
     }
 
     void SetPacked(u32 packed) {
@@ -238,7 +254,7 @@ inline constexpr std::array<u16, 16> COND_LUT = MakeCondLUT();
 
 /// Check an ARM condition against a packed NZCV word (bits 31-28)
 inline bool CondPassed(u8 cond, u32 nzcv) {
-    return (COND_LUT[cond] >> (nzcv >> 28)) & 1;
+    return (COND_LUT.data()[cond] >> (nzcv >> 28)) & 1;
 }
 
 } // namespace Core::FastInterp

@@ -2,11 +2,15 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <chrono>
+#include <limits>
 #include <boost/container/static_vector.hpp>
 
 #include "common/alignment.h"
 #include "common/hash.h"
 #include "common/microprofile.h"
+#include "video_core/perf_counters.h"
 #include "video_core/renderer_vulkan/pica_to_vk.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -75,15 +79,56 @@ Shader::~Shader() {
 GraphicsPipeline::GraphicsPipeline(const Instance& instance_, RenderManager& renderpass_cache_,
                                    const PipelineInfo& info_, vk::PipelineCache pipeline_cache_,
                                    vk::PipelineLayout layout_, std::array<Shader*, 3> stages_,
-                                   Common::ThreadWorker* worker_)
-    : instance{instance_}, renderpass_cache{renderpass_cache_}, worker{worker_},
+                                   PipelineQueue* queue_)
+    : instance{instance_}, renderpass_cache{renderpass_cache_}, queue{queue_},
       pipeline_layout{layout_}, pipeline_cache{pipeline_cache_}, info{info_}, stages{stages_} {}
 
 GraphicsPipeline::~GraphicsPipeline() = default;
 
-bool GraphicsPipeline::TryBuild(bool wait_built) {
+u32 GraphicsPipeline::Urgency(std::chrono::steady_clock::time_point now) const noexcept {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    if (is_awaited) {
+        return std::numeric_limits<u32>::max();
+    }
+    const Clock::time_point last{Clock::duration{last_miss.load(std::memory_order::relaxed)}};
+    return now - last < 200ms ? misses.load(std::memory_order::relaxed) : 0;
+}
+
+PipelineQueue::PipelineQueue(std::size_t num_workers, std::string_view name)
+    // They run below the emulation's priority, so that compiling never starves it of CPU time.
+    : workers{num_workers, name, {}, Common::ThreadPriority::Low} {}
+
+void PipelineQueue::Push(GraphicsPipeline* pipeline) {
+    {
+        std::scoped_lock lock{mutex};
+        pending.push_back(pipeline);
+    }
+    ++unfinished;
+    workers.QueueWork([this] {
+        Pop()->Build();
+        --unfinished;
+    });
+}
+
+GraphicsPipeline* PipelineQueue::Pop() {
+    const auto now = std::chrono::steady_clock::now();
+    std::scoped_lock lock{mutex};
+    const auto it = std::ranges::max_element( // The first one of several
+        pending, {}, [now](const GraphicsPipeline* pipeline) { return pipeline->Urgency(now); });
+    GraphicsPipeline* const pipeline = *it;
+    pending.erase(it);
+    return pipeline;
+}
+
+bool GraphicsPipeline::TryBuild(bool wait_built, bool probe_driver_cache) {
     // The pipeline is currently being compiled. We can either wait for it
     // or skip the draw.
+    if (wait_built) {
+        is_awaited = true;
+    } else {
+        CountMiss();
+    }
     if (is_pending) {
         return wait_built;
     }
@@ -96,12 +141,13 @@ bool GraphicsPipeline::TryBuild(bool wait_built) {
     }
 
     // Ask the driver if it can give us the pipeline quickly.
-    if (!shaders_pending && instance.IsPipelineCreationCacheControlSupported() && Build(true)) {
+    if (probe_driver_cache && !shaders_pending &&
+        instance.IsPipelineCreationCacheControlSupported() && Build(true)) {
         return true;
     }
 
     // Fallback to (a)synchronous compilation
-    worker->QueueWork([this] { Build(); });
+    queue->Push(this);
     is_pending = true;
     return wait_built;
 }
@@ -153,7 +199,7 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
     };
 
     const vk::PipelineRasterizationStateCreateInfo raster_state = {
-        .depthClampEnable = false,
+        .depthClampEnable = instance.IsDepthClampSupported(), // The shaders clip.
         .rasterizerDiscardEnable = false,
         .cullMode = PicaToVK::CullMode(info.state.rasterization.cull_mode,
                                        info.state.rasterization.flip_viewport),
@@ -179,7 +225,15 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
             static_cast<vk::ColorComponentFlags>(info.GetFinalColorWriteMask(instance)),
     };
 
+    vk::PipelineColorBlendStateCreateFlags blend_flags{};
+    if (instance.UsesRasterizationOrderAccess() &&
+        info.state.attachments.color != VideoCore::PixelFormat::Invalid) {
+        blend_flags |=
+            vk::PipelineColorBlendStateCreateFlagBits::eRasterizationOrderAttachmentAccessEXT;
+    }
+
     const vk::PipelineColorBlendStateCreateInfo color_blending = {
+        .flags = blend_flags,
         .logicOpEnable = !info.state.blending.blend_enable && !instance.NeedsLogicOpEmulation(),
         .logicOp = PicaToVK::LogicOp(info.state.blending.logic_op),
         .attachmentCount = 1,
@@ -208,7 +262,7 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
         .pScissors = &scissor,
     };
 
-    boost::container::static_vector<vk::DynamicState, 14> dynamic_states = {
+    boost::container::static_vector<vk::DynamicState, 20> dynamic_states = {
         vk::DynamicState::eViewport,           vk::DynamicState::eScissor,
         vk::DynamicState::eStencilCompareMask, vk::DynamicState::eStencilWriteMask,
         vk::DynamicState::eStencilReference,   vk::DynamicState::eBlendConstants,
@@ -222,6 +276,16 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
             vk::DynamicState::eStencilOpEXT,       vk::DynamicState::eStencilTestEnableEXT,
         };
         dynamic_states.insert(dynamic_states.end(), extended.begin(), extended.end());
+    }
+
+    if (dynamic_blend) {
+        constexpr std::array blend = {
+            vk::DynamicState::eColorBlendEnableEXT,
+            vk::DynamicState::eColorBlendEquationEXT,
+            vk::DynamicState::eColorWriteMaskEXT,
+            vk::DynamicState::eLogicOpEnableEXT,
+        };
+        dynamic_states.insert(dynamic_states.end(), blend.begin(), blend.end());
     }
 
     const vk::PipelineDynamicStateCreateInfo dynamic_info = {
@@ -248,6 +312,8 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
 
     u32 shader_count = 0;
     std::array<vk::PipelineShaderStageCreateInfo, MAX_SHADER_STAGES> shader_stages;
+    std::vector<vk::SpecializationMapEntry> constant_entries;
+    vk::SpecializationInfo constants;
     for (std::size_t i = 0; i < stages.size(); i++) {
         Shader* shader = stages[i];
         if (!shader) {
@@ -260,6 +326,20 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
             .module = shader->Handle(),
             .pName = "main",
         };
+        if (shader->source) { // Only fragment shaders
+            for (u32 id = 0; id < shader->constants.size(); ++id) {
+                constant_entries.push_back({.constantID = id,
+                                            .offset = static_cast<u32>(id * sizeof(u32)),
+                                            .size = sizeof(u32)});
+            }
+            constants = vk::SpecializationInfo{
+                .mapEntryCount = static_cast<u32>(constant_entries.size()),
+                .pMapEntries = constant_entries.data(),
+                .dataSize = shader->constants.size() * sizeof(u32),
+                .pData = shader->constants.data(),
+            };
+            shader_stages[shader_count - 1].pSpecializationInfo = &constants;
+        }
     }
 
     vk::GraphicsPipelineCreateInfo pipeline_info = {
@@ -282,9 +362,34 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
         pipeline_info.flags |= vk::PipelineCreateFlagBits::eFailOnPipelineCompileRequiredEXT;
     }
 
-    auto result = instance.GetDevice().createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+    const auto compile_start = std::chrono::steady_clock::now();
+    vk::ResultValue<vk::UniquePipeline> result{vk::Result::eErrorUnknown, {}};
+    try {
+        result = instance.GetDevice().createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+    } catch (const vk::SystemError& error) {
+        // Missing draws are better than no game. This pipeline stays empty.
+        LOG_CRITICAL(Render_Vulkan,
+                     "Compiling a pipeline failed: {} (color {}, depth {}, shaders {:016X} {:016X} "
+                     "{:016X})",
+                     error.what(), static_cast<u32>(info.state.attachments.color),
+                     static_cast<u32>(info.state.attachments.depth), info.state.shader_ids[0],
+                     info.state.shader_ids[1], info.state.shader_ids[2]);
+        MarkDone();
+        return true;
+    }
     if (result.result == vk::Result::eSuccess) {
+        const auto compile_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now() - compile_start)
+                                    .count();
+        VideoCore::Bump(VideoCore::g_perf_counters.pipelines_compiled);
+        VideoCore::Bump(VideoCore::g_perf_counters.pipeline_compile_us,
+                        static_cast<u64>(compile_us));
         pipeline = std::move(result.value);
+        for (Shader* shader : stages) {
+            if (shader) {
+                shader->is_known = true;
+            }
+        }
     } else if (result.result == vk::Result::eErrorPipelineCompileRequiredEXT) {
         return false;
     } else {

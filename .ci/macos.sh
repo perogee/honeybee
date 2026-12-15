@@ -13,7 +13,7 @@ cmake ../.. -GNinja \
 	"${EXTRA_CMAKE_FLAGS[@]}"
 ninja
 ninja bundle
-mv ./bundle/azahar.app ./bundle/Azahar.app # TODO: Can this be done in CMake?
+mv ./bundle/honeybee.app ./bundle/Honeybee.app # TODO: Can this be done in CMake?
 
 
 CURRENT_ARCH=`arch`

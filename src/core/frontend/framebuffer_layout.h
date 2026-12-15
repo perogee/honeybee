@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <array>
 #include "common/math_util.h"
 #include "common/settings.h"
 
@@ -41,6 +42,16 @@ struct FramebufferLayout {
     bool additional_screen_is_bottom = false;
     Common::Rectangle<u32> additional_screen;
     CardboardSettings cardboard;
+
+    /// Pieces of the bottom screen that are shown in other places as well
+    struct Mirror {
+        Common::Rectangle<u32> place;
+        Common::Rectangle<float> part; ///< 0 to 1, from the top left
+        float opacity = 1.0f;
+        bool round = false;
+    };
+    std::array<Mirror, 16> mirrors{};
+    u32 num_mirrors = 0;
 
     /**
      * Returns the ratio of pixel size of the top screen, compared to the native size of the 3DS

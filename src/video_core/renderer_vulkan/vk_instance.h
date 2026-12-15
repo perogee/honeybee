@@ -141,6 +141,57 @@ public:
         return extended_dynamic_state;
     }
 
+    /**
+     * Returns true when VK_EXT_extended_dynamic_state3 can make color blending, the color write
+     * mask and logic-op enable dynamic (used for blend-agnostic ubershader pipelines).
+     */
+    bool IsDynamicBlendSupported() const {
+        return dynamic_blend;
+    }
+
+    /**
+     * Returns true when a fragment shader can read the pixel it is about to write, in drawing
+     * order, as an input attachment (VK_EXT_rasterization_order_attachment_access). Metal can do
+     * it, but MoltenVK needs use_framebuffer_fetch_subpasses turned on and the extension
+     * reported. Only looked for when the ubershader needs it to do its own blending.
+     */
+    bool IsAttachmentFetchSupported() const {
+        return attachment_fetch || emulate_ios;
+    }
+
+    /// Returns true when render passes and pipelines need the rasterization order flags for that.
+    bool UsesRasterizationOrderAccess() const {
+        return attachment_fetch;
+    }
+
+    /**
+     * Testing on a PC (HONEYBEE_EMULATE_IOS=1): hides what MoltenVK doesn't have. Attachment reads
+     * then need a barrier before every draw that reads the pixels below it. Triangles that overlap
+     * within such a draw can blend wrong here, and their shared edges can sparkle, unless
+     * HONEYBEE_ORDERED_PIXELS=1 splits the draws.
+     */
+    bool IsEmulatingIOS() const {
+        return emulate_ios;
+    }
+
+    /**
+     * Returns true when a render pass should cover its whole framebuffer. Metal loads and stores
+     * whole attachments anyway, so a smaller area only ends passes more often.
+     */
+    bool UsesWholeRenderAreas() const {
+        return whole_render_areas;
+    }
+
+    /// Returns true when draws that leave depth alone may keep the depth buffer of the pass.
+    bool KeepsDepthInPasses() const {
+        return !split_passes;
+    }
+
+    /// Returns true when VK_EXT_graphics_pipeline_library with fast linking is available.
+    bool IsGraphicsPipelineLibrarySupported() const {
+        return graphics_pipeline_library;
+    }
+
     /// Returns true when VK_EXT_custom_border_color is supported
     bool IsCustomBorderColorSupported() const {
         return custom_border_color;
@@ -183,7 +234,12 @@ public:
 
     /// Returns true when VK_KHR_fragment_shader_barycentric is supported
     bool IsFragmentShaderBarycentricSupported() const {
-        return fragment_shader_barycentric;
+        return fragment_shader_barycentric && !no_per_vertex_inputs;
+    }
+
+    /// Returns true when shaders get barycentric coordinates but can't read the vertices' values
+    bool HasOnlyBarycentricCoordinates() const {
+        return fragment_shader_barycentric && no_per_vertex_inputs;
     }
 
     /// Returns the vendor ID of the physical device
@@ -200,6 +256,9 @@ public:
     vk::DriverId GetDriverID() const {
         return driver_id;
     }
+
+    /// Updates the counters of Metal's compile times, if the driver is MoltenVK.
+    void CollectCompileTimes() const;
 
     /// Returns the current driver version provided in Vulkan-formatted version numbers.
     u32 GetDriverVersion() const {
@@ -236,6 +295,11 @@ public:
         return properties.limits.minUniformBufferOffsetAlignment;
     }
 
+    /// Returns the minimum required alignment for storage buffer offsets
+    vk::DeviceSize StorageMinAlignment() const {
+        return properties.limits.minStorageBufferOffsetAlignment;
+    }
+
     /// Returns the minimum alignemt required for accessing host-mapped device memory
     vk::DeviceSize NonCoherentAtomSize() const {
         return properties.limits.nonCoherentAtomSize;
@@ -249,6 +313,11 @@ public:
     /// Returns true if shaders can declare the ClipDistance attribute
     bool IsShaderClipDistanceSupported() const {
         return features.shaderClipDistance;
+    }
+
+    /// Returns true if pipelines can clamp the depth instead of clipping to its range
+    bool IsDepthClampSupported() const {
+        return features.depthClamp;
     }
 
     /// Returns true if triangle fan is an accepted primitive topology
@@ -314,6 +383,7 @@ protected:
     vk::PhysicalDeviceProperties properties;
     vk::PhysicalDeviceFeatures features;
     vk::DriverIdKHR driver_id;
+    PFN_vkVoidFunction get_performance_statistics{}; ///< vkGetPerformanceStatisticsMVK
     DebugCallback debug_callback;
     std::string vendor_name;
     VmaAllocator allocator{};
@@ -331,6 +401,10 @@ protected:
     u32 min_vertex_stride_alignment{1};
     bool timeline_semaphores{};
     bool extended_dynamic_state{};
+    bool dynamic_blend{};
+    bool attachment_fetch{};
+    bool emulate_ios{};
+    bool graphics_pipeline_library{};
     bool custom_border_color{};
     bool index_type_uint8{};
     bool null_descriptor{};
@@ -338,6 +412,9 @@ protected:
     bool image_format_list{};
     bool pipeline_creation_cache_control{};
     bool fragment_shader_barycentric{};
+    bool no_per_vertex_inputs{};
+    bool whole_render_areas{};
+    bool split_passes{};
     bool shader_stencil_export{};
     bool external_memory_host{};
     u64 min_imported_host_pointer_alignment{};

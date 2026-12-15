@@ -19,7 +19,7 @@
 #if defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
 #define TEXCODEC_NEON 1
-#elif defined(CITRA_HAS_SSE42)
+#elif defined(HONEYBEE_HAS_SSE42)
 #include <tmmintrin.h>
 #define TEXCODEC_SSE42 1
 #endif

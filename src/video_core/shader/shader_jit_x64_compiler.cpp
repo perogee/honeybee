@@ -3,7 +3,7 @@
 // Refer to the license.txt file included.
 
 #include "common/arch.h"
-#if CITRA_ARCH(x86_64)
+#if HONEYBEE_ARCH(x86_64)
 
 #include <bit>
 #include <nihstro/shader_bytecode.h>
@@ -352,13 +352,13 @@ void JitShader::Compile_DestEnable(Instruction instr, Xmm src) {
             movaps(SCRATCH, xword[STATE + dest_offset_disp]);
         }
 
-#if !defined(CITRA_HAS_SSE42)
+#if !defined(HONEYBEE_HAS_SSE42)
         if (host_caps.has(Cpu::tSSE41)) {
 #endif
             u8 mask = ((swiz.dest_mask & 1) << 3) | ((swiz.dest_mask & 8) >> 3) |
                       ((swiz.dest_mask & 2) << 1) | ((swiz.dest_mask & 4) >> 1);
             blendps(SCRATCH, src, mask);
-#if !defined(CITRA_HAS_SSE42)
+#if !defined(HONEYBEE_HAS_SSE42)
         } else {
             movaps(SCRATCH2, src);
             unpckhps(SCRATCH2, SCRATCH); // Unpack X/Y components of source and destination
@@ -523,12 +523,12 @@ void JitShader::Compile_DPH(Instruction instr) {
         Compile_SwizzleSrc(instr, 2, instr.common.src2, SRC2);
     }
 
-#if !defined(CITRA_HAS_SSE42)
+#if !defined(HONEYBEE_HAS_SSE42)
     if (host_caps.has(Cpu::tSSE41)) {
 #endif
         // Set 4th component to 1.0
         blendps(SRC1, ONE, 0b1000);
-#if !defined(CITRA_HAS_SSE42)
+#if !defined(HONEYBEE_HAS_SSE42)
     } else {
         // Set 4th component to 1.0
         movaps(SCRATCH, SRC1);
@@ -599,11 +599,11 @@ void JitShader::Compile_SLT(Instruction instr) {
 void JitShader::Compile_FLR(Instruction instr) {
     Compile_SwizzleSrc(instr, 1, instr.common.src1, SRC1);
 
-#if !defined(CITRA_HAS_SSE42)
+#if !defined(HONEYBEE_HAS_SSE42)
     if (host_caps.has(Cpu::tSSE41)) {
 #endif
         roundps(SRC1, SRC1, _MM_FROUND_FLOOR);
-#if !defined(CITRA_HAS_SSE42)
+#if !defined(HONEYBEE_HAS_SSE42)
     } else {
         cvttps2dq(SRC1, SRC1);
         cvtdq2ps(SRC1, SRC1);
@@ -1267,12 +1267,12 @@ void JitShader::Compile_Exp2(Xbyak::Label subroutine) {
             subss(SCRATCH, xword[rip + half]);
         }
 
-#if !defined(CITRA_HAS_SSE42)
+#if !defined(HONEYBEE_HAS_SSE42)
         if (host_caps.has(Cpu::tSSE41)) {
 #endif
             roundss(SCRATCH, SCRATCH, _MM_FROUND_TRUNC);
             cvtss2si(eax, SCRATCH);
-#if !defined(CITRA_HAS_SSE42)
+#if !defined(HONEYBEE_HAS_SSE42)
         } else {
             cvtss2si(eax, SCRATCH);
             cvtsi2ss(SCRATCH, eax);
@@ -1317,4 +1317,4 @@ void JitShader::Compile_Exp2(Xbyak::Label subroutine) {
 
 } // namespace Pica::Shader
 
-#endif // CITRA_ARCH(x86_64)
+#endif // HONEYBEE_ARCH(x86_64)

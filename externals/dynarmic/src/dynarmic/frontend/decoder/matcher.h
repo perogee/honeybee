@@ -6,6 +6,7 @@
 #pragma once
 
 #include <functional>
+#include <utility>
 
 #include <mcl/assert.hpp>
 
@@ -72,5 +73,24 @@ private:
     opcode_type expected;
     handler_function fn;
 };
+
+/**
+ * Returns {mask, expected} for the bits on which every matcher in the table agrees. An instruction
+ * that differs from `expected` on `mask` cannot match any entry, so the table scan can be skipped.
+ */
+template<typename Table>
+auto CommonBits(const Table& table) {
+    using opcode_type = decltype(table.begin()->GetMask());
+    opcode_type mask = ~opcode_type{0};
+    opcode_type ones = ~opcode_type{0};
+    opcode_type zeros = ~opcode_type{0};
+    for (const auto& matcher : table) {
+        mask &= matcher.GetMask();
+        ones &= matcher.GetExpected();
+        zeros &= static_cast<opcode_type>(~matcher.GetExpected());
+    }
+    const opcode_type agree = static_cast<opcode_type>(mask & (ones | zeros));
+    return std::pair<opcode_type, opcode_type>{agree, static_cast<opcode_type>(ones & agree)};
+}
 
 }  // namespace Dynarmic::Decoder

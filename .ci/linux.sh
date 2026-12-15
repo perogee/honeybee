@@ -11,7 +11,7 @@ if [[ "$TARGET" == "appimage" ]] || [[ "$TARGET" == "clang"* ]]; then
     export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so"
 else
     # For the linux-fresh verification target, verify compilation without PCH as well.
-    export EXTRA_CMAKE_FLAGS=(-DCITRA_USE_PRECOMPILED_HEADERS=OFF)
+    export EXTRA_CMAKE_FLAGS=(-DHONEYBEE_USE_PRECOMPILED_HEADERS=OFF)
 fi
 
 if [ "$GITHUB_REF_TYPE" == "tag" ]; then

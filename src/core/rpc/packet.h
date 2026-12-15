@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <functional>
 #include <span>
 #include "common/common_types.h"
@@ -17,6 +18,43 @@ enum class PacketType : u32 {
     WriteMemory = 2,
     ProcessList = 3,
     SetGetProcess = 4,
+
+    // Automation commands. Unless noted otherwise, replies start with a u32 result code
+    // (see ResultCode) followed by UTF-8 text made of "key=value" lines.
+    GetStatus = 0x10,    ///< No arguments.
+    GetPerfStats = 0x11, ///< No arguments.
+    SetPadState = 0x12,  ///< InputRequest (hold/release/unit ignored). Persistent until changed.
+    PressButtons = 0x13, ///< InputRequest. Queued timed press.
+    Screenshot = 0x14,   ///< u32 resolution scale (0 = current), u32 flags, UTF-8 path.
+    SaveState = 0x15,    ///< u32 slot, u32 flags, optional UTF-8 path.
+    LoadState = 0x16,    ///< u32 slot, u32 flags, optional UTF-8 path. Replies before loading.
+    Pause = 0x17,        ///< No arguments.
+    Resume = 0x18,       ///< No arguments.
+    FrameAdvance = 0x19, ///< u32 frame count.
+    Quit = 0x1A,         ///< No arguments. Replies, then asks the frontend to exit.
+};
+
+enum class ResultCode : u32 {
+    Success = 0,
+    InvalidArgument = 1,
+    NotRunning = 2,
+    Busy = 3,
+    Timeout = 4,
+    Failed = 5,
+};
+
+/// Flags for InputRequest::flags
+enum InputRequestFlags : u32 {
+    InputFlagCirclePad = 1 << 0,  ///< circle_x/circle_y are valid
+    InputFlagCStick = 1 << 1,     ///< cstick_x/cstick_y are valid
+    InputFlagTouch = 1 << 2,      ///< touch_x/touch_y are valid
+    InputFlagClearQueue = 1 << 3, ///< SetPadState: also drop all queued timed presses
+};
+
+/// Units for InputRequest::unit
+enum class InputTimeUnit : u32 {
+    Frames = 0,       ///< Emulated frames (~59.83 Hz)
+    Milliseconds = 1, ///< Emulated milliseconds
 };
 
 struct PacketHeader {
@@ -33,6 +71,24 @@ struct ProcessInfo {
     std::array<u8, 8> process_name;
 };
 static_assert(sizeof(ProcessInfo) == 0x14, "Incorrect ProcessInfo size");
+
+/// Payload of SetPadState and PressButtons requests.
+struct InputRequest {
+    u32 buttons; ///< HID PadState bit layout (A = bit 0 ... Y = bit 11), ZL = bit 14, ZR = bit 15
+    u32 flags;   ///< InputRequestFlags
+    float circle_x;
+    float circle_y;
+    float cstick_x;
+    float cstick_y;
+    u16 touch_x; ///< Bottom screen pixel, 0-319
+    u16 touch_y; ///< Bottom screen pixel, 0-239
+    u32 hold;    ///< PressButtons: how long to hold the input
+    u32 release; ///< PressButtons: release gap after the hold, before the next queued press
+    u32 unit;    ///< PressButtons: InputTimeUnit for hold and release
+};
+static_assert(sizeof(InputRequest) == 40, "Incorrect InputRequest size");
+/// SetPadState requests may omit the trailing hold/release/unit fields.
+constexpr u32 MIN_SET_PAD_STATE_SIZE = offsetof(InputRequest, hold);
 #pragma pack(pop)
 
 constexpr u32 CURRENT_VERSION = 1;

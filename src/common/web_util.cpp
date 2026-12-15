@@ -5,8 +5,8 @@
 #include "web_util.h"
 
 namespace Common {
-// Splits URL into its components. Example: https://citra-emu.org:443/index.html
-// is_https: true; host: citra-emu.org; port: 443; path: /index.html
+// Splits URL into its components. Example: https://example.org:443/index.html
+// is_https: true; host: example.org; port: 443; path: /index.html
 URLInfo SplitUrl(const std::string& url) {
     const std::string prefix = "://";
     constexpr int default_http_port = 80;

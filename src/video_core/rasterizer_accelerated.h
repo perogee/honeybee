@@ -69,6 +69,7 @@ protected:
     Pica::Shader::Generator::VSUniformData vs_data{};
     Pica::Shader::Generator::FSUniformData fs_data{};
     bool vs_data_dirty = true;
+    bool vertex_depth_range = false; ///< See Profile::has_vertex_depth_range
     bool fs_data_dirty = true;
 };
 

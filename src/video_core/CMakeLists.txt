@@ -21,6 +21,10 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     renderer_base.cpp
     renderer_base.h
     pica/dirty_regs.h
+    pica/element_finder.cpp
+    pica/element_finder.h
+    pica/geometry_analysis.cpp
+    pica/geometry_analysis.h
     pica/geometry_pipeline.cpp
     pica/geometry_pipeline.h
     pica/pica_core.cpp
@@ -44,6 +48,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     pica/shader_unit.cpp
     pica/shader_unit.h
     pica/packed_attribute.h
+    pica/parallel_workers.cpp
+    pica/parallel_workers.h
     pica/vertex_loader.cpp
     pica/vertex_loader.h
     rasterizer_cache/framebuffer_base.h
@@ -62,14 +68,18 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     rasterizer_cache/texture_cube.h
     rasterizer_cache/utils.cpp
     rasterizer_cache/utils.h
-    # Needed as a fallback regardless of enabled renderers.
+    # Needed regardless of enabled renderers.
     renderer_software/sw_blitter.cpp
     renderer_software/sw_blitter.h
+    renderer_software/sw_texturing.cpp
+    renderer_software/sw_texturing.h
     right_eye_disabler.cpp
     right_eye_disabler.h
     shader/debug_data.h
     shader/generator/glsl_fs_shader_gen.cpp
     shader/generator/glsl_fs_shader_gen.h
+    shader/generator/glsl_fs_uber_shader_gen.cpp
+    shader/generator/glsl_fs_uber_shader_gen.h
     shader/generator/glsl_shader_decompiler.cpp
     shader/generator/glsl_shader_decompiler.h
     shader/generator/glsl_shader_gen.cpp
@@ -95,6 +105,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     texture/etc1.h
     texture/texture_decode.cpp
     texture/texture_decode.h
+    perf_counters.h
     utils.h
     video_core.cpp
     video_core.h
@@ -114,8 +125,6 @@ if (ENABLE_SOFTWARE_RENDERER)
         renderer_software/sw_proctex.h
         renderer_software/sw_rasterizer.cpp
         renderer_software/sw_rasterizer.h
-        renderer_software/sw_texturing.cpp
-        renderer_software/sw_texturing.h
     )
 endif()
 if (ENABLE_OPENGL)
@@ -182,6 +191,8 @@ if (ENABLE_VULKAN)
         renderer_vulkan/vk_instance.cpp
         renderer_vulkan/vk_instance.h
         renderer_vulkan/vk_pipeline_cache.cpp
+    renderer_vulkan/vk_pipeline_library.cpp
+    renderer_vulkan/vk_pipeline_library.h
         renderer_vulkan/vk_pipeline_cache.h
         $<$<NOT:$<BOOL:${ENABLE_LIBRETRO}>>:renderer_vulkan/vk_platform.cpp>
         renderer_vulkan/vk_platform.h
@@ -203,6 +214,9 @@ if (ENABLE_VULKAN)
         shader/generator/spv_fs_shader_gen.h
     )
     target_link_libraries(video_core PRIVATE vulkan-headers vma sirit SPIRV glslang)
+    if (IOS AND NOT ENABLE_LIBRETRO)
+        target_compile_definitions(video_core PRIVATE HONEYBEE_STATIC_MOLTENVK)
+    endif()
 endif()
 
 if(ENABLE_SDL2)
@@ -214,7 +228,7 @@ target_include_directories(video_core PRIVATE ${HOST_SHADERS_INCLUDE})
 
 create_target_directory_groups(video_core)
 
-target_link_libraries(video_core PUBLIC citra_common citra_core)
+target_link_libraries(video_core PUBLIC honeybee_common honeybee_core)
 target_link_libraries(video_core PRIVATE Boost::serialization dds-ktx json-headers nihstro-headers tsl::robin_map)
 
 if ("x86_64" IN_LIST ARCHITECTURE)
@@ -225,6 +239,6 @@ if ("arm64" IN_LIST ARCHITECTURE)
     target_link_libraries(video_core PUBLIC oaknut)
 endif()
 
-if (CITRA_USE_PRECOMPILED_HEADERS)
+if (HONEYBEE_USE_PRECOMPILED_HEADERS)
     target_precompile_headers(video_core PRIVATE precompiled_headers.h)
 endif()

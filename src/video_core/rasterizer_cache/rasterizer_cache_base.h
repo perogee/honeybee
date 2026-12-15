@@ -61,7 +61,7 @@ enum class SurfaceFlagBits : u32;
 template <class T>
 class RasterizerCache {
     /// Address shift for caching surfaces into a hash table
-    static constexpr u64 CITRA_PAGEBITS = 18;
+    static constexpr u64 HONEYBEE_PAGEBITS = 18;
 
     using Runtime = typename T::Runtime;
     using Sampler = typename T::Sampler;
@@ -143,8 +143,8 @@ private:
     template <typename Func>
     void ForEachPage(PAddr addr, std::size_t size, Func&& func) {
         static constexpr bool RETURNS_BOOL = std::is_same_v<std::invoke_result<Func, u64>, bool>;
-        const u64 page_end = (addr + size - 1) >> CITRA_PAGEBITS;
-        for (u64 page = addr >> CITRA_PAGEBITS; page <= page_end; ++page) {
+        const u64 page_end = (addr + size - 1) >> HONEYBEE_PAGEBITS;
+        for (u64 page = addr >> HONEYBEE_PAGEBITS; page <= page_end; ++page) {
             if constexpr (RETURNS_BOOL) {
                 if (func(page)) {
                     break;
@@ -177,7 +177,7 @@ private:
     u64 ComputeHash(const SurfaceParams& load_info, std::span<u8> upload_data);
 
     /// Update surface's texture for given region when necessary
-    void ValidateSurface(SurfaceId surface, PAddr addr, u32 size);
+    void ValidateSurface(SurfaceId surface, PAddr addr, u32 size, bool render_target = false);
 
     /// Copies pixel data in interval from the guest VRAM to the host GPU surface
     void UploadSurface(Surface& surface, SurfaceInterval interval);
@@ -193,7 +193,16 @@ private:
 
     /// Attempt to find a reinterpretable surface in the cache and use it to copy for validation
     bool ValidateByReinterpretation(Surface& surface, SurfaceParams params,
-                                    const SurfaceInterval& interval);
+                                    const SurfaceInterval& interval, bool render_target);
+
+    /// Clears the parts of an interval that were never written
+    void ClearUndefined(Surface& surface, const SurfaceInterval& interval);
+
+    /**
+     * Fills an interval of a surface from GPU modified surfaces at the same address that have
+     * another stride, by rearranging their tiles on the GPU
+     */
+    void CopyFromOtherStrides(Surface& surface, const SurfaceInterval& interval);
 
     /// Create a new surface
     SurfaceId CreateSurface(const SurfaceParams& params, const SurfaceFlagBits& initial_flags = {});

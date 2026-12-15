@@ -1,0 +1,127 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+#include "common/common_types.h"
+#include "honeybee/honeycomb.h"
+#include "honeybee/session.h"
+
+// Finds a honeycomb's game things in what the game draws, and reads them.
+namespace Honeybee {
+
+/**
+ * What belongs together with an element: the whole word or number if it's a letter. From left to
+ * right, as indexes.
+ */
+std::vector<std::size_t> FindGroup(const std::vector<Element>& elements, std::size_t index);
+
+/**
+ * @param group From FindGroup
+ * @param tapped One of them
+ * @param pixels The whole screen, for a small picture. Can be empty.
+ */
+GameThing MakeGameThing(bool top, const std::vector<Element>& elements,
+                        const std::vector<std::size_t>& group, std::size_t tapped,
+                        const std::string& pixels);
+
+/// Whether it could be a number
+bool CanBeNumber(const GameThing& thing);
+/// Whether it's one picture, which can be a bar or be there several times
+bool IsSinglePicture(const GameThing& thing);
+
+/// FindOtherPiece, or something like it for tests
+using PieceFinder = std::function<std::optional<OtherPiece>(
+    const TexturePiece& piece, unsigned texture, int texture_x, int texture_y)>;
+
+/**
+ * Learns from what it showed when it was chosen how to read it as a number. Finds the other digits
+ * in the font. False if the text can't be right.
+ */
+bool LearnNumber(GameThing& thing, const std::string& text, const PieceFinder& find);
+/// The same without asking, if another one already knows these digits
+void LearnNumber(GameThing& thing, const GameThing& from);
+/// Where the textures are at the moment, which isn't saved
+void FindTextures(GameThing& thing, const GameScreens& screens);
+/// The number it showed when it was chosen, if it can be read
+std::optional<int> GetShownNumber(const GameThing& thing);
+/// Which digits can be read, like "0123456789"
+std::string GetKnownDigits(const GameThing& thing);
+/// Adds the digits that another one knows, if they look the same.
+void ShareDigits(GameThing& thing, const GameThing& from);
+/// @param part How full the bar is now, above 0 and up to 1
+void LearnBar(GameThing& thing, float part);
+
+/// What the session knows it by, or 0 if it isn't a number
+u64 GetNumberIdOf(const GameThing& thing);
+/**
+ * What has to be known to find the number in the memory, from when it was chosen. Nothing if it
+ * isn't read as a number.
+ */
+std::optional<NumberToFind> GetNumberToFind(const GameThing& thing);
+/// Takes over what was found out while playing. False if there's nothing new.
+bool Remember(Honeycomb& honeycomb, const std::vector<GameThing>& things);
+
+/// Looks for a thing on its screen.
+GameReading ReadGameThing(const GameThing& thing, const GameScreen& screen);
+
+/// Reads all game things that a honeycomb uses, again and again.
+class GameThingReader {
+public:
+    /// Things that are the same as before are still known.
+    void SetHoneycomb(const Honeycomb& honeycomb);
+    /// What has to be watched for that
+    const std::vector<WatchedPiece>& GetWatched() const {
+        return watched;
+    }
+    void See(const GameScreens& screens, double now);
+    /// Something only counts as there, or gone, if it isn't just a flash. So this is needed often.
+    void Tick(double now);
+    /// Skips that wait.
+    void Settle();
+    /// What to look for in the memory
+    std::vector<NumberToFind> GetNumbersToFind() const;
+    /**
+     * What was found there counts whenever a number can't be read on the screen. Returns the
+     * things that can be read better from now on.
+     */
+    std::vector<GameThing> Use(const std::vector<FoundNumber>& numbers);
+    /// The same for bars
+    std::vector<BarToFind> GetBarsToFind() const;
+    std::vector<GameThing> Use(const std::vector<FoundBar>& bars);
+    /// One for each of the honeycomb's game things
+    const std::vector<GameReading>& GetReadings() const {
+        return readings;
+    }
+
+private:
+    struct Entry {
+        std::size_t index; ///< In the honeycomb
+        GameThing thing;
+        GameReading seen;
+        double since;        ///< When `seen` became different
+        double look_since;   ///< The same for how it looks
+        double digits_since; ///< The same for the number of digits
+
+        u64 number_id;                         ///< 0 if it isn't a number
+        std::vector<TexturePiece> letters;     ///< Of the number that's on the screen
+        std::vector<TexturePiece> all_letters; ///< That it ever had
+        double letters_seen;                   ///< When that was
+        std::optional<int> number_in_memory;
+        u64 bar_id; ///< 0 if it isn't a bar
+        std::optional<float> level_in_memory;
+    };
+    void Update(double now, bool at_once);
+
+    std::vector<Entry> entries;
+    std::vector<WatchedPiece> watched;
+    std::vector<GameReading> readings;
+};
+
+} // namespace Honeybee

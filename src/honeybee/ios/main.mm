@@ -1,0 +1,76 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#import <UIKit/UIKit.h>
+#import "honeybee/ios/diagnostics.h"
+#import "honeybee/ios/game_list_controller.h"
+#import "honeybee/ios/game_view_controller.h"
+#include "honeybee/session.h"
+
+// Only games can be turned. This has to say the same as them while one is there, because the
+// keyboard is in a window of its own, which is turned the way this says.
+@interface ListNavigation : UINavigationController
+@end
+
+@implementation ListNavigation
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    UIViewController* const shown = self.presentedViewController;
+    if ([shown isKindOfClass:GameViewController.class] && !shown.beingDismissed) {
+        return shown.supportedInterfaceOrientations;
+    }
+    return UIInterfaceOrientationMaskPortrait;
+}
+@end
+
+@interface AppDelegate : UIResponder <UIApplicationDelegate>
+@property(nonatomic, strong) UIWindow* window;
+@end
+
+@implementation AppDelegate {
+    GameListController* _list;
+}
+
+- (BOOL)application:(UIApplication*)application
+    didFinishLaunchingWithOptions:(NSDictionary*)launchOptions {
+    NSString* documents =
+        NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString* folder = [documents stringByAppendingPathComponent:@"Honeybee"];
+    StartDiagnostics([folder stringByAppendingPathComponent:@"log"]);
+    Honeybee::Initialize([folder stringByAppendingString:@"/"].fileSystemRepresentation);
+
+    UIDevice* device = UIDevice.currentDevice;
+    NSString* line = [NSString
+        stringWithFormat:@"Version %@ on %@ %@, %llu MB of memory",
+                         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
+                         device.systemName, device.systemVersion,
+                         NSProcessInfo.processInfo.physicalMemory >> 20];
+    Honeybee::Log(line.UTF8String);
+
+    _list = [[GameListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.window.tintColor = [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
+    self.window.rootViewController = [[ListNavigation alloc] initWithRootViewController:_list];
+    [self.window makeKeyAndVisible];
+    return YES;
+}
+
+// "Share" or "Open in" from another app.
+- (BOOL)application:(UIApplication*)application
+            openURL:(NSURL*)url
+            options:(NSDictionary<UIApplicationOpenURLOptionsKey, id>*)options {
+    if (!url.fileURL || _list.presentedViewController) {
+        return NO;
+    }
+    [_list addFiles:@[ url ]];
+    return YES;
+}
+
+@end
+
+int main(int argc, char* argv[]) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class]));
+    }
+}

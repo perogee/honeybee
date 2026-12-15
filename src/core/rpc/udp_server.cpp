@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdlib>
 #include <thread>
 #include <boost/asio.hpp>
 #include "common/common_types.h"
@@ -14,10 +15,11 @@ namespace Core::RPC {
 class UDPServer::Impl {
 public:
     explicit Impl(std::function<void(std::unique_ptr<Packet>)> new_request_callback)
-        // Use a random high port
+        // Use a random high port, unless overridden by the HONEYBEE_RPC_PORT environment variable
         // TODO: Make configurable or increment port number on failure
-        : socket(io_context, boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), 45987)),
+        : socket(io_context, boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), GetPort())),
           new_request_callback(std::move(new_request_callback)) {
+        LOG_INFO(RPC_Server, "Listening on UDP port {}", socket.local_endpoint().port());
 
         StartReceive();
         worker_thread = std::thread([this] { io_context.run(); });
@@ -29,6 +31,21 @@ public:
     }
 
 private:
+    static u16 GetPort() {
+        constexpr u16 DEFAULT_PORT = 45987;
+        const char* port_env = std::getenv("HONEYBEE_RPC_PORT");
+        if (port_env == nullptr || *port_env == '\0') {
+            return DEFAULT_PORT;
+        }
+        const unsigned long port = std::strtoul(port_env, nullptr, 10);
+        if (port == 0 || port > 0xFFFF) {
+            LOG_ERROR(RPC_Server, "Invalid HONEYBEE_RPC_PORT '{}', using {}", port_env,
+                      DEFAULT_PORT);
+            return DEFAULT_PORT;
+        }
+        return static_cast<u16>(port);
+    }
+
     void StartReceive() {
         socket.async_receive_from(boost::asio::buffer(request_buffer), remote_endpoint,
                                   [this](const boost::system::error_code& error, std::size_t size) {
@@ -72,9 +89,9 @@ private:
         if (error) {
             LOG_WARNING(RPC_Server, "Failed to send reply: {}", error.message());
         } else {
-            LOG_INFO(RPC_Server, "Sent reply version({}) id=({}) type=({}) size=({})",
-                     reply_packet.GetVersion(), reply_packet.GetId(), reply_packet.GetPacketType(),
-                     reply_packet.GetPacketDataSize());
+            LOG_DEBUG(RPC_Server, "Sent reply version({}) id=({}) type=({}) size=({})",
+                      reply_packet.GetVersion(), reply_packet.GetId(), reply_packet.GetPacketType(),
+                      reply_packet.GetPacketDataSize());
         }
     }
 

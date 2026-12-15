@@ -203,6 +203,9 @@ public:
 
         s64 GetDowncount() const;
 
+        /// The smallest amount that AddTicks has to be called with to end the current slice.
+        u64 GetTicksLeftInSlice() const;
+
         void ForceExceptionCheck(s64 cycles);
 
         void MoveEvents();

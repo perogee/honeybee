@@ -151,8 +151,8 @@ public:
     CryptoIOFile();
 
     // flags is used for windows specific file open mode flags, which
-    // allows citra to open the logs in shared write mode, so that the file
-    // isn't considered "locked" while citra is open and people can open the log file and view it
+    // allows honeybee to open the logs in shared write mode, so that the file
+    // isn't considered "locked" while honeybee is open and people can open the log file and view it
     CryptoIOFile(const std::string& filename, const char openmode[], const std::vector<u8>& aes_key,
                  const std::vector<u8>& aes_iv, int flags = 0);
 

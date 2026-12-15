@@ -171,12 +171,12 @@ ResultStatus Apploader_Artic::LoadExecImpl(std::shared_ptr<Kernel::Process>& pro
     codeset->CodeSegment().offset = 0;
     codeset->CodeSegment().addr = exheader.codeset_info.text.address;
     codeset->CodeSegment().size =
-        exheader.codeset_info.text.num_max_pages * Memory::CITRA_PAGE_SIZE;
+        exheader.codeset_info.text.num_max_pages * Memory::HONEYBEE_PAGE_SIZE;
 
     codeset->RODataSegment().offset = codeset->CodeSegment().offset + codeset->CodeSegment().size;
     codeset->RODataSegment().addr = exheader.codeset_info.ro.address;
     codeset->RODataSegment().size =
-        exheader.codeset_info.ro.num_max_pages * Memory::CITRA_PAGE_SIZE;
+        exheader.codeset_info.ro.num_max_pages * Memory::HONEYBEE_PAGE_SIZE;
 
     // TODO(yuriks): Not sure if the bss size is added to the page-aligned .data size or just
     //               to the regular size. Playing it safe for now.
@@ -186,7 +186,7 @@ ResultStatus Apploader_Artic::LoadExecImpl(std::shared_ptr<Kernel::Process>& pro
     codeset->DataSegment().offset = codeset->RODataSegment().offset + codeset->RODataSegment().size;
     codeset->DataSegment().addr = exheader.codeset_info.data.address;
     codeset->DataSegment().size =
-        exheader.codeset_info.data.num_max_pages * Memory::CITRA_PAGE_SIZE + bss_page_size;
+        exheader.codeset_info.data.num_max_pages * Memory::HONEYBEE_PAGE_SIZE + bss_page_size;
 
     // Apply patches now that the entire codeset (including .bss) has been allocated
     // const ResultStatus patch_result = overlay_ncch->ApplyCodePatch(code);
@@ -377,7 +377,7 @@ void Apploader_Artic::EnsureClientConnected() {
         if (*reinterpret_cast<u32*>(ret_buf->first) != SETUP_TOOL_VERSION) {
             system.SetStatus(Core::System::ResultStatus::ErrorArticDisconnected,
                              "\nIncompatible Artic Setup Tool version.\nCheck for Artic Setup Tool "
-                             "or Azahar updates.");
+                             "or Honeybee updates.");
             client_connected = false;
             client->Stop();
         } else {
@@ -632,9 +632,10 @@ ResultStatus Apploader_Artic::ReadCode(std::vector<u8>& buffer) {
     if (!client_connected)
         return ResultStatus::ErrorArtic;
 
-    size_t code_size = program_exheader.codeset_info.text.num_max_pages * Memory::CITRA_PAGE_SIZE;
-    code_size += program_exheader.codeset_info.ro.num_max_pages * Memory::CITRA_PAGE_SIZE;
-    code_size += program_exheader.codeset_info.data.num_max_pages * Memory::CITRA_PAGE_SIZE;
+    size_t code_size =
+        program_exheader.codeset_info.text.num_max_pages * Memory::HONEYBEE_PAGE_SIZE;
+    code_size += program_exheader.codeset_info.ro.num_max_pages * Memory::HONEYBEE_PAGE_SIZE;
+    code_size += program_exheader.codeset_info.data.num_max_pages * Memory::HONEYBEE_PAGE_SIZE;
 
     size_t read_amount = 0;
     buffer.clear();

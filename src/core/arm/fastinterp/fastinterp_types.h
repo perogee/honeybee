@@ -8,6 +8,7 @@
 #include <cstdint>
 #include "common/common_types.h"
 #include "core/arm/fastinterp/fastinterp_flags.h"
+#include "core/arm/fastinterp/fastinterp_trace_ops.h"
 
 namespace Core::FastInterp {
 
@@ -452,6 +453,11 @@ enum class Opcode : u16 {
     // inst_size and ticks are 0 (the following real instruction carries both).
     PcSetup,
 
+    // Opcodes of the trace engine (fastinterp_trace_ops.h)
+#define FASTINTERP_ENUMERATOR(name) name,
+    FASTINTERP_TRACE_OPCODES(FASTINTERP_ENUMERATOR)
+#undef FASTINTERP_ENUMERATOR
+
     OpcodeCount
 };
 
@@ -523,6 +529,7 @@ struct DecodedInst {
             u8 flags;     // P,U,S,W bits
             s8 base_off;  // Base-to-first-access offset (folds increment/before)
             s16 wb_delta; // Writeback delta: +count*4 or -count*4
+            u32 ret;      // Trace TLdmPc: return address the trace continues at (0 = none)
         } lsm;
 
         // Branch format
@@ -564,6 +571,20 @@ struct DecodedInst {
             u32 branch_target; // Absolute taken-branch target (precomputed at decode)
         } fused;
 
+        // Trace TSkip*: conditional instructions that are skipped together
+        struct {
+            u16 count;      // Instructions to skip
+            u16 fail_ticks; // Tick cost if skipped (the JIT charges 1 per skipped instruction)
+            u32 next_pc;    // Address after them
+        } skip;
+
+        // Trace TSwi
+        struct {
+            u32 number;
+            u32 next_pc;
+            u16 late_ticks; // Part of the ticks before and of the SVC that is charged after it
+        } svc;
+
         // Generic 32-bit immediate
         u32 imm32;
     };
@@ -571,8 +592,12 @@ struct DecodedInst {
     // Size in bytes of original instruction (4 for ARM, 2 or 4 for Thumb)
     u8 inst_size;
 
-    // Tick cost for this instruction (matches Dynarmic's variable tick model)
-    u8 ticks;
+    // Traces: index of this exit's link in Trace::links
+    u8 link;
+
+    // Tick cost for this instruction (matches Dynarmic's variable tick model). Traces may charge
+    // the instructions before it here too.
+    u16 ticks;
 };
 
 static_assert(sizeof(DecodedInst) == 20, "DecodedInst should be 20 bytes");
@@ -681,7 +706,8 @@ constexpr u32 FASTINTERP_PAGE_MASK = (1 << FASTINTERP_PAGE_BITS) - 1;
 
 struct InterpreterState {
     // Hot path: Guest registers (64 bytes - fits in one cache line)
-    std::array<u32, 16> regs; // R0-R15 (R15 = PC)
+    // Plain arrays: libstdc++'s hardening would check the index of every register access.
+    u32 regs[16]{}; // R0-R15 (R15 = PC)
 
     // Raw pointer array of the current PageTable, or the all-null
     // empty_page_table (fastinterp.cpp) when no table is set. Never null, so
@@ -695,7 +721,7 @@ struct InterpreterState {
     u32 cpsr_other; // CPSR without NZCV flags
 
     // VFP registers (256 bytes)
-    std::array<u32, 64> vfp_regs; // D0-D31 as 32-bit halves
+    u32 vfp_regs[64]{}; // D0-D31 as 32-bit halves
     u32 fpscr;
     u32 fpexc;
 

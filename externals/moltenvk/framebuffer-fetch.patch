@@ -1,0 +1,132 @@
+Read color attachments with Metal's framebuffer fetch
+
+Reports VK_EXT_rasterization_order_attachment_access on Apple GPUs. Pipelines that use its color
+blend flag read their input attachments as [[color(n)]], in primitive order, instead of sampling
+the texture they are drawing to. Other pipelines are unchanged.
+
+For MoltenVK 1.4.1. Apply with: git apply <this file>
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+index e1f3c04..6387c69 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+@@ -757,6 +757,14 @@ void MVKPhysicalDevice::getFeatures(VkPhysicalDeviceFeatures2* features) {
+ 				provokingVertexFeatures->transformFeedbackPreservesProvokingVertex = false;
+ 				break;
+ 			}
++			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT: {
++				// Apple GPUs can read color attachments in fragment shaders, in primitive order.
++				auto* rastOrderFeatures = (VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT*)next;
++				rastOrderFeatures->rasterizationOrderColorAttachmentAccess = _metalFeatures.tileBasedDeferredRendering;
++				rastOrderFeatures->rasterizationOrderDepthAttachmentAccess = false;
++				rastOrderFeatures->rasterizationOrderStencilAttachmentAccess = false;
++				break;
++			}
+ 			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT: {
+ 				auto* atomicFloatFeatures = (VkPhysicalDeviceShaderAtomicFloatFeaturesEXT*)next;
+ 				bool atomicFloatEnabled = _metalFeatures.mslVersion >= 030000;
+@@ -3487,6 +3495,9 @@ void MVKPhysicalDevice::initExtensions() {
+ 	if (!_metalFeatures.rasterOrderGroups) {
+ 		pWritableExtns->vk_EXT_fragment_shader_interlock.enabled = false;
+ 	}
++	if (!_metalFeatures.tileBasedDeferredRendering) {
++		pWritableExtns->vk_EXT_rasterization_order_attachment_access.enabled = false;
++	}
+ 	if (!_metalFeatures.postDepthCoverage) {
+ 		pWritableExtns->vk_EXT_post_depth_coverage.enabled = false;
+ 	}
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDeviceFeatureStructs.def b/MoltenVK/MoltenVK/GPUObjects/MVKDeviceFeatureStructs.def
+index f489107..c9f765f 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDeviceFeatureStructs.def
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDeviceFeatureStructs.def
+@@ -107,6 +107,7 @@ MVK_DEVICE_FEATURE_EXTN(LegacyDithering,                  LEGACY_DITHERING,
+ MVK_DEVICE_FEATURE_EXTN(NonSeamlessCubeMap,               NON_SEAMLESS_CUBE_MAP,                EXT,   1)
+ MVK_DEVICE_FEATURE_EXTN(PrimitiveTopologyListRestart,     PRIMITIVE_TOPOLOGY_LIST_RESTART,      EXT,   2)
+ MVK_DEVICE_FEATURE_EXTN(ProvokingVertex,                  PROVOKING_VERTEX,                     EXT,   2)
++MVK_DEVICE_FEATURE_EXTN(RasterizationOrderAttachmentAccess, RASTERIZATION_ORDER_ATTACHMENT_ACCESS, EXT, 3)
+ MVK_DEVICE_FEATURE_EXTN(ShaderAtomicFloat,                SHADER_ATOMIC_FLOAT,                  EXT,  12)
+ MVK_DEVICE_FEATURE_EXTN(TexelBufferAlignment,             TEXEL_BUFFER_ALIGNMENT,               EXT,   1)
+ MVK_DEVICE_FEATURE_EXTN(ShaderIntegerFunctions2,          SHADER_INTEGER_FUNCTIONS_2,           INTEL, 1)
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index 7357ff1..e11fea0 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -1649,6 +1649,29 @@ bool MVKGraphicsPipeline::addFragmentShaderToPipeline(MTLRenderPipelineDescripto
+ 		/* Enabling makes dEQP-VK.fragment_shader_interlock.basic.discard.image.pixel_ordered.1xaa.no_sample_shading.1024x1024 and similar tests fail. Requires investigation */
+ 		shaderConfig.options.mslOptions.force_fragment_with_side_effects_execution = false;
+ 		shaderConfig.options.mslOptions.input_attachment_is_ds_attachment = _inputAttachmentIsDSAttachment;
++
++		// VK_EXT_rasterization_order_attachment_access: read color attachments with Metal's framebuffer fetch,
++		// which follows primitive order. It finds them by their input attachment index.
++		if (mtlFeats.tileBasedDeferredRendering && !_inputAttachmentIsDSAttachment && _isRasterizingColor && pCreateInfo->pColorBlendState &&
++			mvkIsAnyFlagEnabled(pCreateInfo->pColorBlendState->flags, VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT)) {
++			auto* mvkRP = (MVKRenderPass*)pCreateInfo->renderPass;
++			shaderConfig.options.mslOptions.use_framebuffer_fetch_subpasses = !mvkRP || mvkRP->getSubpass(pCreateInfo->subpass)->areInputAttachmentsColorAttachments();
++
++			// SPIRV-Cross takes the color index from the Metal resource index of the descriptor, if it knows one.
++			// Without it, it uses the input attachment index, which is the right one.
++			if (shaderConfig.options.mslOptions.use_framebuffer_fetch_subpasses) {
++				auto& rezBinds = shaderConfig.resourceBindings;
++				rezBinds.erase(std::remove_if(rezBinds.begin(), rezBinds.end(), [this](const auto& rb) {
++					auto& rez = rb.resourceBinding;
++					if (rez.stage != spv::ExecutionModelFragment || rez.desc_set >= _layout->getDescriptorSetLayouts().size()) { return false; }
++					for (const MVKDescriptorBinding& desc : _layout->getDescriptorSetLayout(rez.desc_set)->bindings()) {
++						if (desc.binding == rez.binding) { return desc.descriptorType == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT; }
++					}
++					return false;
++				}), rezBinds.end());
++			}
++		}
++
+ 		if (mtlFeats.needsSampleDrefLodArrayWorkaround) {
+ 			shaderConfig.options.mslOptions.sample_dref_lod_array_as_grad = true;
+ 		}
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKRenderPass.h b/MoltenVK/MoltenVK/GPUObjects/MVKRenderPass.h
+index bc0657d..9c9a296 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKRenderPass.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKRenderPass.h
+@@ -69,6 +69,12 @@ public:
+ 	/** Returns whether or not the color attachment is used as both a color attachment and an input attachment. */
+ 	bool isColorAttachmentAlsoInputAttachment(uint32_t colorAttIdx);
+ 
++	/**
++	 * Returns whether every input attachment is the color attachment with the same index,
++	 * so that shaders can read them with Metal's framebuffer fetch.
++	 */
++	bool areInputAttachmentsColorAttachments();
++
+ 	/** Returns whether or not the depth attachment is being used. */
+ 	bool isDepthAttachmentUsed() const { return _depthAttachment.attachment != VK_ATTACHMENT_UNUSED; }
+ 
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKRenderPass.mm b/MoltenVK/MoltenVK/GPUObjects/MVKRenderPass.mm
+index 8c4497f..46a7422 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKRenderPass.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKRenderPass.mm
+@@ -89,6 +89,15 @@ bool MVKRenderSubpass::isColorAttachmentAlsoInputAttachment(uint32_t colorAttIdx
+ 	return false;
+ }
+ 
++bool MVKRenderSubpass::areInputAttachmentsColorAttachments() {
++	for (uint32_t i = 0; i < _inputAttachments.size(); i++) {
++		uint32_t rpAttIdx = _inputAttachments[i].attachment;
++		if (rpAttIdx == VK_ATTACHMENT_UNUSED) { continue; }
++		if (i >= _colorAttachments.size() || _colorAttachments[i].attachment != rpAttIdx) { return false; }
++	}
++	return true;
++}
++
+ VkFormat MVKRenderSubpass::getDepthFormat() {
+ 	return isDepthAttachmentUsed() ? _renderPass->_attachments[_depthAttachment.attachment].getFormat() : VK_FORMAT_UNDEFINED;
+ }
+diff --git a/MoltenVK/MoltenVK/Layers/MVKExtensions.def b/MoltenVK/MoltenVK/Layers/MVKExtensions.def
+index 33816e7..bc1d430 100644
+--- a/MoltenVK/MoltenVK/Layers/MVKExtensions.def
++++ b/MoltenVK/MoltenVK/Layers/MVKExtensions.def
+@@ -168,6 +168,7 @@ MVK_EXTENSION(EXT_post_depth_coverage,                  EXT_POST_DEPTH_COVERAGE,
+ MVK_EXTENSION(EXT_primitive_topology_list_restart,      EXT_PRIMITIVE_TOPOLOGY_LIST_RESTART,      DEVICE,   10.11,  8.0,  1.0)
+ MVK_EXTENSION(EXT_private_data,                         EXT_PRIVATE_DATA,                         DEVICE,   10.11,  8.0,  1.0)
+ MVK_EXTENSION(EXT_provoking_vertex,                     EXT_PROVOKING_VERTEX,                     DEVICE,   10.11,  8.0,  1.0)
++MVK_EXTENSION(EXT_rasterization_order_attachment_access, EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS, DEVICE, 11.0, 8.0, 1.0)
+ MVK_EXTENSION(EXT_robustness2,                          EXT_ROBUSTNESS_2,                         DEVICE,   10.11,  8.0,  1.0)
+ MVK_EXTENSION(EXT_sample_locations,                     EXT_SAMPLE_LOCATIONS,                     DEVICE,   10.13, 11.0,  1.0)
+ MVK_EXTENSION(EXT_sampler_filter_minmax,                EXT_SAMPLER_FILTER_MINMAX,                DEVICE,   MVK_NA, MVK_NA, MVK_NA)

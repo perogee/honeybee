@@ -70,6 +70,7 @@ add_library(dynarmic
     frontend/imm.cpp
     frontend/imm.h
     interface/exclusive_monitor.h
+    interface/compile_stats.h
     interface/optimization_flags.h
     ir/acc_type.h
     ir/basic_block.cpp
@@ -387,6 +388,7 @@ if ("arm64" IN_LIST ARCHITECTURE)
         target_architecture_specific_sources(dynarmic "arm64"
             backend/arm64/a32_address_space.cpp
             backend/arm64/a32_address_space.h
+            backend/arm64/a32_aot.cpp
             backend/arm64/a32_core.h
             backend/arm64/a32_interface.cpp
         )

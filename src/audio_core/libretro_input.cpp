@@ -9,9 +9,9 @@
 #include <optional>
 #include <vector>
 #include "audio_core/libretro_input.h"
-#include "citra_libretro/environment.h"
 #include "common/logging/log.h"
 #include "common/ring_buffer.h"
+#include "honeybee_libretro/environment.h"
 #include "libretro.h"
 
 namespace AudioCore {

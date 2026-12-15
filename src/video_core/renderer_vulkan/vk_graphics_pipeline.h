@@ -4,6 +4,15 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <type_traits>
+#include <vector>
 #include "common/hash.h"
 #include "common/thread_worker.h"
 #include "video_core/pica/regs_pipeline.h"
@@ -21,7 +30,8 @@ public:
     AsyncHandle(bool is_done_ = false) : is_done{is_done_} {}
 
     [[nodiscard]] bool IsDone() noexcept {
-        return is_done.load(std::memory_order::relaxed);
+        // Whoever sees this also sees what was stored before MarkDone.
+        return is_done.load(std::memory_order::acquire);
     }
 
     void WaitDone() noexcept {
@@ -302,12 +312,72 @@ struct Shader : public Common::AsyncHandle {
     ~Shader();
 
     [[nodiscard]] vk::ShaderModule Handle() const noexcept {
-        return module;
+        return source ? source->module : module;
+    }
+
+    /// Makes this the other shader with the data as its specialization constants.
+    template <typename T>
+    void SetConstants(Shader& source_, const T& data) {
+        static_assert(sizeof(T) % sizeof(u32) == 0 && std::is_trivially_copyable_v<T>);
+        source = &source_;
+        source->WaitDone();
+        constants.resize(sizeof(T) / sizeof(u32));
+        std::memcpy(constants.data(), &data, sizeof(T));
+        MarkDone();
     }
 
     vk::ShaderModule module;
+    /// If set, this is that shader with these values for its specialization constants.
+    Shader* source{};
+    std::vector<u32> constants;
+    /**
+     * Does the same as this one, made from a shader with specialization constants. A bit slower
+     * on the GPU, but its source code was read already. nullptr if there is none.
+     */
+    std::unique_ptr<Shader> quick;
+    /// A pipeline was made with this, so that the driver doesn't have to read its source code.
+    std::atomic_bool is_known{};
+    /// The first pipeline with this was sent to a worker to replace a quick one.
+    bool is_replacing_quick{};
     vk::Device device;
     std::string program;
+};
+
+class GraphicsPipeline;
+
+/// Builds pipelines on worker threads, the ones that the game is drawing with the most first.
+class PipelineQueue {
+public:
+    explicit PipelineQueue(std::size_t num_workers, std::string_view name);
+
+    void Push(GraphicsPipeline* pipeline);
+
+    /// The threads, for other work.
+    Common::ThreadWorker& Workers() {
+        return workers;
+    }
+
+    void WaitForRequests() {
+        workers.WaitForRequests();
+    }
+
+    /// Whether everything queued so far is done.
+    [[nodiscard]] bool IsIdle() const {
+        return workers.IsIdle();
+    }
+
+    /// Whether a new pipeline would be built right away.
+    [[nodiscard]] bool HasFreeWorker() const {
+        return unfinished.load(std::memory_order::relaxed) < workers.NumWorkers();
+    }
+
+private:
+    GraphicsPipeline* Pop();
+
+    std::mutex mutex;
+    std::vector<GraphicsPipeline*> pending; ///< In the order they were added
+    std::atomic<std::size_t> unfinished{};
+    Common::ThreadWorker workers;
 };
 
 class GraphicsPipeline : public Common::AsyncHandle {
@@ -315,21 +385,83 @@ public:
     explicit GraphicsPipeline(const Instance& instance, RenderManager& renderpass_cache,
                               const PipelineInfo& info, vk::PipelineCache pipeline_cache,
                               vk::PipelineLayout layout, std::array<Shader*, 3> stages,
-                              Common::ThreadWorker* worker);
+                              PipelineQueue* queue);
     ~GraphicsPipeline();
 
-    bool TryBuild(bool wait_built);
+    /**
+     * @param probe_driver_cache Try an immediate build from the driver cache on this thread
+     *                           (VK_EXT_pipeline_creation_cache_control) before queuing.
+     */
+    bool TryBuild(bool wait_built, bool probe_driver_cache = true);
 
     bool Build(bool fail_on_compile_required = false);
+
+    [[nodiscard]] bool IsPending() const noexcept {
+        return is_pending;
+    }
+
+    [[nodiscard]] const std::array<Shader*, 3>& Stages() const noexcept {
+        return stages;
+    }
+
+    /// Where to build this, unless that has started already.
+    void SetQueue(PipelineQueue* queue_) noexcept {
+        queue = queue_;
+    }
+
+    /// Counts a draw that had to do without this pipeline.
+    void CountMiss() noexcept {
+        misses.fetch_add(1, std::memory_order::relaxed);
+        last_miss.store(std::chrono::steady_clock::now().time_since_epoch().count(),
+                        std::memory_order::relaxed);
+    }
+
+    /**
+     * How urgently the game needs this: the draws that had to do without it, if it still draws
+     * them. The highest if something already waits for it.
+     */
+    [[nodiscard]] u32 Urgency(std::chrono::steady_clock::time_point now) const noexcept;
 
     [[nodiscard]] vk::Pipeline Handle() const noexcept {
         return *pipeline;
     }
 
+    /**
+     * Makes blend enable/equation, color write mask and logic-op enable dynamic state
+     * (VK_EXT_extended_dynamic_state3). Must be called before the pipeline is built.
+     */
+    void SetDynamicBlend(bool enable) noexcept {
+        dynamic_blend = enable;
+    }
+
+    [[nodiscard]] bool HasDynamicBlend() const noexcept {
+        return dynamic_blend;
+    }
+
+    /// Marks a pipeline whose fragment shader does the blending.
+    void SetSelfBlend(bool enable) noexcept {
+        self_blend = enable;
+    }
+
+    [[nodiscard]] bool HasSelfBlend() const noexcept {
+        return self_blend;
+    }
+
+    /// The ubershader pipeline with the same vertex shader, which stands in for this one.
+    GraphicsPipeline* stand_in{};
+    /// Draws the same with the fragment shader's quick version while this one isn't done.
+    std::unique_ptr<GraphicsPipeline> quick;
+
+    /// Takes ownership of an externally created (e.g. fast-linked) pipeline and marks it done.
+    void Adopt(vk::UniquePipeline handle) noexcept {
+        pipeline = std::move(handle);
+        MarkDone();
+    }
+
 private:
     const Instance& instance;
     RenderManager& renderpass_cache;
-    Common::ThreadWorker* worker;
+    PipelineQueue* queue;
 
     vk::UniquePipeline pipeline;
     vk::PipelineLayout pipeline_layout;
@@ -338,6 +470,11 @@ private:
     PipelineInfo info;
     std::array<Shader*, 3> stages;
     bool is_pending{};
+    std::atomic_bool is_awaited{};
+    std::atomic<u32> misses{};
+    std::atomic<std::chrono::steady_clock::rep> last_miss{};
+    bool dynamic_blend{};
+    bool self_blend{};
 };
 
 } // namespace Vulkan

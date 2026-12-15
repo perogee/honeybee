@@ -5,7 +5,7 @@
 #pragma once
 
 #include "common/arch.h"
-#if CITRA_ARCH(arm64)
+#if HONEYBEE_ARCH(arm64)
 
 #include <type_traits>
 #include <oaknut/oaknut.hpp>
@@ -50,4 +50,4 @@ inline void CallFarFunction(oaknut::VectorCodeGenerator& code, const T f) {
 
 } // namespace Common::A64
 
-#endif // CITRA_ARCH(arm64)
+#endif // HONEYBEE_ARCH(arm64)

@@ -8,12 +8,15 @@
 
 #include "common/atomic_ops.h"
 #include "common/logging/log.h"
+#include "common/scope_exit.h"
 #include "core/arm/dynarmic/arm_tick_counts.h"
 #include "core/arm/fastinterp/fastinterp.h"
+#include "core/arm/fastinterp/fastinterp_fpu.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"
 #include "core/memory.h"
+#include "video_core/perf_counters.h"
 
 namespace Core::FastInterp {
 
@@ -30,11 +33,9 @@ static u8* empty_page_table[1 << (32 - FASTINTERP_PAGE_BITS)];
 
 ARM_FastInterp::ARM_FastInterp(Core::System& system, Memory::MemorySystem& memory, u32 id,
                                std::shared_ptr<Core::Timing::Timer> timer)
-    : ARM_Interface(id, timer), memory_(memory),
-      svc_context_(std::make_unique<Kernel::SVCContext>(system)) {
+    : ARM_Interface(id, timer), memory_(memory), trace_options_(TraceOptions::Get()),
+      system_(system), svc_context_(std::make_unique<Kernel::SVCContext>(system)) {
     LOG_INFO(Core_ARM11, "FastInterp ARM interpreter created for core {}", id);
-    state_.regs.fill(0);
-    state_.vfp_regs.fill(0);
     state_.cpsr_other = 0x10; // User mode
     state_.fpscr = 0;
     state_.fpexc = 0;
@@ -49,7 +50,7 @@ ARM_FastInterp::~ARM_FastInterp() = default;
 void ARM_FastInterp::LogUnhandledInstruction(u32 pc) {
     static std::array<u32, 64> seen{};
     static u32 seen_count = 0;
-    const u32 raw = state_.thumb_mode ? ReadMemory16(pc) : ReadMemory32(pc);
+    const u32 raw = state_.thumb_mode ? memory_.Read16(pc) : memory_.Read32(pc);
     const u32 key = (raw & 0x0FF000F0) | (state_.thumb_mode ? 0x80000000u : 0);
     for (u32 i = 0; i < seen_count; i++) {
         if (seen[i] == key) {
@@ -64,8 +65,120 @@ void ARM_FastInterp::LogUnhandledInstruction(u32 pc) {
               pc, raw, state_.thumb_mode, GetCPSR());
 }
 
+namespace {
+
+template <typename T>
+T VectorElement(Opcode op, u32 fpscr, T d, T n, T m) {
+    switch (op) {
+    case Opcode::VaddS:
+    case Opcode::VaddD:
+        return Fpu::Add(fpscr, n, m);
+    case Opcode::VsubS:
+    case Opcode::VsubD:
+        return Fpu::Sub(fpscr, n, m);
+    case Opcode::VmulS:
+    case Opcode::VmulD:
+        return Fpu::Mul(fpscr, n, m);
+    case Opcode::VdivS:
+    case Opcode::VdivD:
+        return Fpu::Div(fpscr, n, m);
+    case Opcode::VmlaS:
+    case Opcode::VmlaD:
+        return Fpu::Add(fpscr, d, Fpu::Mul(fpscr, n, m));
+    case Opcode::VmlsS:
+    case Opcode::VmlsD:
+        return Fpu::Add(fpscr, d, Fpu::Neg(Fpu::Mul(fpscr, n, m)));
+    case Opcode::VnmlaS:
+    case Opcode::VnmlaD:
+        return Fpu::Add(fpscr, Fpu::Neg(d), Fpu::Neg(Fpu::Mul(fpscr, n, m)));
+    case Opcode::VnmlsS:
+    case Opcode::VnmlsD:
+        return Fpu::Add(fpscr, Fpu::Neg(d), Fpu::Mul(fpscr, n, m));
+    case Opcode::VnmulS:
+    case Opcode::VnmulD:
+        return Fpu::Neg(Fpu::Mul(fpscr, n, m));
+    case Opcode::VabsS:
+    case Opcode::VabsD:
+        return std::fabs(m);
+    case Opcode::VnegS:
+    case Opcode::VnegD:
+        return Fpu::Neg(m);
+    case Opcode::VsqrtS:
+    case Opcode::VsqrtD:
+        return Fpu::Sqrt(fpscr, m);
+    default: // VMOV
+        return m;
+    }
+}
+
+template <typename T>
+void VectorOperation(const DecodedInst& inst, u32 fpscr, u32* regs) {
+    constexpr u32 words = sizeof(T) / sizeof(u32);
+    constexpr u32 bank_size = 8 / words;
+    const auto address = [&](u32 reg) { return regs + reg * words; };
+    const auto read = [&](u32 reg) {
+        T value;
+        std::memcpy(&value, address(reg), sizeof(value));
+        return value;
+    };
+    const auto is_scalar = [](u32 reg) { return reg % 16 < bank_size && (words == 2 || reg < 16); };
+    const u32 stride = ((fpscr >> 20) & 3) == 3 ? 2 : 1;
+    // Registers advance within their bank, going round at its end.
+    const auto next = [stride](u32 reg) {
+        return (reg & ~(bank_size - 1)) | ((reg + stride) & (bank_size - 1));
+    };
+
+    u32 d = inst.vfp.sd;
+    u32 n = inst.vfp.sn;
+    u32 m = inst.vfp.sm;
+    const bool m_is_scalar = is_scalar(m);
+    const u32 length = is_scalar(d) ? 1 : ((fpscr >> 16) & 7) + 1;
+    for (u32 i = 0; i < length; ++i) {
+        const T result = VectorElement<T>(inst.opcode, fpscr, read(d), read(n), read(m));
+        std::memcpy(address(d), &result, sizeof(result));
+        d = next(d);
+        n = next(n);
+        if (!m_is_scalar) {
+            m = next(m);
+        }
+    }
+}
+
+} // Anonymous namespace
+
+void ARM_FastInterp::ExecuteVectorVfp(const DecodedInst& inst) {
+    switch (inst.opcode) {
+    case Opcode::VaddD:
+    case Opcode::VsubD:
+    case Opcode::VmulD:
+    case Opcode::VdivD:
+    case Opcode::VmlaD:
+    case Opcode::VmlsD:
+    case Opcode::VnmlaD:
+    case Opcode::VnmlsD:
+    case Opcode::VnmulD:
+    case Opcode::VabsD:
+    case Opcode::VnegD:
+    case Opcode::VsqrtD:
+    case Opcode::VmovD:
+        VectorOperation<double>(inst, state_.fpscr, &state_.vfp_regs[0]);
+        break;
+    default:
+        VectorOperation<float>(inst, state_.fpscr, &state_.vfp_regs[0]);
+        break;
+    }
+}
+
 void ARM_FastInterp::Run() {
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.jit_run_us};
     halted_ = false;
+    host_fp_mode_ = Fpu::HostMode();
+    Fpu::SetHostMode(Fpu::GuestMode(state_.fpscr));
+    SCOPE_EXIT({ Fpu::SetHostMode(host_fp_mode_); });
+    if (trace_options_.enabled) {
+        RunTraces();
+        return;
+    }
 
     // Run until the timer slice is exhausted, flushing ticks to the timer per block so the
     // downcount stays live. This mirrors Dynarmic (which flushes incrementally via its
@@ -88,12 +201,12 @@ void ARM_FastInterp::Run() {
         }
 
         bool cache_hit;
-        BasicBlock* block = cache_.LookupOrAllocate(pc, cache_hit);
+        BasicBlock* block = Cache().LookupOrAllocate(pc, cache_hit);
         if (cache_hit && block->IsThumb() != state_.thumb_mode) {
             cache_hit = false; // Cached block is for wrong mode, re-decode
         }
         if (!cache_hit) {
-            DecodeBlockInto(block, pc);
+            Decoder().DecodeBlockInto(block, pc);
         }
 
         u64 executed = ExecuteBlock(block);
@@ -126,21 +239,21 @@ void ARM_FastInterp::Step() {
     u32 pc = state_.PC();
 
     // Decode single instruction block
-    BasicBlock* block = cache_.Lookup(pc);
+    BasicBlock* block = Cache().Lookup(pc);
     if (!block || block->inst_count > 1) {
         // Create a single-instruction block for stepping
         bool was_hit;
-        block = cache_.LookupOrAllocate(pc, was_hit);
+        block = Cache().LookupOrAllocate(pc, was_hit);
         block->inst_count = 0;
 
-        u32 inst = ReadMemory32(pc);
-        DecodeARM(inst, pc, block->instructions[0]);
+        u32 inst = memory_.Read32(pc);
+        Decoder().DecodeARM(inst, pc, block->instructions[0]);
         u16 slot = 0;
         // Resolve PC-source reads (fold to constants or PcSetup prefix),
         // matching DecodeBlockInto. Step() always decodes ARM, so pc+8.
-        if (ReadsPcAsSource(block->instructions[0])) {
-            FoldPcSources(block->instructions[0], pc + 8);
-            if (ReadsPcAsSource(block->instructions[0])) {
+        if (BlockDecoder::ReadsPcAsSource(block->instructions[0])) {
+            BlockDecoder::FoldPcSources(block->instructions[0], pc + 8);
+            if (BlockDecoder::ReadsPcAsSource(block->instructions[0])) {
                 block->instructions[1] = block->instructions[0];
                 DecodedInst& pfx = block->instructions[0];
                 std::memset(&pfx, 0, sizeof(pfx));
@@ -150,7 +263,7 @@ void ARM_FastInterp::Step() {
                 slot = 1;
             }
         }
-        block->instructions[slot].ticks = static_cast<u8>(Core::TicksForInstruction(false, inst));
+        block->instructions[slot].ticks = static_cast<u16>(Core::TicksForInstruction(false, inst));
         // Append the EndBlock terminator: DISPATCH has no bounds check, so a
         // non-block-ending instruction must run into the terminator.
         DecodedInst& term = block->instructions[slot + 1];
@@ -181,352 +294,11 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
 // Must match Opcode order (the static_assert below checks the count)
 #define HANDLER(name) &&handle_##name
     static const void* dispatch_table[] = {
-        HANDLER(Invalid),
-        HANDLER(Nop),
-        HANDLER(EndBlock),
-
-        // Data Processing - ALU (no flags)
-        HANDLER(And),
-        HANDLER(Eor),
-        HANDLER(Sub),
-        HANDLER(Rsb),
-        HANDLER(Add),
-        HANDLER(Adc),
-        HANDLER(Sbc),
-        HANDLER(Rsc),
-        HANDLER(Tst),
-        HANDLER(Teq),
-        HANDLER(Cmp),
-        HANDLER(Cmn),
-        HANDLER(Orr),
-        HANDLER(Mov),
-        HANDLER(Bic),
-        HANDLER(Mvn),
-
-        // Data Processing - ALU (with flags)
-        HANDLER(AndS),
-        HANDLER(EorS),
-        HANDLER(SubS),
-        HANDLER(RsbS),
-        HANDLER(AddS),
-        HANDLER(AdcS),
-        HANDLER(SbcS),
-        HANDLER(RscS),
-        HANDLER(OrrS),
-        HANDLER(MovS),
-        HANDLER(BicS),
-        HANDLER(MvnS),
-
-        // Multiply
-        HANDLER(Mul),
-        HANDLER(MulS),
-        HANDLER(Mla),
-        HANDLER(MlaS),
-        HANDLER(Umull),
-        HANDLER(UmullS),
-        HANDLER(Umlal),
-        HANDLER(UmlalS),
-        HANDLER(Smull),
-        HANDLER(SmullS),
-        HANDLER(Smlal),
-        HANDLER(SmlalS),
-
-        // Load/Store
-        HANDLER(Ldr),
-        HANDLER(LdrB),
-        HANDLER(LdrH),
-        HANDLER(LdrSB),
-        HANDLER(LdrSH),
-        HANDLER(Str),
-        HANDLER(StrB),
-        HANDLER(StrH),
-
-        // Load/Store Multiple
-        HANDLER(Ldm),
-        HANDLER(Stm),
-
-        // Branch
-        HANDLER(B),
-        HANDLER(Bl),
-        HANDLER(Bx),
-        HANDLER(Blx),
-
-        // Miscellaneous
-        HANDLER(Clz),
-        HANDLER(Swi),
-        HANDLER(Mrs),
-        HANDLER(Msr),
-
-        // Extension
-        HANDLER(Sxtb),
-        HANDLER(Sxth),
-        HANDLER(Uxtb),
-        HANDLER(Uxth),
-
-        // Byte reversal
-        HANDLER(Rev),
-        HANDLER(Rev16),
-        HANDLER(Revsh),
-
-        // Saturating arithmetic
-        HANDLER(Qadd),
-        HANDLER(Qsub),
-        HANDLER(Qdadd),
-        HANDLER(Qdsub),
-        HANDLER(Ssat),
-        HANDLER(Usat),
-
-        // Parallel add/sub
-        HANDLER(Sadd16),
-        HANDLER(Ssub16),
-        HANDLER(Sadd8),
-        HANDLER(Ssub8),
-        HANDLER(Uadd16),
-        HANDLER(Usub16),
-        HANDLER(Uadd8),
-        HANDLER(Usub8),
-
-        // Unsigned saturating parallel
-        HANDLER(Uqadd16),
-        HANDLER(Uqsub16),
-        HANDLER(Uqadd8),
-        HANDLER(Uqsub8),
-
-        // Signed saturating parallel
-        HANDLER(Qadd16),
-        HANDLER(Qsub16),
-        HANDLER(Qadd8),
-        HANDLER(Qsub8),
-
-        // Signed halving parallel
-        HANDLER(Shadd16),
-        HANDLER(Shsub16),
-        HANDLER(Shadd8),
-        HANDLER(Shsub8),
-
-        // Unsigned halving parallel
-        HANDLER(Uhadd16),
-        HANDLER(Uhsub16),
-        HANDLER(Uhadd8),
-        HANDLER(Uhsub8),
-
-        // Extend with Add
-        HANDLER(Sxtab),
-        HANDLER(Sxtab16),
-        HANDLER(Sxtah),
-        HANDLER(Uxtab),
-        HANDLER(Uxtab16),
-        HANDLER(Uxtah),
-
-        // Bit field
-        HANDLER(Bfc),
-        HANDLER(Bfi),
-        HANDLER(Sbfx),
-        HANDLER(Ubfx),
-
-        // Bit reversal
-        HANDLER(Rbit),
-
-        // Move top halfword
-        HANDLER(Movt),
-
-        // SIMD/Packed
-        HANDLER(Pkhbt),
-        HANDLER(Pkhtb),
-        HANDLER(Sel),
-        HANDLER(Usad8),
-        HANDLER(Usada8),
-
-        // VFP Register Transfer
-        HANDLER(VmovArmToS),
-        HANDLER(VmovSToArm),
-        HANDLER(VmovArmToD),
-        HANDLER(VmovDToArm),
-        HANDLER(Vmrs),
-        HANDLER(Vmsr),
-
-        // VFP Data Processing (single precision)
-        HANDLER(VaddS),
-        HANDLER(VsubS),
-        HANDLER(VmulS),
-        HANDLER(VdivS),
-        HANDLER(VmlaS),
-        HANDLER(VmlsS),
-        HANDLER(VnmlaS),
-        HANDLER(VnmlsS),
-        HANDLER(VnmulS),
-        HANDLER(VabsS),
-        HANDLER(VnegS),
-        HANDLER(VsqrtS),
-        HANDLER(VmovS),
-        HANDLER(VmovImmS),
-
-        // VFP Data Processing (double precision)
-        HANDLER(VaddD),
-        HANDLER(VsubD),
-        HANDLER(VmulD),
-        HANDLER(VdivD),
-        HANDLER(VmlaD),
-        HANDLER(VmlsD),
-        HANDLER(VnmlaD),
-        HANDLER(VnmlsD),
-        HANDLER(VnmulD),
-        HANDLER(VabsD),
-        HANDLER(VnegD),
-        HANDLER(VsqrtD),
-        HANDLER(VmovD),
-        HANDLER(VmovImmD),
-
-        // VFP Comparison
-        HANDLER(VcmpS),
-        HANDLER(VcmpD),
-        HANDLER(VcmpzS),
-        HANDLER(VcmpzD),
-
-        // VFP Conversion
-        HANDLER(VcvtSToInt),
-        HANDLER(VcvtIntToS),
-        HANDLER(VcvtDToS),
-        HANDLER(VcvtSToD),
-        HANDLER(VcvtDToInt),
-        HANDLER(VcvtIntToD),
-
-        // VFP Load/Store
-        HANDLER(VldrS),
-        HANDLER(VstrS),
-        HANDLER(VldrD),
-        HANDLER(VstrD),
-
-        // VFP Load/Store Multiple
-        HANDLER(VldmS),
-        HANDLER(VstmS),
-        HANDLER(VldmD),
-        HANDLER(VstmD),
-
-        // Native Thumb16 handlers
-        HANDLER(ThumbLslImm),
-        HANDLER(ThumbLsrImm),
-        HANDLER(ThumbAsrImm),
-        HANDLER(ThumbAddReg3),
-        HANDLER(ThumbSubReg3),
-        HANDLER(ThumbAddImm3),
-        HANDLER(ThumbSubImm3),
-        HANDLER(ThumbMovImm8),
-        HANDLER(ThumbCmpImm8),
-        HANDLER(ThumbAddImm8),
-        HANDLER(ThumbSubImm8),
-        HANDLER(ThumbAnd),
-        HANDLER(ThumbEor),
-        HANDLER(ThumbLslReg),
-        HANDLER(ThumbLsrReg),
-        HANDLER(ThumbAsrReg),
-        HANDLER(ThumbAdc),
-        HANDLER(ThumbSbc),
-        HANDLER(ThumbRor),
-        HANDLER(ThumbTst),
-        HANDLER(ThumbNeg),
-        HANDLER(ThumbCmpReg),
-        HANDLER(ThumbCmn),
-        HANDLER(ThumbOrr),
-        HANDLER(ThumbMul),
-        HANDLER(ThumbBic),
-        HANDLER(ThumbMvn),
-        HANDLER(ThumbAddHi),
-        HANDLER(ThumbCmpHi),
-        HANDLER(ThumbMovHi),
-        HANDLER(ThumbBx),
-        HANDLER(ThumbBlxReg),
-        HANDLER(ThumbLdrReg),
-        HANDLER(ThumbStrReg),
-        HANDLER(ThumbLdrImm5),
-        HANDLER(ThumbStrImm5),
-        HANDLER(ThumbLdrbReg),
-        HANDLER(ThumbStrbReg),
-        HANDLER(ThumbLdrbImm5),
-        HANDLER(ThumbStrbImm5),
-        HANDLER(ThumbLdrhReg),
-        HANDLER(ThumbStrhReg),
-        HANDLER(ThumbLdrhImm5),
-        HANDLER(ThumbStrhImm5),
-        HANDLER(ThumbLdrsb),
-        HANDLER(ThumbLdrsh),
-        HANDLER(ThumbLdrSp),
-        HANDLER(ThumbStrSp),
-        HANDLER(ThumbLdrPc),
-        HANDLER(ThumbAddPcImm),
-        HANDLER(ThumbAddSpImm),
-        HANDLER(ThumbAddSpImm7),
-        HANDLER(ThumbSubSpImm7),
-        HANDLER(ThumbPush),
-        HANDLER(ThumbPop),
-        HANDLER(ThumbLdmia),
-        HANDLER(ThumbStmia),
-        HANDLER(ThumbBCond),
-        HANDLER(ThumbB),
-        HANDLER(ThumbSwi),
-        HANDLER(ThumbSxth),
-        HANDLER(ThumbSxtb),
-        HANDLER(ThumbUxth),
-        HANDLER(ThumbUxtb),
-        HANDLER(ThumbRev),
-        HANDLER(ThumbRev16),
-        HANDLER(ThumbRevsh),
-
-        // Thumb32 handlers
-        HANDLER(ThumbBl),
-        HANDLER(ThumbBlxImm),
-
-        // Fused instruction handlers
-        HANDLER(FusedSubsBcc),
-        HANDLER(FusedSubsRegBcc),
-        HANDLER(FusedCmpBcc),
-        HANDLER(FusedCmpRegBcc),
-        HANDLER(FusedTstBcc),
-        HANDLER(FusedTstRegBcc),
-        HANDLER(FusedTeqBcc),
-        HANDLER(FusedTeqRegBcc),
-        HANDLER(ThumbFusedSubsBcc),
-        HANDLER(ThumbFusedCmpBcc),
-        HANDLER(ThumbFusedCmpRegBcc),
-        HANDLER(ThumbFusedTstBcc),
-        HANDLER(FusedAddCmpBcc),
-        // Unrolled loop handlers (hot block optimization)
-        HANDLER(ThumbUnrolledSubsLoop),
-        HANDLER(ArmUnrolledSubsLoop),
-        HANDLER(ThumbUnrolledCmpLoop),
-        // Coprocessor (CP15)
-        HANDLER(Mrc),
-        HANDLER(Mcr),
-        // Exclusive load/store
-        HANDLER(Ldrex),
-        HANDLER(Strex),
-        HANDLER(Ldrexb),
-        HANDLER(Strexb),
-        HANDLER(Ldrexh),
-        HANDLER(Strexh),
-        HANDLER(Ldrexd),
-        HANDLER(Strexd),
-        HANDLER(Clrex),
-        // Doubleword load/store
-        HANDLER(Ldrd),
-        HANDLER(Strd),
-        // Halfword multiplies
-        HANDLER(Smulxy),
-        HANDLER(Smlaxy),
-        HANDLER(Smulwy),
-        HANDLER(Smlawy),
-        HANDLER(Smlalxy),
-        // Decode-time specialized opcodes
-        HANDLER(LdrImm),
-        HANDLER(StrImm),
-        HANDLER(LdrBImm),
-        HANDLER(StrBImm),
-        HANDLER(LdrHImm),
-        HANDLER(StrHImm),
-        HANDLER(BlxImm),
-        // PC-source elimination
-        HANDLER(LdrLit),
-        HANDLER(PcSetup),
+#include "core/arm/fastinterp/fastinterp_dispatch.inc"
+#define FASTINTERP_UNUSED(name) HANDLER(Invalid),
+        // Trace-only opcodes never appear in basic blocks
+        FASTINTERP_TRACE_OPCODES(FASTINTERP_UNUSED)
+#undef FASTINTERP_UNUSED
     };
 #undef HANDLER
 
@@ -570,6 +342,15 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
         }                                                                                          \
     } while (0)
 
+#define ADVANCE_PC(size) SET_PC(GET_PC() + (size))
+
+#define ADVANCE2_AND_DISPATCH()                                                                    \
+    do {                                                                                           \
+        executed += inst->ticks;                                                                   \
+        ADVANCE_PC(2);                                                                             \
+        DISPATCH();                                                                                \
+    } while (0)
+
 #define ADVANCE_AND_DISPATCH()                                                                     \
     do {                                                                                           \
         executed += inst->ticks;                                                                   \
@@ -577,183 +358,7 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
         DISPATCH();                                                                                \
     } while (0)
 
-    // Helper to compute shifted operand 2 (with carry computation for flag-setting ops)
-    auto GetOp2 = [this, &inst](bool& carry) -> u32 {
-        if (inst->dp.rm == 0xFF) {
-            // Immediate: flags bit 0 = carry-out is imm bit 31,
-            // bit 1 = complemented (ORN stores the inverted immediate)
-            if (inst->dp.flags & 1) {
-                carry = ((inst->dp.imm >> 31) ^ (inst->dp.flags >> 1)) & 1;
-            }
-            return inst->dp.imm;
-        }
-        u32 rm_val = state_.regs[inst->dp.rm];
-        if (inst->dp.rs != 0xFF) {
-            // Register-specified shift amount
-            u8 shift_amt = state_.regs[inst->dp.rs] & 0xFF;
-            return ShiftReg(rm_val, inst->dp.shift_type, shift_amt, carry);
-        } else {
-            // Immediate shift amount
-            return ShiftImm(rm_val, inst->dp.shift_type, inst->dp.shift_imm, carry);
-        }
-    };
-
-    // Fast helper for non-flag-setting operations (skips carry computation)
-    auto GetOp2Fast = [this, &inst]() -> u32 {
-        if (inst->dp.rm == 0xFF) {
-            return inst->dp.imm;
-        }
-        u32 rm_val = state_.regs[inst->dp.rm];
-        // Fast path: no shift (LSL #0)
-        if (inst->dp.rs == 0xFF && inst->dp.shift_imm == 0 &&
-            inst->dp.shift_type == ShiftType::LSL) {
-            return rm_val;
-        }
-        if (inst->dp.rs != 0xFF) {
-            u8 shift_amt = state_.regs[inst->dp.rs] & 0xFF;
-            if (shift_amt == 0)
-                return rm_val;
-            return ShiftNoCarry(rm_val, inst->dp.shift_type, shift_amt);
-        } else {
-            return ShiftNoCarry(rm_val, inst->dp.shift_type, inst->dp.shift_imm);
-        }
-    };
-
-    // ========================================================================
-    // Memory Access Macros
-    // ========================================================================
-    // Macros rather than lambdas: capturing 'this' costs a closure in tight
-    // loops like LDM/STM.
-
-    u8** const local_page_ptrs = state_.page_pointers;
-
-// Fast-path read macros with direct page table access
-#define MEM_READ8(addr, result)                                                                    \
-    do {                                                                                           \
-        const u32 _addr = (addr);                                                                  \
-        const u8* _page = local_page_ptrs[_addr >> FASTINTERP_PAGE_BITS];                          \
-        if (__builtin_expect(_page != nullptr, 1)) {                                               \
-            (result) = _page[_addr & FASTINTERP_PAGE_MASK];                                        \
-        } else {                                                                                   \
-            (result) = memory_.Read8(_addr);                                                       \
-        }                                                                                          \
-    } while (0)
-
-#define MEM_READ16(addr, result)                                                                   \
-    do {                                                                                           \
-        const u32 _addr = (addr);                                                                  \
-        const u8* _page = local_page_ptrs[_addr >> FASTINTERP_PAGE_BITS];                          \
-        if (__builtin_expect(_page != nullptr, 1)) {                                               \
-            std::memcpy(&(result), &_page[_addr & FASTINTERP_PAGE_MASK], 2);                       \
-        } else {                                                                                   \
-            (result) = memory_.Read16(_addr);                                                      \
-        }                                                                                          \
-    } while (0)
-
-#define MEM_READ32(addr, result)                                                                   \
-    do {                                                                                           \
-        const u32 _addr = (addr);                                                                  \
-        const u8* _page = local_page_ptrs[_addr >> FASTINTERP_PAGE_BITS];                          \
-        if (__builtin_expect(_page != nullptr, 1)) {                                               \
-            std::memcpy(&(result), &_page[_addr & FASTINTERP_PAGE_MASK], 4);                       \
-        } else {                                                                                   \
-            (result) = memory_.Read32(_addr);                                                      \
-        }                                                                                          \
-    } while (0)
-
-// Fast-path write macros with direct page table access
-#define MEM_WRITE8(addr, value)                                                                    \
-    do {                                                                                           \
-        const u32 _addr = (addr);                                                                  \
-        const u8 _val = (value);                                                                   \
-        u8* _page = local_page_ptrs[_addr >> FASTINTERP_PAGE_BITS];                                \
-        if (__builtin_expect(_page != nullptr, 1)) {                                               \
-            _page[_addr & FASTINTERP_PAGE_MASK] = _val;                                            \
-        } else {                                                                                   \
-            memory_.Write8(_addr, _val);                                                           \
-        }                                                                                          \
-    } while (0)
-
-#define MEM_WRITE16(addr, value)                                                                   \
-    do {                                                                                           \
-        const u32 _addr = (addr);                                                                  \
-        const u16 _val = (value);                                                                  \
-        u8* _page = local_page_ptrs[_addr >> FASTINTERP_PAGE_BITS];                                \
-        if (__builtin_expect(_page != nullptr, 1)) {                                               \
-            std::memcpy(&_page[_addr & FASTINTERP_PAGE_MASK], &_val, 2);                           \
-        } else {                                                                                   \
-            memory_.Write16(_addr, _val);                                                          \
-        }                                                                                          \
-    } while (0)
-
-#define MEM_WRITE32(addr, value)                                                                   \
-    do {                                                                                           \
-        const u32 _addr = (addr);                                                                  \
-        const u32 _val = (value);                                                                  \
-        u8* _page = local_page_ptrs[_addr >> FASTINTERP_PAGE_BITS];                                \
-        if (__builtin_expect(_page != nullptr, 1)) {                                               \
-            std::memcpy(&_page[_addr & FASTINTERP_PAGE_MASK], &_val, 4);                           \
-        } else {                                                                                   \
-            memory_.Write32(_addr, _val);                                                          \
-        }                                                                                          \
-    } while (0)
-
-    // Expression-form counterparts of the statement-form MEM_* macros, used
-    // inline by the load/store, VFP, and Thumb handlers.
-    auto MemRead8 = [this, local_page_ptrs](u32 addr) -> u8 {
-        const u8* page = local_page_ptrs[addr >> FASTINTERP_PAGE_BITS];
-        if (__builtin_expect(page != nullptr, 1)) {
-            return page[addr & FASTINTERP_PAGE_MASK];
-        }
-        return memory_.Read8(addr);
-    };
-
-    auto MemRead16 = [this, local_page_ptrs](u32 addr) -> u16 {
-        const u8* page = local_page_ptrs[addr >> FASTINTERP_PAGE_BITS];
-        if (__builtin_expect(page != nullptr, 1)) {
-            u16 value;
-            std::memcpy(&value, &page[addr & FASTINTERP_PAGE_MASK], 2);
-            return value;
-        }
-        return memory_.Read16(addr);
-    };
-
-    auto MemRead32 = [this, local_page_ptrs](u32 addr) -> u32 {
-        const u8* page = local_page_ptrs[addr >> FASTINTERP_PAGE_BITS];
-        if (__builtin_expect(page != nullptr, 1)) {
-            u32 value;
-            std::memcpy(&value, &page[addr & FASTINTERP_PAGE_MASK], 4);
-            return value;
-        }
-        return memory_.Read32(addr);
-    };
-
-    auto MemWrite8 = [this, local_page_ptrs](u32 addr, u8 value) {
-        u8* page = local_page_ptrs[addr >> FASTINTERP_PAGE_BITS];
-        if (__builtin_expect(page != nullptr, 1)) {
-            page[addr & FASTINTERP_PAGE_MASK] = value;
-            return;
-        }
-        memory_.Write8(addr, value);
-    };
-
-    auto MemWrite16 = [this, local_page_ptrs](u32 addr, u16 value) {
-        u8* page = local_page_ptrs[addr >> FASTINTERP_PAGE_BITS];
-        if (__builtin_expect(page != nullptr, 1)) {
-            std::memcpy(&page[addr & FASTINTERP_PAGE_MASK], &value, 2);
-            return;
-        }
-        memory_.Write16(addr, value);
-    };
-
-    auto MemWrite32 = [this, local_page_ptrs](u32 addr, u32 value) {
-        u8* page = local_page_ptrs[addr >> FASTINTERP_PAGE_BITS];
-        if (__builtin_expect(page != nullptr, 1)) {
-            std::memcpy(&page[addr & FASTINTERP_PAGE_MASK], &value, 4);
-            return;
-        }
-        memory_.Write32(addr, value);
-    };
+#include "core/arm/fastinterp/fastinterp_env.inc"
 
     // Entry guard: poisoned blocks (inst_count = 0 from InvalidateRange/Clear)
     // must not execute their stale instructions.
@@ -786,6 +391,7 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
 #include "handlers/fused.inc"
     // clang-format on
 
+chain_indirect:
 chain:
     SYNC_PC();
 
@@ -819,7 +425,7 @@ chain:
 
         // Slow path: look up next block
         // Only cache if we don't already have a chain_target (don't thrash on alternating branches)
-        next = cache_.Lookup(next_pc);
+        next = block_cache_->Lookup(next_pc);
         if (next && next->IsThumb() == state_.thumb_mode) {
             if (!block->chain_target) {
                 block->chain_target = next; // Cache for next time
@@ -856,6 +462,8 @@ done:
 #undef DISPATCH
 #undef CHECK_COND
 #undef ADVANCE_AND_DISPATCH
+#undef ADVANCE2_AND_DISPATCH
+#undef ADVANCE_PC
 #undef MEM_READ8
 #undef MEM_READ16
 #undef MEM_READ32
@@ -989,29 +597,37 @@ u32 ARM_FastInterp::ShiftNoCarry(u32 value, ShiftType type, u8 amount) {
 }
 
 // ============================================================================
-// Memory Access
-// ============================================================================
-// Plain forwards to the memory system, for decode-time access (ExecuteBlock
-// uses the MEM_* fast paths instead).
-
-u16 ARM_FastInterp::ReadMemory16(u32 addr) {
-    return memory_.Read16(addr);
-}
-
-u32 ARM_FastInterp::ReadMemory32(u32 addr) {
-    return memory_.Read32(addr);
-}
-
-// ============================================================================
 // Cache, Page Table & Register Accessors
 // ============================================================================
 
+BlockCache& ARM_FastInterp::Cache() {
+    if (!block_cache_) {
+        block_cache_ = std::make_unique<BlockCache>();
+    }
+    return *block_cache_;
+}
+
+BlockDecoder ARM_FastInterp::Decoder() {
+    return {CodeReader{state_.page_pointers, &memory_}, state_.thumb_mode, fusion_stats_};
+}
+
 void ARM_FastInterp::ClearInstructionCache() {
-    cache_.Clear();
+    if (block_cache_) {
+        block_cache_->Clear();
+    }
+    for (const auto& store : stores_) {
+        store->RequestClear();
+    }
 }
 
 void ARM_FastInterp::InvalidateCacheRange(u32 start_address, std::size_t length) {
-    cache_.InvalidateRange(start_address, static_cast<u32>(length));
+    if (block_cache_) {
+        block_cache_->InvalidateRange(start_address, static_cast<u32>(length));
+    }
+    // The address space isn't known here, so every store gets it.
+    for (const auto& store : stores_) {
+        store->Invalidate(start_address, static_cast<u32>(length));
+    }
 }
 
 void ARM_FastInterp::ClearExclusiveState() {
@@ -1031,7 +647,11 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
     } else {
         state_.page_pointers = empty_page_table; // Never null
     }
-    ClearInstructionCache();
+    if (block_cache_) {
+        block_cache_->Clear();
+    }
+    // Traces are kept per address space.
+    store_ = nullptr;
 }
 
 std::shared_ptr<Memory::PageTable> ARM_FastInterp::GetPageTable() const {

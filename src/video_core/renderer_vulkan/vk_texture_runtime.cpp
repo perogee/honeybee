@@ -11,6 +11,7 @@
 #include <boost/container/static_vector.hpp>
 #include <vulkan/vulkan.hpp>
 #include "video_core/custom_textures/custom_tex_manager.h"
+#include "video_core/perf_counters.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
 #include "video_core/rasterizer_cache/surface_params.h"
 #include "video_core/renderer_vulkan/vk_blit_helper.h"
@@ -607,7 +608,7 @@ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
 
     const RecordParams params = {
         .aspect = source.Aspect(),
-        .filter = vk::Filter::eNearest,
+        .filter = MakeFilter(source.pixel_format),
         .pipeline_flags = source.PipelineStageFlags() | dest.PipelineStageFlags(),
         .src_access = source.AccessFlags(),
         .dst_access = dest.AccessFlags(),
@@ -781,6 +782,9 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
         (traits.aspect & vk::ImageAspectFlagBits::eColor) != vk::ImageAspectFlags{};
     if (is_color) {
         usage |= vk::ImageUsageFlagBits::eColorAttachment;
+        if (instance.IsAttachmentFetchSupported()) {
+            usage |= vk::ImageUsageFlagBits::eInputAttachment;
+        }
     }
     if (traits.native == vk::Format::eR8G8B8A8Unorm && traits.storage_support) {
         // Add Storage-usage support when available in case it is found out later that this is a
@@ -1028,6 +1032,7 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
 
 void Surface::Download(const VideoCore::BufferTextureCopy& download,
                        const VideoCore::StagingData& staging) {
+    VideoCore::Bump(VideoCore::g_perf_counters.surface_downloads);
     SCOPE_EXIT({
         scheduler.Finish();
         runtime.download_buffer.Commit(staging.size);
@@ -1370,8 +1375,9 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
     const auto src_type = up_scale ? Type::Base : Type::Scaled;
     const auto dst_type = up_scale ? Type::Scaled : Type::Base;
 
-    scheduler.Record([src_image = Image(src_type), aspect = Aspect(), filter = vk::Filter::eNearest,
-                      dst_image = Image(dst_type), blit](vk::CommandBuffer render_cmdbuf) {
+    scheduler.Record([src_image = Image(src_type), aspect = Aspect(),
+                      filter = MakeFilter(pixel_format), dst_image = Image(dst_type),
+                      blit](vk::CommandBuffer render_cmdbuf) {
         const std::array source_offsets = {
             vk::Offset3D{static_cast<s32>(blit.src_rect.left),
                          static_cast<s32>(blit.src_rect.bottom), 0},

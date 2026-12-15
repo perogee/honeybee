@@ -238,6 +238,12 @@ struct UserConfig {
     // Maximum size is limited by the maximum length of a x86_64 / arm64 jump.
     size_t code_cache_size = 128 * 1024 * 1024;  // bytes
 
+    /// Ahead-of-time compilation: how many A32::AotCompiler instances can be created, and the
+    /// code space reserved for each. The space is reserved next to the code cache (all of it must
+    /// stay within about 2GiB on x64 so blocks can jump to each other).
+    size_t aot_compilers = 0;
+    size_t aot_code_size = 64 * 1024 * 1024;  // bytes
+
     /// Internal use only
     bool very_verbose_debugging_output = false;
 };

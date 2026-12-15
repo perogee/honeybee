@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <boost/serialization/shared_ptr.hpp>
@@ -185,6 +186,31 @@ public:
 
     /// Prepare core for thread reschedule (if needed to correctly handle state)
     virtual void PrepareReschedule() = 0;
+
+    struct AheadOfTimeProgress {
+        std::size_t compiled = 0; ///< Code locations compiled so far.
+        std::size_t found = 0;    ///< Code locations found so far (grows while compiling).
+        bool done = true;
+    };
+
+    /**
+     * Starts preparing the loaded game's code before the game runs: compiling it on other threads
+     * (JIT) or finding what to decode (FastInterp). Returns false if this core doesn't do that.
+     */
+    virtual bool StartBootCompile() {
+        return false;
+    }
+
+    /**
+     * While the boot compile runs: makes finished code usable for up to `budget` and reports
+     * progress. Emulation thread, while the CPU isn't running.
+     */
+    virtual AheadOfTimeProgress StepBootCompile([[maybe_unused]] std::chrono::microseconds budget) {
+        return {};
+    }
+
+    /// Ends the boot wait: whatever is left compiles in the background, on fewer threads.
+    virtual void EndBootCompile() {}
 
     /**
      * Whether the backend allows to break with single instruction accuracy

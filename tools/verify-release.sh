@@ -10,7 +10,7 @@ set -euo pipefail
 #   ./verify-release.sh <owner/repo> <tag>
 #
 # Example:
-#   ./verify-release.sh azahar-emu/azahar 2126.0
+#   ./verify-release.sh perogee/honeybee v0.1.24
 #
 # Behavior:
 #   - Downloads all release assets

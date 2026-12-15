@@ -549,7 +549,12 @@ u64 GetSize(const std::string& filename) {
 
 u64 GetSize(const int fd) {
     file_stat_t buf;
+#if defined(_WIN32) && defined(HAVE_LIBRETRO) && !defined(_MSC_VER)
+    // MinGW libretro builds use _stat64 for file_stat_t; plain fstat takes struct stat.
+    if (_fstat64(fd, &buf) != 0) {
+#else
     if (fstat(fd, &buf) != 0) {
+#endif
         LOG_ERROR(Common_Filesystem, "GetSize: stat failed {}: {}", fd, GetLastErrorMsg());
         return 0;
     }
@@ -932,8 +937,31 @@ std::unordered_map<UserPath, std::string> g_paths;
 std::unordered_map<UserPath, std::string> g_default_paths;
 } // namespace
 
-void SetUserPath(const std::string& path) {
+/**
+ * Returns the user directory requested through the HONEYBEE_USER_DIR environment variable, if any.
+ * Useful to run a build against a portable user directory (e.g. for automated testing).
+ */
+static std::string GetUserPathOverride() {
+#ifdef _WIN32
+    const wchar_t* value = _wgetenv(L"HONEYBEE_USER_DIR");
+    std::string dir = value ? Common::UTF16ToUTF8(value) : std::string{};
+#else
+    const char* value = std::getenv("HONEYBEE_USER_DIR");
+    std::string dir = value ? value : std::string{};
+#endif
+    if (dir.empty()) {
+        return dir;
+    }
+    std::replace(dir.begin(), dir.end(), '\\', '/');
+    if (dir.back() != '/') {
+        dir.push_back('/');
+    }
+    return dir;
+}
+
+void SetUserPath(const std::string& path_) {
     std::string& user_path = g_paths[UserPath::UserDir];
+    const std::string path = path_.empty() ? GetUserPathOverride() : path_;
 
     if (!path.empty() && CreateFullPath(path)) {
         LOG_INFO(Common_Filesystem, "Using {} as the user directory", path);
@@ -943,15 +971,9 @@ void SetUserPath(const std::string& path) {
     } else {
 #ifdef _WIN32
         user_path = GetExeDirectory() + DIR_SEP USERDATA_DIR DIR_SEP;
-        std::string& legacy_citra_user_path = g_paths[UserPath::LegacyCitraUserDir];
-        std::string& legacy_lime3ds_user_path = g_paths[UserPath::LegacyLime3DSUserDir];
 
         if (!FileUtil::IsDirectory(user_path)) {
             user_path = AppDataRoamingDirectory() + DIR_SEP EMU_DATA_DIR DIR_SEP;
-            legacy_citra_user_path =
-                AppDataRoamingDirectory() + DIR_SEP LEGACY_CITRA_DATA_DIR DIR_SEP;
-            legacy_lime3ds_user_path =
-                AppDataRoamingDirectory() + DIR_SEP LEGACY_LIME3DS_DATA_DIR DIR_SEP;
         } else {
             LOG_INFO(Common_Filesystem, "Using the local user directory");
         }
@@ -963,8 +985,6 @@ void SetUserPath(const std::string& path) {
         g_paths.emplace(UserPath::ConfigDir, user_path + CONFIG_DIR DIR_SEP);
         g_paths.emplace(UserPath::CacheDir, user_path + CACHE_DIR DIR_SEP);
 #else
-        std::string& legacy_citra_user_path = g_paths[UserPath::LegacyCitraUserDir];
-        std::string& legacy_lime3ds_user_path = g_paths[UserPath::LegacyLime3DSUserDir];
         auto current_dir = FileUtil::GetCurrentDir();
         if (current_dir.has_value() &&
             FileUtil::Exists(current_dir.value() + USERDATA_DIR DIR_SEP)) {
@@ -974,27 +994,10 @@ void SetUserPath(const std::string& path) {
         } else {
             std::string data_dir = GetUserDirectory("XDG_DATA_HOME") + DIR_SEP EMU_DATA_DIR DIR_SEP;
 
-            std::string legacy_citra_data_dir =
-                GetUserDirectory("XDG_DATA_HOME") + DIR_SEP LEGACY_CITRA_DATA_DIR DIR_SEP;
-            std::string legacy_lime3ds_data_dir =
-                GetUserDirectory("XDG_DATA_HOME") + DIR_SEP LEGACY_LIME3DS_DATA_DIR DIR_SEP;
             std::string config_dir =
                 GetUserDirectory("XDG_CONFIG_HOME") + DIR_SEP EMU_DATA_DIR DIR_SEP;
             std::string cache_dir =
                 GetUserDirectory("XDG_CACHE_HOME") + DIR_SEP EMU_DATA_DIR DIR_SEP;
-
-            g_paths.emplace(UserPath::LegacyCitraConfigDir,
-                            GetUserDirectory("XDG_CONFIG_HOME") +
-                                DIR_SEP LEGACY_CITRA_DATA_DIR DIR_SEP);
-            g_paths.emplace(UserPath::LegacyCitraCacheDir,
-                            GetUserDirectory("XDG_CACHE_HOME") +
-                                DIR_SEP LEGACY_CITRA_DATA_DIR DIR_SEP);
-            g_paths.emplace(UserPath::LegacyLime3DSConfigDir,
-                            GetUserDirectory("XDG_CONFIG_HOME") +
-                                DIR_SEP LEGACY_LIME3DS_DATA_DIR DIR_SEP);
-            g_paths.emplace(UserPath::LegacyLime3DSCacheDir,
-                            GetUserDirectory("XDG_CACHE_HOME") +
-                                DIR_SEP LEGACY_LIME3DS_DATA_DIR DIR_SEP);
 
 #if defined(__APPLE__)
             // If XDG directories don't already exist from a previous setup, use standard macOS
@@ -1002,18 +1005,12 @@ void SetUserPath(const std::string& path) {
             if (!FileUtil::Exists(data_dir) && !FileUtil::Exists(config_dir) &&
                 !FileUtil::Exists(cache_dir)) {
                 data_dir = GetHomeDirectory() + DIR_SEP EMU_APPLE_DATA_DIR DIR_SEP;
-                legacy_citra_data_dir =
-                    GetHomeDirectory() + DIR_SEP LEGACY_CITRA_APPLE_DATA_DIR DIR_SEP;
-                legacy_lime3ds_data_dir =
-                    GetHomeDirectory() + DIR_SEP LEGACY_LIME3DS_APPLE_DATA_DIR DIR_SEP;
                 config_dir = data_dir + CONFIG_DIR DIR_SEP;
                 cache_dir = data_dir + CACHE_DIR DIR_SEP;
             }
 #endif
 
             user_path = data_dir;
-            legacy_citra_user_path = legacy_citra_data_dir;
-            legacy_lime3ds_user_path = legacy_lime3ds_data_dir;
             g_paths.emplace(UserPath::ConfigDir, config_dir);
             g_paths.emplace(UserPath::CacheDir, cache_dir);
         }
@@ -1057,10 +1054,10 @@ bool StringReplace(std::string& haystack, const std::string& a, const std::strin
 
 std::string SerializePath(const std::string& input, bool is_saving) {
     auto result = input;
-    StringReplace(result, "%CITRA_ROM_FILE%", g_currentRomPath, is_saving);
-    StringReplace(result, "%CITRA_USER_DIR%", GetUserPath(UserPath::UserDir), is_saving);
-    StringReplace(result, "%CITRA_USER_SDMC%", GetUserPath(UserPath::SDMCDir), is_saving);
-    StringReplace(result, "%CITRA_USER_NAND%", GetUserPath(UserPath::NANDDir), is_saving);
+    StringReplace(result, "%HONEYBEE_ROM_FILE%", g_currentRomPath, is_saving);
+    StringReplace(result, "%HONEYBEE_USER_DIR%", GetUserPath(UserPath::UserDir), is_saving);
+    StringReplace(result, "%HONEYBEE_USER_SDMC%", GetUserPath(UserPath::SDMCDir), is_saving);
+    StringReplace(result, "%HONEYBEE_USER_NAND%", GetUserPath(UserPath::NANDDir), is_saving);
     return result;
 }
 

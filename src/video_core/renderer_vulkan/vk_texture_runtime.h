@@ -357,6 +357,11 @@ public:
         return res_scale;
     }
 
+    /// Size of the attachments, scaled.
+    [[nodiscard]] vk::Extent2D Extent() const noexcept {
+        return {width, height};
+    }
+
 private:
     const Instance& instance;
     std::array<vk::Image, 2> images{};

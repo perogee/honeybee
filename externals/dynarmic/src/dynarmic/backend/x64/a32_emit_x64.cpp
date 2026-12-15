@@ -79,16 +79,18 @@ FP::FPCR A32EmitContext::FPCR(bool fpcr_controlled) const {
     return fpcr_controlled ? fpcr : fpcr.ASIMDStandardValue();
 }
 
-A32EmitX64::A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_interface)
-        : EmitX64(code), conf(std::move(conf)), jit_interface(jit_interface) {
+A32EmitX64::A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_interface, A32EmitX64* aot_main)
+        : EmitX64(code, aot_main != nullptr), conf(std::move(conf)), jit_interface(jit_interface), fast_dispatch_table_ptr(aot_main ? aot_main->fast_dispatch_table.data() : fast_dispatch_table.data()) {
     GenFastmemFallbacks();
     GenTerminalHandlers();
     code.PreludeComplete();
     ClearFastDispatchTable();
 
-    exception_handler.SetFastmemCallback([this](u64 rip_) {
-        return FastmemCallback(rip_);
-    });
+    if (!aot) {
+        exception_handler.SetFastmemCallback([this](u64 rip_) {
+            return FastmemCallback(rip_);
+        });
+    }
 }
 
 A32EmitX64::~A32EmitX64() = default;
@@ -172,10 +174,18 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
     const A32::LocationDescriptor descriptor{block.Location()};
     const A32::LocationDescriptor end_location{block.EndLocation()};
 
-    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() - 1);
-    block_ranges.AddRange(range, descriptor);
+    if (!aot) {
+        const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() - 1);
+        block_ranges.AddRange(range, descriptor);
+    }
 
     return RegisterBlock(descriptor, entrypoint, size);
+}
+
+void A32EmitX64::AdoptBlock(AotBlock& aot_block, u32 end_pc) {
+    const A32::LocationDescriptor descriptor{aot_block.descriptor};
+    block_ranges.AddRange(boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_pc - 1), aot_block.descriptor);
+    EmitX64::AdoptBlock(aot_block);
 }
 
 void A32EmitX64::ClearCache() {
@@ -206,7 +216,8 @@ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
 }
 
 void A32EmitX64::ClearFastDispatchTable() {
-    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
+    // An AOT emitter shares the main emitter's table, which is in use by the running Jit.
+    if (!aot && conf.HasOptimization(OptimizationFlag::FastDispatch)) {
         fast_dispatch_table.fill({});
     }
 }
@@ -223,6 +234,16 @@ void A32EmitX64::GenTerminalHandlers() {
     };
 
     Xbyak::Label fast_dispatch_cache_miss, rsb_cache_miss;
+
+    // Where exits to blocks that don't exist yet go. A linked exit continues straight into its
+    // target, so this must do the same: going through the dispatcher instead would check the cycle
+    // count once more, and where a time slice ends would depend on whether the target happens to
+    // be compiled yet, which with ahead-of-time compilation depends on the host's timing.
+    code.align();
+    terminal_handler_link_miss = code.getCurr<const void*>();
+    code.LookupBlock();
+    code.jmp(rax);
+    PerfMapRegister(terminal_handler_link_miss, code.getCurr(), "a32_terminal_handler_link_miss");
 
     code.align();
     terminal_handler_pop_rsb_hint = code.getCurr<const void*>();
@@ -246,7 +267,7 @@ void A32EmitX64::GenTerminalHandlers() {
         terminal_handler_fast_dispatch_hint = code.getCurr<const void*>();
         calculate_location_descriptor();
         code.L(rsb_cache_miss);
-        code.mov(r12, reinterpret_cast<u64>(fast_dispatch_table.data()));
+        code.mov(r12, reinterpret_cast<u64>(fast_dispatch_table_ptr));
         code.mov(rbp, rbx);
         if (code.HasHostFeature(HostFeature::SSE42)) {
             code.crc32(rbp, r12);
@@ -265,7 +286,7 @@ void A32EmitX64::GenTerminalHandlers() {
 
         code.align();
         fast_dispatch_table_lookup = code.getCurr<FastDispatchEntry& (*)(u64)>();
-        code.mov(code.ABI_PARAM2, reinterpret_cast<u64>(fast_dispatch_table.data()));
+        code.mov(code.ABI_PARAM2, reinterpret_cast<u64>(fast_dispatch_table_ptr));
         if (code.HasHostFeature(HostFeature::SSE42)) {
             code.crc32(code.ABI_PARAM1, code.ABI_PARAM2);
         }
@@ -1251,7 +1272,7 @@ void A32EmitX64::EmitPatchJg(const IR::LocationDescriptor& target_desc, CodePtr 
         code.jg(target_code_ptr);
     } else {
         code.mov(MJitStateReg(A32::Reg::PC), A32::LocationDescriptor{target_desc}.PC());
-        code.jg(code.GetReturnFromRunCodeAddress());
+        code.jg(terminal_handler_link_miss);
     }
     code.EnsurePatchLocationSize(patch_location, 14);
 }
@@ -1262,7 +1283,7 @@ void A32EmitX64::EmitPatchJz(const IR::LocationDescriptor& target_desc, CodePtr 
         code.jz(target_code_ptr);
     } else {
         code.mov(MJitStateReg(A32::Reg::PC), A32::LocationDescriptor{target_desc}.PC());
-        code.jz(code.GetReturnFromRunCodeAddress());
+        code.jz(terminal_handler_link_miss);
     }
     code.EnsurePatchLocationSize(patch_location, 14);
 }
@@ -1273,14 +1294,14 @@ void A32EmitX64::EmitPatchJmp(const IR::LocationDescriptor& target_desc, CodePtr
         code.jmp(target_code_ptr);
     } else {
         code.mov(MJitStateReg(A32::Reg::PC), A32::LocationDescriptor{target_desc}.PC());
-        code.jmp(code.GetReturnFromRunCodeAddress());
+        code.jmp(terminal_handler_link_miss);
     }
     code.EnsurePatchLocationSize(patch_location, 13);
 }
 
 void A32EmitX64::EmitPatchMovRcx(CodePtr target_code_ptr) {
     if (!target_code_ptr) {
-        target_code_ptr = code.GetReturnFromRunCodeAddress();
+        target_code_ptr = terminal_handler_link_miss;
     }
     const CodePtr patch_location = code.getCurr();
     code.mov(code.rcx, reinterpret_cast<u64>(target_code_ptr));

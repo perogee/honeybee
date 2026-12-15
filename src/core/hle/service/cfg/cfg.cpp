@@ -33,7 +33,7 @@
 #include "core/hw/unique_data.h"
 #include "core/loader/loader.h"
 #ifdef HAVE_LIBRETRO
-#include "citra_libretro/core_settings.h"
+#include "honeybee_libretro/core_settings.h"
 #endif
 
 SERVICE_CONSTRUCT_IMPL(Service::CFG::Module)

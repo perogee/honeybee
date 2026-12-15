@@ -6,6 +6,8 @@
 
 #include <mutex>
 #include <optional>
+#include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <tsl/robin_map.h>
 
@@ -26,7 +28,7 @@ class PipelineCache;
 
 class ShaderDiskCache {
 public:
-    ShaderDiskCache(PipelineCache& _parent, u64 _title_id) : parent(_parent), title_id(_title_id) {}
+    ShaderDiskCache(PipelineCache& _parent, u64 _title_id);
 
     void Init(const std::atomic_bool& stop_loading,
               const VideoCore::DiskResourceLoadCallback& callback);
@@ -345,11 +347,54 @@ private:
     PipelineCache& parent;
     u64 title_id;
 
-    std::unordered_map<u64, Shader> programmable_vertex_cache;
-    std::unordered_map<u64, Shader*> programmable_vertex_map;
-    std::unordered_set<u64> known_vertex_programs;
+    /**
+     * The shader of a configuration. Different configurations often generate the same code (games
+     * leave old code in the program memory, for example). They share one shader and its ID, and so
+     * their pipelines too. A worker finds that out; until then this isn't done.
+     */
+    struct SharedShader : Common::AsyncHandle {
+        Shader* shader{}; ///< nullptr if it can't be generated
+        u64 id{};         ///< The first configuration that generated this code
 
-    std::unordered_map<u64, Shader> fragment_shaders;
+        void Set(Shader* shader_, u64 id_) {
+            shader = shader_;
+            id = id_;
+            MarkDone();
+        }
+    };
+
+    /// All shaders of a stage by the hash of their code.
+    struct SharedCode {
+        std::mutex mutex;
+        std::unordered_map<u64, Shader> shaders;
+        std::unordered_map<u64, u64> ids;
+
+        /**
+         * Finds the shader with this code, or adds one that the caller has to compile.
+         * @returns the shader, its ID and whether it's new
+         */
+        std::tuple<Shader*, u64, bool> Get(u64 code_hash, u64 config_hash,
+                                           const Instance& instance);
+        void Clear();
+    };
+
+    /**
+     * Points the configuration to the shader with this code, which is compiled if it's new.
+     * @param config If given, the shader also gets a quick version, if it can have one.
+     */
+    void ShareFragmentShader(SharedShader& entry, u64 config_hash, std::span<const u32> spirv,
+                             const Pica::Shader::FSConfig* config = nullptr);
+
+    SharedCode vertex_code;
+    std::unordered_map<u64, SharedShader> programmable_vertex_map;
+    std::unordered_set<u64> known_vertex_programs;
+    std::mutex vs_append_mutex;
+
+    SharedCode fragment_code;
+    std::unordered_map<u64, SharedShader> fragment_shaders;
+
+    /// Stands for the shader of a configuration whose code isn't known yet. It's never done.
+    Shader unknown_shader;
 
     std::unordered_map<size_t, Shader> fixed_geometry_shaders;
     std::unordered_set<u64> known_geometry_shaders;

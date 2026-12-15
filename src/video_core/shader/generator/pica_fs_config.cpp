@@ -37,6 +37,11 @@ void FramebufferConfig::ApplyProfile(const Profile& profile) {
         logic_op.Assign(requested_logic_op);
     }
 
+    if (profile.has_hardware_scissor &&
+        scissor_test_mode == Pica::RasterizerRegs::ScissorMode::Include) {
+        scissor_test_mode.Assign(Pica::RasterizerRegs::ScissorMode::Disabled);
+    }
+
     // Check if we don't need blend min/max emulation.
     if ((profile.has_blend_minmax_factor || profile.is_vulkan) && alphablend_enable) {
         requested_rgb_blend.SetMinMaxEmulationDisabled();

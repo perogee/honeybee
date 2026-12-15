@@ -183,7 +183,9 @@ vec4 secondary_fragment_color = vec4(0.0);
     if (config.framebuffer.shadow_rendering) {
         WriteShadow();
     } else {
-        out += "gl_FragDepth = depth;\n";
+        if (WritesDepth()) {
+            out += "gl_FragDepth = depth;\n";
+        }
         // Round the final fragment color to maintain the PICA's 8 bits of precision
         out += "combiner_output = byteround(combiner_output);\n";
         WriteBlending();
@@ -196,7 +198,16 @@ vec4 secondary_fragment_color = vec4(0.0);
     return out;
 }
 
+bool FragmentModule::WritesDepth() const {
+    return !profile.has_vertex_depth_range ||
+           config.framebuffer.depthmap_enable == RasterizerRegs::DepthBuffering::WBuffering;
+}
+
 void FragmentModule::WriteDepth() {
+    if (!WritesDepth()) {
+        out += "float depth = gl_FragCoord.z;\n";
+        return;
+    }
     // The PICA depth range is [-1, 0]. The vertex shader outputs the negated Z value, otherwise
     // unmodified. When the depth range is [-1, 1], it is converted into [near, far] = [0, 1].
     // This compresses our effective range into [0.5, 1]. To account for this we un-negate the value
@@ -559,8 +570,10 @@ void FragmentModule::WriteLighting() {
 
     // Rotate the surface-local normal by the interpolated normal quaternion to convert it to
     // eyespace.
-    out += "vec4 normalized_normquat = normalize(normquat);\n"
-           "vec3 normal = quaternion_rotate(normalized_normquat, surface_normal);\n"
+    out += use_quaternion_derivatives ? "vec4 normalized_normquat = "
+                                        "normalize(CorrectQuaternion(normquat, gl_BaryCoordEXT));\n"
+                                      : "vec4 normalized_normquat = normalize(normquat);\n";
+    out += "vec3 normal = quaternion_rotate(normalized_normquat, surface_normal);\n"
            "vec3 tangent = quaternion_rotate(normalized_normquat, surface_tangent);\n";
 
     if (lighting.enable_shadow) {
@@ -882,7 +895,7 @@ void FragmentModule::WriteLogicOp() {
         // Take the color output as-is
         break;
     case FramebufferRegs::LogicOp::CopyInverted:
-        out += "color = ~color;\n";
+        out += "color = vec4(1.0) - color;\n";
         break;
     case FramebufferRegs::LogicOp::NoOp:
         // We need to discard the color, but not necessarily the depth. This is not possible
@@ -1243,6 +1256,10 @@ void FragmentModule::DefineExtensions() {
             out += "#define gl_BaryCoord gl_BaryCoordNV\n";
         } else {
             use_fragment_shader_barycentric = false;
+            if (profile.has_only_barycentric_coordinates) {
+                use_quaternion_derivatives = true;
+                out += "#extension GL_EXT_fragment_shader_barycentric : enable\n";
+            }
         }
     }
     if (config.framebuffer.requested_rgb_blend.RequiresMinMaxEmulation() ||
@@ -1300,7 +1317,6 @@ void FragmentModule::DefineBindingsVK() {
     const auto texture_type = config.texture.texture0_type.Value();
     const auto sampler_tex0 = [&] {
         switch (texture_type) {
-        case TextureType::Shadow2D:
         case TextureType::ShadowCube:
             return "usampler2D";
         case TextureType::TextureCube:
@@ -1312,13 +1328,24 @@ void FragmentModule::DefineBindingsVK() {
     for (u32 i = 0; i < 3; i++) {
         const auto sampler = i == 0 ? sampler_tex0 : "sampler2D";
         const auto num_descriptors = i == 0 && texture_type == TextureType::ShadowCube ? "[6]" : "";
-        out += fmt::format("layout(set = 1, binding = {0}) uniform {1} tex{0}{2};\n", i, sampler,
-                           num_descriptors);
+        // Binding 0 is always a float 2D image: cube maps use binding 3, shadow cube faces use
+        // binding 4 and Shadow2D is read from the shadow storage image (set 2, binding 0).
+        u32 binding = i;
+        if (i == 0 && texture_type == TextureType::TextureCube) {
+            binding = 3;
+        } else if (i == 0 && texture_type == TextureType::ShadowCube) {
+            binding = 4;
+        }
+        out += fmt::format("layout(set = 1, binding = {1}) uniform {2} tex{0}{3};\n", i, binding,
+                           sampler, num_descriptors);
     }
 
     // Utility textures
     if (config.framebuffer.shadow_rendering) {
         out += "layout(set = 2, binding = 0, r32ui) uniform uimage2D shadow_buffer;\n\n";
+    }
+    if (texture_type == TextureType::Shadow2D) {
+        out += "layout(set = 2, binding = 0, r32ui) uniform readonly uimage2D shadow_texture_px;\n";
     }
     if (user.use_custom_normal) {
         out += "layout(set = 2, binding = 1) uniform sampler2D tex_normal;\n";
@@ -1420,6 +1447,9 @@ float LookupLightingLUTSigned(int lut_index, float pos) {
 }
 )";
 
+    if (use_quaternion_derivatives) {
+        out += QuaternionDerivativesDef;
+    }
     if (use_fragment_shader_barycentric) {
         out += R"(
 bool AreQuaternionsOpposite(vec4 qa, vec4 qb) {
@@ -1469,9 +1499,9 @@ float mix2(vec4 s, vec2 a) {
             if (profile.is_vulkan) {
                 out += R"(
 float SampleShadow2D(ivec2 uv, uint z) {
-    if (any(bvec4(lessThan(uv, ivec2(0)), greaterThanEqual(uv, textureSize(tex0, 0)))))
+    if (any(bvec4(lessThan(uv, ivec2(0)), greaterThanEqual(uv, imageSize(shadow_texture_px)))))
         return 1.0;
-    return CompareShadow(texelFetch(tex0, uv, 0).x, z);
+    return CompareShadow(imageLoad(shadow_texture_px, uv).x, z);
 }
 
 vec4 shadowTexture(vec2 uv, float w) {
@@ -1481,7 +1511,7 @@ vec4 shadowTexture(vec2 uv, float w) {
                 }
                 out += R"(
     uint z = uint(max(0, int(min(abs(w), 1.0) * float(0xFFFFFF)) - shadow_texture_bias));
-    vec2 coord = vec2(textureSize(tex0, 0)) * uv - vec2(0.5);
+    vec2 coord = vec2(imageSize(shadow_texture_px)) * uv - vec2(0.5);
     vec2 coord_floor = floor(coord);
     vec2 f = coord - coord_floor;
     ivec2 i = ivec2(coord_floor);
@@ -1760,6 +1790,32 @@ void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
 
     out += "\n}\n";
 }
+
+const std::string_view QuaternionDerivativesDef = R"(
+// Flips the quaternions of a triangle's corners that are opposite to the first one's before they
+// are interpolated, given only the result without that. It changes linearly with the barycentric
+// coordinates, so the values at the corners follow from how both change to the next pixels.
+vec4 CorrectQuaternion(vec4 quat, vec3 bary) {
+    vec4 quat_dx = dFdx(quat);
+    vec4 quat_dy = dFdy(quat);
+    vec2 bary_dx = dFdx(bary.xy);
+    vec2 bary_dy = dFdy(bary.xy);
+    float det = bary_dx.x * bary_dy.y - bary_dx.y * bary_dy.x;
+    vec4 edge_0 = (quat_dx * bary_dy.y - quat_dy * bary_dx.y) / det;
+    vec4 edge_1 = (quat_dy * bary_dx.x - quat_dx * bary_dy.x) / det;
+    vec4 quat_2 = quat - bary.x * edge_0 - bary.y * edge_1;
+    vec4 quat_0 = quat_2 + edge_0;
+    vec4 quat_1 = quat_2 + edge_1;
+    vec4 corrected = quat;
+    if (dot(quat_0, quat_1) < 0.0) {
+        corrected -= 2.0 * bary.y * quat_1;
+    }
+    if (dot(quat_0, quat_2) < 0.0) {
+        corrected -= 2.0 * bary.z * quat_2;
+    }
+    return corrected;
+}
+)";
 
 std::string GenerateFragmentShader(const FSConfig& config, const UserConfig& user,
                                    const Profile& profile) {

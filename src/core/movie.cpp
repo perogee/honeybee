@@ -16,6 +16,7 @@
 #include "common/file_util.h"
 #include "common/logging/log.h"
 #include "common/scm_rev.h"
+#include "common/settings.h"
 #include "common/swap.h"
 #include "common/timer.h"
 #include "core/core.h"
@@ -33,8 +34,14 @@ enum class ControllerStateType : u8 {
     Accelerometer,
     Gyroscope,
     IrRst,
-    ExtraHidResponse
+    ExtraHidResponse,
+    KeyboardAnswer, ///< An answer to the game's text prompt, followed by its text
+    KeyboardText,
+    Count,
 };
+
+/// Bytes of text in each KeyboardText state. A state with fewer ends the text.
+constexpr std::size_t KeyboardTextBytes = 5;
 
 #pragma pack(push, 1)
 struct ControllerState {
@@ -104,6 +111,17 @@ struct ControllerState {
                 BitField<20, 12, u32> c_stick_y;
             };
         } extra_hid_response;
+
+        struct {
+            u32_le pad_reading; ///< Pad readings before the game got the answer
+            u8 button;
+            u8 reserved;
+        } keyboard_answer;
+
+        struct {
+            u8 length;
+            std::array<u8, KeyboardTextBytes> bytes;
+        } keyboard_text;
     };
 };
 static_assert(sizeof(ControllerState) == 7, "ControllerState should be 7 bytes");
@@ -144,6 +162,9 @@ static u64 GetInputCount(std::span<const u8> input) {
     return input_count;
 }
 
+static_assert(static_cast<std::size_t>(ControllerStateType::Count) == 8,
+              "Movie::next_input needs a position for each type");
+
 Movie::Movie(const Core::System& system_) : system{system_} {}
 
 Movie::~Movie() = default;
@@ -154,6 +175,7 @@ void Movie::serialize(Archive& ar, const unsigned int file_version) {
     u64 _current_byte = static_cast<u64>(current_byte);
     ar & _current_byte;
     current_byte = static_cast<std::size_t>(_current_byte);
+    next_input.fill(current_byte);
     ar & current_input;
 
     std::vector<u8> recorded_input_ = recorded_input;
@@ -228,22 +250,106 @@ u64 Movie::GetTotalInputCount() const {
 
 void Movie::CheckInputEnd() {
     if (current_byte + sizeof(ControllerState) > recorded_input.size()) {
-        LOG_INFO(Movie, "Playback finished");
+        LOG_INFO(Movie, "Playback finished, {} inputs were read out of their recorded order",
+                 out_of_order_inputs);
         play_mode = PlayMode::MovieFinished;
         playback_completion_callback();
     }
 }
 
-void Movie::Play(Service::HID::PadState& pad_state, s16& circle_pad_x, s16& circle_pad_y) {
-    ControllerState s{};
-    std::memcpy(&s, &recorded_input[current_byte], sizeof(ControllerState));
-    current_byte += sizeof(ControllerState);
-    current_input++;
+bool Movie::TakeInput(ControllerStateType type, ControllerState& state) {
+    // Each kind of input is read in its own order. The order between the kinds depends on CPU
+    // timing, which differs slightly between the CPU backends; when one that played an input back
+    // early or late took the next input of any kind, both were lost and all later ones shifted.
+    std::size_t& position = next_input[static_cast<std::size_t>(type)];
+    for (; position + sizeof(ControllerState) <= recorded_input.size();
+         position += sizeof(ControllerState)) {
+        if (recorded_input[position] != static_cast<u8>(type)) {
+            continue;
+        }
+        std::memcpy(&state, &recorded_input[position], sizeof(ControllerState));
+        if (position != current_byte) {
+            ++out_of_order_inputs;
+        }
+        position += sizeof(ControllerState);
+        current_byte += sizeof(ControllerState);
+        return true;
+    }
+    current_byte = recorded_input.size(); // Nothing left to play: CheckInputEnd ends the movie.
+    return false;
+}
 
-    if (s.type != ControllerStateType::PadAndCircle) {
-        LOG_ERROR(Movie,
-                  "Expected to read type {}, but found {}. Your playback will be out of sync",
-                  static_cast<int>(ControllerStateType::PadAndCircle), s.type);
+std::optional<std::size_t> Movie::FindInput(ControllerStateType type) const {
+    for (std::size_t position = next_input[static_cast<std::size_t>(type)];
+         position + sizeof(ControllerState) <= recorded_input.size();
+         position += sizeof(ControllerState)) {
+        if (recorded_input[position] == static_cast<u8>(type)) {
+            return position;
+        }
+    }
+    return std::nullopt;
+}
+
+bool Movie::HasKeyboardAnswer() const {
+    return play_mode == PlayMode::Playing && FindInput(ControllerStateType::KeyboardAnswer);
+}
+
+bool Movie::PlayKeyboardAnswer(std::string& text, u8& button) {
+    const auto position = FindInput(ControllerStateType::KeyboardAnswer);
+    if (play_mode != PlayMode::Playing || !position) {
+        return false;
+    }
+    ControllerState s{};
+    std::memcpy(&s, &recorded_input[*position], sizeof(ControllerState));
+    if (current_input < s.keyboard_answer.pad_reading) {
+        return false; // The game got it later.
+    }
+    TakeInput(ControllerStateType::KeyboardAnswer, s);
+    button = s.keyboard_answer.button;
+    text.clear();
+    while (TakeInput(ControllerStateType::KeyboardText, s)) {
+        const std::size_t length = std::min<std::size_t>(s.keyboard_text.length, KeyboardTextBytes);
+        text.append(s.keyboard_text.bytes.begin(), s.keyboard_text.bytes.begin() + length);
+        if (length < KeyboardTextBytes) {
+            break;
+        }
+    }
+    CheckInputEnd();
+    return true;
+}
+
+void Movie::RecordKeyboardAnswer(const std::string& text, u8 button) {
+    if (play_mode == PlayMode::Playing) {
+        LOG_INFO(Movie,
+                 "The game got text that isn't in the recording, at pad reading {}, button {}",
+                 current_input, button);
+    }
+    if (play_mode != PlayMode::Recording) {
+        return;
+    }
+    ControllerState s{};
+    s.type = ControllerStateType::KeyboardAnswer;
+    s.keyboard_answer.pad_reading = static_cast<u32>(current_input);
+    s.keyboard_answer.button = button;
+    Record(s);
+    // Always ends with a short state, an empty one if the text fills the last one.
+    for (std::size_t offset = 0;; offset += KeyboardTextBytes) {
+        const std::size_t length = std::min(KeyboardTextBytes, text.size() - offset);
+        s = {};
+        s.type = ControllerStateType::KeyboardText;
+        s.keyboard_text.length = static_cast<u8>(length);
+        std::memcpy(s.keyboard_text.bytes.data(), text.data() + offset, length);
+        Record(s);
+        if (length < KeyboardTextBytes) {
+            break;
+        }
+    }
+}
+
+void Movie::Play(Service::HID::PadState& pad_state, s16& circle_pad_x, s16& circle_pad_y) {
+    current_input++;
+    ControllerState s{};
+    if (!TakeInput(ControllerStateType::PadAndCircle, s)) {
         return;
     }
 
@@ -268,13 +374,7 @@ void Movie::Play(Service::HID::PadState& pad_state, s16& circle_pad_x, s16& circ
 
 void Movie::Play(Service::HID::TouchDataEntry& touch_data) {
     ControllerState s{};
-    std::memcpy(&s, &recorded_input[current_byte], sizeof(ControllerState));
-    current_byte += sizeof(ControllerState);
-
-    if (s.type != ControllerStateType::Touch) {
-        LOG_ERROR(Movie,
-                  "Expected to read type {}, but found {}. Your playback will be out of sync",
-                  static_cast<int>(ControllerStateType::Touch), s.type);
+    if (!TakeInput(ControllerStateType::Touch, s)) {
         return;
     }
 
@@ -285,13 +385,7 @@ void Movie::Play(Service::HID::TouchDataEntry& touch_data) {
 
 void Movie::Play(Service::HID::AccelerometerDataEntry& accelerometer_data) {
     ControllerState s{};
-    std::memcpy(&s, &recorded_input[current_byte], sizeof(ControllerState));
-    current_byte += sizeof(ControllerState);
-
-    if (s.type != ControllerStateType::Accelerometer) {
-        LOG_ERROR(Movie,
-                  "Expected to read type {}, but found {}. Your playback will be out of sync",
-                  static_cast<int>(ControllerStateType::Accelerometer), s.type);
+    if (!TakeInput(ControllerStateType::Accelerometer, s)) {
         return;
     }
 
@@ -302,13 +396,7 @@ void Movie::Play(Service::HID::AccelerometerDataEntry& accelerometer_data) {
 
 void Movie::Play(Service::HID::GyroscopeDataEntry& gyroscope_data) {
     ControllerState s{};
-    std::memcpy(&s, &recorded_input[current_byte], sizeof(ControllerState));
-    current_byte += sizeof(ControllerState);
-
-    if (s.type != ControllerStateType::Gyroscope) {
-        LOG_ERROR(Movie,
-                  "Expected to read type {}, but found {}. Your playback will be out of sync",
-                  static_cast<int>(ControllerStateType::Gyroscope), s.type);
+    if (!TakeInput(ControllerStateType::Gyroscope, s)) {
         return;
     }
 
@@ -319,13 +407,7 @@ void Movie::Play(Service::HID::GyroscopeDataEntry& gyroscope_data) {
 
 void Movie::Play(Service::IR::PadState& pad_state, s16& c_stick_x, s16& c_stick_y) {
     ControllerState s{};
-    std::memcpy(&s, &recorded_input[current_byte], sizeof(ControllerState));
-    current_byte += sizeof(ControllerState);
-
-    if (s.type != ControllerStateType::IrRst) {
-        LOG_ERROR(Movie,
-                  "Expected to read type {}, but found {}. Your playback will be out of sync",
-                  static_cast<int>(ControllerStateType::IrRst), s.type);
+    if (!TakeInput(ControllerStateType::IrRst, s)) {
         return;
     }
 
@@ -337,13 +419,7 @@ void Movie::Play(Service::IR::PadState& pad_state, s16& c_stick_x, s16& c_stick_
 
 void Movie::Play(Service::IR::ExtraHIDResponse& extra_hid_response) {
     ControllerState s{};
-    std::memcpy(&s, &recorded_input[current_byte], sizeof(ControllerState));
-    current_byte += sizeof(ControllerState);
-
-    if (s.type != ControllerStateType::ExtraHidResponse) {
-        LOG_ERROR(Movie,
-                  "Expected to read type {}, but found {}. Your playback will be out of sync",
-                  static_cast<int>(ControllerStateType::ExtraHidResponse), s.type);
+    if (!TakeInput(ControllerStateType::ExtraHidResponse, s)) {
         return;
     }
 
@@ -468,9 +544,7 @@ Movie::ValidationResult Movie::ValidateHeader(const CTMHeader& header) const {
 
     std::string revision = fmt::format("{:02x}", fmt::join(header.revision, ""));
     if (revision != Common::g_scm_rev) {
-        LOG_WARNING(
-            Movie, // Refers to Citra intentionally, movie may be from Citra instead of Azahar
-            "This movie was created on a different version of Citra, playback may desync");
+        LOG_WARNING(Movie, "This movie was made with a different build, playback may desync");
         return ValidationResult::RevisionDismatch;
     }
 
@@ -521,6 +595,24 @@ void Movie::SetPlaybackCompletionCallback(std::function<void()> completion_callb
     playback_completion_callback = completion_callback;
 }
 
+// Asynchronous HLE operations (file system with async_fs_operations, which is on by default) wake
+// the emulated thread when the host finishes them, so their completion point in emulated time
+// depends on disk speed and host load. A movie replayed that way diverges from its recording, so
+// they run deterministically while a movie is recorded or played back.
+void Movie::ForceDeterministicAsync() {
+    if (!saved_deterministic_async) {
+        saved_deterministic_async = Settings::values.deterministic_async_operations.GetValue();
+    }
+    Settings::values.deterministic_async_operations.SetValue(true);
+}
+
+void Movie::RestoreAsyncMode() {
+    if (saved_deterministic_async) {
+        Settings::values.deterministic_async_operations.SetValue(*saved_deterministic_async);
+        saved_deterministic_async.reset();
+    }
+}
+
 void Movie::StartPlayback(const std::string& movie_file) {
     LOG_INFO(Movie, "Loading Movie for playback");
     FileUtil::IOFile save_record(movie_file, "rb");
@@ -544,11 +636,14 @@ void Movie::StartPlayback(const std::string& movie_file) {
             save_record.ReadArray(recorded_input.data(), recorded_input.size());
 
             current_byte = 0;
+            next_input.fill(0);
+            out_of_order_inputs = 0;
             current_input = 0;
             id = header.id;
             program_id = header.program_id;
 
             LOG_INFO(Movie, "Loaded Movie, ID: {:016X}", id);
+            ForceDeterministicAsync();
         }
     } else {
         LOG_ERROR(Movie, "Failed to playback movie: Unable to open '{}'", movie_file);
@@ -570,6 +665,7 @@ void Movie::StartRecording(const std::string& movie_file, const std::string& aut
     system.GetAppLoader().ReadProgramId(program_id);
 
     LOG_INFO(Movie, "Enabling Movie recording, ID: {:016X}", id);
+    ForceDeterministicAsync();
 }
 
 void Movie::SetReadOnly(bool read_only_) {
@@ -675,6 +771,7 @@ void Movie::Shutdown() {
     init_time = 0;
     base_ticks = -1;
     id = 0;
+    RestoreAsyncMode();
 }
 
 template <typename... Targs>

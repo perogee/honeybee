@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <chrono>
+#include <vector>
 #include "common/common_types.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/rasterizer_interface.h"
@@ -104,6 +106,14 @@ public:
     void RequestScreenshot(void* data, std::function<void(bool)> callback,
                            const Layout::FramebufferLayout& layout);
 
+    /**
+     * Testing aid: with HONEYBEE_SCREENSHOT_FRAMES=<n,n,...> and HONEYBEE_SCREENSHOT_DIR=<dir>,
+     * requests a screenshot of exactly those frames (counted like the perf log's rows, from 1),
+     * saved as <dir>/frame-<n>.bmp. Renderers call it right before rendering a requested
+     * screenshot.
+     */
+    void RequestFrameScreenshot();
+
 protected:
     Core::System& system;
     RendererSettings settings;
@@ -113,6 +123,11 @@ protected:
 protected:
     f32 current_fps = 0.0f; /// Current framerate, should be set by the renderer
     u64 current_frame = 0;  /// Current frame, should be set by the renderer
+    /// Start of the current frame's emulation work, for the per-frame perf log
+    std::chrono::steady_clock::time_point frame_work_start = std::chrono::steady_clock::now();
+
+private:
+    std::vector<u8> frame_screenshot;
 };
 
 } // namespace VideoCore

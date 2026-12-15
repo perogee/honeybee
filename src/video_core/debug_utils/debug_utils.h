@@ -15,7 +15,7 @@
 #include "common/common_types.h"
 #include "video_core/pica/regs_rasterizer.h"
 
-namespace CiTrace {
+namespace GpuTrace {
 class Recorder;
 }
 
@@ -67,7 +67,7 @@ public:
                 context->breakpoint_observers.remove(this);
 
                 // If we are the last observer to be destroyed, tell the debugger context that
-                // it is free to continue. In particular, this is required for a proper Citra
+                // it is free to continue. In particular, this is required for a proper Honeybee
                 // shutdown, when the emulation thread is waiting at a breakpoint.
                 if (context->breakpoint_observers.empty())
                     context->Resume();
@@ -151,7 +151,7 @@ public:
     Event active_breakpoint;
     bool at_breakpoint = false;
 
-    std::shared_ptr<CiTrace::Recorder> recorder = nullptr;
+    std::shared_ptr<GpuTrace::Recorder> recorder = nullptr;
 
 private:
     /**

@@ -11,6 +11,28 @@
 
 #include "mcl/hint/assume.hpp"
 
+namespace mcl {
+
+/// Thrown by failed assertions on a thread where AssertionsThrow is active.
+struct assertion_failure : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+/// While alive, failed assertions on this thread throw assertion_failure instead of terminating
+/// (for work whose failure can be contained, such as speculative compilation).
+class AssertionsThrow {
+public:
+    AssertionsThrow();
+    ~AssertionsThrow();
+    AssertionsThrow(const AssertionsThrow&) = delete;
+    AssertionsThrow& operator=(const AssertionsThrow&) = delete;
+
+private:
+    bool previous;
+};
+
+}  // namespace mcl
+
 namespace mcl::detail {
 
 [[noreturn]] void assert_terminate_impl(const char* expr_str, fmt::string_view msg, fmt::format_args args);

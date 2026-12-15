@@ -68,6 +68,10 @@ std::vector<ASIMDMatcher<V>> GetASIMDDecodeTable() {
 template<typename V>
 std::optional<std::reference_wrapper<const ASIMDMatcher<V>>> DecodeASIMD(u32 instruction) {
     static const auto table = GetASIMDDecodeTable<V>();
+    static const auto filter = Decoder::CommonBits(table);
+    if ((instruction & filter.first) != filter.second) {
+        return std::nullopt;
+    }
 
     const auto matches_instruction = [instruction](const auto& matcher) { return matcher.Matches(instruction); };
 

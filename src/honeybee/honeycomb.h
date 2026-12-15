@@ -1,0 +1,376 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+#include "common/common_types.h"
+#include "honeybee/session.h"
+
+// A honeycomb is the layout of a game: where the 3DS's screens are, and the cells, which are what
+// one can touch. This reads and writes them, and fits them onto a phone. It doesn't draw anything.
+namespace Honeybee {
+
+struct Rect {
+    float x{};
+    float y{};
+    float width{};
+    float height{};
+
+    bool operator==(const Rect&) const = default;
+    bool Contains(float px, float py) const {
+        return px >= x && py >= y && px < x + width && py < y + height;
+    }
+    /// Bigger by this much on every side.
+    Rect Grown(float by) const {
+        return {x - by, y - by, width + 2 * by, height + 2 * by};
+    }
+};
+
+/// What something keeps its distance to if the phone has another shape than the honeycomb's sheet.
+enum class Align { Start, Middle, End };
+
+/// On the sheet, in units of about a point on a phone.
+struct Place {
+    Rect rect;
+    Align horizontal = Align::Middle;
+    Align vertical = Align::Middle;
+    float opacity = 1;
+};
+
+enum class CellType {
+    Button,
+    DPad,
+    Stick,            ///< Stays in its place
+    SmartJoystick,    ///< Appears under the finger
+    TrackpadJoystick, ///< Nothing to see. A swipe spins a ball, and that pushes a stick.
+    TouchRegion,      ///< Stands for a section of the bottom screen, like a drawing tablet
+    Mirror,           ///< A button that shows a live piece of the bottom screen
+    Gestures,
+    Image,
+    Text,
+};
+
+enum class InteractionKind {
+    Press,     ///< From touching it to letting go
+    Toggle,    ///< Until it's touched again
+    Tap,       ///< Only for gestures, once it's clear that it's none of those below
+    DoubleTap, ///< For buttons instead of Press, as soon as the second touch begins
+    TripleTap,
+    Hold, ///< Only for gestures
+    SwipeUp,
+    SwipeDown,
+    SwipeLeft,
+    SwipeRight,
+    Drag, ///< All that takes the finger's position
+    Count
+};
+
+enum class RootKind {
+    Button,
+    DPad,
+    CirclePad,
+    CStick,
+    Touch,  ///< A spot or a section of the bottom screen
+    Shown,  ///< The same, but whatever its mirror shows
+    Itself, ///< Nothing in the game, but other cells can hook on to it.
+    TurnOn, ///< Another cell, the same as if its toggle was used
+    TurnOff,
+    Macro,
+};
+
+struct Step;
+
+/// What an interaction sets off.
+struct Root {
+    RootKind kind = RootKind::Button;
+    Button button = Button::A; ///< Only for Button
+    Rect touch;                ///< Only for Touch, in the bottom screen's 320 x 240 pixels
+    std::string cell;          ///< Only for TurnOn and TurnOff
+    std::vector<Step> macro;   ///< Only for Macro
+};
+
+/// Part of a macro. Without roots it just waits.
+struct Step {
+    std::vector<Root> roots;
+    float seconds = 0;
+};
+
+struct Interaction {
+    InteractionKind kind = InteractionKind::Press;
+    std::vector<Root> roots; ///< All at once
+};
+
+enum class CheckKind {
+    IsThere,
+    IsNotThere,
+    IsPressed, ///< For a stack: something in it
+    IsOn,
+    IsOff,
+    // Only for game things. The last ones compare with a number.
+    LooksTheSame,
+    LooksDifferent,
+    NumberIs,
+    NumberIsAbove,
+    NumberIsBelow,
+    AmountIs,
+    AmountIsAbove,
+    AmountIsBelow,
+    BarIsAbove, ///< In percent
+    BarIsBelow,
+};
+
+constexpr bool NeedsNumber(CheckKind kind) {
+    return kind >= CheckKind::NumberIs;
+}
+
+struct Check {
+    std::string thing; ///< The name of a cell, a stack or a game thing
+    CheckKind kind = CheckKind::IsThere;
+    int number = 0;         ///< Only if the check needs one
+    bool or_before = false; ///< "Or" instead of "and" between this one and the one before
+
+    bool operator==(const Check&) const = default;
+};
+
+/**
+ * When something is there. Without checks always. Checks with "or" between them go together first:
+ * "A or B and C" means "(A or B) and C".
+ */
+struct Hook {
+    std::vector<Check> checks;
+};
+
+/// Whether a line of checks like those of a Hook is true
+template <typename Checks, typename IsTrue>
+bool IsLineTrue(const Checks& checks, const IsTrue& is_true) {
+    bool all = true;
+    bool group = false;
+    for (std::size_t i = 0; i < checks.size(); ++i) {
+        if (i > 0 && !checks[i].or_before) {
+            all = all && group;
+            group = false;
+        }
+        group = is_true(checks[i]) || group;
+    }
+    return checks.empty() || (all && group);
+}
+
+/// Takes a check out of a line. The ones around it stay together if both of them were.
+void RemoveCheck(Hook& hook, std::size_t check);
+
+/// Switches a toggle at the moment its line becomes true.
+struct Trigger {
+    bool on = false; ///< Or off
+    Hook hook;       ///< With at least one check
+};
+
+struct Cell {
+    CellType type = CellType::Button;
+    std::string name;                      ///< Only if something refers to it
+    std::vector<Interaction> interactions; ///< None: it's only there to look at.
+    Hook hook;
+    std::vector<Trigger> triggers; ///< Only for toggles
+    Place place;
+    std::string text;
+    float text_size = 17;
+    bool round = false;
+    bool invisible = false;    ///< Only for buttons: only the editor shows where it is.
+    std::string image;         ///< One of the honeycomb's images
+    Rect shows;                ///< Only for mirrors, in the bottom screen's pixels
+    float joystick_size = 120; ///< Only for smart joysticks
+    // Only for sticks and joysticks
+    float curve = 1; ///< How far a push goes: its part of a full one, to this power
+    // Only for trackpad joysticks
+    float sensitivity = 1;  ///< How fast the finger has to be for a full push, 1 = normal
+    float bleed_off = 0.3f; ///< Seconds until the ball has about a third of its speed left
+};
+
+/// A folder of cells with a hook of its own.
+struct Stack {
+    std::string name;
+    Hook hook;
+    std::optional<std::size_t> parent; ///< The stack it's in, which comes before it
+    std::size_t begin = 0;             ///< Its cells, with those of the stacks in it
+    std::size_t end = 0;
+    float opacity = 1;          ///< Its cells have that on top of their own.
+    std::optional<Place> place; ///< Only while it's empty. Otherwise it's where its cells are.
+};
+
+/// Something that the game draws, like an icon, a word, a number or a bar
+struct GameThing {
+    struct Part {
+        TexturePiece piece;
+        Rect place;        ///< Where it was on the 3DS's screen when it was chosen
+        int texture_x = 0; ///< Where the piece is in its texture
+        int texture_y = 0;
+        unsigned texture = 0; ///< Only until the game goes on, see FindOtherPiece
+        std::array<unsigned char, 4> color{};
+
+        bool operator==(const Part&) const = default;
+    };
+    struct Digit {
+        TexturePiece piece;
+        int value = 0; ///< -1 for what isn't a digit
+        bool operator==(const Digit&) const = default;
+    };
+    std::string name;        ///< Only for checks, nobody sees it.
+    bool top = false;        ///< Which of the 3DS's screens it's on
+    bool in_memory = false;  ///< It's on no screen. The player tells what number it is.
+    std::vector<Part> parts; ///< Letters from left to right, or just one
+    std::size_t tapped = 0;  ///< The part that was chosen
+
+    std::vector<Digit> digits; ///< Only once it's read as a number
+    Rect number_place;
+    std::vector<ValuePlace> value_places; ///< Where the number was found in the memory
+    float bar_level = 0;                  ///< Only once it's read as a bar, in pixels
+    float bar_full = 0;                   ///< What its value in the memory is when it's full
+
+    unsigned picture_width = 0;
+    unsigned picture_height = 0;
+    std::string pixels; ///< What it looked like: red, green and blue
+
+    bool operator==(const GameThing&) const = default;
+};
+
+/// What a game thing is like at the moment
+struct GameReading {
+    bool known = false; ///< Nothing else counts before that.
+    bool there = false;
+    std::optional<bool> same_look; ///< Only if it's there, and not right after it changes
+    int amount = 0;                ///< In how many places it is
+    std::optional<int> number;     ///< Only if it's a number, and there
+    std::optional<float> level;    ///< Of a bar, 0 to 1
+
+    bool operator==(const GameReading&) const = default;
+};
+
+constexpr float TopScreenWidth = 400;
+constexpr float BottomScreenWidth = 320;
+constexpr float ScreenHeight = 240;
+
+/// More can't be saved.
+constexpr std::size_t MaxCells = 500;
+constexpr std::size_t MaxRoots = 16;    ///< Of one interaction, also checks of one line
+constexpr std::size_t MaxTriggers = 16; ///< Of one cell
+constexpr std::size_t MaxStacks = 100;
+constexpr std::size_t MaxDepth = 8; ///< Of stacks in each other
+constexpr std::size_t MaxGameThings = 32;
+constexpr std::size_t MaxParts = 40;       ///< Of one game thing
+constexpr std::size_t MaxKnownDigits = 60; ///< With what stands next to them
+constexpr std::size_t MaxValuePlaces = 24;
+constexpr std::size_t MaxTrailSteps = 5; ///< Of a place in the memory
+constexpr std::size_t MaxMacroSteps = 200;
+constexpr int MaxNumber = 999999999; ///< For checks
+constexpr float MaxPicturePixels = 4096;
+constexpr std::size_t MaxFileSize = 16 * 1024 * 1024;
+
+struct Honeycomb {
+    std::string name;
+    u64 game = 0; ///< The title ID of the game it's for. 0 = any
+    bool landscape = false;
+    float width = 0; ///< Of the sheet
+    float height = 0;
+    std::optional<Place> top_screen;
+    std::optional<Place> bottom_screen;
+    Place menu; ///< The only thing that's always there
+    std::optional<Place> stats;
+    std::vector<Cell> cells; ///< The last ones lie on top.
+    std::vector<Stack> stacks;
+    std::map<std::string, std::string> images; ///< Files in Base64
+    std::vector<GameThing> game_things;        ///< That checks are about
+};
+
+/// The buttons and what they're called, in a good order for lists
+const std::vector<std::pair<std::string, Button>>& GetButtonNames();
+
+/// Says what an interaction does, for example "L + R".
+std::string Describe(const std::vector<Root>& roots);
+
+/// What a type of cell is called
+const char* NameOf(CellType type);
+
+/// Something a hook can refer to.
+struct Thing {
+    bool is_stack;
+    std::size_t index;
+    bool operator==(const Thing&) const = default;
+};
+std::optional<Thing> FindThing(const Honeycomb& honeycomb, const std::string& name);
+
+/// nullptr if there's none with that name
+const GameThing* FindGameThing(const Honeycomb& honeycomb, const std::string& name);
+
+/// Whether a check is about it
+bool IsUsed(const Honeycomb& honeycomb, const GameThing& thing);
+
+/// The stack a cell is in.
+std::optional<std::size_t> StackOf(const Honeycomb& honeycomb, std::size_t cell);
+
+/// Whether something can only be there if something else is, or isn't. That's also true for itself.
+bool DependsOn(const Honeycomb& honeycomb, Thing thing, Thing other);
+
+/// Together with the stacks it's in
+float OpacityOf(const Honeycomb& honeycomb, std::size_t cell);
+
+/// Whether fingers that started in such a cell stay there
+bool IsRegion(const Cell& cell);
+
+/// Reads a honeycomb file. Returns nothing if that's not possible, and why in `error`.
+std::optional<Honeycomb> ReadHoneycomb(const std::string& text, std::string& error);
+
+std::string WriteHoneycomb(const Honeycomb& honeycomb);
+
+/// What's left of something below the holes, in pieces that don't overlap.
+std::vector<Rect> CutOut(const Rect& rect, const std::vector<Rect>& holes);
+
+/// Fits a honeycomb's sheet onto an area of the phone.
+class Sheet {
+public:
+    Sheet() = default;
+    Sheet(const Honeycomb& honeycomb, const Rect& area);
+
+    Rect Fit(const Place& place) const;
+    /// The other way around: what a place needs to be there on the phone
+    Rect ToSheet(const Rect& rect, Align horizontal, Align vertical) const;
+
+    const Rect& GetArea() const {
+        return area;
+    }
+
+    /// How much bigger than on the sheet everything is.
+    float Scale() const {
+        return scale;
+    }
+
+private:
+    Rect area;
+    float scale = 1;
+    float spare_width = 0;
+    float spare_height = 0;
+};
+
+/// What the game is drawn on. It's only as big as the screens and the mirrors need it.
+struct Surface {
+    Rect rect; ///< On the phone
+    Screens screens;
+};
+
+/**
+ * @param density Pixels per point
+ * @param is_shown Whether a mirror is there at the moment. The surface has room for all of them.
+ * @param whole_area For the editor: the surface has to stay the same while mirrors are moved.
+ */
+Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float density,
+                     const std::function<bool(std::size_t cell)>& is_shown,
+                     bool whole_area = false);
+
+} // namespace Honeybee

@@ -40,9 +40,43 @@ void EmitContext::EraseInstruction(IR::Inst* inst) {
     inst->ClearArgs();
 }
 
-EmitX64::EmitX64(BlockOfCode& code)
-        : code(code) {
-    exception_handler.Register(code);
+EmitX64::EmitX64(BlockOfCode& code, bool aot)
+        : code(code), aot(aot) {
+    if (!aot) {
+        exception_handler.Register(code);
+    }
+}
+
+std::vector<std::pair<IR::LocationDescriptor, EmitX64::PatchInformation>> EmitX64::TakePatchInformation() {
+    std::vector<std::pair<IR::LocationDescriptor, PatchInformation>> sites;
+    sites.reserve(patch_information.size());
+    for (auto& [target, info] : patch_information) {
+        sites.emplace_back(target, std::move(info));
+    }
+    patch_information.clear();
+    return sites;
+}
+
+void EmitX64::ReserveBlocks(size_t count) {
+    block_descriptors.reserve(count);
+    patch_information.reserve(count);
+}
+
+void EmitX64::AdoptBlock(AotBlock& aot_block) {
+    for (const auto& [target, sites] : aot_block.patches) {
+        PatchInformation& info = patch_information[target];
+        info.jg.insert(info.jg.end(), sites.jg.begin(), sites.jg.end());
+        info.jz.insert(info.jz.end(), sites.jz.begin(), sites.jz.end());
+        info.jmp.insert(info.jmp.end(), sites.jmp.begin(), sites.jmp.end());
+        info.mov_rcx.insert(info.mov_rcx.end(), sites.mov_rcx.begin(), sites.mov_rcx.end());
+        // Exits to blocks that already exist.
+        if (const auto it = block_descriptors.find(target); it != block_descriptors.end()) {
+            PatchSites(sites, target, it->second.entrypoint);
+        }
+    }
+    // Existing blocks jumping to this one.
+    Patch(aot_block.descriptor, aot_block.block.entrypoint);
+    block_descriptors.insert({aot_block.descriptor, aot_block.block});
 }
 
 EmitX64::~EmitX64() = default;
@@ -82,7 +116,7 @@ void EmitX64::PushRSBHelper(Xbyak::Reg64 loc_desc_reg, Xbyak::Reg64 index_reg, I
     const auto iter = block_descriptors.find(target);
     CodePtr target_code_ptr = iter != block_descriptors.end()
                                 ? iter->second.entrypoint
-                                : code.GetReturnFromRunCodeAddress();
+                                : nullptr;
 
     code.mov(index_reg.cvt32(), dword[r15 + code.GetJitStateInfo().offsetof_rsb_ptr]);
 
@@ -335,6 +369,9 @@ Xbyak::Label EmitX64::EmitCond(IR::Cond cond) {
 }
 
 EmitX64::BlockDescriptor EmitX64::RegisterBlock(const IR::LocationDescriptor& descriptor, CodePtr entrypoint, size_t size) {
+    if (aot) {
+        return BlockDescriptor{entrypoint, size};
+    }
     PerfMapRegister(entrypoint, code.getCurr(), LocationDescriptorToFriendlyName(descriptor));
     Patch(descriptor, entrypoint);
 
@@ -355,8 +392,11 @@ void EmitX64::EmitTerminal(IR::Terminal terminal, IR::LocationDescriptor initial
 }
 
 void EmitX64::Patch(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr) {
+    PatchSites(patch_information[target_desc], target_desc, target_code_ptr);
+}
+
+void EmitX64::PatchSites(const PatchInformation& patch_info, const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr) {
     const CodePtr save_code_ptr = code.getCurr();
-    const PatchInformation& patch_info = patch_information[target_desc];
 
     for (CodePtr location : patch_info.jg) {
         code.SetCodePtr(location);

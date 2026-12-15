@@ -30,7 +30,7 @@ private:
 };
 
 /// Returns the global LibRetroInput instance, or nullptr if not initialized.
-/// This is used by citra_libretro.cpp to poll the microphone from the main thread.
+/// This is used by honeybee_libretro.cpp to poll the microphone from the main thread.
 LibRetroInput* GetLibRetroInput();
 
 } // namespace AudioCore

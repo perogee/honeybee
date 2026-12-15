@@ -2,7 +2,9 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <sstream>
 #include <cryptopp/hex.h>
 #include <fmt/ranges.h>
@@ -19,6 +21,18 @@
 #include "network/network.h"
 
 namespace Core {
+
+/**
+ * Development aid: HONEYBEE_ALLOW_STATE_MISMATCH=1 accepts savestates from other
+ * builds, so benchmark states survive rebuilds. Only safe while serialized state is unchanged.
+ */
+static bool AllowStateMismatch() {
+    static const bool allow = [] {
+        const char* value = std::getenv("HONEYBEE_ALLOW_STATE_MISMATCH");
+        return value && *value == '1';
+    }();
+    return allow;
+}
 
 #pragma pack(push, 1)
 struct CSTHeader {
@@ -38,7 +52,22 @@ static_assert(sizeof(CSTHeader) == 256, "CSTHeader should be 256 bytes");
 
 constexpr std::array<u8, 4> header_magic_bytes{{'C', 'S', 'T', 0x1B}};
 
-static std::string GetSaveStatePath(u64 program_id, u64 movie_id, u32 slot) {
+namespace {
+std::atomic<u64> g_save_state_op_count{0};
+std::atomic_bool g_save_state_op_success{false};
+} // Anonymous namespace
+
+SaveStateOpStatus GetSaveStateOpStatus() {
+    const u64 count = g_save_state_op_count.load(std::memory_order_acquire);
+    return {count, g_save_state_op_success.load(std::memory_order_relaxed)};
+}
+
+void ReportSaveStateOp(bool success) {
+    g_save_state_op_success.store(success, std::memory_order_relaxed);
+    g_save_state_op_count.fetch_add(1, std::memory_order_release);
+}
+
+std::string GetSaveStatePath(u64 program_id, u64 movie_id, u32 slot) {
     if (movie_id) {
         return fmt::format("{}{:016X}.movie{:016X}.{:02d}.cst",
                            FileUtil::GetUserPath(FileUtil::UserPath::StatesDir), program_id,
@@ -68,7 +97,7 @@ static bool ValidateSaveState(const CSTHeader& header, SaveStateInfo& info, u64 
     const std::string build_version =
         header.zero_2 == 0 ? reinterpret_cast<const char*>(header.build_version.data()) : "";
 
-    if (revision == Common::g_scm_rev) {
+    if (revision == Common::g_scm_rev || AllowStateMismatch()) {
         info.status = SaveStateInfo::ValidationStatus::OK;
     } else {
         info.build_name = build_name;
@@ -298,7 +327,7 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
         return false;
     }
     std::string revision = fmt::format("{:02x}", fmt::join(header.revision, ""));
-    if (revision != Common::g_scm_rev) {
+    if (revision != Common::g_scm_rev && !AllowStateMismatch()) {
         LOG_ERROR(Core,
                   "Save state file created from a different revision (core: {}, savestate: {})",
                   Common::g_scm_rev, revision);

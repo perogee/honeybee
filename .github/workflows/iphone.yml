@@ -1,0 +1,148 @@
+# Builds the iPhone app, with MoltenVK patched for Honeybee (externals/moltenvk), and publishes it
+# as a release that AltStore, SideStore and LiveContainer can install and update. It starts from the
+# Actions tab, or when something is pushed to the branch "build".
+name: iPhone app
+
+on:
+  push:
+    branches: [build]
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: What's new (shown with the update)
+        default: Test build
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iphone
+  cancel-in-progress: true
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros
+    steps:
+      # 1.0.0 was run 27; every build after it counts up the last number. For 1.1 or 2.0, change
+      # the start and the run it counts from.
+      - name: Version
+        run: echo "VERSION=1.0.$(( ${{ github.run_number }} - 27 ))" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      # Only built again when a patch or the version changes. Both caches are saved right away, so
+      # a later error doesn't throw the work away.
+      - id: moltenvk
+        uses: actions/cache/restore@v5
+        with:
+          path: moltenvk
+          key: moltenvk-1.4.1-${{ hashFiles('externals/moltenvk/*.patch') }}
+      - name: Build MoltenVK with the patches
+        if: steps.moltenvk.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch v1.4.1 https://github.com/KhronosGroup/MoltenVK.git "$RUNNER_TEMP/mvk"
+          cd "$RUNNER_TEMP/mvk"
+          git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/framebuffer-fetch.patch"
+          git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/parallel-compile.patch"
+          ./fetchDependencies --ios
+          make ios
+          mkdir -p "$GITHUB_WORKSPACE/moltenvk"
+          find Package -name libMoltenVK.a
+          cp "$(find Package/Release/MoltenVK/static -path '*ios-arm64/*' -name libMoltenVK.a | head -1)" "$GITHUB_WORKSPACE/moltenvk/"
+      - uses: actions/cache/save@v5
+        if: steps.moltenvk.outputs.cache-hit != 'true'
+        with:
+          path: moltenvk
+          key: ${{ steps.moltenvk.outputs.cache-primary-key }}
+
+      - uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: app-${{ github.run_id }}
+          restore-keys: app-
+      - name: Install tools
+        run: brew install ccache ninja
+      - name: Configure
+        run: >
+          cmake -S . -B build -GNinja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_SYSTEM_NAME=iOS
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          -DCMAKE_C_FLAGS=-DIOS
+          -DCMAKE_CXX_FLAGS=-DIOS
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DIOS=ON
+          -DENABLE_HONEYBEE_APP=ON
+          -DHONEYBEE_VERSION=$VERSION
+          -DUSE_SYSTEM_MOLTENVK=ON
+          -DMOLTENVK_LIBRARY=$GITHUB_WORKSPACE/moltenvk/libMoltenVK.a
+          -DENABLE_QT=OFF
+          -DENABLE_SDL2=OFF
+          -DENABLE_OPENAL=OFF
+          -DENABLE_WEB_SERVICE=OFF
+          -DENABLE_SCRIPTING=OFF
+          -DENABLE_GDBSTUB=OFF
+          -DENABLE_OPT=OFF
+          -DHONEYBEE_USE_PRECOMPILED_HEADERS=OFF
+          -DHONEYBEE_WARNINGS_AS_ERRORS=OFF
+          2>&1 | tee -a build.log
+      # Keeps going after an error, to show as many as possible at once.
+      - name: Build
+        run: cmake --build build --target honeybee -- -k 0 2>&1 | tee -a build.log
+      - name: Compiler cache
+        if: always()
+        run: ccache -s
+      - uses: actions/cache/save@v5
+        if: always()
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: app-${{ github.run_id }}
+
+      - name: Package
+        run: |
+          mkdir -p out/Payload
+          cp -R "$(find build/bin -name Honeybee.app -maxdepth 3 | head -1)" out/Payload/
+          plutil -lint out/Payload/Honeybee.app/Info.plist
+          codesign --force --sign - out/Payload/Honeybee.app
+          ls -la out/Payload/Honeybee.app
+          otool -L out/Payload/Honeybee.app/Honeybee
+          (cd out && zip -qr Honeybee.ipa Payload)
+          ls -la out/Honeybee.ipa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Honeybee-${{ env.VERSION }}
+          path: out/Honeybee.ipa
+          if-no-files-found: error
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes || github.event.head_commit.message }}
+        run: |
+          gh release create "v$VERSION" out/Honeybee.ipa --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Honeybee $VERSION" --notes "$NOTES"
+          # The install page and the file its buttons point to are on their own branch.
+          git clone -q --depth 1 --branch gh-pages "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/pages"
+          python3 tools/altsource.py "$VERSION" "$NOTES" out/Honeybee.ipa > "$RUNNER_TEMP/pages/source.json"
+          cd "$RUNNER_TEMP/pages"
+          cat source.json
+          git add source.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Honeybee $VERSION"
+          git push -q origin gh-pages
+
+      # Shown on the run's page, which anyone can read. The whole log needs an account.
+      - name: Show what went wrong
+        if: failure()
+        run: python3 tools/build_errors.py build.log

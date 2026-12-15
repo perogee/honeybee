@@ -43,6 +43,13 @@ void DescriptorUpdateQueue::AddStorageImage(vk::DescriptorSet target, u8 binding
     };
 }
 
+void DescriptorUpdateQueue::AddInputAttachment(vk::DescriptorSet target, u8 binding,
+                                               vk::ImageView image_view) {
+    AddStorageImage(target, binding, image_view);
+    descriptor_writes[descriptor_write_end - 1].descriptorType =
+        vk::DescriptorType::eInputAttachment;
+}
+
 void DescriptorUpdateQueue::AddImageSampler(vk::DescriptorSet target, u8 binding, u8 array_index,
                                             vk::ImageView image_view, vk::Sampler sampler,
                                             vk::ImageLayout image_layout) {

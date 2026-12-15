@@ -9,9 +9,9 @@
 #include <vector>
 #include <boost/crc.hpp>
 #include "common/common_types.h"
-#include "core/tracer/citrace.h"
+#include "core/tracer/gpu_trace.h"
 
-namespace CiTrace {
+namespace GpuTrace {
 
 class Recorder {
 public:
@@ -33,7 +33,7 @@ public:
      */
     explicit Recorder(const InitialState& initial_state);
 
-    /// Finish recording of this Citrace and save it using the given filename.
+    /// Finish recording of this GpuTrace and save it using the given filename.
     void Finish(const std::string& filename);
 
     /// Mark end of a frame
@@ -82,4 +82,4 @@ private:
     std::unordered_map<boost::crc_32_type::value_type /*hash*/, u32 /*file_offset*/> memory_regions;
 };
 
-} // namespace CiTrace
+} // namespace GpuTrace

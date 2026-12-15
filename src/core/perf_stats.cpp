@@ -15,6 +15,7 @@
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/perf_stats.h"
+#include "video_core/perf_counters.h"
 #include "video_core/gpu.h"
 
 using namespace std::chrono_literals;
@@ -55,7 +56,12 @@ void PerfStats::BeginSVCProcessing() {
 }
 
 void PerfStats::EndSVCProcessing() {
-    accumulated_svc_time += (Clock::now() - start_svc_time);
+    const auto elapsed_hle_svc_us = Clock::now() - start_svc_time;
+    accumulated_svc_time += elapsed_hle_svc_us;
+    VideoCore::Bump(VideoCore::g_perf_counters.hle_svc_us,
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                         elapsed_hle_svc_us)
+                                         .count()));
 }
 
 void PerfStats::BeginIPCProcessing() {
@@ -63,7 +69,12 @@ void PerfStats::BeginIPCProcessing() {
 }
 
 void PerfStats::EndIPCProcessing() {
-    accumulated_ipc_time += (Clock::now() - start_ipc_time);
+    const auto elapsed_hle_ipc_us = Clock::now() - start_ipc_time;
+    accumulated_ipc_time += elapsed_hle_ipc_us;
+    VideoCore::Bump(VideoCore::g_perf_counters.hle_ipc_us,
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                         elapsed_hle_ipc_us)
+                                         .count()));
 }
 
 void PerfStats::BeginGPUProcessing() {
@@ -71,7 +82,12 @@ void PerfStats::BeginGPUProcessing() {
 }
 
 void PerfStats::EndGPUProcessing() {
-    accumulated_gpu_time += (Clock::now() - start_gpu_time);
+    const auto elapsed_gsp_gpu_us = Clock::now() - start_gpu_time;
+    accumulated_gpu_time += elapsed_gsp_gpu_us;
+    VideoCore::Bump(VideoCore::g_perf_counters.gsp_gpu_us,
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                         elapsed_gsp_gpu_us)
+                                         .count()));
 }
 
 void PerfStats::StartSwap() {
@@ -79,7 +95,12 @@ void PerfStats::StartSwap() {
 }
 
 void PerfStats::EndSwap() {
-    accumulated_swap_time += (Clock::now() - start_swap_time);
+    const auto elapsed_swap_us = Clock::now() - start_swap_time;
+    accumulated_swap_time += elapsed_swap_us;
+    VideoCore::Bump(VideoCore::g_perf_counters.swap_us,
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                         elapsed_swap_us)
+                                         .count()));
 }
 
 void PerfStats::BeginSystemFrame() {
@@ -242,6 +263,14 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
     frame_limiting_delta_err =
         std::clamp(frame_limiting_delta_err, -max_lag_time_us, max_lag_time_us);
 
+    // Idle work first, leaving a millisecond for sleep granularity; it counts like sleeping.
+    if (idle_task && frame_limiting_delta_err > 1ms) {
+        idle_task(frame_limiting_delta_err - 1ms);
+        const auto now_after_work = Clock::now();
+        frame_limiting_delta_err -= duration_cast<microseconds>(now_after_work - now);
+        now = now_after_work;
+    }
+
     if (frame_limiting_delta_err > microseconds::zero()) {
         std::this_thread::sleep_for(frame_limiting_delta_err);
         auto now_after_sleep = Clock::now();
@@ -251,6 +280,10 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
 
     previous_system_time_us = current_system_time_us;
     previous_walltime = now;
+}
+
+void FrameLimiter::SetIdleTask(std::function<void(std::chrono::microseconds)> task) {
+    idle_task = std::move(task);
 }
 
 bool FrameLimiter::IsFrameAdvancing() const {

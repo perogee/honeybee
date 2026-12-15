@@ -26,7 +26,7 @@ handle_FusedSubsBcc: {
             SET_PC(inst->fused.branch_target);
             goto chain;
         }
-        SET_PC(GET_PC() + inst->fused.combined_size);
+        ADVANCE_PC(inst->fused.combined_size);
         DISPATCH();
     }
 
@@ -42,7 +42,7 @@ handle_FusedSubsBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -63,7 +63,7 @@ handle_FusedSubsRegBcc: {
             SET_PC(inst->fused.branch_target);
             goto chain;
         }
-        SET_PC(GET_PC() + inst->fused.combined_size);
+        ADVANCE_PC(inst->fused.combined_size);
         DISPATCH();
     }
 
@@ -79,7 +79,7 @@ handle_FusedSubsRegBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -113,7 +113,7 @@ handle_FusedCmpBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -147,7 +147,7 @@ handle_FusedCmpRegBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -168,7 +168,7 @@ handle_ThumbFusedSubsBcc: {
             SET_PC(inst->fused.branch_target);
             goto chain;
         }
-        SET_PC(GET_PC() + inst->fused.combined_size);
+        ADVANCE_PC(inst->fused.combined_size);
         DISPATCH();
     }
 
@@ -184,7 +184,7 @@ handle_ThumbFusedSubsBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -218,7 +218,7 @@ handle_ThumbFusedCmpBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -247,7 +247,7 @@ handle_ThumbFusedCmpRegBcc: {
             SET_PC(inst->fused.branch_target);
             goto chain;
         }
-        SET_PC(GET_PC() + inst->fused.combined_size);
+        ADVANCE_PC(inst->fused.combined_size);
         DISPATCH();
     }
 
@@ -267,7 +267,7 @@ handle_ThumbFusedCmpRegBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -293,7 +293,7 @@ handle_FusedTstBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -315,7 +315,7 @@ handle_FusedTstRegBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -339,7 +339,7 @@ handle_FusedTeqBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -361,7 +361,7 @@ handle_FusedTeqRegBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -385,7 +385,7 @@ handle_ThumbFusedTstBcc: {
             SET_PC(inst->fused.branch_target);
             goto chain;
         }
-        SET_PC(GET_PC() + inst->fused.combined_size);
+        ADVANCE_PC(inst->fused.combined_size);
         DISPATCH();
     }
 
@@ -394,7 +394,7 @@ handle_ThumbFusedTstBcc: {
             SET_PC(inst->fused.branch_target);
             goto chain;
         }
-        SET_PC(GET_PC() + inst->fused.combined_size);
+        ADVANCE_PC(inst->fused.combined_size);
         DISPATCH();
     }
 
@@ -402,7 +402,7 @@ handle_ThumbFusedTstBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -430,7 +430,7 @@ handle_FusedAddCmpBcc: {
             SET_PC(inst->fused.branch_target);
             goto chain;
         }
-        SET_PC(GET_PC() + inst->fused.combined_size);
+        ADVANCE_PC(inst->fused.combined_size);
         DISPATCH();
     }
 
@@ -447,7 +447,7 @@ handle_FusedAddCmpBcc: {
         SET_PC(inst->fused.branch_target);
         goto chain;
     }
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -500,7 +500,7 @@ handle_ThumbUnrolledSubsLoop: {
     }
 
     // Loop finished - advance past the fused instruction
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -554,7 +554,7 @@ handle_ArmUnrolledSubsLoop: {
         goto chain;
     }
 
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }
 
@@ -580,6 +580,6 @@ handle_ThumbUnrolledCmpLoop: {
         goto chain;
     }
 
-    SET_PC(GET_PC() + inst->fused.combined_size);
+    ADVANCE_PC(inst->fused.combined_size);
     DISPATCH();
 }

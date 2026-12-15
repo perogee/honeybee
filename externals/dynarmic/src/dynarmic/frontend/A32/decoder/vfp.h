@@ -46,8 +46,15 @@ std::optional<std::reference_wrapper<const VFPMatcher<V>>> DecodeVFP(u32 instruc
         };
     }();
 
+    static const auto unconditional_filter = Decoder::CommonBits(tables.unconditional);
+    static const auto conditional_filter = Decoder::CommonBits(tables.conditional);
+
     const bool is_unconditional = (instruction & 0xF0000000) == 0xF0000000;
     const Table& table = is_unconditional ? tables.unconditional : tables.conditional;
+    const auto& filter = is_unconditional ? unconditional_filter : conditional_filter;
+    if ((instruction & filter.first) != filter.second) {
+        return std::nullopt;
+    }
 
     const auto matches_instruction = [instruction](const auto& matcher) { return matcher.Matches(instruction); };
 

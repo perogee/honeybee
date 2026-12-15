@@ -79,7 +79,8 @@ handle_Rsc: {
 
 handle_Tst: {
     CHECK_COND();
-    const u32 old_nzcv = state_.lazy_flags.GetPacked();
+    const u32 old_nzcv =
+        state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0);
     bool carry = (old_nzcv >> 29) & 1;
     u32 op2 = GetOp2(carry);
     u32 op1 = state_.regs[inst->dp.rn];
@@ -98,7 +99,8 @@ handle_Tst: {
 
 handle_Teq: {
     CHECK_COND();
-    const u32 old_nzcv = state_.lazy_flags.GetPacked();
+    const u32 old_nzcv =
+        state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0);
     bool carry = (old_nzcv >> 29) & 1;
     u32 op2 = GetOp2(carry);
     u32 op1 = state_.regs[inst->dp.rn];

@@ -165,6 +165,16 @@ void RasterizerAccelerated::SyncDrawUniforms() {
         fs_data.depth_offset = f24::FromRaw(regs.rasterizer.viewport_depth_near_plane).ToFloat32();
         fs_data_dirty = true;
     }
+    const bool apply_range =
+        vertex_depth_range &&
+        regs.rasterizer.depthmap_enable != Pica::RasterizerRegs::DepthBuffering::WBuffering;
+    const float depth_scale = apply_range ? fs_data.depth_scale : -1.0f;
+    const float depth_offset = apply_range ? fs_data.depth_offset : 0.0f;
+    if (vs_data.depth_scale != depth_scale || vs_data.depth_offset != depth_offset) {
+        vs_data.depth_scale = depth_scale;
+        vs_data.depth_offset = depth_offset;
+        vs_data_dirty = true;
+    }
 
     // Sync alpha testing and blending uniforms
     if (dirty.CheckBlend()) {

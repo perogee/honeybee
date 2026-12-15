@@ -219,10 +219,23 @@ bool IsUnderRosetta() {
 
 }  // anonymous namespace
 
-BlockOfCode::BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, size_t total_code_size, std::function<void(BlockOfCode&)> rcp)
+BlockOfCode::BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, size_t total_code_size, std::function<void(BlockOfCode&)> rcp, size_t own_code_size)
         : Xbyak::CodeGenerator(total_code_size, nullptr, &s_allocator)
         , cb(std::move(cb))
         , jsi(jsi)
+        , emit_limit(own_code_size ? own_code_size : total_code_size)
+        , constant_pool(*this, CONSTANT_POOL_SIZE)
+        , host_features(GetHostFeatures()) {
+    EnableWriting();
+    EnsureMemoryCommitted(PRELUDE_COMMIT_SIZE);
+    GenRunCode(rcp);
+}
+
+BlockOfCode::BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, u8* region, size_t region_size, std::function<void(BlockOfCode&)> rcp)
+        : Xbyak::CodeGenerator(region_size, region)
+        , cb(std::move(cb))
+        , jsi(jsi)
+        , emit_limit(region_size)
         , constant_pool(*this, CONSTANT_POOL_SIZE)
         , host_features(GetHostFeatures()) {
     EnableWriting();
@@ -265,15 +278,15 @@ void BlockOfCode::ClearCache() {
 size_t BlockOfCode::SpaceRemaining() const {
     ASSERT(prelude_complete);
     const u8* current_ptr = getCurr<const u8*>();
-    if (current_ptr >= &top_[maxSize_])
+    if (current_ptr >= &top_[emit_limit])
         return 0;
-    return &top_[maxSize_] - current_ptr;
+    return &top_[emit_limit] - current_ptr;
 }
 
 void BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {
 #ifdef _WIN32
     if (committed_size < size_ + codesize) {
-        committed_size = std::min<size_t>(maxSize_, committed_size + codesize);
+        committed_size = std::min<size_t>(emit_limit, committed_size + codesize);
 #    ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
         VirtualAlloc(top_, committed_size, MEM_COMMIT, PAGE_READWRITE);
 #    else

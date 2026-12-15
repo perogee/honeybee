@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdlib>
 #include <string_view>
 #include <utility>
 #include "audio_core/dsp_interface.h"
@@ -85,7 +86,7 @@ void LogSettings() {
         LOG_INFO(Config, "{}: {}", name, value);
     };
 
-    LOG_INFO(Config, "Azahar Configuration:");
+    LOG_INFO(Config, "Honeybee Configuration:");
     log_setting("Core_UseCpuJit", values.use_cpu_jit.GetValue());
     log_setting("Core_UseFastInterp", values.use_fastinterp.GetValue());
     log_setting("Core_CPUClockPercentage", values.cpu_clock_percentage.GetValue());
@@ -93,6 +94,7 @@ void LogSettings() {
     log_setting("Renderer_UseGLES", values.use_gles.GetValue());
     log_setting("Renderer_GraphicsAPI", GetGraphicsAPIName(values.graphics_api.GetValue()));
     log_setting("Renderer_AsyncShaders", values.async_shader_compilation.GetValue());
+    log_setting("Renderer_UseUbershaders", values.use_ubershaders.GetValue());
     log_setting("Renderer_AsyncPresentation", values.async_presentation.GetValue());
     log_setting("Renderer_SpirvShaderGen", values.spirv_shader_gen.GetValue());
     log_setting("Renderer_DisableSpirvOptimizer", values.disable_spirv_optimizer.GetValue());
@@ -184,7 +186,9 @@ void SetConfiguringGlobal(bool is_global) {
 }
 
 float Volume() {
-    if (values.audio_muted) {
+    // HONEYBEE_MUTE=1 silences test runs on a PC. The game still sees its volume setting.
+    static const bool muted_for_tests = std::getenv("HONEYBEE_MUTE") != nullptr;
+    if (values.audio_muted || muted_for_tests) {
         return 0.0f;
     }
     return values.volume.GetValue();
@@ -212,6 +216,7 @@ void RestoreGlobalState(bool is_powered_on) {
     values.physical_device.SetGlobal(true);
     values.spirv_shader_gen.SetGlobal(true);
     values.async_shader_compilation.SetGlobal(true);
+    values.use_ubershaders.SetGlobal(true);
     values.async_presentation.SetGlobal(true);
     values.use_hw_shader.SetGlobal(true);
     values.use_disk_shader_cache.SetGlobal(true);

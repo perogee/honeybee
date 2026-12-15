@@ -2,14 +2,20 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
+#include <thread>
 #include "common/arch.h"
 #include "common/archives.h"
+#include "common/hash.h"
 #include "common/microprofile.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/memory.h"
 #include "video_core/debug_utils/debug_utils.h"
+#include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/pica/vertex_loader.h"
 #include "video_core/rasterizer_interface.h"
@@ -67,8 +73,24 @@ union CommandHeader {
 };
 static_assert(sizeof(CommandHeader) == sizeof(u32), "CommandHeader has incorrect size!");
 
+// HONEYBEE_CMDLIST_DUMP=<file>: writes every command list processed as [u64 PICA draws so far]
+// [u32 address][u32 size][size bytes], for finding where two replays of a movie differ.
+static void DumpCmdList(PAddr list, const u8* head, u32 size) {
+    static std::FILE* file = [] {
+        const char* path = std::getenv("HONEYBEE_CMDLIST_DUMP");
+        return path && *path ? std::fopen(path, "wb") : nullptr;
+    }();
+    if (!file) {
+        return;
+    }
+    const u64 draws = VideoCore::g_perf_counters.pica_draws.load(std::memory_order_relaxed);
+    const u32 header[4] = {static_cast<u32>(draws), static_cast<u32>(draws >> 32), list, size};
+    std::fwrite(header, sizeof(header), 1, file);
+    std::fwrite(head, 1, size, file);
+}
+
 PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> debug_context_)
-    : memory{memory_}, debug_context{std::move(debug_context_)},
+    : element_finder{*this, memory_}, memory{memory_}, debug_context{std::move(debug_context_)},
       geometry_pipeline{regs.internal, gs_unit, gs_setup},
       shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())} {
     InitializeRegs();
@@ -87,6 +109,20 @@ PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> 
     geometry_pipeline.SetVertexHandler(submit_vertex);
 
     primitive_assembler.Reconfigure(PipelineRegs::TriangleTopology::List);
+
+    // Parallel software vertex shading. HONEYBEE_SW_VS_THREADS overrides the worker count (0
+    // disables it) and HONEYBEE_SW_VS_MIN the smallest batch that is split across threads.
+    const auto env_u32 = [](const char* name, u32 fallback) {
+        const char* value = std::getenv(name);
+        return value && *value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : fallback;
+    };
+    const u32 default_workers = std::max(std::thread::hardware_concurrency(), 2U) / 2 - 1;
+    const u32 num_workers = env_u32("HONEYBEE_SW_VS_THREADS", default_workers);
+    vs_parallel_min_vertices = env_u32("HONEYBEE_SW_VS_MIN", 128);
+    if (num_workers > 0) {
+        vs_workers = std::make_unique<ParallelWorkers>(num_workers);
+        LOG_INFO(HW_GPU, "Parallel software vertex shading with {} worker threads", num_workers);
+    }
 }
 
 PicaCore::~PicaCore() = default;
@@ -214,7 +250,7 @@ static constexpr std::array<u32, 16> ExpandBitsToBytes = {
 };
 
 /**
- * This is the main loop for processing GPU command lists. On Azahar, it's the most
+ * This is the main loop for processing GPU command lists. On Honeybee, it's the most
  * CPU expensive function (excluding the inner Draw calls) due to applications submitting
  * 10-50 command lists per frame, each with hundreds of commands in them. For this reason,
  * it is important that this function is well optimized to reduce the load on the CPU.
@@ -262,6 +298,10 @@ void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
 
     const u8* head = memory.GetPhysicalPointer(list);
     cmd_list.Reset(list, head, size);
+    if (head && VideoCore::PerfLogEnabled()) {
+        VideoCore::Bump(VideoCore::g_perf_counters.cmdlist_hash, Common::ComputeHash64(head, size));
+        DumpCmdList(list, head, size);
+    }
 
     bool stop_requested = false;
     bool skip_fast_path = false;
@@ -1007,6 +1047,7 @@ void PicaCore::SubmitImmediate(u32 value) {
 }
 
 void PicaCore::DrawImmediate() {
+    VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
     // Compile the vertex shader.
     shader_engine->SetupBatch(vs_setup, regs.internal.vs.main_offset);
 
@@ -1046,6 +1087,15 @@ void PicaCore::DrawImmediate() {
 
 void PicaCore::DrawArrays(bool is_indexed) {
     MICROPROFILE_SCOPE(GPU_Drawing);
+    VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
+
+    std::optional<VideoCore::ScopedPerfTimer> gs_timer;
+    if (regs.internal.pipeline.use_gs == PipelineRegs::UseGS::Yes) {
+        VideoCore::Bump(VideoCore::g_perf_counters.gs_draws);
+        VideoCore::Bump(VideoCore::g_perf_counters.gs_vertices,
+                        regs.internal.pipeline.num_vertices);
+        gs_timer.emplace(VideoCore::g_perf_counters.gs_draw_us);
+    }
 
     // Track vertex in the debug recorder.
     if (debug_context) {
@@ -1074,9 +1124,22 @@ void PicaCore::DrawArrays(bool is_indexed) {
         return accelerate_draw;
     }();
 
+    if (element_finder.IsActive()) {
+        element_finder.OnDraw(*shader_engine, is_indexed);
+    }
+
     // Add vertices to the delay generator.
     delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
                                 regs.internal.pipeline.triangle_topology);
+
+    // Geometry shaders can run on the GPU when their runs don't depend on each other.
+    if (regs.internal.pipeline.use_gs == PipelineRegs::UseGS::Yes &&
+        Settings::values.use_hw_shader && !debug_context && primitive_assembler.IsEmpty() &&
+        rasterizer->AccelerateGeometryDraw(is_indexed)) {
+        VideoCore::Bump(VideoCore::g_perf_counters.gs_gpu_draws);
+        gs_setup.uniforms.b[15] = true; // Like after every run, see GeometryPipeline::SubmitVertex.
+        return;
+    }
 
     // Attempt to use hardware vertex shaders if possible.
     if (accelerate_draw && rasterizer->AccelerateDrawBatch(is_indexed)) {
@@ -1129,6 +1192,12 @@ void PicaCore::LoadVertices(bool is_indexed) {
     geometry_pipeline.Setup(shader_engine.get());
     ASSERT(!geometry_pipeline.NeedIndexInput() || is_indexed);
 
+    if (vs_workers && !debug_context && !geometry_pipeline.NeedIndexInput() &&
+        pipeline.num_vertices >= vs_parallel_min_vertices) {
+        LoadVerticesParallel(loader, base_address, is_indexed, index_address_8, index_u16);
+        return;
+    }
+
     for (u32 index = 0; index < pipeline.num_vertices; ++index) {
         // Indexed rendering doesn't use the start offset
         const u32 vertex = is_indexed
@@ -1178,6 +1247,62 @@ void PicaCore::LoadVertices(bool is_indexed) {
 
         // Send to geometry pipeline
         geometry_pipeline.SubmitVertex(vs_output);
+    }
+}
+
+void PicaCore::LoadVerticesParallel(const VertexLoader& loader, PAddr base_address, bool is_indexed,
+                                    const u8* index_address_8, bool index_u16) {
+    const auto& pipeline = regs.internal.pipeline;
+    const u32 count = pipeline.num_vertices;
+
+    // Collect the unique vertices of the batch. The serial path's vertex cache only avoids
+    // re-running the (side-effect free) shader, so running each unique vertex once is equivalent.
+    vs_batch_slots.resize(count);
+    vs_batch_vertices.clear();
+    if (is_indexed) {
+        if (vs_slot_of_vertex.empty()) {
+            vs_slot_of_vertex.resize(0x10000);
+            vs_slot_stamp.resize(0x10000);
+        }
+        if (++vs_stamp == 0) {
+            std::fill(vs_slot_stamp.begin(), vs_slot_stamp.end(), 0);
+            vs_stamp = 1;
+        }
+        const u16* index_address_16 = reinterpret_cast<const u16*>(index_address_8);
+        for (u32 index = 0; index < count; ++index) {
+            const u32 vertex = index_u16 ? index_address_16[index] : index_address_8[index];
+            if (vs_slot_stamp[vertex] != vs_stamp) {
+                vs_slot_stamp[vertex] = vs_stamp;
+                vs_slot_of_vertex[vertex] = static_cast<u32>(vs_batch_vertices.size());
+                vs_batch_vertices.push_back(vertex);
+            }
+            vs_batch_slots[index] = vs_slot_of_vertex[vertex];
+        }
+    } else {
+        vs_batch_vertices.resize(count);
+        for (u32 index = 0; index < count; ++index) {
+            vs_batch_vertices[index] = index + pipeline.vertex_offset;
+            vs_batch_slots[index] = index;
+        }
+    }
+
+    const u32 num_unique = static_cast<u32>(vs_batch_vertices.size());
+    vs_batch_outputs.resize(num_unique);
+    const u32 chunk_size = std::max(32U, num_unique / (vs_workers->Concurrency() * 4));
+    vs_workers->ParallelFor(num_unique, chunk_size, [&](u32 begin, u32 end) {
+        ShaderUnit shader_unit;
+        AttributeBuffer input;
+        for (u32 i = begin; i < end; ++i) {
+            loader.LoadVertex(base_address, i, vs_batch_vertices[i], input,
+                              input_default_attributes);
+            shader_unit.LoadInput(regs.internal.vs, input);
+            shader_engine->Run(vs_setup, shader_unit);
+            shader_unit.WriteOutput(regs.internal.vs, vs_batch_outputs[i]);
+        }
+    });
+
+    for (u32 index = 0; index < count; ++index) {
+        geometry_pipeline.SubmitVertex(vs_batch_outputs[vs_batch_slots[index]]);
     }
 }
 

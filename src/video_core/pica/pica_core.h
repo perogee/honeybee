@@ -7,8 +7,10 @@
 #include "common/common_types.h"
 #include "core/hle/service/gsp/gsp_interrupt.h"
 #include "video_core/pica/dirty_regs.h"
+#include "video_core/pica/element_finder.h"
 #include "video_core/pica/geometry_pipeline.h"
 #include "video_core/pica/packed_attribute.h"
+#include "video_core/pica/parallel_workers.h"
 #include "video_core/pica/primitive_assembly.h"
 #include "video_core/pica/regs_external.h"
 #include "video_core/pica/regs_internal.h"
@@ -25,6 +27,8 @@ class RasterizerInterface;
 }
 
 namespace Pica {
+
+class VertexLoader;
 
 class DebugContext;
 class ShaderEngine;
@@ -142,6 +146,13 @@ private:
     void DrawArrays(bool is_indexed);
 
     void LoadVertices(bool is_indexed);
+
+    /**
+     * Runs the vertex shader for each unique vertex of the batch on several threads, then feeds
+     * the results to the geometry pipeline in order.
+     */
+    void LoadVerticesParallel(const VertexLoader& loader, PAddr base_address, bool is_indexed,
+                              const u8* index_address_8, bool index_u16);
 
 public:
     union Regs {
@@ -368,6 +379,7 @@ public:
     ImmediateModeState immediate{};
 
     DelayGenerator delay_generator{};
+    ElementFinder element_finder;
 
 private:
     friend class boost::serialization::access;
@@ -411,6 +423,16 @@ private:
     PrimitiveAssembler primitive_assembler;
     CommandList cmd_list;
     std::unique_ptr<ShaderEngine> shader_engine;
+
+    // Parallel software vertex shading. Null when disabled.
+    std::unique_ptr<ParallelWorkers> vs_workers;
+    u32 vs_parallel_min_vertices{};
+    std::vector<u32> vs_batch_vertices; ///< Vertex id of each unique vertex in the batch
+    std::vector<u32> vs_batch_slots;    ///< Unique-vertex slot of each position in the batch
+    std::vector<AttributeBuffer> vs_batch_outputs;
+    std::vector<u32> vs_slot_of_vertex; ///< Vertex id -> slot, valid when stamp matches
+    std::vector<u32> vs_slot_stamp;
+    u32 vs_stamp{};
 };
 
 #define GPU_REG_INDEX(field_name) (offsetof(Pica::PicaCore::Regs, field_name) / sizeof(u32))

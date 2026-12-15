@@ -2,6 +2,8 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <array>
 #include <limits>
 #include <utility>
 #include "common/assert.h"
@@ -11,12 +13,12 @@
 #include "video_core/pica/regs_shader.h"
 #include "video_core/pica/shader_setup.h"
 
-#if defined(CITRA_HAS_SSE42)
+#if defined(HONEYBEE_HAS_SSE42)
 #include <nmmintrin.h>
 #endif
 
 #if defined(__aarch64__) || defined(__ARM_NEON)
-#define CITRA_HAS_NEON
+#define HONEYBEE_HAS_NEON
 #include <arm_neon.h>
 #endif
 
@@ -147,7 +149,7 @@ inline u32 HighestSetBitIndex(u32 mask) {
 // Process 32 bit words in groups of 4. If any of the words changed,
 // store the new value and return true, plus the index of the word
 // that changed.
-#if defined(CITRA_HAS_SSE42)
+#if defined(HONEYBEE_HAS_SSE42)
 static inline u32 ProcessBlockSSE42(u32* dst, const u32* values) {
     // Load 4 old values into old_vals.
     const __m128i old_vals = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst));
@@ -179,7 +181,7 @@ static inline u32 ProcessBlockSSE42(u32* dst, const u32* values) {
 }
 #endif
 
-#if defined(CITRA_HAS_NEON)
+#if defined(HONEYBEE_HAS_NEON)
 static inline u32 ProcessBlockNEON(u32* dst, const u32* values) {
     // Load 4 old values into old_vals.
     const uint32x4_t old_vals = vld1q_u32(dst);
@@ -208,9 +210,64 @@ static inline u32 ProcessBlockNEON(u32* dst, const u32* values) {
 }
 #endif
 
+namespace {
+
+/**
+ * Nintendo's library routine that turns a normal and a tangent into a quaternion has two ways to
+ * do it, and jumps over the second after the first with "JMPU b0". Its other users define b0 as
+ * always true, but Star Fox 64 3D uses b0 for something else: where that's false, the second way
+ * runs on registers the first one has overwritten and the normals come out wrong.
+ * Returns the jump as one on the condition the first way was entered with, so it's always taken.
+ * `code` points to the jump, with at least `QuaternionJumpLead` instructions before it.
+ */
+constexpr size_t QuaternionJumpLead = 7;
+
+constexpr bool IsJumpOnB0(u32 instruction) {
+    return (instruction & 0xFFC003FF) == 0xB4000000;
+}
+
+u32 FixQuaternionJump(const u32* code, size_t offset) {
+    static constexpr std::array<u32, QuaternionJumpLead> opcodes = {
+        0x2C, 0x00, 0x00, 0x13, 0x02, 0x0F, 0x08, // JMPC, ADD, ADD, MOV, DP4, RSQ, MUL
+    };
+    const u32* lead = code - QuaternionJumpLead;
+    for (size_t i = 0; i < opcodes.size(); ++i) {
+        if (lead[i] >> 26 != opcodes[i]) {
+            return *code;
+        }
+    }
+    // The first way is skipped, to right after this jump, when the condition's x is false.
+    if (lead[0] != (0xB0800000 | static_cast<u32>(offset + 1) << 10)) {
+        return *code;
+    }
+    return 0xB2800000 | (*code & 0x003FFC00);
+}
+
+} // Anonymous namespace
+
+u32 ShaderSetup::FixInstruction(size_t offset, u32 value) const {
+    if (!IsJumpOnB0(value) || offset < QuaternionJumpLead) [[likely]] {
+        return value;
+    }
+    std::array<u32, QuaternionJumpLead + 1> code;
+    std::copy_n(&program_code[offset - QuaternionJumpLead], QuaternionJumpLead, code.begin());
+    code.back() = value;
+    return FixQuaternionJump(&code.back(), offset);
+}
+
 void ShaderSetup::UpdateProgramCodeRange(size_t offset, const u32* __restrict values, u32 count) {
     if (count == 0) [[unlikely]] {
         return;
+    }
+
+    // The instructions before each one have to be in place for FixInstruction.
+    for (u32 i = 0; i < count; ++i) {
+        if (IsJumpOnB0(values[i])) [[unlikely]] {
+            for (u32 j = 0; j < count; ++j) {
+                UpdateProgramCode(offset + j, values[j]);
+            }
+            return;
+        }
     }
 
     u32* __restrict dst = &program_code[offset];
@@ -219,9 +276,9 @@ void ShaderSetup::UpdateProgramCodeRange(size_t offset, const u32* __restrict va
     u32 i = 0;
 
     // SIMD block.
-#if defined(CITRA_HAS_SSE42) || defined(CITRA_HAS_NEON)
+#if defined(HONEYBEE_HAS_SSE42) || defined(HONEYBEE_HAS_NEON)
     for (; i + 4 <= count; i += 4) {
-#if defined(CITRA_HAS_SSE42)
+#if defined(HONEYBEE_HAS_SSE42)
         u32 index = ProcessBlockSSE42(dst + i, values + i);
 #else
         u32 index = ProcessBlockNEON(dst + i, values + i);
@@ -266,9 +323,9 @@ void ShaderSetup::UpdateSwizzleDataRange(size_t offset, const u32* __restrict va
     u32 i = 0;
 
     // SIMD block.
-#if defined(CITRA_HAS_SSE42) || defined(CITRA_HAS_NEON)
+#if defined(HONEYBEE_HAS_SSE42) || defined(HONEYBEE_HAS_NEON)
     for (; i + 4 <= count; i += 4) {
-#if defined(CITRA_HAS_SSE42)
+#if defined(HONEYBEE_HAS_SSE42)
         u32 index = ProcessBlockSSE42(dst + i, values + i);
 #else
         u32 index = ProcessBlockNEON(dst + i, values + i);

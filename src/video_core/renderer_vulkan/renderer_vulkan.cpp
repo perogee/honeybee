@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <numbers>
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/memory_detect.h"
@@ -22,6 +23,10 @@
 
 #include "video_core/host_shaders/vulkan_cursor_frag.h"
 #include "video_core/host_shaders/vulkan_cursor_vert.h"
+
+#include "video_core/host_shaders/vulkan_fsr_easu_frag.h"
+#include "video_core/host_shaders/vulkan_fsr_rcas_frag.h"
+#include "video_core/host_shaders/vulkan_fsr_vert.h"
 
 #include <vk_mem_alloc.h>
 #if defined(__APPLE__) && !defined(HAVE_LIBRETRO)
@@ -129,6 +134,7 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
     CompileShaders();
     BuildLayouts();
     BuildPipelines();
+    BuildFsr();
     if (secondary_window) {
         secondary_present_window_ptr = std::make_unique<PresentWindow>(
             *secondary_window, instance, scheduler, IsLowRefreshRate());
@@ -159,6 +165,16 @@ RendererVulkan::~RendererVulkan() {
     device.destroyPipeline(cursor_pipeline);
     device.destroyShaderModule(cursor_vertex_shader);
     device.destroyShaderModule(cursor_fragment_shader);
+
+    for (auto& fsr : fsr_screens) {
+        DestroyFsrScreen(fsr);
+    }
+    device.destroyPipeline(fsr_easu_pipeline);
+    device.destroyPipeline(fsr_rcas_pipeline);
+    device.destroyShaderModule(fsr_vertex_shader);
+    device.destroyShaderModule(fsr_easu_shader);
+    device.destroyShaderModule(fsr_rcas_shader);
+    device.destroyRenderPass(fsr_renderpass);
 }
 
 void RendererVulkan::PrepareRendertarget() {
@@ -172,6 +188,8 @@ void RendererVulkan::PrepareRendertarget() {
         const auto color_fill = fb_id == 0 ? regs_lcd.color_fill_top : regs_lcd.color_fill_bottom;
         if (color_fill.is_enabled) {
             screen_infos[i].image_view = texture.image_view;
+            screen_infos[i].image_width = texture.width;
+            screen_infos[i].image_height = texture.height;
             FillScreen(color_fill.AsVector(), texture);
             continue;
         }
@@ -187,14 +205,14 @@ void RendererVulkan::PrepareRendertarget() {
 
 void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& layout) {
     const auto sampler = present_samplers[!Settings::values.filter_mode.GetValue()];
-    const auto present_set = present_heap.Commit();
+    present_set = present_heap.Commit();
     for (u32 index = 0; index < screen_infos.size(); index++) {
         update_queue.AddImageSampler(present_set, 0, index, screen_infos[index].image_view,
                                      sampler);
     }
 
     renderpass_cache.EndRendering();
-    scheduler.Record([this, layout, frame, present_set,
+    scheduler.Record([this, layout, frame, present_set = present_set,
                       renderpass = main_present_window.Renderpass(),
                       index = current_pipeline](vk::CommandBuffer cmdbuf) {
         const vk::Viewport viewport = {
@@ -287,6 +305,8 @@ void RendererVulkan::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
                                       screen_info)) {
         // Reset the screen info's display texture to its own permanent texture
         screen_info.image_view = screen_info.texture.image_view;
+        screen_info.image_width = screen_info.texture.width;
+        screen_info.image_height = screen_info.texture.height;
         screen_info.texcoords = {0.f, 0.f, 1.f, 1.f};
 
         ASSERT(false);
@@ -310,6 +330,13 @@ void RendererVulkan::CompileShaders() {
         Compile(HostShaders::VULKAN_CURSOR_VERT, vk::ShaderStageFlagBits::eVertex, device);
     cursor_fragment_shader =
         Compile(HostShaders::VULKAN_CURSOR_FRAG, vk::ShaderStageFlagBits::eFragment, device);
+
+    fsr_vertex_shader =
+        Compile(HostShaders::VULKAN_FSR_VERT, vk::ShaderStageFlagBits::eVertex, device);
+    fsr_easu_shader =
+        Compile(HostShaders::VULKAN_FSR_EASU_FRAG, vk::ShaderStageFlagBits::eFragment, device);
+    fsr_rcas_shader =
+        Compile(HostShaders::VULKAN_FSR_RCAS_FRAG, vk::ShaderStageFlagBits::eFragment, device);
 
     for (std::size_t i = 0; i < present_samplers.size(); i++) {
         const bool linear = i == 0;
@@ -483,6 +510,40 @@ void RendererVulkan::BuildPipelines() {
             instance.GetDevice().createGraphicsPipeline({}, pipeline_info);
         ASSERT_MSG(result == vk::Result::eSuccess, "Unable to build present pipelines");
         present_pipelines[i] = pipeline;
+    }
+
+    // Draws a screen that FSR 1 made bigger, and sharpens it. Otherwise like the others.
+    {
+        const std::array shader_stages = {
+            vk::PipelineShaderStageCreateInfo{
+                .stage = vk::ShaderStageFlagBits::eVertex,
+                .module = present_vertex_shader,
+                .pName = "main",
+            },
+            vk::PipelineShaderStageCreateInfo{
+                .stage = vk::ShaderStageFlagBits::eFragment,
+                .module = fsr_rcas_shader,
+                .pName = "main",
+            },
+        };
+        const vk::GraphicsPipelineCreateInfo pipeline_info = {
+            .stageCount = static_cast<u32>(shader_stages.size()),
+            .pStages = shader_stages.data(),
+            .pVertexInputState = &vertex_input_info,
+            .pInputAssemblyState = &input_assembly,
+            .pViewportState = &viewport_info,
+            .pRasterizationState = &raster_state,
+            .pMultisampleState = &multisampling,
+            .pDepthStencilState = &depth_info,
+            .pColorBlendState = &color_blending,
+            .pDynamicState = &dynamic_info,
+            .layout = *present_pipeline_layout,
+            .renderPass = main_present_window.Renderpass(),
+        };
+        const auto [result, pipeline] =
+            instance.GetDevice().createGraphicsPipeline({}, pipeline_info);
+        ASSERT_MSG(result == vk::Result::eSuccess, "Unable to build the FSR sharpening pipeline");
+        fsr_rcas_pipeline = pipeline;
     }
 
     // Build cursor pipeline (simple position-only, inverted color blending)
@@ -747,7 +808,14 @@ void RendererVulkan::ReloadPipeline(Settings::StereoRenderOption render_3d) {
 void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, float h,
                                       Layout::DisplayOrientation orientation) {
     const ScreenInfo& screen_info = screen_infos[screen_id];
-    const auto& texcoords = screen_info.texcoords;
+    // Whether FSR 1 made it bigger for this place. The screen texture is on its side when it's
+    // shown the usual way.
+    const FsrScreen& fsr = fsr_screens[screen_id];
+    const bool sideways = orientation == Layout::DisplayOrientation::Landscape ||
+                          orientation == Layout::DisplayOrientation::LandscapeFlipped;
+    const bool upscaled = fsr.used && fsr.width == static_cast<u32>(sideways ? h : w) &&
+                          fsr.height == static_cast<u32>(sideways ? w : h);
+    const auto& texcoords = upscaled ? fsr.texcoords : screen_info.texcoords;
 
     std::array<ScreenRectVertex, 4> vertices;
     switch (orientation) {
@@ -804,14 +872,27 @@ void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, 
     draw_info.o_resolution = Common::MakeVec(h, w, 1.0f / h, 1.0f / w);
     draw_info.screen_id_l = screen_id;
 
-    scheduler.Record([this, offset = offset, info = draw_info](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([this, offset = offset, info = draw_info, upscaled, fsr_set = fsr.set,
+                      present_set = present_set,
+                      present_pipeline =
+                          present_pipelines[current_pipeline]](vk::CommandBuffer cmdbuf) {
         const u32 first_vertex = static_cast<u32>(offset) / sizeof(ScreenRectVertex);
+        if (upscaled) {
+            cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, fsr_rcas_pipeline);
+            cmdbuf.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *present_pipeline_layout, 0,
+                                      fsr_set, {});
+        }
         cmdbuf.pushConstants(*present_pipeline_layout,
                              vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eVertex,
                              0, sizeof(info), &info);
 
         cmdbuf.bindVertexBuffers(0, vertex_buffer.Handle(), {0});
         cmdbuf.draw(4, 1, first_vertex, 0);
+        if (upscaled) {
+            cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, present_pipeline);
+            cmdbuf.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *present_pipeline_layout, 0,
+                                      present_set, {});
+        }
     });
 }
 
@@ -1022,6 +1103,8 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         ReloadPipeline(layout.render_3d_mode);
     }
 
+    renderpass_cache.EndRendering();
+    UpscaleScreens(layout);
     PrepareDraw(frame, layout);
 
     const auto& top_screen = layout.top_screen;
@@ -1058,9 +1141,361 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         }
     }
 
+    DrawMirrors(layout);
     DrawCursor(layout);
 
     scheduler.Record([](vk::CommandBuffer cmdbuf) { cmdbuf.endRenderPass(); });
+}
+
+void RendererVulkan::BuildFsr() {
+    const vk::Device device = instance.GetDevice();
+    const vk::AttachmentDescription attachment = {
+        .format = vk::Format::eR8G8B8A8Unorm,
+        .samples = vk::SampleCountFlagBits::e1,
+        .loadOp = vk::AttachmentLoadOp::eDontCare,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
+        .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
+        .initialLayout = vk::ImageLayout::eUndefined,
+        .finalLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const vk::AttachmentReference color_ref = {
+        .attachment = 0,
+        .layout = vk::ImageLayout::eColorAttachmentOptimal,
+    };
+    const vk::SubpassDescription subpass = {
+        .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &color_ref,
+    };
+    const std::array dependencies = {
+        // The last frame has to be done reading it.
+        vk::SubpassDependency{
+            .srcSubpass = VK_SUBPASS_EXTERNAL,
+            .dstSubpass = 0,
+            .srcStageMask = vk::PipelineStageFlagBits::eFragmentShader,
+            .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .srcAccessMask = {},
+            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        },
+        // Before it's sharpened
+        vk::SubpassDependency{
+            .srcSubpass = 0,
+            .dstSubpass = VK_SUBPASS_EXTERNAL,
+            .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .dstStageMask = vk::PipelineStageFlagBits::eFragmentShader,
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+        },
+    };
+    fsr_renderpass = device.createRenderPass(vk::RenderPassCreateInfo{
+        .attachmentCount = 1,
+        .pAttachments = &attachment,
+        .subpassCount = 1,
+        .pSubpasses = &subpass,
+        .dependencyCount = static_cast<u32>(dependencies.size()),
+        .pDependencies = dependencies.data(),
+    });
+
+    const std::array shader_stages = {
+        vk::PipelineShaderStageCreateInfo{
+            .stage = vk::ShaderStageFlagBits::eVertex,
+            .module = fsr_vertex_shader,
+            .pName = "main",
+        },
+        vk::PipelineShaderStageCreateInfo{
+            .stage = vk::ShaderStageFlagBits::eFragment,
+            .module = fsr_easu_shader,
+            .pName = "main",
+        },
+    };
+    const vk::PipelineVertexInputStateCreateInfo vertex_input_info = {};
+    const vk::PipelineInputAssemblyStateCreateInfo input_assembly = {
+        .topology = vk::PrimitiveTopology::eTriangleList,
+    };
+    const vk::Viewport placeholder_viewport = vk::Viewport{0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+    const vk::Rect2D placeholder_scissor = vk::Rect2D{{0, 0}, {1, 1}};
+    const vk::PipelineViewportStateCreateInfo viewport_info = {
+        .viewportCount = 1,
+        .pViewports = &placeholder_viewport,
+        .scissorCount = 1,
+        .pScissors = &placeholder_scissor,
+    };
+    const vk::PipelineRasterizationStateCreateInfo raster_state = {
+        .cullMode = vk::CullModeFlagBits::eNone,
+        .lineWidth = 1.0f,
+    };
+    const vk::PipelineMultisampleStateCreateInfo multisampling = {
+        .rasterizationSamples = vk::SampleCountFlagBits::e1,
+    };
+    const vk::PipelineColorBlendAttachmentState colorblend_attachment = {
+        .blendEnable = false,
+        .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+    };
+    const vk::PipelineColorBlendStateCreateInfo color_blending = {
+        .attachmentCount = 1,
+        .pAttachments = &colorblend_attachment,
+    };
+    const vk::PipelineDepthStencilStateCreateInfo depth_info = {};
+    const std::array dynamic_states = {vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+    const vk::PipelineDynamicStateCreateInfo dynamic_info = {
+        .dynamicStateCount = static_cast<u32>(dynamic_states.size()),
+        .pDynamicStates = dynamic_states.data(),
+    };
+    const vk::GraphicsPipelineCreateInfo pipeline_info = {
+        .stageCount = static_cast<u32>(shader_stages.size()),
+        .pStages = shader_stages.data(),
+        .pVertexInputState = &vertex_input_info,
+        .pInputAssemblyState = &input_assembly,
+        .pViewportState = &viewport_info,
+        .pRasterizationState = &raster_state,
+        .pMultisampleState = &multisampling,
+        .pDepthStencilState = &depth_info,
+        .pColorBlendState = &color_blending,
+        .pDynamicState = &dynamic_info,
+        .layout = *present_pipeline_layout,
+        .renderPass = fsr_renderpass,
+    };
+    const auto [result, pipeline] = device.createGraphicsPipeline({}, pipeline_info);
+    ASSERT_MSG(result == vk::Result::eSuccess, "Unable to build the FSR upscaling pipeline");
+    fsr_easu_pipeline = pipeline;
+}
+
+void RendererVulkan::DestroyFsrScreen(FsrScreen& fsr) {
+    const vk::Device device = instance.GetDevice();
+    if (fsr.framebuffer) {
+        device.destroyFramebuffer(fsr.framebuffer);
+    }
+    if (fsr.image_view) {
+        device.destroyImageView(fsr.image_view);
+    }
+    if (fsr.image) {
+        vmaDestroyImage(instance.GetAllocator(), fsr.image, fsr.allocation);
+    }
+    fsr = {};
+}
+
+void RendererVulkan::UpscaleScreens(const Layout::FramebufferLayout& layout) {
+    for (auto& fsr : fsr_screens) {
+        fsr.used = false;
+    }
+    static const bool off = std::getenv("HONEYBEE_NO_FSR") != nullptr; // For comparing on a PC
+    if (layout.render_3d_mode != Settings::StereoRenderOption::Off || off) {
+        return;
+    }
+    // The screen textures are on their side when the screens are shown the usual way.
+    const auto upscale = [&](u32 screen_id, const Common::Rectangle<u32>& place) {
+        const u32 width = place.GetWidth();
+        const u32 height = place.GetHeight();
+        UpscaleScreen(screen_id, layout.is_rotated ? height : width,
+                      layout.is_rotated ? width : height);
+    };
+    if (layout.top_screen_enabled) {
+        upscale(static_cast<u32>(Settings::values.mono_render_option.GetValue()),
+                layout.top_screen);
+    }
+    if (layout.bottom_screen_enabled) {
+        upscale(2, layout.bottom_screen);
+    }
+}
+
+void RendererVulkan::UpscaleScreen(u32 screen_id, u32 width, u32 height) {
+    static constexpr u32 MaxSize = 8192;
+    const ScreenInfo& screen_info = screen_infos[screen_id];
+    if (!screen_info.image_view || !screen_info.image_width || !screen_info.image_height ||
+        width > MaxSize || height > MaxSize) {
+        return;
+    }
+    // Left to right in the texture is top to bottom in texcoords, see AccelerateDisplay.
+    const auto& all = screen_info.texcoords;
+    const float x0 = std::min(all.top, all.bottom);
+    const float x1 = std::max(all.top, all.bottom);
+    const float y0 = std::min(all.left, all.right);
+    const float y1 = std::max(all.left, all.right);
+    const float texture_width = static_cast<float>(screen_info.image_width);
+    const float texture_height = static_cast<float>(screen_info.image_height);
+    const float input_width = (x1 - x0) * texture_width;
+    const float input_height = (y1 - y0) * texture_height;
+    // Only when it gets bigger. Otherwise it's made smaller as usual, which looks smooth.
+    if (input_width < 1 || input_height < 1 || static_cast<float>(width) <= input_width ||
+        static_cast<float>(height) <= input_height) {
+        return;
+    }
+
+    FsrScreen& fsr = fsr_screens[screen_id];
+    if (fsr.width != width || fsr.height != height) {
+        const vk::Device device = instance.GetDevice();
+        if (fsr.image) {
+            scheduler.Finish(); // It may still be in use.
+        }
+        DestroyFsrScreen(fsr);
+        const vk::ImageCreateInfo image_info = {
+            .imageType = vk::ImageType::e2D,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .extent = {width, height, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = vk::SampleCountFlagBits::e1,
+            .usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled,
+        };
+        const VmaAllocationCreateInfo alloc_info = {
+            .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT,
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+        };
+        VkImage unsafe_image{};
+        const VkImageCreateInfo unsafe_image_info = static_cast<VkImageCreateInfo>(image_info);
+        if (vmaCreateImage(instance.GetAllocator(), &unsafe_image_info, &alloc_info, &unsafe_image,
+                           &fsr.allocation, nullptr) != VK_SUCCESS) {
+            LOG_ERROR(Render_Vulkan, "No memory to make a screen bigger with FSR");
+            fsr = {};
+            return;
+        }
+        fsr.image = vk::Image{unsafe_image};
+        fsr.image_view = device.createImageView(vk::ImageViewCreateInfo{
+            .image = fsr.image,
+            .viewType = vk::ImageViewType::e2D,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .subresourceRange{
+                .aspectMask = vk::ImageAspectFlagBits::eColor,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        });
+        fsr.framebuffer = device.createFramebuffer(vk::FramebufferCreateInfo{
+            .renderPass = fsr_renderpass,
+            .attachmentCount = 1,
+            .pAttachments = &fsr.image_view,
+            .width = width,
+            .height = height,
+            .layers = 1,
+        });
+        fsr.width = width;
+        fsr.height = height;
+    }
+    fsr.used = true;
+    // The same part of it, from 0 to 1
+    const auto place = [](float value, float from, float to) {
+        return (value - from) / (to - from);
+    };
+    fsr.texcoords = Common::Rectangle<f32>(place(all.left, y0, y1), place(all.top, x0, x1),
+                                           place(all.right, y0, y1), place(all.bottom, x0, x1));
+
+    const auto upscale_set = present_heap.Commit();
+    fsr.set = present_heap.Commit();
+    for (u8 i = 0; i < 3; ++i) {
+        update_queue.AddImageSampler(upscale_set, 0, i, screen_info.image_view,
+                                     present_samplers[0]);
+        update_queue.AddImageSampler(fsr.set, 0, i, fsr.image_view, present_samplers[1],
+                                     vk::ImageLayout::eShaderReadOnlyOptimal);
+    }
+    // Where the screen is in its texture, the texture's size and the size it's made, in pixels
+    const std::array<float, 8> info = {
+        x0 * texture_width,
+        y0 * texture_height,
+        input_width,
+        input_height,
+        texture_width,
+        texture_height,
+        static_cast<float>(width),
+        static_cast<float>(height),
+    };
+    scheduler.Record([this, upscale_set, info, width, height,
+                      framebuffer = fsr.framebuffer](vk::CommandBuffer cmdbuf) {
+        const vk::Rect2D area = {.offset = {0, 0}, .extent = {width, height}};
+        cmdbuf.beginRenderPass(
+            vk::RenderPassBeginInfo{
+                .renderPass = fsr_renderpass,
+                .framebuffer = framebuffer,
+                .renderArea = area,
+            },
+            vk::SubpassContents::eInline);
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, fsr_easu_pipeline);
+        cmdbuf.setViewport(0, vk::Viewport{0.0f, 0.0f, static_cast<float>(width),
+                                           static_cast<float>(height), 0.0f, 1.0f});
+        cmdbuf.setScissor(0, area);
+        cmdbuf.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *present_pipeline_layout, 0,
+                                  upscale_set, {});
+        cmdbuf.pushConstants(*present_pipeline_layout,
+                             vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eVertex,
+                             0, sizeof(info), info.data());
+        cmdbuf.draw(3, 1, 0, 0);
+        cmdbuf.endRenderPass();
+    });
+}
+
+void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
+    if (layout.num_mirrors == 0) {
+        return;
+    }
+    // A round one is drawn as a strip of rows, like the usual rectangles. Its ends are half
+    // circles.
+    static constexpr u32 RoundRows = 24; ///< Of each end
+    const ScreenInfo& screen_info = screen_infos[2];
+    // The 3DS's screens are stored on their side, so left to right is top to bottom there.
+    const auto& all = screen_info.texcoords;
+    for (u32 i = 0; i < layout.num_mirrors; ++i) {
+        const auto& mirror = layout.mirrors[i];
+        ApplySecondLayerOpacity(std::clamp(mirror.opacity, 0.0f, 1.0f));
+        const float x = static_cast<float>(mirror.place.left);
+        const float y = static_cast<float>(mirror.place.top);
+        const float w = static_cast<float>(mirror.place.GetWidth());
+        const float h = static_cast<float>(mirror.place.GetHeight());
+        const auto vertex = [&](float pixel_x, float pixel_y) {
+            const float part_x = std::lerp(mirror.part.left, mirror.part.right, pixel_x / w);
+            const float part_y = std::lerp(mirror.part.top, mirror.part.bottom, pixel_y / h);
+            return ScreenRectVertex(x + pixel_x, y + pixel_y,
+                                    std::lerp(all.bottom, all.top, part_y),
+                                    std::lerp(all.left, all.right, part_x));
+        };
+        std::array<ScreenRectVertex, 4 * (RoundRows + 1)> vertices;
+        u32 count = 0;
+        if (mirror.round) {
+            const float radius = std::min(w, h) / 2;
+            for (const bool top : {true, false}) {
+                const float center = top ? radius : h - radius;
+                for (u32 row = 0; row <= RoundRows; ++row) {
+                    const double angle = std::numbers::pi / 2 *
+                                         (static_cast<double>(row) / RoundRows - (top ? 1 : 0));
+                    const float pixel_y = center + radius * static_cast<float>(std::sin(angle));
+                    const float reach = radius * static_cast<float>(std::cos(angle));
+                    vertices[count++] = vertex(radius - reach, pixel_y);
+                    vertices[count++] = vertex(w - radius + reach, pixel_y);
+                }
+            }
+        } else {
+            vertices[count++] = vertex(0, 0);
+            vertices[count++] = vertex(w, 0);
+            vertices[count++] = vertex(0, h);
+            vertices[count++] = vertex(w, h);
+        }
+
+        const u64 size = sizeof(ScreenRectVertex) * count;
+        auto [data, offset, invalidate] = vertex_buffer.Map(size, 16);
+        std::memcpy(data, vertices.data(), size);
+        vertex_buffer.Commit(size);
+        const u32 scale_factor = GetResolutionScaleFactor();
+        draw_info.i_resolution =
+            Common::MakeVec(static_cast<f32>(screen_info.texture.width * scale_factor),
+                            static_cast<f32>(screen_info.texture.height * scale_factor),
+                            1.0f / static_cast<f32>(screen_info.texture.width * scale_factor),
+                            1.0f / static_cast<f32>(screen_info.texture.height * scale_factor));
+        draw_info.o_resolution = Common::MakeVec(h, w, 1.0f / h, 1.0f / w);
+        draw_info.screen_id_l = 2;
+        scheduler.Record(
+            [this, offset = offset, info = draw_info, count](vk::CommandBuffer cmdbuf) {
+                const u32 first_vertex = static_cast<u32>(offset) / sizeof(ScreenRectVertex);
+                cmdbuf.pushConstants(*present_pipeline_layout,
+                                     vk::ShaderStageFlagBits::eFragment |
+                                         vk::ShaderStageFlagBits::eVertex,
+                                     0, sizeof(info), &info);
+                cmdbuf.bindVertexBuffers(0, vertex_buffer.Handle(), {0});
+                cmdbuf.draw(count, 1, first_vertex, 0);
+            });
+    }
+    ApplySecondLayerOpacity(1.0f);
 }
 
 void RendererVulkan::DrawCursor(const Layout::FramebufferLayout& layout) {
@@ -1145,6 +1580,7 @@ void RendererVulkan::SwapBuffers() {
 
     const Layout::FramebufferLayout& layout = render_window.GetFramebufferLayout();
     PrepareRendertarget();
+    RequestFrameScreenshot();
     RenderScreenshot();
     isSecondaryWindow = false;
     RenderToWindow(main_present_window, layout, false);

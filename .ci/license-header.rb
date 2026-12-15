@@ -4,7 +4,7 @@
 YEARS_PLACEHOLDER = 'YEARS_PLACEHOLDER'
 
 license_header_template = <<~EOF
-      // Copyright #{YEARS_PLACEHOLDER} Citra Emulator Project / Azahar Emulator Project
+      // Copyright #{YEARS_PLACEHOLDER} Honeybee Emulator Project
       // Licensed under GPLv2 or any later version
       // Refer to the license.txt file included.
       EOF

@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdlib>
 #include <span>
 #include <boost/container/static_vector.hpp>
 #include <fmt/ranges.h>
@@ -10,6 +11,7 @@
 #include "common/settings.h"
 #include "core/frontend/emu_window.h"
 #include "video_core/custom_textures/custom_format.h"
+#include "video_core/perf_counters.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 
@@ -398,17 +400,21 @@ bool Instance::CreateDevice() {
     const vk::StructureChain feature_chain = physical_device.getFeatures2<
         vk::PhysicalDeviceFeatures2, vk::PhysicalDevicePortabilitySubsetFeaturesKHR,
         vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT,
+        vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT,
+        vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT,
         vk::PhysicalDeviceTimelineSemaphoreFeaturesKHR,
         vk::PhysicalDeviceCustomBorderColorFeaturesEXT, vk::PhysicalDeviceIndexTypeUint8FeaturesEXT,
         vk::PhysicalDeviceRobustness2FeaturesEXT,
         vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT,
         vk::PhysicalDevicePipelineCreationCacheControlFeaturesEXT,
-        vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR>();
+        vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR,
+        vk::PhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT>();
     const vk::StructureChain properties_chain =
         physical_device
             .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceDriverProperties,
                             vk::PhysicalDevicePortabilitySubsetPropertiesKHR,
-                            vk::PhysicalDeviceExternalMemoryHostPropertiesEXT>();
+                            vk::PhysicalDeviceExternalMemoryHostPropertiesEXT,
+                            vk::PhysicalDeviceGraphicsPipelineLibraryPropertiesEXT>();
     const vk::PhysicalDeviceDriverProperties driver =
         properties_chain.get<vk::PhysicalDeviceDriverProperties>();
 
@@ -416,12 +422,21 @@ bool Instance::CreateDevice() {
     vendor_name = driver.driverName.data();
 
     features = feature_chain.get().features;
+    if (const char* ios = std::getenv("HONEYBEE_EMULATE_IOS"); ios && *ios == '1') {
+        LOG_WARNING(Render_Vulkan, "Hiding the features MoltenVK doesn't have");
+        emulate_ios = true;
+        features.geometryShader = false;
+        features.logicOp = false;
+        min_vertex_stride_alignment = 4;
+        triangle_fan_supported = false; // MoltenVK has them, but this mode can't split them.
+    }
+    constexpr std::string_view not_on_ios = "MoltenVK doesn't have it";
     if (available_extensions.empty()) {
         LOG_CRITICAL(Render_Vulkan, "No extensions supported by device.");
         return false;
     }
 
-    boost::container::static_vector<const char*, 13> enabled_extensions;
+    boost::container::static_vector<const char*, 20> enabled_extensions;
     const auto add_extension = [&](std::string_view extension, bool blacklist = false,
                                    std::string_view reason = "") -> bool {
         const auto result =
@@ -461,13 +476,25 @@ bool Instance::CreateDevice() {
     const bool has_extended_dynamic_state =
         add_extension(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME, is_arm || is_qualcomm,
                       "it is broken on Qualcomm and ARM drivers");
+    const bool has_extended_dynamic_state3 =
+        has_extended_dynamic_state && std::getenv("HONEYBEE_NO_EDS3") == nullptr && !emulate_ios &&
+        add_extension(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, is_arm || is_qualcomm,
+                      "it is broken on Qualcomm and ARM drivers");
+    const bool has_graphics_pipeline_library =
+        std::getenv("HONEYBEE_NO_GPL") == nullptr && // Turns it off, to compare with and without
+        !emulate_ios &&
+        std::find(available_extensions.begin(), available_extensions.end(),
+                  VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) != available_extensions.end() &&
+        add_extension(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
+        add_extension(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
     const bool has_custom_border_color =
-        add_extension(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME, is_qualcomm,
-                      "it is broken on most Qualcomm driver versions");
+        !emulate_ios && add_extension(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME, is_qualcomm,
+                                      "it is broken on most Qualcomm driver versions");
     const bool has_index_type_uint8 =
-        add_extension(VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, is_moltenvk,
-                      "uint8 index conversion causes memory leaks in MoltenVK");
-    const bool has_robustness2 = add_extension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+        !emulate_ios && add_extension(VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, is_moltenvk,
+                                      "uint8 index conversion causes memory leaks in MoltenVK");
+    const bool has_robustness2 =
+        add_extension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, emulate_ios, not_on_ios);
     const bool has_fragment_shader_interlock =
         add_extension(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME, is_nvidia,
                       "it is broken on Nvidia drivers");
@@ -475,8 +502,16 @@ bool Instance::CreateDevice() {
         add_extension(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME, is_nvidia,
                       "it is broken on Nvidia drivers");
     const bool has_fragment_shader_barycentric =
-        add_extension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME, is_moltenvk,
-                      "the PerVertexKHR attribute is not supported by MoltenVK");
+        add_extension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+    no_per_vertex_inputs = is_moltenvk || emulate_ios; // It doesn't support PerVertexKHR.
+    // HONEYBEE_SPLIT_PASSES=1 ends passes like before, to compare.
+    split_passes = std::getenv("HONEYBEE_SPLIT_PASSES") != nullptr;
+    whole_render_areas = (is_moltenvk || emulate_ios) && !split_passes;
+
+    // Only for drivers without fast-linked pipelines: it costs framebuffer compression elsewhere.
+    const bool has_rasterization_order_access =
+        !emulate_ios && !has_graphics_pipeline_library &&
+        add_extension(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME);
 
     const auto family_properties = physical_device.getQueueFamilyProperties();
     if (family_properties.empty()) {
@@ -522,6 +557,7 @@ bool Instance::CreateDevice() {
                 .robustBufferAccess = features.robustBufferAccess,
                 .geometryShader = features.geometryShader,
                 .logicOp = features.logicOp,
+                .depthClamp = features.depthClamp,
                 .samplerAnisotropy = features.samplerAnisotropy,
                 .fragmentStoresAndAtomics = features.fragmentStoresAndAtomics,
                 .shaderClipDistance = features.shaderClipDistance,
@@ -530,12 +566,15 @@ bool Instance::CreateDevice() {
         vk::PhysicalDevicePortabilitySubsetFeaturesKHR{},
         vk::PhysicalDeviceTimelineSemaphoreFeaturesKHR{},
         vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT{},
+        vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT{},
+        vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT{},
         vk::PhysicalDeviceCustomBorderColorFeaturesEXT{},
         vk::PhysicalDeviceIndexTypeUint8FeaturesEXT{},
         vk::PhysicalDeviceRobustness2FeaturesEXT{},
         vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT{},
         vk::PhysicalDevicePipelineCreationCacheControlFeaturesEXT{},
         vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR{},
+        vk::PhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT{},
     };
 
 #define PROP_GET(structName, prop, property) property = properties_chain.get<structName>().prop;
@@ -593,6 +632,37 @@ bool Instance::CreateDevice() {
         device_chain.unlink<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
     }
 
+    if (has_extended_dynamic_state3) {
+        const auto& supported =
+            feature_chain.get<vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT>();
+        dynamic_blend = extended_dynamic_state && supported.extendedDynamicState3ColorBlendEnable &&
+                        supported.extendedDynamicState3ColorBlendEquation &&
+                        supported.extendedDynamicState3ColorWriteMask &&
+                        supported.extendedDynamicState3LogicOpEnable;
+        auto& enabled = device_chain.get<vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT>();
+        enabled.extendedDynamicState3ColorBlendEnable = dynamic_blend;
+        enabled.extendedDynamicState3ColorBlendEquation = dynamic_blend;
+        enabled.extendedDynamicState3ColorWriteMask = dynamic_blend;
+        enabled.extendedDynamicState3LogicOpEnable = dynamic_blend;
+        LOG_INFO(Render_Vulkan, "Dynamic blend state (VK_EXT_extended_dynamic_state3): {}",
+                 dynamic_blend);
+    } else {
+        device_chain.unlink<vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT>();
+    }
+
+    if (has_graphics_pipeline_library) {
+        const bool fast_linking =
+            properties_chain.get<vk::PhysicalDeviceGraphicsPipelineLibraryPropertiesEXT>()
+                .graphicsPipelineLibraryFastLinking;
+        FEAT_SET(vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT, graphicsPipelineLibrary,
+                 graphics_pipeline_library)
+        graphics_pipeline_library = graphics_pipeline_library && fast_linking;
+        LOG_INFO(Render_Vulkan, "Graphics pipeline libraries with fast linking: {}",
+                 graphics_pipeline_library);
+    } else {
+        device_chain.unlink<vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT>();
+    }
+
     if (has_custom_border_color) {
         FEAT_SET(vk::PhysicalDeviceCustomBorderColorFeaturesEXT, customBorderColors,
                  custom_border_color)
@@ -619,6 +689,13 @@ bool Instance::CreateDevice() {
                  fragment_shader_barycentric)
     } else {
         device_chain.unlink<vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR>();
+    }
+
+    if (has_rasterization_order_access) {
+        FEAT_SET(vk::PhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT,
+                 rasterizationOrderColorAttachmentAccess, attachment_fetch)
+    } else {
+        device_chain.unlink<vk::PhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT>();
     }
 
 #undef PROP_GET
@@ -654,9 +731,46 @@ bool Instance::CreateDevice() {
     graphics_queue = device->getQueue(queue_family_index, 0);
     present_queue = device->getQueue(queue_family_index, 0);
 
+    if (driver_id == vk::DriverIdKHR::eMoltenvk && VideoCore::PerfLogEnabled()) {
+        get_performance_statistics = VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr(
+            *instance, "vkGetPerformanceStatisticsMVK");
+    }
+
     CreateAllocator();
     return true;
 #endif
+}
+
+void Instance::CollectCompileTimes() const {
+    if (!get_performance_statistics) {
+        return;
+    }
+    // The start of MVKPerformanceStatistics in MoltenVK's private API, in milliseconds. MoltenVK
+    // fills in as much as fits.
+    struct Tracker {
+        u32 count;
+        double latest;
+        double previous;
+        double average;
+        double minimum;
+        double maximum;
+    };
+    enum { SpirvToMsl = 1, MslCompile = 2, FunctionSpecialization = 8, PipelineCompile = 9 };
+    using Function = VkResult(VKAPI_PTR*)(VkDevice, std::array<Tracker, 11>*, std::size_t*);
+
+    std::array<Tracker, 11> trackers{};
+    std::size_t size = sizeof(trackers);
+    reinterpret_cast<Function>(get_performance_statistics)(*device, &trackers, &size);
+
+    const auto store = [&](std::atomic<u64>& counter, u32 index) {
+        counter = static_cast<u64>(trackers[index].average * trackers[index].count * 1000.0);
+    };
+    auto& counters = VideoCore::g_perf_counters;
+    store(counters.metal_translate_us, SpirvToMsl);
+    store(counters.metal_source_us, MslCompile);
+    store(counters.metal_constants_us, FunctionSpecialization);
+    store(counters.metal_gpu_code_us, PipelineCompile);
+    counters.metal_sources = trackers[MslCompile].count;
 }
 
 void Instance::CreateAllocator() {

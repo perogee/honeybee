@@ -31,9 +31,18 @@ struct Profile {
     u8 has_custom_border_color{};
     u8 has_fragment_shader_interlock{};
     u8 has_fragment_shader_barycentric{};
+    /// The pixel's place in its triangle is known, but not the values at the corners.
+    u8 has_only_barycentric_coordinates{};
     u8 has_blend_minmax_factor{};
     u8 has_minus_one_to_one_range{};
     u8 has_logic_op{};
+    /**
+     * The vertex shaders apply the depth range, so only w-buffering needs the fragment shader to
+     * write the depth. That lets the GPU reject hidden pixels before shading them.
+     */
+    u8 has_vertex_depth_range{};
+    /// The GPU's own scissor test keeps pixels inside the scissor box, so shaders don't discard.
+    u8 has_hardware_scissor{};
 
     u8 has_gl_ext_framebuffer_fetch{};
     u8 has_gl_arm_framebuffer_fetch{};

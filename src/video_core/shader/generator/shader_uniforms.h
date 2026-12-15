@@ -71,6 +71,8 @@ static_assert(sizeof(FSUniformData) < 16384,
 struct VSUniformData {
     u32 enable_clip1;
     u32 flip_viewport;
+    float depth_scale; ///< The depth range, or -1 and 0 when the fragment shader applies it
+    float depth_offset;
     alignas(16) Common::Vec4f clip_coef;
 };
 static_assert(sizeof(VSUniformData) == 32,

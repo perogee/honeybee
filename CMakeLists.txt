@@ -21,7 +21,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/externals/cmake-modul
 include(DownloadExternals)
 include(CMakeDependentOption)
 
-project(citra LANGUAGES C CXX ASM)
+project(honeybee LANGUAGES C CXX ASM)
 # must be invoked after project() command when using CMAKE_TOOLCHAIN_FILE
 include(FindPkgConfig)
 if (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -38,6 +38,7 @@ if (BSD STREQUAL "OpenBSD")
 endif()
 
 option(ENABLE_LIBRETRO "Build as a LibRetro core" OFF)
+option(ENABLE_HONEYBEE_APP "Build the iPhone app, or its test program on Windows" OFF)
 
 # Some submodules like to pick their own default build type if not specified.
 # Make sure we default to Release build type always, unless the generator has custom types.
@@ -156,9 +157,9 @@ option(ENABLE_BUILTIN_KEYBLOB "Enable the inclusion of the default crypto keys b
 CMAKE_DEPENDENT_OPTION(COMPILE_WITH_DWARF "Add DWARF debugging information" ${IS_DEBUG_BUILD} "MINGW" OFF)
 option(ENABLE_LTO "Enable link time optimization" ${DEFAULT_ENABLE_LTO})
 option(ENABLE_NATIVE_OPTIMIZATION "Enables processor-specific optimizations via -march=native" OFF)
-option(CITRA_USE_PRECOMPILED_HEADERS "Use precompiled headers" ON)
-option(CITRA_WARNINGS_AS_ERRORS "Enable warnings as errors" ON)
-option(CITRA_ADDRESS_SANITIZE "Enable address sanitizer" OFF)
+option(HONEYBEE_USE_PRECOMPILED_HEADERS "Use precompiled headers" ON)
+option(HONEYBEE_WARNINGS_AS_ERRORS "Enable warnings as errors" ON)
+option(HONEYBEE_ADDRESS_SANITIZE "Enable address sanitizer" OFF)
 
 # Handle incompatible options for libretro builds
 if(ENABLE_LIBRETRO)
@@ -207,12 +208,12 @@ if(ENABLE_SSE42 AND (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64"))
         SET(SSE42_COMPILE_OPTION -msse4.1 -msse4.2)
     endif()
     add_compile_options(${SSE42_COMPILE_OPTION})
-    add_compile_definitions(CITRA_HAS_SSE42)
+    add_compile_definitions(HONEYBEE_HAS_SSE42)
 endif()
 
-include(CitraHandleSystemLibs)
+include(HoneybeeHandleSystemLibs)
 
-if (CITRA_USE_PRECOMPILED_HEADERS)
+if (HONEYBEE_USE_PRECOMPILED_HEADERS)
     message(STATUS "Using Precompiled Headers.")
     set(CMAKE_PCH_INSTANTIATE_TEMPLATES ON)
 
@@ -254,7 +255,7 @@ endif()
 
 # Address sanitizer
 # =======================================================================
-if (CITRA_ADDRESS_SANITIZE)
+if (HONEYBEE_ADDRESS_SANITIZE)
     if (MSVC)
         add_compile_options(/fsanitize=address)
     else()
@@ -581,17 +582,17 @@ endif()
 
 add_subdirectory(src)
 
-set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT citra_meta)
+set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT honeybee_meta)
 
 # Create target for outputting distributable bundles.
 # Not supported for mobile platforms as distributables are built differently.
 if (NOT ANDROID AND NOT IOS)
     include(BundleTarget)
     if (ENABLE_QT)
-        qt_bundle_target(citra_meta)
+        qt_bundle_target(honeybee_meta)
     endif()
     if (ENABLE_ROOM_STANDALONE)
-        bundle_target(citra_room_standalone)
+        bundle_target(honeybee_room_standalone)
     endif()
 endif()
 
@@ -603,15 +604,15 @@ endif()
 # http://standards.freedesktop.org/icon-theme-spec/icon-theme-spec-latest.html
 # http://standards.freedesktop.org/shared-mime-info-spec/shared-mime-info-spec-latest.html
 if(ENABLE_QT AND UNIX AND NOT APPLE)
-    install(FILES "${PROJECT_SOURCE_DIR}/dist/azahar.desktop"
+    install(FILES "${PROJECT_SOURCE_DIR}/dist/honeybee.desktop"
             DESTINATION "${CMAKE_INSTALL_PREFIX}/share/applications"
-            RENAME "org.azahar_emu.Azahar.desktop")
-    install(FILES "${PROJECT_SOURCE_DIR}/dist/azahar.svg"
+            RENAME "io.github.perogee.Honeybee.desktop")
+    install(FILES "${PROJECT_SOURCE_DIR}/dist/honeybee.svg"
             DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor/scalable/apps"
-            RENAME "org.azahar_emu.Azahar.svg")
-    install(FILES "${PROJECT_SOURCE_DIR}/dist/azahar.png"
+            RENAME "io.github.perogee.Honeybee.svg")
+    install(FILES "${PROJECT_SOURCE_DIR}/dist/honeybee.png"
             DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor/512x512/apps"
-            RENAME "org.azahar_emu.Azahar.png")
-    install(FILES "${PROJECT_SOURCE_DIR}/dist/org.azahar_emu.Azahar.xml"
+            RENAME "io.github.perogee.Honeybee.png")
+    install(FILES "${PROJECT_SOURCE_DIR}/dist/io.github.perogee.Honeybee.xml"
             DESTINATION "${CMAKE_INSTALL_PREFIX}/share/mime/packages")
 endif()

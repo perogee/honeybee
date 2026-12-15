@@ -24,7 +24,7 @@ macro(generate_build_info)
         get_git_head_revision(GIT_REF_SPEC GIT_REV)
         git_describe(GIT_DESC --always --long --dirty)
         git_branch_name(GIT_BRANCH)
-        if (DEFINED ENV{CITRA_USE_TAG_AS_VERSION})
+        if (DEFINED ENV{HONEYBEE_USE_TAG_AS_VERSION})
             git_describe(GIT_TAG --tags --dirty)
         endif()
     else()
@@ -53,6 +53,12 @@ macro(generate_build_info)
     if (DEFINED GIT_TAG AND NOT "${GIT_TAG}" STREQUAL "unknown")
         set(BUILD_VERSION "${GIT_TAG}")
         set(BUILD_FULLNAME "${BUILD_VERSION}")
+    endif()
+
+    # An optional suffix marks the build in the window title, the About dialog and
+    # the log, e.g. -DHONEYBEE_BUILD_SUFFIX=-Test.
+    if (HONEYBEE_BUILD_SUFFIX)
+        set(BUILD_FULLNAME "${BUILD_FULLNAME}${HONEYBEE_BUILD_SUFFIX}")
     endif()
 
     # Set build variant

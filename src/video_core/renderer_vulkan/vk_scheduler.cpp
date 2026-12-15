@@ -2,14 +2,17 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <array>
 #include <mutex>
 #include <utility>
 #include "common/microprofile.h"
 #include "common/thread.h"
+#include "video_core/perf_counters.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #ifdef HAVE_LIBRETRO
-#include "citra_libretro/libretro_vk.h"
+#include "honeybee_libretro/libretro_vk.h"
 #endif
 
 MICROPROFILE_DEFINE(Vulkan_WaitForWorker, "Vulkan", "Wait for worker", MP_RGB(255, 192, 192));
@@ -47,9 +50,17 @@ void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf) {
     last = nullptr;
 }
 
-Scheduler::Scheduler(const Instance& instance)
-    : master_semaphore{MakeMasterSemaphore(instance)},
+Scheduler::Scheduler(const Instance& instance_)
+    : instance{instance_}, master_semaphore{MakeMasterSemaphore(instance)},
       command_pool{instance, master_semaphore.get()}, use_worker_thread{true} {
+    if (VideoCore::PerfLogEnabled() &&
+        instance.GetPhysicalDevice().getProperties().limits.timestampComputeAndGraphics) {
+        gpu_timer = std::make_unique<GpuTimer>();
+        gpu_timer->pool = instance.GetDevice().createQueryPoolUnique({
+            .queryType = vk::QueryType::eTimestamp,
+            .queryCount = GpuTimer::NumSlots * 2,
+        });
+    }
     AllocateWorkerCommandBuffers();
     if (use_worker_thread) {
         AcquireNewChunk();
@@ -77,6 +88,8 @@ void Scheduler::WaitWorker() {
     }
 
     MICROPROFILE_SCOPE(Vulkan_WaitForWorker);
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
+    VideoCore::ScopedPerfTimer worker_timer{VideoCore::g_perf_counters.worker_wait_us};
     DispatchWork();
 
     // Ensure the queue is drained.
@@ -91,6 +104,7 @@ void Scheduler::WaitWorker() {
 }
 
 void Scheduler::Wait(u64 tick) {
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
     if (tick >= master_semaphore->CurrentTick()) {
         // Make sure we are not waiting for the current tick without signalling
         Flush();
@@ -116,6 +130,7 @@ void Scheduler::DispatchWork() {
 
 void Scheduler::WorkerThread(std::stop_token stop_token) {
     Common::SetCurrentThreadName("VulkanWorker");
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::High); // Every frame waits for it.
 
     const auto TryPopQueue{[this](auto& work) -> bool {
         if (work_queue.empty()) {
@@ -174,6 +189,41 @@ void Scheduler::AllocateWorkerCommandBuffers() {
 
     current_cmdbuf = command_pool.Commit();
     current_cmdbuf.begin(begin_info);
+
+    if (gpu_timer) {
+        CollectGpuTime();
+        instance.CollectCompileTimes();
+        gpu_timer->current.reset();
+        if (gpu_timer->submitted.size() < GpuTimer::NumSlots) {
+            const u32 slot = gpu_timer->next++ % GpuTimer::NumSlots;
+            gpu_timer->current = slot;
+            current_cmdbuf.resetQueryPool(*gpu_timer->pool, slot * 2, 2);
+            current_cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *gpu_timer->pool,
+                                          slot * 2);
+        }
+    }
+}
+
+void Scheduler::CollectGpuTime() {
+    static const double period_us =
+        instance.GetPhysicalDevice().getProperties().limits.timestampPeriod / 1000.0;
+    auto& submitted = gpu_timer->submitted;
+    while (!submitted.empty() && master_semaphore->IsFree(submitted.front().first)) {
+        std::array<u64, 2> times{};
+        const vk::Result result = instance.GetDevice().getQueryPoolResults(
+            *gpu_timer->pool, submitted.front().second * 2, 2, sizeof(times), times.data(),
+            sizeof(u64), vk::QueryResultFlagBits::e64);
+        submitted.pop_front();
+        if (result != vk::Result::eSuccess) {
+            continue;
+        }
+        const u64 start = std::max(times[0], gpu_timer->last_end); // They can overlap.
+        if (times[1] > start) {
+            VideoCore::Bump(VideoCore::g_perf_counters.gpu_us,
+                            static_cast<u64>((times[1] - start) * period_us));
+            gpu_timer->last_end = times[1];
+        }
+    }
 }
 
 void Scheduler::SubmitExecution(vk::Semaphore signal_semaphore, vk::Semaphore wait_semaphore) {
@@ -184,6 +234,11 @@ void Scheduler::SubmitExecution(vk::Semaphore signal_semaphore, vk::Semaphore wa
 
     Record([signal_semaphore, wait_semaphore, signal_value, this](vk::CommandBuffer cmdbuf) {
         MICROPROFILE_SCOPE(Vulkan_Submit);
+        if (gpu_timer && gpu_timer->current) {
+            cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *gpu_timer->pool,
+                                  *gpu_timer->current * 2 + 1);
+            gpu_timer->submitted.emplace_back(signal_value, *gpu_timer->current);
+        }
         std::scoped_lock lock{submit_mutex};
         master_semaphore->SubmitWork(cmdbuf, wait_semaphore, signal_semaphore, signal_value);
     });

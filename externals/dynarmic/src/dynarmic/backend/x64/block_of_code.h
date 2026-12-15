@@ -37,8 +37,17 @@ struct RunCodeCallbacks {
 
 class BlockOfCode final : public Xbyak::CodeGenerator {
 public:
-    BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, size_t total_code_size, std::function<void(BlockOfCode&)> rcp);
+    /// Reserves total_code_size bytes and emits into the first own_code_size of them (all of them
+    /// if 0); the rest is left for other BlockOfCodes built with RegionAt (ahead-of-time compilers).
+    BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, size_t total_code_size, std::function<void(BlockOfCode&)> rcp, size_t own_code_size = 0);
+    /// Emits into [region, region + region_size), a part of another BlockOfCode's reservation.
+    BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, u8* region, size_t region_size, std::function<void(BlockOfCode&)> rcp);
     BlockOfCode(const BlockOfCode&) = delete;
+
+    /// Start of the reserved (not own) code space at `offset` bytes from the start of the reservation.
+    u8* RegionAt(size_t offset) {
+        return top_ + offset;
+    }
 
     /// Call when external emitters have finished emitting their preludes.
     void PreludeComplete();
@@ -184,6 +193,8 @@ private:
 
     bool prelude_complete = false;
     CodePtr code_begin = nullptr;
+    /// Bytes from the start of the buffer this BlockOfCode emits into.
+    size_t emit_limit = 0;
 
 #ifdef _WIN32
     size_t committed_size = 0;

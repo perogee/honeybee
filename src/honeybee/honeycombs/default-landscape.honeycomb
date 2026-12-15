@@ -1,0 +1,28 @@
+{
+ "honeycomb": 1,
+ "name": "Default, Landscape",
+ "orientation": "landscape",
+ "size": [750, 390],
+ "screens": {
+  "top": {"place": [25, 0, 388.9, 233.3], "align": "middle top"},
+  "bottom": {"place": [413.9, 0, 311.1, 233.3], "align": "middle top"}
+ },
+ "menu": {"place": [338, 262, 74, 32], "align": "middle bottom"},
+ "stats": {"place": [310, 300, 130, 42], "align": "middle bottom"},
+ "cells": [
+  {"type": "stick", "interactions": {"drag": "Circle Pad"}, "place": [8, 274, 112, 112], "align": "left bottom"},
+  {"type": "stick", "interactions": {"drag": "C-Stick"}, "place": [532, 306, 76, 76], "align": "right bottom"},
+  {"type": "d-pad", "interactions": {"press": "D-pad"}, "place": [132, 282, 102, 102], "align": "left bottom"},
+  {"type": "button", "interactions": {"press": "L"}, "place": [8, 238, 64, 30], "align": "left bottom"},
+  {"type": "button", "interactions": {"press": "ZL"}, "place": [78, 238, 48, 30], "align": "left bottom"},
+  {"type": "button", "interactions": {"press": "ZR"}, "place": [624, 238, 48, 30], "align": "right bottom"},
+  {"type": "button", "interactions": {"press": "R"}, "place": [678, 238, 64, 30], "align": "right bottom"},
+  {"type": "button", "interactions": {"press": "X"}, "place": [661, 271, 42, 42], "align": "right bottom", "text": "X", "round": true},
+  {"type": "button", "interactions": {"press": "Y"}, "place": [624, 308, 42, 42], "align": "right bottom", "text": "Y", "round": true},
+  {"type": "button", "interactions": {"press": "A"}, "place": [698, 308, 42, 42], "align": "right bottom", "text": "A", "round": true},
+  {"type": "button", "interactions": {"press": "B"}, "place": [661, 345, 42, 42], "align": "right bottom", "text": "B", "round": true},
+  {"type": "button", "interactions": {"press": "Select"}, "place": [262, 354, 70, 28], "align": "middle bottom", "text": "SELECT", "text size": 12},
+  {"type": "button", "interactions": {"press": "Home"}, "place": [340, 354, 70, 28], "align": "middle bottom", "text": "HOME", "text size": 12},
+  {"type": "button", "interactions": {"press": "Start"}, "place": [418, 354, 70, 28], "align": "middle bottom", "text": "START", "text size": 12}
+ ]
+}

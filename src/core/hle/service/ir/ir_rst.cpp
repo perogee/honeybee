@@ -13,6 +13,7 @@
 #include "core/hle/kernel/shared_memory.h"
 #include "core/hle/service/hid/hid.h"
 #include "core/hle/service/ir/ir_rst.h"
+#include "core/input_override.h"
 #include "core/movie.h"
 
 SERIALIZE_EXPORT_IMPL(Service::IR::IR_RST)
@@ -89,12 +90,22 @@ void IR_RST::UpdateCallback(std::uintptr_t user_data, s64 cycles_late) {
 
         system.Movie().HandleIrRst(state, c_stick_x, c_stick_y);
     } else {
-        state.zl.Assign(zl_button->GetStatus());
-        state.zr.Assign(zr_button->GetStatus());
+        // Input injected by automation tooling, combined with the host devices
+        const Core::InputOverride::State injected =
+            Core::InputOverride::Instance().Sample(system.CoreTiming().GetTicks());
+
+        state.zl.Assign(zl_button->GetStatus() ||
+                        (injected.buttons & Core::InputOverride::BUTTON_ZL) != 0);
+        state.zr.Assign(zr_button->GetStatus() ||
+                        (injected.buttons & Core::InputOverride::BUTTON_ZR) != 0);
 
         // Get current c-stick position and update c-stick direction
         float c_stick_x_f, c_stick_y_f;
         std::tie(c_stick_x_f, c_stick_y_f) = c_stick->GetStatus();
+        if (injected.c_stick) {
+            c_stick_x_f = injected.c_stick->x;
+            c_stick_y_f = injected.c_stick->y;
+        }
         constexpr int MAX_CSTICK_RADIUS = 0x9C; // Max value for a c-stick radius
         c_stick_x = static_cast<s16>(c_stick_x_f * MAX_CSTICK_RADIUS);
         c_stick_y = static_cast<s16>(c_stick_y_f * MAX_CSTICK_RADIUS);

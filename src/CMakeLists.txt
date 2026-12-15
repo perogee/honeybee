@@ -87,14 +87,14 @@ if (MSVC)
         /wd4324 # 'struct_name': structure was padded due to __declspec(align())
     )
 
-    if (CITRA_WARNINGS_AS_ERRORS)
+    if (HONEYBEE_WARNINGS_AS_ERRORS)
         add_compile_options(/WX)
     endif()
 
     # Since MSVC's debugging information is not very deterministic, so we have to disable it
     # when using ccache or other caching tools
     if (CMAKE_C_COMPILER_LAUNCHER STREQUAL "ccache" OR CMAKE_CXX_COMPILER_LAUNCHER STREQUAL "ccache"
-            OR CITRA_USE_PRECOMPILED_HEADERS)
+            OR HONEYBEE_USE_PRECOMPILED_HEADERS)
         # Precompiled headers are deleted if not using /Z7. See https://github.com/nanoant/CMakePCHCompiler/issues/21
         add_compile_options(/Z7)
     else()
@@ -129,7 +129,7 @@ else()
         add_compile_options(-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2)
     endif()
 
-    if (CITRA_WARNINGS_AS_ERRORS)
+    if (HONEYBEE_WARNINGS_AS_ERRORS)
         add_compile_options(-Werror)
     endif()
 
@@ -199,29 +199,28 @@ if (ENABLE_TESTS)
 endif()
 
 if (ENABLE_QT)
-    add_subdirectory(citra_qt)
+    add_subdirectory(honeybee_qt)
 endif()
 
 if (ENABLE_QT) # Or any other hypothetical future frontends
-    add_subdirectory(citra_cli)
-    add_subdirectory(citra_meta)
+    add_subdirectory(honeybee_cli)
+    add_subdirectory(honeybee_meta)
 endif()
 
 if (ENABLE_LIBRETRO)
-    add_subdirectory(citra_libretro)
+    add_subdirectory(honeybee_libretro)
+endif()
+
+if (ENABLE_HONEYBEE_APP)
+    add_subdirectory(honeybee)
 endif()
 
 if (ENABLE_ROOM)
-    add_subdirectory(citra_room)
+    add_subdirectory(honeybee_room)
 endif()
 
 if (ENABLE_ROOM_STANDALONE)
-    add_subdirectory(citra_room_standalone)
-endif()
-
-if (ANDROID AND NOT ENABLE_LIBRETRO)
-    add_subdirectory(android/app/src/main/jni)
-    target_include_directories(citra-android PRIVATE android/app/src/main)
+    add_subdirectory(honeybee_room_standalone)
 endif()
 
 if (ENABLE_WEB_SERVICE)

@@ -8,7 +8,7 @@
 #include "common/math_util.h"
 #include "video_core/renderer_base.h"
 #ifdef HAVE_LIBRETRO
-#include "citra_libretro/libretro_vk.h"
+#include "honeybee_libretro/libretro_vk.h"
 #else
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_present_window.h"
@@ -52,6 +52,21 @@ struct ScreenInfo {
     TextureInfo texture;
     Common::Rectangle<f32> texcoords;
     vk::ImageView image_view;
+    u32 image_width = 0; ///< Of image_view
+    u32 image_height = 0;
+};
+
+/// A screen made bigger with FSR 1, in the screen texture's own orientation
+struct FsrScreen {
+    u32 width = 0;
+    u32 height = 0;
+    vk::Image image;
+    vk::ImageView image_view;
+    VmaAllocation allocation{};
+    vk::Framebuffer framebuffer;
+    bool used = false;                ///< In this frame
+    Common::Rectangle<f32> texcoords; ///< Of the screen in it, like ScreenInfo's
+    vk::DescriptorSet set;            ///< To sharpen it
 };
 
 struct PresentUniformData {
@@ -103,6 +118,7 @@ private:
     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
                           const Common::Rectangle<u32>& bottom_screen);
 
+    void DrawMirrors(const Layout::FramebufferLayout& layout);
     void DrawTopScreen(const Layout::FramebufferLayout& layout,
                        const Common::Rectangle<u32>& top_screen);
     void DrawSingleScreen(u32 screen_id, float x, float y, float w, float h,
@@ -113,6 +129,11 @@ private:
     void ApplySecondLayerOpacity(float alpha);
 
     void DrawCursor(const Layout::FramebufferLayout& layout);
+
+    void BuildFsr();
+    void DestroyFsrScreen(FsrScreen& fsr);
+    void UpscaleScreens(const Layout::FramebufferLayout& layout);
+    void UpscaleScreen(u32 screen_id, u32 width, u32 height);
 
     void LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuffer, ScreenInfo& screen_info,
                             bool right_eye);
@@ -143,6 +164,14 @@ private:
     u32 current_pipeline = 0;
 
     std::array<ScreenInfo, 3> screen_infos{};
+    std::array<FsrScreen, 3> fsr_screens{};
+    vk::RenderPass fsr_renderpass{};
+    vk::ShaderModule fsr_vertex_shader{};
+    vk::ShaderModule fsr_easu_shader{};
+    vk::ShaderModule fsr_rcas_shader{};
+    vk::Pipeline fsr_easu_pipeline{};
+    vk::Pipeline fsr_rcas_pipeline{};
+    vk::DescriptorSet present_set{}; ///< Of this frame
     PresentUniformData draw_info{};
     vk::ClearColorValue clear_color{};
 

@@ -7,6 +7,8 @@
 #include <memory>
 #include "core/arm/arm_interface.h"
 #include "core/arm/fastinterp/fastinterp_cache.h"
+#include "core/arm/fastinterp/fastinterp_decode.h"
+#include "core/arm/fastinterp/fastinterp_trace.h"
 #include "core/arm/fastinterp/fastinterp_types.h"
 
 namespace Memory {
@@ -53,6 +55,10 @@ public:
     void LoadContext(const ThreadContext& ctx) override;
     void PrepareReschedule() override;
 
+    bool StartBootCompile() override;
+    AheadOfTimeProgress StepBootCompile(std::chrono::microseconds budget) override;
+    void EndBootCompile() override;
+
     /// Block execution with chaining does not stop at single-instruction
     /// boundaries, and the PC is not kept current between memory accesses within
     /// a block, so watchpoints and memory-exception PCs are not exact.
@@ -64,45 +70,41 @@ protected:
     std::shared_ptr<Memory::PageTable> GetPageTable() const override;
 
 private:
+    friend struct TraceHandlers; // fastinterp_pieces_env.h
+
     /// Execute a single basic block, returns number of instructions executed
     u64 ExecuteBlock(BasicBlock* block);
 
-    /// Decode a basic block into a pre-allocated block
-    void DecodeBlockInto(BasicBlock* block, u32 pc);
+    /// Run() with the trace engine (fastinterp_trace.h).
+    void RunTraces();
+    void ExecuteVectorVfp(const DecodedInst& inst);
 
-    /// Fuse the just-decoded compare/test at pc with a following conditional
-    /// branch (ARM also fuses ADD+CMP+Bcc). On success, rewrites inst into a
-    /// fused opcode consuming both instructions and ending the block.
-    bool TryFuseArm(DecodedInst& inst, u32 pc);
-    bool TryFuseThumb(DecodedInst& inst, u32 pc);
+    /**
+     * Runs traces from `trace` on until `budget` ticks have passed (checked wherever a basic
+     * block ends), an SVC, or code that can't be decoded. Returns the ticks to charge.
+     */
+    template <bool Lean>
+    u64 ExecuteTrace(Trace* trace, u64 budget);
+    /// Likewise for lean traces, with one function per handler and piece (fastinterp_pieces.h).
+    u64 ExecutePieces(Trace* trace, u64 budget);
 
-    /// Decode a single ARM instruction
-    void DecodeARM(u32 inst, u32 pc, DecodedInst& out);
+    /// The trace at a key (guest address | Thumb bit), built if needed; null if it's unmapped.
+    Trace* FindTrace(u32 key);
 
-    /// Decode a single Thumb instruction (16-bit)
-    void DecodeThumb16(u16 inst, u32 pc, DecodedInst& out);
+    /// Replaces the trace at `key` by an optimized one.
+    Trace* BuildHotTrace(u32 key);
 
-    /// Decode a single Thumb-2 instruction (32-bit)
-    void DecodeThumb32(u32 inst, u32 pc, DecodedInst& out);
+    /// The store for a page table's code, created on first use.
+    TraceStore& StoreFor(const std::shared_ptr<Memory::PageTable>& table);
 
-    /// True when the decoded instruction's handler reads regs[15] as a
-    /// source operand (writes and read-back-after-write don't count)
-    static bool ReadsPcAsSource(const DecodedInst& inst);
-
-    /// Fold PC-source operands into decode-time constants where possible
-    /// (pipeline_pc = pc+8 ARM, pc+4 Thumb). May rewrite the opcode entirely
-    /// (e.g. ADD Rd, PC, #imm -> Mov #computed; LDR literal -> LdrLit).
-    static void FoldPcSources(DecodedInst& inst, u32 pipeline_pc);
+    /// A decoder for the current address space and instruction set.
+    BlockDecoder Decoder();
 
     /// Check if a condition passes
     bool CheckCondition(u8 cond);
 
     /// Log the instruction at pc as unhandled (once per unique encoding)
     void LogUnhandledInstruction(u32 pc);
-
-    /// Memory access helpers (decode-time; ExecuteBlock uses the MEM_* fast paths)
-    u16 ReadMemory16(u32 addr);
-    u32 ReadMemory32(u32 addr);
 
     /// Barrel shifter operations
     u32 ShiftImm(u32 value, ShiftType type, u8 amount, bool& carry_out);
@@ -114,7 +116,21 @@ private:
 
     Memory::MemorySystem& memory_;
     InterpreterState state_;
-    BlockCache cache_;
+    std::unique_ptr<BlockCache> block_cache_; ///< Basic blocks; created on first use.
+    BlockCache& Cache();
+
+    // Trace engine
+    const TraceOptions& trace_options_;
+    std::vector<std::unique_ptr<TraceStore>> stores_; ///< One per address space that ran code.
+    TraceStore* store_{nullptr};                      ///< The current address space's.
+    bool invalid_instruction_{false}; ///< ExecuteTrace stopped at an undecodable instruction.
+    bool returned_from_svc_{false};   ///< ExecuteTrace stopped because of an SVC.
+    u32 marked_ticks_ = 0;            ///< ExecutePieces: see TMark.
+    Trace::Link* last_link_{nullptr}; ///< ExecutePieces: the link execution came through.
+    u64 host_fp_mode_ = 0;            ///< The host's floating-point mode outside guest code.
+    std::unique_ptr<TraceBootBuild> boot_build_;
+    Core::System& system_;
+
     std::shared_ptr<Memory::PageTable> page_table_;
 
     // Per-core LDREX/STREX reservation. FastInterp handles exclusives itself

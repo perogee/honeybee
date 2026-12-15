@@ -3,11 +3,14 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <random>
 #include <tuple>
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
+#include "video_core/perf_counters.h"
 #include "core/core_timing.h"
 
 namespace Core {
@@ -224,7 +227,17 @@ void Timing::Timer::Advance() {
         std::pop_heap(event_queue.begin(), event_queue.end(), std::greater<>());
         event_queue.pop_back();
         if (evt.type->callback != nullptr) {
-            evt.type->callback(evt.user_data, static_cast<int>(executed_ticks - evt.time));
+            const auto event_start = std::chrono::steady_clock::now();
+            {
+                VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.timing_event_us};
+                evt.type->callback(evt.user_data, static_cast<int>(executed_ticks - evt.time));
+            }
+            const auto event_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now() - event_start)
+                                      .count();
+            if (event_ms >= 20) {
+                LOG_WARNING(Core, "Slow timing event '{}' took {} ms", *evt.type->name, event_ms);
+            }
         } else {
             LOG_ERROR(Core, "Event '{}' has no callback", *evt.type->name);
         }
@@ -252,6 +265,10 @@ void Timing::Timer::Idle() {
 
 s64 Timing::Timer::GetDowncount() const {
     return downcount;
+}
+
+u64 Timing::Timer::GetTicksLeftInSlice() const {
+    return static_cast<u64>(std::ceil(std::max<s64>(downcount, 0) / cpu_clock_scale));
 }
 
 } // namespace Core

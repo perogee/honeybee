@@ -32,6 +32,8 @@ public:
     void AddStorageImage(vk::DescriptorSet target, u8 binding, vk::ImageView image_view,
                          vk::ImageLayout image_layout = vk::ImageLayout::eGeneral);
 
+    void AddInputAttachment(vk::DescriptorSet target, u8 binding, vk::ImageView image_view);
+
     void AddImageSampler(vk::DescriptorSet target, u8 binding, u8 array_index,
                          vk::ImageView image_view, vk::Sampler sampler,
                          vk::ImageLayout imageLayout = vk::ImageLayout::eGeneral);

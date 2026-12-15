@@ -1,0 +1,28 @@
+{
+ "honeycomb": 1,
+ "name": "Default",
+ "orientation": "portrait",
+ "size": [390, 762],
+ "screens": {
+  "top": {"place": [0, 0, 390, 234], "align": "middle top"},
+  "bottom": {"place": [39, 234, 312, 234], "align": "middle top"}
+ },
+ "menu": {"place": [158, 528, 74, 32], "align": "middle bottom"},
+ "stats": {"place": [130, 476, 130, 42], "align": "middle bottom"},
+ "cells": [
+  {"type": "stick", "interactions": {"drag": "Circle Pad"}, "place": [14, 522, 120, 120], "align": "left bottom"},
+  {"type": "stick", "interactions": {"drag": "C-Stick"}, "place": [283, 670, 76, 76], "align": "right bottom"},
+  {"type": "d-pad", "interactions": {"press": "D-pad"}, "place": [16, 652, 108, 108], "align": "left bottom"},
+  {"type": "button", "interactions": {"press": "L"}, "place": [8, 478, 64, 36], "align": "left bottom"},
+  {"type": "button", "interactions": {"press": "ZL"}, "place": [78, 478, 48, 36], "align": "left bottom"},
+  {"type": "button", "interactions": {"press": "ZR"}, "place": [264, 478, 48, 36], "align": "right bottom"},
+  {"type": "button", "interactions": {"press": "R"}, "place": [318, 478, 64, 36], "align": "right bottom"},
+  {"type": "button", "interactions": {"press": "X"}, "place": [298, 522, 46, 46], "align": "right bottom", "text": "X", "round": true},
+  {"type": "button", "interactions": {"press": "Y"}, "place": [256, 564, 46, 46], "align": "right bottom", "text": "Y", "round": true},
+  {"type": "button", "interactions": {"press": "A"}, "place": [340, 564, 46, 46], "align": "right bottom", "text": "A", "round": true},
+  {"type": "button", "interactions": {"press": "B"}, "place": [298, 606, 46, 46], "align": "right bottom", "text": "B", "round": true},
+  {"type": "button", "interactions": {"press": "Select"}, "place": [158, 612, 74, 28], "align": "middle bottom", "text": "SELECT", "text size": 12},
+  {"type": "button", "interactions": {"press": "Start"}, "place": [158, 648, 74, 28], "align": "middle bottom", "text": "START", "text size": 12},
+  {"type": "button", "interactions": {"press": "Home"}, "place": [158, 722, 74, 28], "align": "middle bottom", "text": "HOME", "text size": 12}
+ ]
+}

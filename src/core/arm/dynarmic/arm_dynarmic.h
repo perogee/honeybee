@@ -6,6 +6,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <dynarmic/interface/A32/a32.h>
 #include "common/common_types.h"
 #include "core/arm/arm_interface.h"
@@ -18,10 +19,17 @@ class MemorySystem;
 
 namespace Core {
 
+namespace Aot {
+class Compiler;
+}
+
 class DynarmicUserCallbacks;
 class DynarmicExclusiveMonitor;
 class ExclusiveMonitor;
 class System;
+
+/// Writes the on-demand compile log of an HONEYBEE_AOT_STUDY run (no-op otherwise).
+void WriteAotStudy();
 
 class ARM_Dynarmic final : public ARM_Interface {
 public:
@@ -50,6 +58,9 @@ public:
     void LoadContext(const ThreadContext& ctx) override;
 
     void PrepareReschedule() override;
+    bool StartBootCompile() override;
+    AheadOfTimeProgress StepBootCompile(std::chrono::microseconds budget) override;
+    void EndBootCompile() override;
 
     void ClearInstructionCache() override;
     void InvalidateCacheRange(u32 start_address, std::size_t length) override;
@@ -65,6 +76,12 @@ protected:
 
 private:
     void ServeBreak(int signal);
+    void RunAotStudy();
+    /**
+     * Starts the AOT on `threads` workers for the current process, for the CPU mode with
+     * `fpscr` (the JIT's current one if not given).
+     */
+    void StartAot(std::size_t threads, std::optional<u32> fpscr = std::nullopt);
 
     friend class DynarmicUserCallbacks;
     Core::System& system;
@@ -79,6 +96,18 @@ private:
     Dynarmic::A32::Jit* jit = nullptr;
     std::shared_ptr<Memory::PageTable> current_page_table = nullptr;
     std::map<std::shared_ptr<Memory::PageTable>, std::unique_ptr<Dynarmic::A32::Jit>> jits;
+
+    /**
+     * Ahead-of-time compilation for the JIT of aot_page_table (declared after `jits` so that it
+     * stops before the JITs are destroyed).
+     */
+    std::unique_ptr<Aot::Compiler> aot;
+    std::shared_ptr<Memory::PageTable> aot_page_table;
+    /**
+     * The AOT was started for a predicted FPSCR mode (at boot); checked against the mode the
+     * game actually runs in once it has drawn a frame.
+     */
+    bool aot_mode_predicted = false;
 };
 
 } // namespace Core

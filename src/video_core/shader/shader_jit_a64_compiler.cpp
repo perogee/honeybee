@@ -3,7 +3,7 @@
 // Refer to the license.txt file included.
 
 #include "common/arch.h"
-#if CITRA_ARCH(arm64)
+#if HONEYBEE_ARCH(arm64)
 
 #include <algorithm>
 #include <bit>
@@ -1269,4 +1269,4 @@ void JitShader::Compile_Exp2(Label subroutine) {
 
 } // namespace Pica::Shader
 
-#endif // CITRA_ARCH(arm64)
+#endif // HONEYBEE_ARCH(arm64)

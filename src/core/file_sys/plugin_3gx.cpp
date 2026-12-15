@@ -94,7 +94,7 @@ Loader::ResultStatus FileSys::Plugin3GXLoader::Load(
     }
 
     if (header.infos.flags.compatibility == static_cast<u32>(_3gx_Infos::Compatibility::CONSOLE)) {
-        LOG_ERROR(Service_PLGLDR, "Failed to load 3GX plugin. Not compatible with Azahar: {}",
+        LOG_ERROR(Service_PLGLDR, "Failed to load 3GX plugin. Not compatible with Honeybee: {}",
                   plg_context.plugin_path);
         return Loader::ResultStatus::Error;
     }

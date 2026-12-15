@@ -23,6 +23,7 @@
 #include "core/hle/service/ir/ir_rst.h"
 #include "core/hle/service/ir/ir_user.h"
 #include "core/hle/service/service.h"
+#include "core/input_override.h"
 #include "core/movie.h"
 
 SERVICE_CONSTRUCT_IMPL(Service::HID::Module)
@@ -202,6 +203,10 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
 
         system.Movie().HandleTouchStatus(touch_entry);
     } else {
+        // Input injected by automation tooling, combined with the host devices below
+        const Core::InputOverride::State injected =
+            Core::InputOverride::Instance().Sample(system.CoreTiming().GetTicks());
+
         state.a.Assign(buttons[A - BUTTON_HID_BEGIN]->GetStatus());
         state.b.Assign(buttons[B - BUTTON_HID_BEGIN]->GetStatus());
         state.x.Assign(buttons[X - BUTTON_HID_BEGIN]->GetStatus());
@@ -216,10 +221,15 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         state.select.Assign(buttons[Select - BUTTON_HID_BEGIN]->GetStatus());
         state.debug.Assign(buttons[Debug - BUTTON_HID_BEGIN]->GetStatus());
         state.gpio14.Assign(buttons[Gpio14 - BUTTON_HID_BEGIN]->GetStatus());
+        state.hex |= injected.buttons & Core::InputOverride::HID_BUTTONS_MASK;
 
         // Get current circle pad position and update circle pad direction
         float circle_pad_x_f, circle_pad_y_f;
         std::tie(circle_pad_x_f, circle_pad_y_f) = circle_pad->GetStatus();
+        if (injected.circle_pad) {
+            circle_pad_x_f = injected.circle_pad->x;
+            circle_pad_y_f = injected.circle_pad->y;
+        }
 
         // xperia64: 0x9A seems to be the calibrated limit of the circle pad
         // Verified by using Input Redirector with very large-value digital inputs
@@ -288,6 +298,11 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         }
         if (!pressed && controller_touch_device) {
             std::tie(x, y, pressed) = controller_touch_device->GetStatus();
+        }
+        if (injected.touch) {
+            x = static_cast<float>(injected.touch->x) / Core::kScreenBottomWidth;
+            y = static_cast<float>(injected.touch->y) / Core::kScreenBottomHeight;
+            pressed = true;
         }
         touch_entry.x = static_cast<u16>(x * Core::kScreenBottomWidth);
         touch_entry.y = static_cast<u16>(y * Core::kScreenBottomHeight);

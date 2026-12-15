@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <mutex>
 #include "common/bit_field.h"
 #include "common/common_types.h"
@@ -193,6 +194,12 @@ public:
     void AdvanceFrame();
     void WaitOnce();
 
+    /**
+     * Work to run instead of sleeping while waiting for the next frame (e.g. finishing background
+     * JIT compilation), given the time available. Called on the emulation thread; empty to clear.
+     */
+    void SetIdleTask(std::function<void(std::chrono::microseconds)> task);
+
 private:
     /// Emulated system time (in microseconds) at the last limiter invocation
     std::chrono::microseconds previous_system_time_us{0};
@@ -207,6 +214,8 @@ private:
 
     /// Event to advance the frame when frame advancing is enabled
     Common::Event frame_advance_event;
+
+    std::function<void(std::chrono::microseconds)> idle_task;
 };
 
 } // namespace Core

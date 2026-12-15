@@ -1,0 +1,61 @@
+{
+ "honeycomb": 3,
+ "name": "Test Honeycomb",
+ "orientation": "landscape",
+ "size": [750, 390],
+ "screens": {
+  "top": {
+   "place": [50, 0, 650, 390],
+   "align": "middle middle"
+  }
+ },
+ "menu": {
+  "place": [338, 4, 74, 28],
+  "align": "middle top",
+  "opacity": 0.6
+ },
+ "stats": {
+  "place": [195, 2, 130, 34],
+  "align": "middle top",
+  "opacity": 0.6
+ },
+ "cells": [
+  {"type": "smart joystick", "interactions": {"drag": "Circle Pad"}, "place": [0, 180, 250, 210], "align": "left bottom", "joystick size": 120, "opacity": 0.6},
+  {"type": "touch region", "interactions": {"drag": {"touch": [0, 0, 320, 240]}}, "place": [255, 180, 240, 160], "align": "middle bottom"},
+  {"type": "trackpad joystick", "interactions": {"drag": "C-Stick"}, "place": [500, 180, 250, 210], "align": "right bottom"},
+  {"type": "gestures", "interactions": {"swipe up": "Up", "swipe down": "Down", "swipe left": "Left", "swipe right": "Right", "double tap": "A", "hold": "B"}, "place": [195, 42, 360, 130], "align": "middle top"},
+  {"type": "mirror", "shows": [0, 0, 320, 240], "place": [6, 6, 176, 132], "align": "left top"},
+  {"type": "mirror", "name": "Lower screen", "interactions": {"drag": "what it shows"}, "shows": [0, 0, 320, 240], "place": [568, 6, 176, 132], "align": "right top"},
+  {"type": "mirror", "interactions": {"press": "A"}, "shows": [110, 90, 100, 75], "place": [438, 346, 52, 39], "align": "middle bottom"},
+  {"type": "button", "interactions": {"press": "X"}, "place": [656, 238, 46, 46], "align": "right bottom", "text": "X", "text size": 17, "round": true, "opacity": 0.6},
+  {"type": "button", "interactions": {"press": "Y"}, "place": [612, 282, 46, 46], "align": "right bottom", "text": "Y", "text size": 17, "round": true, "opacity": 0.6},
+  {"type": "button", "interactions": {"press": "A"}, "place": [700, 282, 46, 46], "align": "right bottom", "text": "A", "text size": 17, "round": true, "opacity": 0.6},
+  {"type": "button", "interactions": {"press": "B"}, "place": [656, 326, 46, 46], "align": "right bottom", "text": "B", "text size": 17, "round": true, "opacity": 0.6},
+  {"type": "button", "interactions": {"toggle": "L"}, "place": [6, 146, 64, 28], "align": "left top", "text": "L stays", "opacity": 0.6, "text size": 12},
+  {"type": "button", "interactions": {"press": {"macro": [{"press": "A", "seconds": 0.1}, {"wait": 0.2}, {"press": "A", "seconds": 0.1}, {"wait": 0.2}, {"press": "A", "seconds": 0.1}]}}, "place": [78, 146, 64, 28], "align": "left top", "text": "A x 3", "opacity": 0.6, "text size": 12},
+  {"type": "button", "interactions": {"press": "A", "double tap": "B", "triple tap": "X"}, "place": [608, 146, 64, 28], "align": "right top", "text": "Taps", "opacity": 0.6, "text size": 12},
+  {"type": "button", "interactions": {"press": ["L", "R"]}, "place": [680, 146, 64, 28], "align": "right top", "text": "L + R", "opacity": 0.6, "text size": 12},
+  {"type": "button", "name": "Hide labels", "interactions": {"toggle": "itself"}, "place": [260, 354, 80, 30], "align": "middle bottom", "text": "Labels", "opacity": 0.6, "text size": 12},
+  {"type": "button", "name": "More", "interactions": {"toggle": "itself"}, "triggers": [{"toggle off": {"all": [["More keys", "is pressed"]]}}], "place": [348, 354, 80, 30], "align": "middle bottom", "text": "More", "opacity": 0.6, "text size": 12},
+  {"stack": "More keys", "show when": {"all": [["More", "is on"]]}, "cells": [
+    {"type": "image", "place": [348, 190, 54, 54], "align": "middle bottom", "image": "Honeycomb"},
+    {"type": "button", "interactions": {"press": "Start"}, "place": [255, 250, 72, 30], "align": "middle bottom", "text": "START", "opacity": 0.9, "text size": 12},
+    {"type": "button", "interactions": {"press": "Select"}, "place": [339, 250, 72, 30], "align": "middle bottom", "text": "SELECT", "opacity": 0.9, "text size": 12},
+    {"type": "button", "interactions": {"press": "Home"}, "place": [423, 250, 72, 30], "align": "middle bottom", "text": "HOME", "opacity": 0.9, "text size": 12},
+    {"type": "button", "interactions": {"press": "ZL"}, "place": [255, 290, 72, 30], "align": "middle bottom", "text": "ZL", "opacity": 0.9, "text size": 12},
+    {"type": "button", "interactions": {"press": "R"}, "place": [339, 290, 72, 30], "align": "middle bottom", "text": "R", "opacity": 0.9, "text size": 12},
+    {"type": "button", "interactions": {"press": "ZR"}, "place": [423, 290, 72, 30], "align": "middle bottom", "text": "ZR", "opacity": 0.9, "text size": 12}
+  ]},
+  {"stack": "Labels", "show when": {"all": [["Hide labels", "is off"]]}, "cells": [
+    {"type": "text", "place": [60, 260, 130, 40], "align": "left bottom", "text": "Smart joystick\nCircle Pad", "text size": 12, "opacity": 0.8},
+    {"type": "text", "place": [502, 200, 130, 40], "align": "right bottom", "text": "Trackpad joystick\nC-Stick", "text size": 12, "opacity": 0.8},
+    {"type": "text", "show when": {"all": [["More keys", "isn't there"]]}, "place": [300, 230, 150, 54], "align": "middle bottom", "text": "Touch region\nthe whole lower screen", "text size": 12, "opacity": 0.8},
+    {"type": "text", "place": [245, 86, 260, 40], "align": "middle top", "text": "Gestures\nswipe = D-pad, double tap = A, hold = B", "text size": 12, "opacity": 0.8},
+    {"type": "text", "place": [6, 118, 176, 18], "align": "left top", "text": "only to look at", "text size": 12, "opacity": 0.8},
+    {"type": "text", "place": [568, 118, 176, 18], "align": "right top", "text": "works like the real one", "text size": 12, "opacity": 0.8}
+  ]}
+ ],
+ "images": {
+  "Honeycomb": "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"
+ }
+}

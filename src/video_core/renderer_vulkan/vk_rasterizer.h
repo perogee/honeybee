@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "video_core/pica/geometry_analysis.h"
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_vulkan/vk_descriptor_update_queue.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
@@ -60,6 +61,7 @@ public:
     bool AccelerateDisplay(const Pica::FramebufferConfig& config, PAddr framebuffer_addr,
                            u32 pixel_stride, ScreenInfo& screen_info);
     bool AccelerateDrawBatch(bool is_indexed) override;
+    bool AccelerateGeometryDraw(bool is_indexed) override;
 
     /// Switches the disk resources to the specified title
     void SwitchDiskResources(u64 title_id) override;
@@ -83,6 +85,12 @@ private:
                         vk::DescriptorSet texture_set);
 
     /// Binds a texture cube to texture unit 0
+    /// Binds a null 2D (or cube) texture to a binding of the texture descriptor set.
+    void BindNullTexture(vk::DescriptorSet texture_set, u32 binding, bool cube);
+
+    /// Binds null images to the six shadow cube face descriptors (binding 4).
+    void BindNullShadowCube(vk::DescriptorSet texture_set);
+
     void BindTextureCube(const Pica::TexturingRegs::FullTextureConfig& texture,
                          vk::DescriptorSet texture_set);
 
@@ -91,6 +99,15 @@ private:
 
     /// Generic draw function for DrawTriangles and AccelerateDrawBatch
     bool Draw(bool accelerate, bool is_indexed);
+
+    /// Whether the current geometry program can run on the GPU (remembered for each program).
+    const Pica::GeometryAnalysis& AnalyzeGeometryProgram();
+
+    /**
+     * Makes earlier draws visible to one that reads the pixels below it, where the GPU doesn't do
+     * that by itself (see Instance::IsEmulatingIOS).
+     */
+    void BarrierForFetch();
 
     /// Internal implementation for AccelerateDrawBatch
     bool AccelerateDrawBatchInternal(bool is_indexed);
@@ -114,6 +131,19 @@ private:
     void MakeSoftwareVertexLayout();
 
 private:
+    /// The color and depth targets of the last draw that used both, and its framebuffer.
+    struct DepthTarget {
+        vk::Framebuffer framebuffer{};
+        u32 color_address{};
+        u32 depth_address{};
+        u32 color_format{};
+        u32 depth_format{};
+        u32 width{};
+        u32 height{};
+
+        bool operator==(const DepthTarget&) const = default;
+    };
+
     const Instance& instance;
     Scheduler& scheduler;
     RenderManager& renderpass_cache;
@@ -121,9 +151,18 @@ private:
     PipelineCache pipeline_cache;
     TextureRuntime runtime;
     RasterizerCache res_cache;
+    DepthTarget depth_target{};
 
     VertexLayout software_layout;
     std::array<u32, 16> binding_offsets{};
+    bool fetch_barriers{}; ///< See Instance::IsEmulatingIOS
+    /**
+     * For picture checks with HONEYBEE_ORDERED_PIXELS=1: splits draws that read the pixels below
+     * them into triangles, as a PC's GPU doesn't order those reads within a draw. Slow.
+     */
+    bool split_draws{};
+    u32 geometry_vertices{}; ///< While drawing for AccelerateGeometryDraw: what to draw
+    std::unordered_map<u64, Pica::GeometryAnalysis> geometry_analyses;
     std::array<bool, 16> enable_attributes{};
     std::array<vk::Buffer, 16> vertex_buffers;
     VertexArrayInfo vertex_info;
@@ -140,6 +179,7 @@ private:
     u32 uniform_size_aligned_vs_pica;
     u32 uniform_size_aligned_vs;
     u32 uniform_size_aligned_fs;
+    u32 uniform_size_aligned_uber;
     bool async_shaders{false};
 };
 

@@ -1,0 +1,596 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+#import <QuartzCore/QuartzCore.h>
+#include "honeybee/cell_input.h"
+#include "honeybee/game_things.h"
+#import "honeybee/ios/controls_view.h"
+
+using Honeybee::CellType;
+
+namespace {
+
+struct CellViews {
+    CellType type;
+    bool idle;
+    bool invisible; ///< Only the editor shows it.
+    bool round;     ///< Only mirrors need to know.
+    /// The button, the four arrows of a D-pad, or the base and the knob of a stick
+    std::vector<UIView*> parts;
+};
+
+UIColor* IdleColor() {
+    return [UIColor colorWithWhite:0.22 alpha:1];
+}
+
+UIColor* PressedColor() {
+    return [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
+}
+
+CGRect ToCGRect(const Honeybee::Rect& rect) {
+    return CGRectMake(rect.x, rect.y, rect.width, rect.height);
+}
+
+UILabel* MakeKey(NSString* text) {
+    UILabel* label = [[UILabel alloc] init];
+    label.text = text;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.textColor = UIColor.whiteColor;
+    label.backgroundColor = IdleColor();
+    label.adjustsFontSizeToFitWidth = YES;
+    label.clipsToBounds = YES;
+    return label;
+}
+
+UIView* MakeCircle(CGFloat white) {
+    UIView* circle = [[UIView alloc] init];
+    circle.backgroundColor = [UIColor colorWithWhite:white alpha:1];
+    circle.userInteractionEnabled = NO;
+    return circle;
+}
+
+UIView* MakeImage(const std::string& base64) {
+    NSData* data = [[NSData alloc] initWithBase64EncodedString:@(base64.c_str()) ?: @"" options:0];
+    UIImageView* view =
+        [[UIImageView alloc] initWithImage:[UIImage imageWithData:data ?: NSData.data]];
+    view.contentMode = UIViewContentModeScaleAspectFit;
+    return view;
+}
+
+/// These have nothing to see, except while their honeycomb is edited.
+bool IsInvisible(CellType type) {
+    return type == CellType::SmartJoystick || type == CellType::TrackpadJoystick ||
+           type == CellType::TouchRegion || type == CellType::Gestures;
+}
+
+/// Stays the same until the finger lifts.
+std::uintptr_t IdOf(UITouch* touch) {
+    return reinterpret_cast<std::uintptr_t>((__bridge void*)touch);
+}
+
+} // Anonymous namespace
+
+@implementation ControlsView {
+    Honeybee::CellInput _input;
+    std::vector<CellViews> _cells;
+    std::vector<Honeybee::CellInput::State> _shown;
+    std::vector<bool> _shownMirrors;
+    std::vector<bool> _faint; ///< Cells that aren't in the open stack, or aren't there
+    Honeybee::GameThingReader _reader;
+    CADisplayLink* _ticks;
+    UIButton* _menu;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    self.multipleTouchEnabled = YES;
+    self.backgroundColor = UIColor.clearColor;
+
+    _statsLabel = [[UILabel alloc] init];
+    _statsLabel.numberOfLines = 2;
+    _statsLabel.textAlignment = NSTextAlignmentCenter;
+    _statsLabel.textColor = [UIColor colorWithWhite:0.7 alpha:1];
+    [self addSubview:_statsLabel];
+
+    _menu = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_menu setTitle:@"MENU" forState:UIControlStateNormal];
+    _menu.tintColor = PressedColor();
+    _menu.layer.borderColor = PressedColor().CGColor;
+    _menu.layer.borderWidth = 1;
+    [_menu addTarget:self action:@selector(tapMenu) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_menu];
+    return self;
+}
+
+- (void)showHoneycomb:(const Honeybee::Honeycomb&)honeycomb sheet:(const Honeybee::Sheet&)sheet {
+    for (const CellViews& cell : _cells) {
+        for (UIView* part : cell.parts) {
+            [part removeFromSuperview];
+        }
+    }
+    _cells.clear();
+    if (_playing && !_onlyMenu) {
+        Honeybee::ReleaseAllButtons(); // The old cells can't do that anymore.
+    }
+    const std::vector<std::string> switched_on = _input.GetSwitchedOn();
+    _input.SetHoneycomb(honeycomb, sheet);
+
+    _input.SwitchOn(switched_on);
+    _reader.SetHoneycomb(honeycomb);
+    Honeybee::WatchElements(_reader.GetWatched());
+    _input.SetGameReadings(_reader.GetReadings());
+
+    for (const Honeybee::Cell& cell : honeycomb.cells) {
+        CellViews views{cell.type,
+                        cell.interactions.empty(),
+                        cell.type == CellType::Button && cell.invisible,
+                        cell.type == CellType::Mirror && cell.round,
+                        {}};
+        NSString* const text = @(cell.text.c_str()) ?: @"";
+        switch (cell.type) {
+        case CellType::Button:
+        case CellType::Mirror:
+        case CellType::Text: {
+            UILabel* const key = MakeKey(text);
+            if (cell.type == CellType::Mirror) {
+                key.backgroundColor = UIColor.clearColor; // The game draws what's below.
+            } else if (views.invisible) {
+                key.backgroundColor = UIColor.clearColor;
+                key.layer.borderColor = UIColor.whiteColor.CGColor;
+            } else if (cell.type == CellType::Text) {
+                key.backgroundColor = UIColor.clearColor;
+                key.numberOfLines = 0;
+            }
+            if (!cell.image.empty()) {
+                UIView* const image = MakeImage(honeycomb.images.at(cell.image));
+                key.bounds = CGRectMake(0, 0, 100, 100); // It grows and shrinks with the cell.
+                image.frame = CGRectMake(4, 4, 92, 92);
+                image.autoresizingMask =
+                    UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [key addSubview:image];
+            }
+            views.parts.push_back(key);
+            break;
+        }
+        case CellType::Image:
+            views.parts.push_back(MakeImage(honeycomb.images.at(cell.image)));
+            break;
+        case CellType::DPad:
+            for (NSString* arrow in @[ @"▲", @"▼", @"◀", @"▶" ]) {
+                views.parts.push_back(MakeKey(arrow));
+            }
+            break;
+        case CellType::Stick:
+        case CellType::SmartJoystick:
+            views.parts.push_back(MakeCircle(0.13));
+            views.parts.push_back(MakeCircle(0.38));
+            break;
+        default:
+            break;
+        }
+        if (IsInvisible(cell.type)) {
+            UILabel* const region = MakeKey(@(Honeybee::NameOf(cell.type)));
+            region.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.25];
+            region.layer.borderWidth = 1;
+            region.layer.borderColor = UIColor.whiteColor.CGColor;
+            views.parts.push_back(region); // The last one, see showCells
+        }
+        for (UIView* part : views.parts) {
+            [self addSubview:part];
+        }
+        _cells.push_back(std::move(views));
+    }
+    [self bringSubviewToFront:_statsLabel];
+    [self bringSubviewToFront:_menu];
+    [self moveHoneycomb:honeycomb sheet:sheet];
+
+    _shown.clear();
+    _shownMirrors = [self findMirrors]; // Whoever shows a honeycomb places them, too.
+    [self showCells];
+}
+
+- (void)moveHoneycomb:(const Honeybee::Honeycomb&)honeycomb sheet:(const Honeybee::Sheet&)sheet {
+    const CGFloat scale = sheet.Scale();
+    const auto font = [scale](CGFloat size) {
+        return [UIFont systemFontOfSize:size * scale weight:UIFontWeightSemibold];
+    };
+    constexpr CGFloat faint = 0.3;
+    const bool open = _editing && _openStack && *_openStack < honeycomb.stacks.size();
+    const CGFloat outside = open ? faint : 1;
+    _faint.assign(_cells.size(), false);
+    for (std::size_t i = 0; i < _cells.size() && i < honeycomb.cells.size(); ++i) {
+        const Honeybee::Cell& cell = honeycomb.cells[i];
+        const CGRect frame = ToCGRect(sheet.Fit(cell.place));
+        const auto& parts = _cells[i].parts;
+        _cells[i].round = cell.type == CellType::Mirror && cell.round; // Settings can change it.
+        // While it's edited, one has to see where it is.
+        CGFloat opacity = Honeybee::OpacityOf(honeycomb, i);
+        if (_editing) {
+            opacity = MAX(opacity, 0.25);
+        }
+        if (open) {
+            const Honeybee::Stack& stack = honeycomb.stacks[*_openStack];
+            _faint[i] = i < stack.begin || i >= stack.end;
+        } else if (_editing && _picking) {
+            _faint[i] = !_input.GetStates()[i].there;
+        }
+        opacity *= _faint[i] ? faint : 1;
+        for (UIView* part : parts) {
+            part.alpha = opacity;
+        }
+        switch (cell.type) {
+        case CellType::Button:
+        case CellType::Mirror:
+        case CellType::Text: {
+            UILabel* const key = static_cast<UILabel*>(parts[0]);
+            key.frame = frame;
+            key.font = font(cell.text_size);
+            // Only the editor shows where a mirror ends.
+            key.layer.borderWidth =
+                (cell.type == CellType::Mirror || _cells[i].invisible) && _editing ? 1 : 0;
+            key.layer.cornerRadius =
+                cell.type == CellType::Mirror
+                    ? (cell.round ? MIN(frame.size.width, frame.size.height) / 2 : 0)
+                : cell.round ? frame.size.width / 2
+                             : 7 * scale;
+            break;
+        }
+        case CellType::Image:
+            parts[0].frame = frame;
+            break;
+        case CellType::DPad: {
+            const CGFloat width = frame.size.width / 3;
+            const CGFloat height = frame.size.height / 3;
+            static constexpr int places[4][2] = {{1, 0}, {1, 2}, {0, 1}, {2, 1}};
+            for (std::size_t arrow = 0; arrow < parts.size(); ++arrow) {
+                UILabel* const key = static_cast<UILabel*>(parts[arrow]);
+                key.frame = CGRectMake(frame.origin.x + places[arrow][0] * width,
+                                       frame.origin.y + places[arrow][1] * height, width, height);
+                key.font = [UIFont systemFontOfSize:width * 0.47 weight:UIFontWeightSemibold];
+                key.layer.cornerRadius = 7 * scale;
+            }
+            break;
+        }
+        case CellType::Stick:
+        case CellType::SmartJoystick: {
+            const CGFloat size =
+                cell.type == CellType::Stick ? frame.size.width : cell.joystick_size * scale;
+            for (const std::size_t part : {0, 1}) {
+                const CGFloat diameter = part == 0 ? size : size / 2;
+                parts[part].bounds = CGRectMake(0, 0, diameter, diameter);
+                parts[part].center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+                parts[part].layer.cornerRadius = diameter / 2;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        if (IsInvisible(cell.type)) {
+            UILabel* const region = static_cast<UILabel*>(parts.back());
+            region.frame = frame;
+            region.alpha = _faint[i] ? faint : 1;
+            region.font = font(13);
+            region.layer.cornerRadius = 7 * scale;
+        }
+    }
+
+    [self cutOutMirrors];
+
+    _menu.frame = ToCGRect(sheet.Fit(honeycomb.menu));
+    _menu.alpha = MAX(honeycomb.menu.opacity, 0.3) * outside; // It's the way out of everything.
+    _menu.layer.cornerRadius = 7 * scale;
+    _menu.titleLabel.font = font(13);
+    _statsLabel.hidden = !honeycomb.stats;
+    if (honeycomb.stats) {
+        _statsLabel.frame = ToCGRect(sheet.Fit(*honeycomb.stats));
+        _statsLabel.alpha =
+            (_editing ? MAX(honeycomb.stats->opacity, 0.25) : honeycomb.stats->opacity) * outside;
+        _statsLabel.font = [UIFont monospacedDigitSystemFontOfSize:12 * scale
+                                                            weight:UIFontWeightRegular];
+    }
+}
+
+- (void)forgetSwitches {
+    _input.Reset();
+}
+
+- (void)setPlaying:(BOOL)playing {
+    _playing = playing;
+    _input.LetGo(); // Whoever pauses the game also releases its buttons.
+    [_ticks invalidate];
+    _ticks = nil;
+    if (playing) {
+        // This keeps itself alive until the game is paused or stops.
+        _ticks = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+        [_ticks addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    [self showCells];
+}
+
+- (void)tick {
+    if (_editing) {
+        return;
+    }
+    const double now = CACurrentMediaTime();
+    if (Honeybee::GameScreens screens; Honeybee::GetGameScreens(screens)) {
+        _reader.See(screens, now);
+    }
+    Honeybee::FindNumbers(_reader.GetNumbersToFind());
+    Honeybee::FindBars(_reader.GetBarsToFind());
+    auto better = _reader.Use(Honeybee::GetFoundNumbers());
+    for (Honeybee::GameThing& bar : _reader.Use(Honeybee::GetFoundBars())) {
+        better.push_back(std::move(bar));
+    }
+    if (!better.empty() && _thingsLearned) {
+        _thingsLearned(better);
+    }
+    _reader.Tick(now);
+    _input.SetGameReadings(_reader.GetReadings());
+    if (self.canPress) {
+        _input.Tick(now);
+    }
+    [self showCells];
+}
+
+- (void)lookAt:(const Honeybee::GameScreens&)screens {
+    _reader.See(screens, CACurrentMediaTime());
+    _reader.Settle();
+    _input.SetGameReadings(_reader.GetReadings());
+}
+
+- (BOOL)canPress {
+    return _playing && !_onlyMenu && !_editing;
+}
+
+- (void)setOnlyMenu:(BOOL)onlyMenu {
+    _onlyMenu = onlyMenu;
+    // Whatever was pressed is released together with the change of the controller.
+    _input.Reset();
+    [self showCells];
+}
+
+- (void)setShownAnyway:(std::vector<bool>)shownAnyway {
+    _shownAnyway = std::move(shownAnyway);
+    [self showCells];
+    [self cutOutMirrors];
+}
+
+- (std::vector<bool>)hiddenCells {
+    std::vector<bool> hidden;
+    for (const auto& state : _input.GetStates()) {
+        hidden.push_back(!state.there);
+    }
+    return hidden;
+}
+
+- (std::vector<bool>)hiddenStacks {
+    std::vector<bool> hidden;
+    for (const bool there : _input.GetStacksThere()) {
+        hidden.push_back(!there);
+    }
+    return hidden;
+}
+
+- (void)setEditing:(BOOL)editing {
+    _editing = editing;
+    for (const CellViews& cell : _cells) {
+        if (cell.type == CellType::Mirror || cell.invisible) {
+            cell.parts[0].layer.borderWidth = editing ? 1 : 0;
+        }
+    }
+    _shown.clear();
+    [self showCells];
+}
+
+- (void)tapMenu {
+    if (self.menuTapped) {
+        self.menuTapped();
+    }
+}
+
+- (BOOL)showsCell:(std::size_t)cell {
+    if (_editing) {
+        return _picking || _input.GetStates()[cell].there ||
+               (cell < _shownAnyway.size() && _shownAnyway[cell]);
+    }
+    const bool only_to_see = _cells[cell].type == CellType::Mirror && _cells[cell].idle;
+    return _input.GetStates()[cell].there && (!_onlyMenu || only_to_see);
+}
+
+/// The game can't draw faint ones.
+- (BOOL)showsMirror:(std::size_t)cell {
+    return [self showsCell:cell] && !_faint[cell];
+}
+
+- (std::vector<bool>)findMirrors {
+    std::vector<bool> mirrors;
+    for (std::size_t i = 0; i < _cells.size(); ++i) {
+        if (_cells[i].type == CellType::Mirror) {
+            mirrors.push_back([self showsMirror:i]);
+        }
+    }
+    return mirrors;
+}
+
+/// The game draws mirrors below all of this, so what they cover has to be left out here.
+- (void)cutOutMirrors {
+    for (std::size_t i = 0; i < _cells.size(); ++i) {
+        [self cutOutMirrorsOf:i];
+    }
+}
+
+- (void)cutOutMirrorsOf:(std::size_t)cell {
+    for (UIView* part : _cells[cell].parts) {
+        const CGRect frame = part.frame;
+        std::vector<Honeybee::Rect> holes;
+        std::vector<CGRect> round_holes;
+        for (std::size_t i = cell + 1; i < _cells.size(); ++i) {
+            if (_cells[i].type != CellType::Mirror || ![self showsMirror:i]) {
+                continue;
+            }
+            const CGRect mirror = _cells[i].parts[0].frame;
+            if (!CGRectIntersectsRect(mirror, frame)) {
+                continue;
+            }
+            const CGRect hole = CGRectOffset(mirror, -frame.origin.x, -frame.origin.y);
+            if (_cells[i].round) {
+                round_holes.push_back(hole);
+            } else {
+                holes.push_back(
+                    {static_cast<float>(hole.origin.x), static_cast<float>(hole.origin.y),
+                     static_cast<float>(hole.size.width), static_cast<float>(hole.size.height)});
+            }
+        }
+        if (holes.empty() && round_holes.empty()) {
+            if (part.layer.mask) {
+                part.layer.mask = nil;
+            }
+            continue;
+        }
+        const Honeybee::Rect whole{0, 0, static_cast<float>(frame.size.width),
+                                   static_cast<float>(frame.size.height)};
+        UIBezierPath* const path = [UIBezierPath bezierPath];
+        for (const Honeybee::Rect& piece : Honeybee::CutOut(whole, holes)) {
+            [path appendPath:[UIBezierPath bezierPathWithRect:ToCGRect(piece)]];
+        }
+        // What's left of the pieces where the round ones are
+        for (const CGRect hole : round_holes) {
+            [path appendPath:[UIBezierPath
+                                 bezierPathWithRoundedRect:hole
+                                              cornerRadius:MIN(hole.size.width, hole.size.height) /
+                                                           2]];
+        }
+        CAShapeLayer* const mask = [CAShapeLayer layer];
+        mask.path = path.CGPath;
+        mask.fillRule = kCAFillRuleEvenOdd;
+        part.layer.mask = mask;
+    }
+}
+
+- (void)showCells {
+    const auto& states = _input.GetStates();
+    const bool all = _shown.size() != states.size();
+    for (std::size_t i = 0; i < _cells.size(); ++i) {
+        const auto& state = states[i];
+        const auto& parts = _cells[i].parts;
+        const bool hidden = ![self showsCell:i] || (_cells[i].invisible && !_editing);
+        for (UIView* part : parts) {
+            if (part.hidden != hidden) {
+                part.hidden = hidden;
+            }
+        }
+        if (IsInvisible(_cells[i].type)) {
+            parts.back().hidden = !_editing || hidden;
+        }
+        if (_cells[i].type == CellType::SmartJoystick) {
+            parts[0].hidden = parts[1].hidden = hidden || !state.joystick;
+        }
+        if (!all && _shown[i] == state) {
+            continue;
+        }
+        UIColor* const color = state.pressed ? PressedColor() : IdleColor();
+        switch (_cells[i].type) {
+        case CellType::Button:
+            if (!_cells[i].invisible) {
+                parts[0].backgroundColor = color;
+            }
+            break;
+        case CellType::Mirror:
+            parts[0].layer.borderColor = color.CGColor;
+            break;
+        case CellType::DPad:
+            for (std::size_t arrow = 0; arrow < parts.size(); ++arrow) {
+                parts[arrow].backgroundColor = state.arrows[arrow] ? PressedColor() : IdleColor();
+            }
+            break;
+        case CellType::Stick:
+        case CellType::SmartJoystick: {
+            const CGRect base = ToCGRect(state.joystick.value_or(state.rect));
+            const CGFloat reach = parts[0].bounds.size.width * 0.25;
+            const CGPoint middle = CGPointMake(CGRectGetMidX(base), CGRectGetMidY(base));
+            parts[0].center = middle;
+            parts[1].center = CGPointMake(middle.x + state.x * reach, middle.y - state.y * reach);
+            [self cutOutMirrorsOf:i];
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    _shown = states;
+
+    auto mirrors = [self findMirrors];
+    const bool changed = mirrors != _shownMirrors;
+    if (all || changed) {
+        [self cutOutMirrors];
+    }
+    if (changed) {
+        _shownMirrors = std::move(mirrors);
+        if (self.mirrorsChanged) {
+            self.mirrorsChanged();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+// Fingers can start next to a cell and slide onto it, but not on the 3DS's bottom screen.
+- (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
+    UIView* const hit = [super hitTest:point withEvent:event];
+    if (hit != self || _editing || !CGRectContainsPoint(_touchScreen, point)) {
+        return hit;
+    }
+    const bool on_cell =
+        !_onlyMenu && _input.IsOnCell(static_cast<float>(point.x), static_cast<float>(point.y));
+    return on_cell ? self : nil;
+}
+
+- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if (!self.canPress) {
+        return;
+    }
+    for (UITouch* touch in touches) {
+        const CGPoint point = [touch locationInView:self];
+        _input.Down(IdOf(touch), static_cast<float>(point.x), static_cast<float>(point.y),
+                    touch.timestamp);
+    }
+    [self showCells];
+}
+
+- (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if (!self.canPress) {
+        return;
+    }
+    for (UITouch* touch in touches) {
+        const CGPoint point = [touch locationInView:self];
+        _input.Move(IdOf(touch), static_cast<float>(point.x), static_cast<float>(point.y),
+                    touch.timestamp);
+    }
+    [self showCells];
+}
+
+- (void)liftFingers:(NSSet<UITouch*>*)touches cancelled:(bool)cancelled {
+    if (!self.canPress) {
+        return;
+    }
+    for (UITouch* touch in touches) {
+        _input.Up(IdOf(touch), touch.timestamp, cancelled);
+    }
+    [self showCells];
+}
+
+- (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    [self liftFingers:touches cancelled:false];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    [self liftFingers:touches cancelled:true];
+}
+
+@end

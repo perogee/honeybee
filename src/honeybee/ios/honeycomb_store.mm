@@ -1,0 +1,121 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#import "honeybee/ios/honeycomb_store.h"
+
+@implementation HoneycombEntry
+@end
+
+namespace {
+
+NSString* const Extension = @"honeycomb";
+NSString* const DefaultPrefix = @"app:"; // File names can't have a colon.
+NSString* const RememberedKey = @"honeycombs";
+
+NSString* Folder() {
+    NSString* documents =
+        NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString* folder = [documents stringByAppendingPathComponent:@"Honeycombs"];
+    [NSFileManager.defaultManager createDirectoryAtPath:folder
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+    return folder;
+}
+
+NSString* PathOf(NSString* identifier) {
+    if ([identifier hasPrefix:DefaultPrefix]) {
+        return [NSBundle.mainBundle
+            pathForResource:[identifier substringFromIndex:DefaultPrefix.length]
+                     ofType:Extension];
+    }
+    return [Folder() stringByAppendingPathComponent:identifier];
+}
+
+void Add(NSMutableArray<HoneycombEntry*>* list, NSString* identifier, u64 game) {
+    std::string error;
+    const auto honeycomb = LoadHoneycomb(identifier, error);
+    if (!honeycomb || (honeycomb->game != 0 && honeycomb->game != game)) {
+        return;
+    }
+    HoneycombEntry* entry = [[HoneycombEntry alloc] init];
+    entry.identifier = identifier;
+    entry.name = @(honeycomb->name.c_str()) ?: identifier;
+    [list addObject:entry];
+}
+
+} // Anonymous namespace
+
+NSString* DefaultHoneycomb(bool landscape, bool one_screen) {
+    NSString* name = !landscape   ? @"default"
+                     : one_screen ? @"default-landscape-one"
+                                  : @"default-landscape";
+    return [DefaultPrefix stringByAppendingString:name];
+}
+
+NSArray<HoneycombEntry*>* HoneycombsFor(u64 game) {
+    NSMutableArray<HoneycombEntry*>* list = [NSMutableArray array];
+    Add(list, DefaultHoneycomb(false, false), game);
+    Add(list, DefaultHoneycomb(true, false), game);
+    Add(list, DefaultHoneycomb(true, true), game);
+    Add(list, [DefaultPrefix stringByAppendingString:@"test"], game);
+
+    NSArray<NSString*>* files = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:Folder()
+                                                                                   error:nil]
+        sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    for (NSString* file in files) {
+        if ([file.pathExtension.lowercaseString isEqualToString:Extension]) {
+            Add(list, file, game);
+        }
+    }
+    return list;
+}
+
+std::optional<Honeybee::Honeycomb> LoadHoneycomb(NSString* identifier, std::string& error) {
+    NSString* path = PathOf(identifier);
+    NSData* data = path ? [NSData dataWithContentsOfFile:path] : nil;
+    if (!data) {
+        error = "The file isn't there anymore.";
+        return std::nullopt;
+    }
+    return Honeybee::ReadHoneycomb({static_cast<const char*>(data.bytes), data.length}, error);
+}
+
+NSString* SaveNewHoneycomb(Honeybee::Honeycomb& honeycomb, NSString* game_file) {
+    NSString* game = game_file.stringByDeletingPathExtension;
+    for (int number = 1; number < 1000; ++number) {
+        NSString* file = [NSString stringWithFormat:@"%@ %d.%@", game, number, Extension];
+        NSString* path = [Folder() stringByAppendingPathComponent:file];
+        if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
+            continue;
+        }
+        honeycomb.name = "Honeycomb " + std::to_string(number);
+        return SaveHoneycomb(honeycomb, file) ? file : nil;
+    }
+    return nil;
+}
+
+bool IsDefaultHoneycomb(NSString* identifier) {
+    return [identifier hasPrefix:DefaultPrefix];
+}
+
+bool SaveHoneycomb(const Honeybee::Honeycomb& honeycomb, NSString* identifier) {
+    const std::string text = Honeybee::WriteHoneycomb(honeycomb);
+    NSData* data = [NSData dataWithBytes:text.data() length:text.size()];
+    return [data writeToFile:PathOf(identifier) atomically:YES];
+}
+
+NSString* RememberedHoneycomb(NSString* game_file) {
+    NSString* identifier =
+        [NSUserDefaults.standardUserDefaults dictionaryForKey:RememberedKey][game_file];
+    return [identifier isKindOfClass:NSString.class] ? identifier : DefaultHoneycomb(false, false);
+}
+
+void RememberHoneycomb(NSString* identifier, NSString* game_file) {
+    NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary* all = [NSMutableDictionary
+        dictionaryWithDictionary:[defaults dictionaryForKey:RememberedKey] ?: @{}];
+    all[game_file] = identifier;
+    [defaults setObject:all forKey:RememberedKey];
+}

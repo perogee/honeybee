@@ -15,6 +15,7 @@
 #include "video_core/gpu_debugger.h"
 #include "video_core/gpu_impl.h"
 #include "video_core/pica/pica_core.h"
+#include "video_core/perf_counters.h"
 #include "video_core/pica/regs_lcd.h"
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_software/sw_blitter.h"
@@ -403,6 +404,7 @@ void GPU::SubmitCmdList(u32 index) {
     }
 
     MICROPROFILE_SCOPE(GPU_CmdlistProcessing);
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.cmdlist_us};
 
     // Forward command list processing to the PICA core.
     const PAddr addr = config.GetPhysicalAddress(index);
@@ -419,9 +421,16 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
         return;
     }
 
+    if (impl->pica.element_finder.IsActive()) {
+        impl->pica.element_finder.OnFill(config);
+    }
+
     // Perform memory fill.
-    if (!impl->rasterizer->AccelerateFill(config)) {
-        impl->sw_blitter->MemoryFill(config);
+    {
+        VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.transfer_us};
+        if (!impl->rasterizer->AccelerateFill(config)) {
+            impl->sw_blitter->MemoryFill(config);
+        }
     }
 
     // Treat fill as texture transfer from VRAM
@@ -453,10 +462,15 @@ void GPU::MemoryTransfer() {
     }
 
     MICROPROFILE_SCOPE(GPU_DisplayTransfer);
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.transfer_us};
 
     // Notify debugger about the display transfer.
     if (impl->debug_context) {
         impl->debug_context->OnEvent(Pica::DebugContext::Event::IncomingDisplayTransfer, nullptr);
+    }
+
+    if (impl->pica.element_finder.IsActive()) {
+        impl->pica.element_finder.OnTransfer(config);
     }
 
     u64 delay{};
@@ -489,6 +503,10 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
     // Signal to GSP that GPU interrupt has occurred
     impl->signal_interrupt(Service::GSP::InterruptId::PDC0, 0);
     impl->signal_interrupt(Service::GSP::InterruptId::PDC1, 0);
+
+    if (impl->pica.element_finder.IsActive()) {
+        impl->pica.element_finder.OnVBlank();
+    }
 
     // Present renderered frame.
     impl->renderer->SwapBuffers();

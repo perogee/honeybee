@@ -4,8 +4,11 @@
 
 #pragma once
 
+#include <array>
 #include <functional>
+#include <optional>
 #include <span>
+#include <string>
 #include <boost/serialization/vector.hpp>
 #include "common/common_types.h"
 
@@ -26,6 +29,7 @@ namespace Core {
 
 class System;
 struct CTMHeader;
+enum class ControllerStateType : u8;
 struct ControllerState;
 
 class Movie {
@@ -139,8 +143,33 @@ public:
      */
     void SaveMovie();
 
+    /**
+     * Recording: stores the player's answer to the game's text prompt, with the pad reading the
+     * game got it at.
+     */
+    void RecordKeyboardAnswer(const std::string& text, u8 button);
+
+    /// Playback: true when the recording holds an answer to a text prompt that wasn't played yet.
+    bool HasKeyboardAnswer() const;
+
+    /**
+     * Playback: gives the next recorded answer to a text prompt once the game has reached the pad
+     * reading it got it at. False until then.
+     */
+    bool PlayKeyboardAnswer(std::string& text, u8& button);
+
 private:
+    /**
+     * Makes asynchronous HLE operations deterministic while a movie is active, and restores the
+     * previous mode afterwards (see movie.cpp).
+     */
+    void ForceDeterministicAsync();
+    void RestoreAsyncMode();
     void CheckInputEnd();
+    /// Playback: takes the next recorded input of this type. False if there is none left.
+    bool TakeInput(ControllerStateType type, ControllerState& state);
+    /// Playback: where the next recorded input of this type is, without taking it.
+    std::optional<std::size_t> FindInput(ControllerStateType type) const;
 
     template <typename... Targs>
     void Handle(Targs&... Fargs);
@@ -173,9 +202,13 @@ private:
 
     u64 init_time;       // Clock init time override for RNG consistency
     s64 base_ticks = -1; // Core timing base system ticks override for RNG consistency
+    /// deterministic_async_operations before a movie forced it on (see ForceDeterministicAsync)
+    std::optional<bool> saved_deterministic_async;
 
     std::vector<u8> recorded_input;
-    std::size_t current_byte = 0;
+    std::size_t current_byte = 0;            ///< While playing: size of the inputs played so far.
+    std::array<std::size_t, 8> next_input{}; ///< Playback position of each ControllerStateType.
+    u64 out_of_order_inputs = 0;
     u64 current_input = 0;
     // Total input count of the current movie being played. Not used for recording.
     u64 total_input = 0;

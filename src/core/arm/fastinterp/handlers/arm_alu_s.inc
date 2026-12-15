@@ -9,7 +9,8 @@
 
 handle_AndS: {
     CHECK_COND();
-    const u32 old_nzcv = state_.lazy_flags.GetPacked();
+    const u32 old_nzcv =
+        state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0);
     bool carry = (old_nzcv >> 29) & 1;
     u32 op2 = GetOp2(carry);
     u32 op1 = state_.regs[inst->dp.rn];
@@ -30,7 +31,8 @@ handle_AndS: {
 
 handle_EorS: {
     CHECK_COND();
-    const u32 old_nzcv = state_.lazy_flags.GetPacked();
+    const u32 old_nzcv =
+        state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0);
     bool carry = (old_nzcv >> 29) & 1;
     u32 op2 = GetOp2(carry);
     u32 op1 = state_.regs[inst->dp.rn];
@@ -177,7 +179,8 @@ handle_RscS: {
 
 handle_OrrS: {
     CHECK_COND();
-    const u32 old_nzcv = state_.lazy_flags.GetPacked();
+    const u32 old_nzcv =
+        state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0);
     bool carry = (old_nzcv >> 29) & 1;
     u32 op2 = GetOp2(carry);
     u32 op1 = state_.regs[inst->dp.rn];
@@ -198,7 +201,8 @@ handle_OrrS: {
 
 handle_MovS: {
     CHECK_COND();
-    const u32 old_nzcv = state_.lazy_flags.GetPacked();
+    const u32 old_nzcv =
+        state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0);
     bool carry = (old_nzcv >> 29) & 1;
     u32 op2 = GetOp2(carry);
 #ifdef __aarch64__
@@ -217,7 +221,8 @@ handle_MovS: {
 
 handle_BicS: {
     CHECK_COND();
-    const u32 old_nzcv = state_.lazy_flags.GetPacked();
+    const u32 old_nzcv =
+        state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0);
     bool carry = (old_nzcv >> 29) & 1;
     u32 op2 = GetOp2(carry);
     u32 op1 = state_.regs[inst->dp.rn];
@@ -238,7 +243,8 @@ handle_BicS: {
 
 handle_MvnS: {
     CHECK_COND();
-    const u32 old_nzcv = state_.lazy_flags.GetPacked();
+    const u32 old_nzcv =
+        state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0);
     bool carry = (old_nzcv >> 29) & 1;
     u32 op2 = GetOp2(carry);
 #ifdef __aarch64__

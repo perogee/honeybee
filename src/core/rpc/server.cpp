@@ -23,17 +23,18 @@ Server::Server(Core::System& system_) : rpc_server{system_} {
 }
 
 Server::~Server() {
+    // Stop handling requests first: handlers may still be replying through the UDP server.
+    rpc_server.Stop();
     udp_server.reset();
-    NewRequestCallback(nullptr); // Notify the RPC server to end
 }
 
 void Server::NewRequestCallback(std::unique_ptr<RPC::Packet> new_request) {
     if (new_request) {
-        LOG_INFO(RPC_Server, "Received request version={} id={} type={} size={}",
-                 new_request->GetVersion(), new_request->GetId(), new_request->GetPacketType(),
-                 new_request->GetPacketDataSize());
+        LOG_DEBUG(RPC_Server, "Received request version={} id={} type={} size={}",
+                  new_request->GetVersion(), new_request->GetId(), new_request->GetPacketType(),
+                  new_request->GetPacketDataSize());
     } else {
-        LOG_INFO(RPC_Server, "Received end packet");
+        LOG_DEBUG(RPC_Server, "Received end packet");
     }
     rpc_server.QueueRequest(std::move(new_request));
 }

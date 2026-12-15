@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -106,7 +107,7 @@ public:
         ErrorArticDisconnected,               ///< Error when artic base disconnects
         ErrorN3DSApplication,        ///< Error launching New 3DS application in Old 3DS mode
         ErrorCoreExceptionRaised,    ///< The CPU emulation raised an exception
-        ErrorSavestateBuildMismatch, ///< Tried to load savestate from a different Azahar version
+        ErrorSavestateBuildMismatch, ///< Tried to load savestate from a different Honeybee version
         ShutdownRequested,           ///< Emulated program requested a system shutdown
         ErrorUnknown                 ///< Any other error
     };
@@ -163,6 +164,21 @@ public:
      */
     [[nodiscard]] ResultStatus Load(Frontend::EmuWindow& emu_window, const std::string& filepath,
                                     Frontend::EmuWindow* secondary_window = {});
+
+    /**
+     * Starts preparing the loaded game's CPU code before it runs: the JIT compiles it on other
+     * threads, the interpreter decodes it in WaitBootCompile. Every frontend should call this
+     * after Load, on the thread that will run emulation, then WaitBootCompile before running.
+     */
+    void StartBootCompile();
+
+    /**
+     * Waits for the compile started by StartBootCompile, reporting progress in percent. Stops
+     * waiting when `stop` is set or after HONEYBEE_AOT_BOOT_WAIT_MS (default 15000) milliseconds;
+     * what's left then compiles in the background while the game runs.
+     */
+    void WaitBootCompile(const std::atomic_bool& stop,
+                         const std::function<void(std::size_t percent)>& progress);
 
     /**
      * Indicates if the emulated system is powered on (all subsystems initialized and able to run an
@@ -452,6 +468,9 @@ private:
 
     /// Reschedule the core emulation
     void Reschedule();
+
+    bool boot_compile_running = false; ///< StartBootCompile started a compile to wait for.
+    std::chrono::steady_clock::time_point boot_compile_start;
 
     /// AppLoader used to load the current executing application
     std::unique_ptr<Loader::AppLoader> app_loader;

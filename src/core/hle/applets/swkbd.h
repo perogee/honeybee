@@ -192,6 +192,12 @@ public:
 private:
     Frontend::KeyboardConfig ToFrontendConfig(const SoftwareKeyboardConfig& config) const;
 
+    /// Asks the frontend for text, or takes it from the input recording that's playing.
+    void AskForText();
+
+    /// Shows the game's message about the text, unless a recording is playing.
+    void ShowError(const std::string& error);
+
     /// This SharedMemory will be created when we receive the LibAppJustStarted message.
     /// It holds the framebuffer info retrieved by the application with
     /// GSPGPU::ImportDisplayCaptureInfo
@@ -204,5 +210,8 @@ private:
     SoftwareKeyboardConfig config;
 
     std::shared_ptr<Frontend::SoftwareKeyboard> frontend_applet;
+
+    /// The answer comes from the input recording that's playing, not from the frontend.
+    bool answer_from_movie = false;
 };
 } // namespace HLE::Applets

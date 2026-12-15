@@ -45,10 +45,10 @@ handle_Ldr: {
         u32 new_pc = state_.regs[15];
         state_.thumb_mode = new_pc & 1;
         SET_PC(new_pc & ~1u);
-        goto chain;
+        goto chain_indirect;
     }
 
-    SET_PC(GET_PC() + inst->inst_size);
+    ADVANCE_PC(inst->inst_size);
     DISPATCH();
 }
 
@@ -318,9 +318,9 @@ handle_LdrLit: {
     if (inst->rd == 15) {
         state_.thumb_mode = value & 1;
         SET_PC(value & ~1u);
-        goto chain;
+        goto chain_indirect;
     }
-    SET_PC(GET_PC() + inst->inst_size);
+    ADVANCE_PC(inst->inst_size);
     DISPATCH();
 }
 
@@ -362,9 +362,9 @@ handle_Ldrd: {
         u32 new_pc = state_.regs[15];
         state_.thumb_mode = new_pc & 1;
         SET_PC(new_pc & ~1u);
-        goto chain;
+        goto chain_indirect;
     }
-    SET_PC(GET_PC() + inst->inst_size);
+    ADVANCE_PC(inst->inst_size);
     DISPATCH();
 }
 
@@ -448,10 +448,10 @@ handle_Ldm: {
         u32 new_pc = state_.regs[15];
         state_.thumb_mode = new_pc & 1;
         SET_PC(new_pc & ~1u);
-        goto chain;
+        goto chain_indirect;
     }
 
-    SET_PC(GET_PC() + inst->inst_size);
+    ADVANCE_PC(inst->inst_size);
     DISPATCH();
 }
 

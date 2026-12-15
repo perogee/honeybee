@@ -66,6 +66,7 @@ public:
 
     void MarkValid(SurfaceInterval interval) {
         invalid_regions.erase(interval);
+        undefined_regions.erase(interval);
         modification_tick++;
     }
 
@@ -87,6 +88,7 @@ public:
     SurfaceFlagBits flags{};
     const Material* material = nullptr;
     SurfaceRegions invalid_regions;
+    SurfaceRegions undefined_regions; ///< Never written since the surface was created.
     u32 fill_size = 0;
     std::array<u8, 4> fill_data{};
     u64 modification_tick = 1;

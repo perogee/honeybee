@@ -2,7 +2,10 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <boost/serialization/array.hpp>
 #include "audio_core/dsp_interface.h"
@@ -17,7 +20,7 @@
 #include "core/hle/service/cam/cam.h"
 #include "core/hle/service/hid/hid.h"
 #include "core/hle/service/ir/ir_user.h"
-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
+#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #endif
 #include "core/arm/dyncom/arm_dyncom.h"
@@ -52,6 +55,7 @@
 #include "core/hw/aes/key.h"
 #include "core/loader/loader.h"
 #include "core/movie.h"
+#include "core/sampling_profiler.h"
 #include "core/savestate.h"
 #ifdef ENABLE_SCRIPTING
 #include "core/rpc/server.h"
@@ -86,6 +90,8 @@ System::~System() = default;
 
 System::ResultStatus System::RunLoop(bool tight_loop) {
     status = ResultStatus::Success;
+    [[maybe_unused]] static const bool profiler_started =
+        (SamplingProfiler::StartForCurrentThread(), true);
 
     if (!IsPoweredOn()) {
         return ResultStatus::ErrorNotInitialized;
@@ -128,6 +134,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         if (save_state_request_status != SaveStateStatus::NONE) {
             LOG_ERROR(Core, "A pending save state operation has not finished yet");
             status_details = "A pending save state operation has not finished yet";
+            ReportSaveStateOp(false);
             return ResultStatus::ErrorSavestate;
         }
         u64 title_id{};
@@ -138,10 +145,12 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         if (info.slot == std::numeric_limits<u32>::max()) {
             // Should not happen
             status_details = "Failed to load savestate";
+            ReportSaveStateOp(false);
             return ResultStatus::ErrorSavestate;
         }
         if (info.status == Core::SaveStateInfo::ValidationStatus::BuildMismatch) {
             status_details = info.build_name;
+            ReportSaveStateOp(false);
             return ResultStatus::ErrorSavestateBuildMismatch;
         }
         save_state_slot = param;
@@ -153,6 +162,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         if (save_state_request_status != SaveStateStatus::NONE) {
             LOG_ERROR(Core, "A pending save state operation has not finished yet");
             status_details = "A pending save state operation has not finished yet";
+            ReportSaveStateOp(false);
             return ResultStatus::ErrorSavestate;
         }
         save_state_slot = param;
@@ -175,8 +185,10 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         } catch (const std::exception& e) {
             LOG_ERROR(Core, "Error loading: {}", e.what());
             status_details = e.what();
+            ReportSaveStateOp(false);
             return ResultStatus::ErrorSavestate;
         }
+        ReportSaveStateOp(true);
         frame_limiter.WaitOnce();
         return ResultStatus::Success;
     } else if (save_state_request_status == SaveStateStatus::SAVING && kernel.get() &&
@@ -190,8 +202,10 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         } catch (const std::exception& e) {
             LOG_ERROR(Core, "Error saving: {}", e.what());
             status_details = e.what();
+            ReportSaveStateOp(false);
             return ResultStatus::ErrorSavestate;
         }
+        ReportSaveStateOp(true);
         frame_limiter.WaitOnce();
         return ResultStatus::Success;
     } else if (save_state_request_status != SaveStateStatus::NONE &&
@@ -200,6 +214,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         save_state_request_status = SaveStateStatus::NONE;
         LOG_ERROR(Core, "Cannot perform save state operation due to pending async operations");
         status_details = "Cannot perform save state operation due to pending async operations";
+        ReportSaveStateOp(false);
         return ResultStatus::ErrorSavestate;
     }
 
@@ -494,6 +509,65 @@ System::ResultStatus System::Load(Frontend::EmuWindow& emu_window, const std::st
     return status;
 }
 
+void System::StartBootCompile() {
+    boot_compile_running = !cpu_cores.empty() && cpu_cores[0]->StartBootCompile();
+    boot_compile_start = std::chrono::steady_clock::now();
+}
+
+void System::WaitBootCompile(const std::atomic_bool& stop,
+                             const std::function<void(std::size_t percent)>& progress) {
+    if (!boot_compile_running) {
+        return;
+    }
+    boot_compile_running = false;
+    if (progress) {
+        progress(0);
+    }
+    static const auto limit = std::chrono::milliseconds{[] {
+        const char* value = std::getenv("HONEYBEE_AOT_BOOT_WAIT_MS");
+        return value && *value ? std::atoll(value) : 15000LL;
+    }()};
+    ARM_Interface& core = *cpu_cores[0];
+    const auto wait_start = std::chrono::steady_clock::now();
+    std::size_t shown = 0;
+    ARM_Interface::AheadOfTimeProgress state{};
+    bool timed_out = false;
+    while (!stop) {
+        // Finished code is made usable meanwhile, so the game finds it ready when it gets there.
+        constexpr auto budget = std::chrono::milliseconds{5};
+        const auto step_start = std::chrono::steady_clock::now();
+        state = core.StepBootCompile(budget);
+        if (state.done) {
+            break;
+        }
+        if (std::chrono::steady_clock::now() - boot_compile_start >= limit) {
+            timed_out = true;
+            break;
+        }
+        // The total grows while compiling (branches lead to more code), so never step back.
+        const std::size_t percent = state.found ? state.compiled * 100 / state.found : 0;
+        if (progress && percent > shown) {
+            shown = percent;
+            progress(std::min<std::size_t>(shown, 99));
+        }
+        // Only wait when other threads do the work and had nothing ready.
+        if (std::chrono::steady_clock::now() - step_start < budget) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    }
+    core.EndBootCompile();
+    const auto ms = [](auto d) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(d).count();
+    };
+    const auto now = std::chrono::steady_clock::now();
+    LOG_INFO(Core, "AOT: boot compile {} after {} ms ({} ms of that waiting): {} of {} locations",
+             state.done ? "finished" : (timed_out ? "hit the time limit" : "stopped"),
+             ms(now - boot_compile_start), ms(now - wait_start), state.compiled, state.found);
+    if (progress && state.done) {
+        progress(100);
+    }
+}
+
 void System::PrepareReschedule() {
     running_core->PrepareReschedule();
     curr_core_reschedule_pending = true;
@@ -548,7 +622,7 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
     exclusive_monitor = MakeExclusiveMonitor(*memory, num_cores);
     cpu_cores.reserve(num_cores);
     if (Settings::values.use_cpu_jit) {
-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
+#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
         for (u32 i = 0; i < num_cores; ++i) {
             cpu_cores.push_back(std::make_shared<ARM_Dynarmic>(
                 *this, *memory, i, timing->GetTimer(i), *exclusive_monitor));
@@ -590,12 +664,6 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
                       Settings::values.output_device.GetValue());
     dsp_core->EnableStretching(Settings::values.enable_audio_stretching.GetValue());
 
-#ifdef ENABLE_SCRIPTING
-    if (Settings::values.enable_rpc_server.GetValue()) {
-        rpc_server = std::make_unique<RPC::Server>(*this);
-    }
-#endif
-
     service_manager = std::make_unique<Service::SM::ServiceManager>(*this);
     archive_manager = std::make_unique<Service::FS::ArchiveManager>(*this);
 
@@ -626,6 +694,14 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
     }
 
     SetInfoLEDColor({});
+
+#ifdef ENABLE_SCRIPTING
+    // Created last (and destroyed first in Shutdown) so that request handlers never observe a
+    // partially initialized system. Setting HONEYBEE_RPC_PORT also enables the server.
+    if (Settings::values.enable_rpc_server.GetValue() || std::getenv("HONEYBEE_RPC_PORT")) {
+        rpc_server = std::make_unique<RPC::Server>(*this);
+    }
+#endif
 
     LOG_DEBUG(Core, "Initialized OK");
 
@@ -723,9 +799,20 @@ void System::RegisterImageInterface(std::shared_ptr<Frontend::ImageInterface> im
 }
 
 void System::Shutdown(bool is_deserializing) {
+    if (!is_deserializing) {
+        SamplingProfiler::StopAndWrite();
+#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+        WriteAotStudy();
+#endif
+    }
 
     // Shutdown emulation session
     is_powered_on = false;
+
+#ifdef ENABLE_SCRIPTING
+    // Stop the RPC server before tearing down the subsystems its requests may access.
+    rpc_server.reset();
+#endif
 
     gpu.reset();
     if (!is_deserializing) {
@@ -737,9 +824,6 @@ void System::Shutdown(bool is_deserializing) {
         app_loader.reset();
     }
     custom_tex_manager.reset();
-#ifdef ENABLE_SCRIPTING
-    rpc_server.reset();
-#endif
     archive_manager.reset();
     service_manager.reset();
     dsp_core.reset();

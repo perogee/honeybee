@@ -19,7 +19,7 @@ handle_Clz: {
 handle_Swi: {
     CHECK_COND();
     // Software interrupt - dispatch to kernel SVC handler
-    SET_PC(GET_PC() + inst->inst_size);
+    ADVANCE_PC(inst->inst_size);
     SYNC_PC();
     {
         u32 svc_num = inst->imm32 & 0xFF;
@@ -29,7 +29,9 @@ handle_Swi: {
         timer->AddTicks(executed);
         executed = 0;
 
+        Fpu::SetHostMode(host_fp_mode_);
         svc_context_->CallSVC(svc_num);
+        Fpu::SetHostMode(Fpu::GuestMode(state_.fpscr));
     }
     // Kernel may have switched thread context via LoadContext,
     // which changes state_.regs[15]. Reload local_pc and exit the

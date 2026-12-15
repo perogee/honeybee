@@ -15,199 +15,6 @@ namespace Core::FastInterp {
 // Temporarily disable all fusion for debugging - set to 1 to disable
 #define FASTINTERP_DISABLE_FUSION 0
 
-static bool IsFusedOrUnrolled(Opcode op) {
-    switch (op) {
-    case Opcode::FusedSubsBcc:
-    case Opcode::FusedSubsRegBcc:
-    case Opcode::FusedCmpBcc:
-    case Opcode::FusedCmpRegBcc:
-    case Opcode::FusedTstBcc:
-    case Opcode::FusedTstRegBcc:
-    case Opcode::FusedTeqBcc:
-    case Opcode::FusedTeqRegBcc:
-    case Opcode::FusedAddCmpBcc:
-    case Opcode::ThumbFusedSubsBcc:
-    case Opcode::ThumbFusedCmpBcc:
-    case Opcode::ThumbFusedCmpRegBcc:
-    case Opcode::ThumbFusedTstBcc:
-    case Opcode::ArmUnrolledSubsLoop:
-    case Opcode::ThumbUnrolledSubsLoop:
-    case Opcode::ThumbUnrolledCmpLoop:
-        return true;
-    default:
-        return false;
-    }
-}
-
-static u8 ComputeTicks(const DecodedInst& inst, bool is_thumb) {
-    // Fused/unrolled Thumb opcodes stand in for multiple Thumb instructions, so they must be
-    // handled before the generic "Thumb = 1 tick" early-return below (otherwise they are
-    // silently undercounted).
-    switch (inst.opcode) {
-    case Opcode::ThumbFusedSubsBcc:
-    case Opcode::ThumbFusedCmpBcc:
-    case Opcode::ThumbFusedCmpRegBcc:
-    case Opcode::ThumbFusedTstBcc:
-    case Opcode::ThumbUnrolledSubsLoop:
-    case Opcode::ThumbUnrolledCmpLoop:
-        return 2;
-    default:
-        break;
-    }
-    if (is_thumb)
-        return 1;
-
-    switch (inst.opcode) {
-    // Branches
-    case Opcode::B:
-    case Opcode::Bl:
-        return 4;
-    case Opcode::Bx:
-        return 5;
-    case Opcode::Blx: // register form (immediate form is BlxImm)
-        return 6;
-    case Opcode::BlxImm:
-        return 5;
-
-    // Exceptions
-    case Opcode::Swi:
-        return 8;
-
-    // Data processing (all variants: imm, reg, rsr)
-    case Opcode::And:
-    case Opcode::Eor:
-    case Opcode::Sub:
-    case Opcode::Rsb:
-    case Opcode::Add:
-    case Opcode::Adc:
-    case Opcode::Sbc:
-    case Opcode::Rsc:
-    case Opcode::Orr:
-    case Opcode::Mov:
-    case Opcode::Bic:
-    case Opcode::Mvn:
-    case Opcode::AndS:
-    case Opcode::EorS:
-    case Opcode::SubS:
-    case Opcode::RsbS:
-    case Opcode::AddS:
-    case Opcode::AdcS:
-    case Opcode::SbcS:
-    case Opcode::RscS:
-    case Opcode::OrrS:
-    case Opcode::MovS:
-    case Opcode::BicS:
-    case Opcode::MvnS:
-    case Opcode::Tst:
-    case Opcode::Teq:
-    case Opcode::Cmp:
-    case Opcode::Cmn:
-        if (inst.dp.rm != 0xFF && inst.dp.rs != 0xFF) {
-            return (inst.rd == 15) ? 8 : 2; // Register-shifted register
-        }
-        return (inst.rd == 15) ? 7 : 1;
-
-    // Single load/store
-    case Opcode::Ldr:
-    case Opcode::LdrB:
-    case Opcode::LdrH:
-    case Opcode::LdrSB:
-    case Opcode::LdrSH:
-    case Opcode::Str:
-    case Opcode::StrB:
-    case Opcode::StrH:
-    case Opcode::Ldrd:
-    case Opcode::Strd:
-        return 2;
-
-    // Load/store multiple
-    case Opcode::Ldm:
-    case Opcode::Stm:
-        return 1 + std::popcount(static_cast<unsigned>(inst.lsm.reg_list)) / 2;
-
-    // Multiply (short)
-    case Opcode::Mul:
-    case Opcode::Mla:
-        return 2;
-    case Opcode::MulS:
-    case Opcode::MlaS:
-        return 5;
-
-    // Multiply (long)
-    case Opcode::Umull:
-    case Opcode::Smull:
-    case Opcode::Umlal:
-    case Opcode::Smlal:
-        return 3;
-    case Opcode::UmullS:
-    case Opcode::SmullS:
-    case Opcode::UmlalS:
-    case Opcode::SmlalS:
-        return 6;
-
-    // Status register access (MSR with control bits costs 4, flags-only costs 1)
-    case Opcode::Msr:
-        return (inst.dp.flags == 0x08) ? 1 : 4; // 0x08 = flags-only mask
-
-    // Coprocessor register transfer
-    case Opcode::Mrc:
-    case Opcode::Mcr:
-        return 2;
-
-    // Exclusive load/store
-    case Opcode::Ldrex:
-    case Opcode::Strex:
-    case Opcode::Ldrexb:
-    case Opcode::Strexb:
-    case Opcode::Ldrexh:
-    case Opcode::Strexh:
-    case Opcode::Ldrexd:
-    case Opcode::Strexd:
-        return 2;
-
-    // VFP register transfer
-    case Opcode::VmovArmToS:
-    case Opcode::VmovSToArm:
-    case Opcode::VmovArmToD:
-    case Opcode::VmovDToArm:
-    case Opcode::Vmrs:
-    case Opcode::Vmsr:
-        return 2;
-
-    // Fused ARM: ALU(1) + B(4) = 5
-    case Opcode::FusedSubsBcc:
-    case Opcode::FusedSubsRegBcc:
-    case Opcode::FusedCmpBcc:
-    case Opcode::FusedCmpRegBcc:
-    case Opcode::FusedTstBcc:
-    case Opcode::FusedTstRegBcc:
-    case Opcode::FusedTeqBcc:
-    case Opcode::FusedTeqRegBcc:
-        return 5;
-
-    // Fused ARM: ADD(1) + CMP(1) + B(4) = 6
-    case Opcode::FusedAddCmpBcc:
-        return 6;
-
-    // Fused Thumb: ALU(1) + B(1) = 2
-    case Opcode::ThumbFusedSubsBcc:
-    case Opcode::ThumbFusedCmpBcc:
-    case Opcode::ThumbFusedCmpRegBcc:
-    case Opcode::ThumbFusedTstBcc:
-        return 2;
-
-    // Unrolled loops: per-iteration tick cost
-    case Opcode::ArmUnrolledSubsLoop:
-        return 5; // ARM SUBS(1) + BNE(4)
-    case Opcode::ThumbUnrolledSubsLoop:
-    case Opcode::ThumbUnrolledCmpLoop:
-        return 2; // Thumb: SUBS(1) + BNE(1)
-
-    default:
-        return 1;
-    }
-}
-
 // ============================================================================
 // Dead-Flag Elimination
 // ============================================================================
@@ -221,22 +28,6 @@ static u8 ComputeTicks(const DecodedInst& inst, bool is_thumb) {
 // Conservative rules: flags are live at block end (successor unknown), any
 // unclassified opcode is a barrier (all flags live), and conditional
 // instructions never count as kills (they may not execute).
-
-namespace {
-
-constexpr u8 FLAG_N = 1;
-constexpr u8 FLAG_Z = 2;
-constexpr u8 FLAG_C = 4;
-constexpr u8 FLAG_V = 8;
-constexpr u8 FLAG_NZ = FLAG_N | FLAG_Z;
-constexpr u8 FLAG_NZC = FLAG_N | FLAG_Z | FLAG_C;
-constexpr u8 FLAG_NZCV = FLAG_N | FLAG_Z | FLAG_C | FLAG_V;
-
-struct FlagEffects {
-    u8 writes;    // Flags this instruction sets
-    u8 reads;     // Flags this instruction consumes (beyond its condition code)
-    bool barrier; // Unknown flag behavior: treat all flags as live
-};
 
 u8 CondReadMask(u8 cond) {
     switch (cond) {
@@ -267,18 +58,22 @@ u8 CondReadMask(u8 cond) {
 }
 
 // RRX operands (ROR #0 immediate shift) consume the current C flag
-bool OperandIsRrx(const DecodedInst& inst) {
+static bool OperandIsRrx(const DecodedInst& inst) {
     return inst.dp.rm != 0xFF && inst.dp.rs == 0xFF && inst.dp.shift_imm == 0 &&
            inst.dp.shift_type == ShiftType::ROR;
 }
 
 // True when a carry-aware operand may pass the current C through as shifter
 // carry (immediate without rotation, LSL #0, register-specified amount 0, RRX)
-bool OperandMayPassCarry(const DecodedInst& inst) {
+static bool OperandMayPassCarry(const DecodedInst& inst) {
     if (inst.dp.rm == 0xFF) {
         return (inst.dp.flags & 1) == 0;
     }
-    return true;
+    if (inst.dp.rs != 0xFF) {
+        return true;
+    }
+    return inst.dp.shift_imm == 0 &&
+           (inst.dp.shift_type == ShiftType::LSL || inst.dp.shift_type == ShiftType::ROR);
 }
 
 FlagEffects ClassifyFlagEffects(const DecodedInst& inst) {
@@ -481,6 +276,33 @@ FlagEffects ClassifyFlagEffects(const DecodedInst& inst) {
 // Rewrite a flag-setting instruction to its non-flag-setting equivalent.
 // Thumb ops are retargeted to ARM handlers; the fixups write every dp field
 // the ARM handlers read (Thumb decode leaves unused fields stale).
+bool WritesCpsr(const DecodedInst& inst) {
+    switch (inst.opcode) {
+    case Opcode::Msr:
+    case Opcode::Qadd:
+    case Opcode::Qsub:
+    case Opcode::Qdadd:
+    case Opcode::Qdsub:
+    case Opcode::Ssat:
+    case Opcode::Usat:
+    case Opcode::Sadd16:
+    case Opcode::Ssub16:
+    case Opcode::Sadd8:
+    case Opcode::Ssub8:
+    case Opcode::Uadd16:
+    case Opcode::Usub16:
+    case Opcode::Uadd8:
+    case Opcode::Usub8:
+    case Opcode::Smlaxy:
+    case Opcode::Smlawy:
+        return true;
+    case Opcode::Vmrs:
+        return inst.vfp.rt == 15;
+    default:
+        return ClassifyFlagEffects(inst).writes != 0;
+    }
+}
+
 bool TryDowngrade(DecodedInst& inst) {
     switch (inst.opcode) {
     // ARM S -> non-S: identical operand layout, opcode swap only
@@ -684,7 +506,7 @@ bool TryDowngrade(DecodedInst& inst) {
     }
 }
 
-u32 EliminateDeadFlags(BasicBlock* block) {
+static u32 EliminateDeadFlags(BasicBlock* block) {
     u32 eliminated = 0;
     u8 live = FLAG_NZCV; // Successor block unknown: all flags live at exit
     for (int i = static_cast<int>(block->inst_count) - 1; i >= 0; --i) {
@@ -705,8 +527,6 @@ u32 EliminateDeadFlags(BasicBlock* block) {
     }
     return eliminated;
 }
-
-} // namespace
 
 // ============================================================================
 // PC-source elimination
@@ -831,7 +651,7 @@ u32 DecodeShiftImm(u32 value, ShiftType type, u8 amount, bool& carry_out) {
 
 } // namespace
 
-bool ARM_FastInterp::ReadsPcAsSource(const DecodedInst& inst) {
+bool BlockDecoder::ReadsPcAsSource(const DecodedInst& inst) {
     switch (inst.opcode) {
     // --- ARM data processing: rn (except MOV/MVN), op2 register, shift reg ---
     case Opcode::And:
@@ -1048,7 +868,7 @@ bool ARM_FastInterp::ReadsPcAsSource(const DecodedInst& inst) {
     }
 }
 
-void ARM_FastInterp::FoldPcSources(DecodedInst& inst, u32 pipeline_pc) {
+void BlockDecoder::FoldPcSources(DecodedInst& inst, u32 pipeline_pc) {
     // LDR literal (imm offset, no writeback): absolute address is a constant
     if (inst.opcode == Opcode::Ldr && inst.ls.rn == 15 && inst.ls.rm == 0xFF &&
         inst.ls.mode == AddrMode::Offset) {
@@ -1170,7 +990,7 @@ constexpr ThumbFusePattern thumb_fuse_patterns[] = {
 
 } // namespace
 
-bool ARM_FastInterp::TryFuseArm(DecodedInst& inst, u32 pc) {
+bool BlockDecoder::TryFuseArm(DecodedInst& inst, u32 pc) {
     // Compare/test + Bcc
     for (const ArmFusePattern& p : arm_fuse_patterns) {
         if (inst.opcode != p.src || inst.cond != 0xE) {
@@ -1179,8 +999,8 @@ bool ARM_FastInterp::TryFuseArm(DecodedInst& inst, u32 pc) {
         if (p.src == Opcode::SubS && inst.rd == 15) {
             return false;
         }
-        fusion_stats_.fusions_attempted++;
-        const u32 next_inst = ReadMemory32(pc + 4);
+        stats.fusions_attempted++;
+        const u32 next_inst = code.Read32(pc + 4);
         if ((next_inst & 0x0F000000) != 0x0A000000) {
             return false;
         }
@@ -1215,22 +1035,22 @@ bool ARM_FastInterp::TryFuseArm(DecodedInst& inst, u32 pc) {
         inst.fused.branch_target = pc + 12 + offset;
         inst.fused.combined_size = 8;
         inst.inst_size = 8;
-        fusion_stats_.fusions_applied++;
-        fusion_stats_.*p.counter += 1;
+        stats.fusions_applied++;
+        stats.*p.counter += 1;
         return true;
     }
 
     // ADD Rd, Rn, #imm; CMP Rd, Rm; B<cond> - three-instruction iterator loop
     if (inst.opcode == Opcode::Add && inst.cond == 0xE && inst.rd != 15 && inst.dp.rm == 0xFF) {
-        fusion_stats_.fusions_attempted++;
-        const u32 next_inst = ReadMemory32(pc + 4);
+        stats.fusions_attempted++;
+        const u32 next_inst = code.Read32(pc + 4);
         // Next must be CMP Rd, Rm (unconditional) comparing the ADD result:
         // cccc 00I1 0101 nnnn 0000 oooo oooo oooo
         if ((next_inst & 0x0FF0F000) != 0x01500000 || ((next_inst >> 28) & 0xF) != 0xE ||
             ((next_inst >> 16) & 0xF) != inst.rd) {
             return false;
         }
-        const u32 third_inst = ReadMemory32(pc + 8);
+        const u32 third_inst = code.Read32(pc + 8);
         if ((third_inst & 0x0F000000) != 0x0A000000) {
             return false;
         }
@@ -1256,21 +1076,21 @@ bool ARM_FastInterp::TryFuseArm(DecodedInst& inst, u32 pc) {
         inst.fused.branch_target = pc + 16 + offset;
         inst.fused.combined_size = 12;
         inst.inst_size = 12;
-        fusion_stats_.fusions_applied++;
-        fusion_stats_.add_cmp_bcc_fusions++;
+        stats.fusions_applied++;
+        stats.add_cmp_bcc_fusions++;
         return true;
     }
 
     return false;
 }
 
-bool ARM_FastInterp::TryFuseThumb(DecodedInst& inst, u32 pc) {
+bool BlockDecoder::TryFuseThumb(DecodedInst& inst, u32 pc) {
     for (const ThumbFusePattern& p : thumb_fuse_patterns) {
         if (inst.opcode != p.src) {
             continue;
         }
-        fusion_stats_.fusions_attempted++;
-        const u16 next_inst = ReadMemory16(pc + 2);
+        stats.fusions_attempted++;
+        const u16 next_inst = code.Read16(pc + 2);
         const u8 branch_cond = (next_inst >> 8) & 0xF;
         if ((next_inst & 0xF000) != 0xD000 || branch_cond >= 0xE) {
             return false;
@@ -1289,21 +1109,21 @@ bool ARM_FastInterp::TryFuseThumb(DecodedInst& inst, u32 pc) {
         inst.fused.branch_target = pc + 6 + offset;
         inst.fused.combined_size = 4;
         inst.inst_size = 4;
-        fusion_stats_.fusions_applied++;
-        fusion_stats_.thumb_fusions++;
+        stats.fusions_applied++;
+        stats.thumb_fusions++;
         if (p.counter) {
-            fusion_stats_.*p.counter += 1;
+            stats.*p.counter += 1;
         }
         return true;
     }
     return false;
 }
 
-void ARM_FastInterp::DecodeBlockInto(BasicBlock* block, u32 pc) {
-    block->SetThumb(state_.thumb_mode);
+void BlockDecoder::DecodeBlockInto(BasicBlock* block, u32 pc) {
+    block->SetThumb(thumb_mode);
     block->inst_count = 0; // Reset before decoding (critical for re-decode on mode change)
     block->chain_target = nullptr;
-    fusion_stats_.blocks_decoded++;
+    stats.blocks_decoded++;
 
     u32 current_pc = pc;
     bool end_block = false;
@@ -1336,12 +1156,15 @@ void ARM_FastInterp::DecodeBlockInto(BasicBlock* block, u32 pc) {
     // EndBlock terminator appended below (DISPATCH has no bounds check).
     while (!end_block && block->inst_count < MAX_BLOCK_SIZE - 1) {
         DecodedInst& inst = block->instructions[block->inst_count];
+        // Not every instruction sets every field. The check for rd == 15 below must not see what
+        // an earlier block left in this slot, or blocks end at random places.
+        std::memset(&inst, 0, sizeof(inst));
 
-        if (state_.thumb_mode) {
-            u16 thumb_inst = ReadMemory16(current_pc);
+        if (thumb_mode) {
+            u16 thumb_inst = code.Read16(current_pc);
             // Check for 32-bit Thumb instruction
             if ((thumb_inst & 0xE000) == 0xE000 && (thumb_inst & 0x1800) != 0) {
-                u16 thumb_inst2 = ReadMemory16(current_pc + 2);
+                u16 thumb_inst2 = code.Read16(current_pc + 2);
                 u32 full_inst = (static_cast<u32>(thumb_inst) << 16) | thumb_inst2;
                 DecodeThumb32(full_inst, current_pc, inst);
                 if (!resolve_pc_sources(inst, current_pc + 4))
@@ -1363,7 +1186,7 @@ void ARM_FastInterp::DecodeBlockInto(BasicBlock* block, u32 pc) {
                 current_pc += 2;
             }
         } else {
-            u32 arm_inst = ReadMemory32(current_pc);
+            u32 arm_inst = code.Read32(current_pc);
             DecodeARM(arm_inst, current_pc, inst);
             if (!resolve_pc_sources(inst, current_pc + 8))
                 break; // no room for the PcSetup prefix: end block here
@@ -1419,26 +1242,37 @@ void ARM_FastInterp::DecodeBlockInto(BasicBlock* block, u32 pc) {
     // Compute tick costs. Delegate every real (non-fused) instruction to the canonical
     // Core::TicksForInstruction (the per-instruction model the Dynarmic JIT charges) so
     // FastInterp's guest timing matches Dynarmic's - thread scheduling is tick-driven, and
-    // an approximate model desyncs it. Fused/unrolled opcodes represent several guest
-    // instructions and can't be described by one raw word, so ComputeTicks handles those.
-    bool is_thumb = state_.thumb_mode;
+    // an approximate model desyncs it.
+    bool is_thumb = thumb_mode;
     u32 tick_addr = pc;
     for (u16 i = 0; i < block->inst_count; i++) {
         DecodedInst& inst = block->instructions[i];
         if (inst.opcode == Opcode::PcSetup) {
             inst.ticks = 0; // PcSetup prefix: zero guest instructions (the real
                             // instruction in the next slot carries the cost)
-        } else if (IsFusedOrUnrolled(inst.opcode)) {
-            inst.ticks = ComputeTicks(inst, is_thumb);
-        } else if (is_thumb) {
-            inst.ticks = 1; // canonical: every Thumb instruction is 1 tick
         } else {
-            inst.ticks = static_cast<u8>(Core::TicksForInstruction(false, ReadMemory32(tick_addr)));
+            // Fused opcodes stand for several guest instructions
+            u64 ticks = 0;
+            for (u32 addr = tick_addr; addr < tick_addr + inst.inst_size;) {
+                if (!is_thumb) {
+                    ticks += Core::TicksForInstruction(false, code.Read32(addr));
+                    addr += 4;
+                    continue;
+                }
+                const u32 first = code.Read16(addr);
+                const bool is_32_bit = (first >> 11) >= 0x1D;
+                ticks += Core::TicksForInstruction(
+                    true, is_32_bit ? (first << 16) | code.Read16(addr + 2) : first);
+                addr += is_32_bit ? 4 : 2;
+            }
+            inst.ticks = static_cast<u16>(ticks);
         }
+        // For traces; the S bit is lost when dead flags are eliminated below.
+        inst.link = WritesCpsr(inst) ? 1 : 0;
         tick_addr += inst.inst_size;
     }
 
-    fusion_stats_.dead_flags_eliminated += EliminateDeadFlags(block);
+    stats.dead_flags_eliminated += EliminateDeadFlags(block);
 
     // Append the EndBlock terminator. Every block gets one - conditional
     // block-enders (Bcc, fused not-taken paths, conditional Bx, ...) DISPATCH on
@@ -1900,7 +1734,8 @@ static void DecodeArmDataProcImm(u32 inst, DecodedInst& out) {
         out.dp.rm = 0xFF;
         out.dp.flags = (inst >> 16) & 0xF;
         out.rd = 0;
-        out.opcode = Opcode::Msr;
+        // With no field selected, this is the encoding of NOP, YIELD, WFE, WFI and SEV.
+        out.opcode = out.dp.flags == 0 ? Opcode::Nop : Opcode::Msr;
         return;
     }
 
@@ -2682,7 +2517,8 @@ static void DecodeArmCoprocessor(u32 inst, DecodedInst& out) {
                 // so the dest (sd) must use single numbering regardless.
                 // opc3[0] (bit[16]): 0=unsigned(0xC), 1=signed(0xD)
                 // bit[7] is rounding mode, not signed/unsigned
-                out.vfp.flags = ((opc3 & 1) ? 0 : 1) | 2; // bit 0 = 1 if unsigned, bit 1 = to_int
+                // bit 0 = 1 if unsigned, bit 1 = to_int, bit 2 = VCVTR
+                out.vfp.flags = ((opc3 & 1) ? 0 : 1) | 2 | (((inst >> 7) & 1) ? 0 : 4);
                 out.vfp.sd = (Vd << 1) | D;               // Sd (int, always single)
                 if (is_double) {
                     out.vfp.sm = (M << 4) | Vm; // Dm (double)
@@ -2719,7 +2555,7 @@ static void DecodeArmCoprocessor(u32 inst, DecodedInst& out) {
     out.opcode = Opcode::Invalid;
 }
 
-void ARM_FastInterp::DecodeARM(u32 inst, u32 pc, DecodedInst& out) {
+void BlockDecoder::DecodeARM(u32 inst, u32 pc, DecodedInst& out) {
     out.cond = (inst >> 28) & 0xF;
     out.inst_size = 4;
 
@@ -2875,7 +2711,7 @@ void ARM_FastInterp::DecodeARM(u32 inst, u32 pc, DecodedInst& out) {
     }
 }
 
-void ARM_FastInterp::DecodeThumb16(u16 inst, u32 pc, DecodedInst& out) {
+void BlockDecoder::DecodeThumb16(u16 inst, u32 pc, DecodedInst& out) {
     out.inst_size = 2;
     out.cond = 0xE; // Most Thumb instructions are unconditional
 
@@ -3596,7 +3432,7 @@ static bool TryDecodeThumb32SingleTransfer(u16 hw1, u16 hw2, u32 pc, DecodedInst
     return false;
 }
 
-void ARM_FastInterp::DecodeThumb32(u32 inst, u32 pc, DecodedInst& out) {
+void BlockDecoder::DecodeThumb32(u32 inst, u32 pc, DecodedInst& out) {
     out.inst_size = 4;
     out.cond = 0xE;
 

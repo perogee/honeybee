@@ -24,6 +24,8 @@ enum class LoadCallbackStage {
     Preload,
     Decompile,
     Build,
+    CompileCode, ///< Compiling the game's CPU code ahead of time (value: percent of 100).
+    DecodeCode,  ///< The same for the interpreter, which decodes it.
     Complete,
 };
 using DiskResourceLoadCallback =
@@ -73,6 +75,11 @@ public:
 
     /// Attempt to draw using hardware shaders
     virtual bool AccelerateDrawBatch([[maybe_unused]] bool is_indexed) {
+        return false;
+    }
+
+    /// Attempt to run a draw's vertex and geometry shaders on the GPU
+    virtual bool AccelerateGeometryDraw([[maybe_unused]] bool is_indexed) {
         return false;
     }
 

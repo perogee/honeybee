@@ -78,8 +78,33 @@ public:
         size_t size;         // Length in bytes of emitted code
     };
 
-    explicit EmitX64(BlockOfCode& code);
+    struct PatchInformation {
+        std::vector<CodePtr> jg;
+        std::vector<CodePtr> jz;
+        std::vector<CodePtr> jmp;
+        std::vector<CodePtr> mov_rcx;
+    };
+
+    /// A block emitted ahead of time by another emitter, with the link sites it recorded.
+    struct AotBlock {
+        IR::LocationDescriptor descriptor;
+        BlockDescriptor block;
+        std::vector<std::pair<IR::LocationDescriptor, PatchInformation>> patches;
+    };
+
+    /// `aot`: this emitter compiles ahead of time for another one; it neither registers nor links
+    /// blocks (their link sites are handed over with TakePatchInformation).
+    explicit EmitX64(BlockOfCode& code, bool aot = false);
     virtual ~EmitX64();
+
+    /// AOT emitters: the link sites recorded since the last call.
+    std::vector<std::pair<IR::LocationDescriptor, PatchInformation>> TakePatchInformation();
+
+    /// Registers a block emitted by an AOT emitter into this emitter's code reservation and links
+    /// it in both directions.
+    void AdoptBlock(AotBlock& aot_block);
+
+    void ReserveBlocks(size_t count);
 
     /// Looks up an emitted host block in the cache.
     std::optional<BlockDescriptor> GetBasicBlock(IR::LocationDescriptor descriptor) const;
@@ -122,13 +147,8 @@ protected:
     virtual void EmitTerminalImpl(IR::Term::CheckHalt terminal, IR::LocationDescriptor initial_location, bool is_single_step) = 0;
 
     // Patching
-    struct PatchInformation {
-        std::vector<CodePtr> jg;
-        std::vector<CodePtr> jz;
-        std::vector<CodePtr> jmp;
-        std::vector<CodePtr> mov_rcx;
-    };
     void Patch(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr);
+    void PatchSites(const PatchInformation& sites, const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr);
     virtual void Unpatch(const IR::LocationDescriptor& target_desc);
     virtual void EmitPatchJg(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) = 0;
     virtual void EmitPatchJz(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) = 0;
@@ -137,6 +157,7 @@ protected:
 
     // State
     BlockOfCode& code;
+    const bool aot;
     ExceptionHandler exception_handler;
     tsl::robin_map<IR::LocationDescriptor, BlockDescriptor> block_descriptors;
     tsl::robin_map<IR::LocationDescriptor, PatchInformation> patch_information;

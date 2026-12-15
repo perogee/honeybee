@@ -20,7 +20,12 @@ constexpr u32 SPIRV_VERSION_1_3 = 0x00010300;
 FragmentModule::FragmentModule(const FSConfig& config_, const Profile& profile_)
     : Sirit::Module{SPIRV_VERSION_1_3}, config{config_}, profile{profile_},
       use_fragment_shader_barycentric{profile.has_fragment_shader_barycentric &&
-                                      config.lighting.enable} {
+                                      config.lighting.enable},
+      use_quaternion_derivatives{profile.has_only_barycentric_coordinates &&
+                                 config.lighting.enable},
+      writes_depth{!profile.has_vertex_depth_range ||
+                   config.framebuffer.depthmap_enable ==
+                       Pica::RasterizerRegs::DepthBuffering::WBuffering} {
     config.ApplyProfile(profile_);
     DefineArithmeticTypes();
     DefineUniformStructs();
@@ -112,6 +117,10 @@ void FragmentModule::WriteDepth() {
     const Id input_pointer_id{TypePointer(spv::StorageClass::Input, f32_id)};
     const Id gl_frag_coord_z{
         OpLoad(f32_id, OpAccessChain(input_pointer_id, gl_frag_coord_id, ConstU32(2u)))};
+    if (!writes_depth) {
+        depth = gl_frag_coord_z;
+        return;
+    }
     const Id z_over_w{OpFNegate(f32_id, gl_frag_coord_z)};
     const Id depth_scale{GetShaderDataMember(f32_id, ConstS32(2))};
     const Id depth_offset{GetShaderDataMember(f32_id, ConstS32(3))};
@@ -317,6 +326,9 @@ void FragmentModule::WriteLighting() {
                           OpFAdd(vec_ids.Get(4), normquat_1_final, normquat_2_final));
     } else {
         normquat = OpLoad(vec_ids.Get(4), normquat_id);
+        if (use_quaternion_derivatives) {
+            normquat = CorrectQuaternion(normquat);
+        }
     }
 
     // Rotate the surface-local normal by the interpolated normal quaternion to convert it to
@@ -586,15 +598,16 @@ void FragmentModule::WriteLighting() {
 
         const Id light_diffuse{GetLightMember(2)};
         const Id light_ambient{GetLightMember(3)};
-        const Id diffuse_mul_dot{OpVectorTimesScalar(vec_ids.Get(3), light_diffuse, dot_product)};
+        Id diffuse_mul_dot{OpVectorTimesScalar(vec_ids.Get(3), light_diffuse, dot_product)};
+        // The shadow only attenuates the diffuse term, not the ambient one (see sw_lighting.cpp).
+        if (shadow_primary_enable) {
+            diffuse_mul_dot = OpFMul(vec_ids.Get(3), diffuse_mul_dot, shadow_rgb);
+        }
 
         // Compute primary fragment color (diffuse lighting) function
         Id diffuse_sum_rgb{OpFAdd(vec_ids.Get(3), diffuse_mul_dot, light_ambient)};
         diffuse_sum_rgb = OpVectorTimesScalar(vec_ids.Get(3), diffuse_sum_rgb, dist_atten);
         diffuse_sum_rgb = OpVectorTimesScalar(vec_ids.Get(3), diffuse_sum_rgb, spot_atten);
-        if (shadow_primary_enable) {
-            diffuse_sum_rgb = OpFMul(vec_ids.Get(3), diffuse_sum_rgb, shadow_rgb);
-        }
 
         // Compute secondary fragment color (specular lighting) function
         const Id specular_01{OpFAdd(vec_ids.Get(3), specular_0, specular_1)};
@@ -1129,7 +1142,9 @@ Id FragmentModule::ProcTexSampler() {
         const Id lod_f{OpFract(f32_id, lod)};
         const Id color1{SampleProcTexColor(lut_coord, lod_i)};
         const Id color2{SampleProcTexColor(lut_coord, OpIAdd(i32_id, lod_i, ConstS32(1)))};
-        final_color = OpFMix(f32_id, color1, color2, lod_f);
+        // FMix needs the interpolant to match the vec4 operands.
+        const Id lod_f_vec{OpCompositeConstruct(vec_ids.Get(4), lod_f, lod_f, lod_f, lod_f)};
+        final_color = OpFMix(vec_ids.Get(4), color1, color2, lod_f_vec);
         break;
     }
     }
@@ -1484,6 +1499,40 @@ Id FragmentModule::AppendAlphaCombiner(TevStageConfig::Operation operation) {
     return OpFClamp(f32_id, color, ConstF32(0.f), ConstF32(1.f));
 }
 
+Id FragmentModule::CorrectQuaternion(Id quat) {
+    const Id vec4_id{vec_ids.Get(4)};
+    const auto scale = [&](Id v, Id s) { return OpVectorTimesScalar(vec4_id, v, s); };
+    const auto sub = [&](Id a, Id b) { return OpFSub(vec4_id, a, b); };
+
+    const Id bary{OpLoad(vec_ids.Get(3), gl_bary_coord_id)};
+    const Id bary_x{OpCompositeExtract(f32_id, bary, 0)};
+    const Id bary_y{OpCompositeExtract(f32_id, bary, 1)};
+    const Id bary_z{OpCompositeExtract(f32_id, bary, 2)};
+    const Id quat_dx{OpDPdx(vec4_id, quat)};
+    const Id quat_dy{OpDPdy(vec4_id, quat)};
+    const Id x_dx{OpDPdx(f32_id, bary_x)};
+    const Id x_dy{OpDPdy(f32_id, bary_x)};
+    const Id y_dx{OpDPdx(f32_id, bary_y)};
+    const Id y_dy{OpDPdy(f32_id, bary_y)};
+
+    const Id det{OpFSub(f32_id, OpFMul(f32_id, x_dx, y_dy), OpFMul(f32_id, y_dx, x_dy))};
+    const Id inv_det{OpFDiv(f32_id, ConstF32(1.f), det)};
+    const Id edge_0{scale(sub(scale(quat_dx, y_dy), scale(quat_dy, y_dx)), inv_det)};
+    const Id edge_1{scale(sub(scale(quat_dy, x_dx), scale(quat_dx, x_dy)), inv_det)};
+    const Id quat_2{sub(sub(quat, scale(edge_0, bary_x)), scale(edge_1, bary_y))};
+    const Id quat_0{OpFAdd(vec4_id, quat_2, edge_0)};
+    const Id quat_1{OpFAdd(vec4_id, quat_2, edge_1)};
+
+    const auto correct = [&](Id value, Id corner, Id weight) {
+        const Id opposite{OpFOrdLessThan(bool_id, OpDot(f32_id, quat_0, corner), ConstF32(0.f))};
+        const Id flipped{sub(value, scale(corner, OpFMul(f32_id, weight, ConstF32(2.f))))};
+        return OpSelect(
+            vec4_id, OpCompositeConstruct(bvec_ids.Get(4), opposite, opposite, opposite, opposite),
+            flipped, value);
+    };
+    return correct(correct(quat, quat_1, bary_y), quat_2, bary_z);
+}
+
 void FragmentModule::DefineArithmeticTypes() {
     void_id = Name(TypeVoid(), "void_id");
     bool_id = Name(TypeBool(), "bool_id");
@@ -1504,7 +1553,7 @@ void FragmentModule::DefineEntryPoint() {
     AddCapability(spv::Capability::Shader);
     AddCapability(spv::Capability::SampledBuffer);
     AddCapability(spv::Capability::ImageQuery);
-    if (use_fragment_shader_barycentric) {
+    if (use_fragment_shader_barycentric || use_quaternion_derivatives) {
         AddCapability(spv::Capability::FragmentBarycentricKHR);
         AddExtension("SPV_KHR_fragment_shader_barycentric");
     }
@@ -1515,15 +1564,20 @@ void FragmentModule::DefineEntryPoint() {
 
     boost::container::small_vector<Id, 11> interface_ids{
         primary_color_id, texcoord_id[0], texcoord_id[1], texcoord_id[2],   texcoord0_w_id,
-        normquat_id,      view_id,        color_id,       gl_frag_coord_id, gl_frag_depth_id,
+        normquat_id,      view_id,        color_id,       gl_frag_coord_id,
     };
-    if (use_fragment_shader_barycentric) {
+    if (writes_depth) {
+        interface_ids.push_back(gl_frag_depth_id);
+    }
+    if (use_fragment_shader_barycentric || use_quaternion_derivatives) {
         interface_ids.push_back(gl_bary_coord_id);
     }
 
     AddEntryPoint(spv::ExecutionModel::Fragment, main_func, "main", interface_ids);
     AddExecutionMode(main_func, spv::ExecutionMode::OriginUpperLeft);
-    AddExecutionMode(main_func, spv::ExecutionMode::DepthReplacing);
+    if (writes_depth) {
+        AddExecutionMode(main_func, spv::ExecutionMode::DepthReplacing);
+    }
 }
 
 void FragmentModule::DefineUniformStructs() {
@@ -1597,7 +1651,8 @@ void FragmentModule::DefineInterface() {
     // Define texture unit samplers
     const auto texture_type = config.texture.texture0_type.Value();
     const auto tex0_type = texture_type == TextureType::TextureCube ? image_cube_id : image2d_id;
-    tex0_id = DefineUniformConst(TypeSampledImage(tex0_type), 1, 0);
+    tex0_id = DefineUniformConst(TypeSampledImage(tex0_type), 1,
+                                 texture_type == TextureType::TextureCube ? 3 : 0);
     tex1_id = DefineUniformConst(TypeSampledImage(image2d_id), 1, 1);
     tex2_id = DefineUniformConst(TypeSampledImage(image2d_id), 1, 2);
 
@@ -1606,10 +1661,12 @@ void FragmentModule::DefineInterface() {
 
     // Define built-ins
     gl_frag_coord_id = DefineVar(vec_ids.Get(4), spv::StorageClass::Input);
-    gl_frag_depth_id = DefineVar(f32_id, spv::StorageClass::Output);
     Decorate(gl_frag_coord_id, spv::Decoration::BuiltIn, spv::BuiltIn::FragCoord);
-    Decorate(gl_frag_depth_id, spv::Decoration::BuiltIn, spv::BuiltIn::FragDepth);
-    if (use_fragment_shader_barycentric) {
+    if (writes_depth) {
+        gl_frag_depth_id = DefineVar(f32_id, spv::StorageClass::Output);
+        Decorate(gl_frag_depth_id, spv::Decoration::BuiltIn, spv::BuiltIn::FragDepth);
+    }
+    if (use_fragment_shader_barycentric || use_quaternion_derivatives) {
         gl_bary_coord_id = DefineVar(vec_ids.Get(3), spv::StorageClass::Input);
         Decorate(gl_bary_coord_id, spv::Decoration::BuiltIn, spv::BuiltIn::BaryCoordKHR);
     }
