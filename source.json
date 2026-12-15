@@ -3,7 +3,7 @@
   "identifier": "io.github.perogee.honeybee.source",
   "sourceURL": "https://raw.githubusercontent.com/perogee/honeybee/gh-pages/source.json",
   "subtitle": "3DS emulator for iPhones",
-  "description": "A personal fork based on Azahar, meant to run on iOS.",
+  "description": "A 3DS emulator meant to run on iOS.",
   "iconURL": "https://raw.githubusercontent.com/perogee/honeybee/gh-pages/icon.png",
   "website": "https://perogee.github.io/honeybee/",
   "tintColor": "f7b32b",
@@ -13,18 +13,18 @@
       "bundleIdentifier": "io.github.perogee.honeybee",
       "developerName": "perogee",
       "subtitle": "3DS emulator",
-      "localizedDescription": "A personal fork based on Azahar, meant to run on iOS.",
+      "localizedDescription": "A 3DS emulator meant to run on iOS.",
       "iconURL": "https://raw.githubusercontent.com/perogee/honeybee/gh-pages/icon.png",
       "tintColor": "f7b32b",
       "category": "games",
       "versions": [
         {
-          "version": "0.1.24",
-          "buildVersion": "0.1.24",
-          "date": "2026-12-15T10:29:16Z",
-          "localizedDescription": "Use Honeybee's own keyboard when iOS would show its keyboard on its side\n\n- When the app's window is turned differently from what iOS reports, as in landscape under LiveContainer, text is asked for with Honeybee's own keyboard\n- It covers the game's text prompt, number and time prompts, and text in settings\n- Letters, numbers and punctuation, shift, and erase that repeats when held. A plugged-in keyboard still works",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.24/Honeybee.ipa",
-          "size": 10353577,
+          "version": "0.1.25",
+          "buildVersion": "0.1.25",
+          "date": "2026-12-15T11:57:33Z",
+          "localizedDescription": "Clean up the source and use Honeybee's name throughout\n\n- The game's text prompt is now titled \"Input Text\"\n- Everything named after Azahar or Citra is named after Honeybee: test switches, build targets and options, folders, namespaces, messages and translations\n- The Android app is removed, and so is the desktop app's import of data from older emulators\n- Honeybee's own code follows the project's coding standard",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.25/Honeybee.ipa",
+          "size": 10352480,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.24",
-      "versionDate": "2026-12-15T10:29:16Z",
-      "versionDescription": "Use Honeybee's own keyboard when iOS would show its keyboard on its side\n\n- When the app's window is turned differently from what iOS reports, as in landscape under LiveContainer, text is asked for with Honeybee's own keyboard\n- It covers the game's text prompt, number and time prompts, and text in settings\n- Letters, numbers and punctuation, shift, and erase that repeats when held. A plugged-in keyboard still works",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.24/Honeybee.ipa",
-      "size": 10353577
+      "version": "0.1.25",
+      "versionDate": "2026-12-15T11:57:33Z",
+      "versionDescription": "Clean up the source and use Honeybee's name throughout\n\n- The game's text prompt is now titled \"Input Text\"\n- Everything named after Azahar or Citra is named after Honeybee: test switches, build targets and options, folders, namespaces, messages and translations\n- The Android app is removed, and so is the desktop app's import of data from older emulators\n- Honeybee's own code follows the project's coding standard",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.25/Honeybee.ipa",
+      "size": 10352480
     }
   ],
   "news": []
