@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.20",
-          "buildVersion": "0.1.20",
-          "date": "2026-12-15T01:28:30Z",
-          "localizedDescription": "Let behavior triggers watch the game\n\n- The trigger picker has two views, Game and Controller. Game shows both screens as they are right then: tap an icon, word, number or bar\n- Triggers can check whether something is on the screen and how it looks, what a number is, how many there are of something and how full a bar is\n- Honeybee asks once which number it is. While playing, it looks for that number in the game's memory, and remembers where it was\n- The keyboard should match the game's orientation now\n- Honeycombs saved with this version can't be opened by older ones",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.20/Honeybee.ipa",
-          "size": 10261636,
+          "version": "0.1.21",
+          "buildVersion": "0.1.21",
+          "date": "2026-12-15T03:45:25Z",
+          "localizedDescription": "Add a cell list, invisible buttons and mixed triggers\n\n- Cells that their triggers hide stay hidden in the editor. The new list button shows all cells and stacks, the one that gets touches first at the top. Tap one to select it, or drag it to change the order\n- Invisible buttons work like buttons, but only the editor shows them\n- A trigger line can mix \"and\" and \"or\". Checks with \"or\" between them go together and get a box\n- Mirrors have no outline while playing\n- Mirror settings show a preview of the mirror, with Edit Crop under it\n- Honeycombs with mixed triggers or invisible buttons can't be opened by older versions",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.21/Honeybee.ipa",
+          "size": 10283356,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.20",
-      "versionDate": "2026-12-15T01:28:30Z",
-      "versionDescription": "Let behavior triggers watch the game\n\n- The trigger picker has two views, Game and Controller. Game shows both screens as they are right then: tap an icon, word, number or bar\n- Triggers can check whether something is on the screen and how it looks, what a number is, how many there are of something and how full a bar is\n- Honeybee asks once which number it is. While playing, it looks for that number in the game's memory, and remembers where it was\n- The keyboard should match the game's orientation now\n- Honeycombs saved with this version can't be opened by older ones",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.20/Honeybee.ipa",
-      "size": 10261636
+      "version": "0.1.21",
+      "versionDate": "2026-12-15T03:45:25Z",
+      "versionDescription": "Add a cell list, invisible buttons and mixed triggers\n\n- Cells that their triggers hide stay hidden in the editor. The new list button shows all cells and stacks, the one that gets touches first at the top. Tap one to select it, or drag it to change the order\n- Invisible buttons work like buttons, but only the editor shows them\n- A trigger line can mix \"and\" and \"or\". Checks with \"or\" between them go together and get a box\n- Mirrors have no outline while playing\n- Mirror settings show a preview of the mirror, with Edit Crop under it\n- Honeycombs with mixed triggers or invisible buttons can't be opened by older versions",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.21/Honeybee.ipa",
+      "size": 10283356
     }
   ],
   "news": []
