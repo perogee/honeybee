@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.21",
-          "buildVersion": "0.1.21",
-          "date": "2026-12-15T03:45:25Z",
-          "localizedDescription": "Add a cell list, invisible buttons and mixed triggers\n\n- Cells that their triggers hide stay hidden in the editor. The new list button shows all cells and stacks, the one that gets touches first at the top. Tap one to select it, or drag it to change the order\n- Invisible buttons work like buttons, but only the editor shows them\n- A trigger line can mix \"and\" and \"or\". Checks with \"or\" between them go together and get a box\n- Mirrors have no outline while playing\n- Mirror settings show a preview of the mirror, with Edit Crop under it\n- Honeycombs with mixed triggers or invisible buttons can't be opened by older versions",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.21/Honeybee.ipa",
-          "size": 10283356,
+          "version": "0.1.22",
+          "buildVersion": "0.1.22",
+          "date": "2026-12-15T08:36:39Z",
+          "localizedDescription": "Add macros, memory numbers, bars from memory and stick curves\n\n- Buttons and gestures can play a macro: presses and waits, each with its own time\n- Sticks have a response curve: Linear, Gentle or Sharp\n- Trackpad joysticks have Sensitivity and Inertia Bleed-Off\n- Mirrors can be round, and see-through with Opacity\n- Triggers can use a number that's only in the game's memory: choose Memory in the picker, then say what it is now with It's Now\u2026 until it's found\n- Bars are also found in the game's memory, so their triggers work while the game doesn't show them\n- Searching for numbers and bars while playing does less in each frame\n- The resolution is chosen for the screen: 1.5 times the pixels the phone shows the upper screen with. Swipe a game and tap Options to choose one for that game\n- Options says Edit Honeycomb for a game that has one, and opens the editor\n- New descriptions in the cell list\n- Older versions may not open honeycombs with macros or memory numbers",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.22/Honeybee.ipa",
+          "size": 10327029,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.21",
-      "versionDate": "2026-12-15T03:45:25Z",
-      "versionDescription": "Add a cell list, invisible buttons and mixed triggers\n\n- Cells that their triggers hide stay hidden in the editor. The new list button shows all cells and stacks, the one that gets touches first at the top. Tap one to select it, or drag it to change the order\n- Invisible buttons work like buttons, but only the editor shows them\n- A trigger line can mix \"and\" and \"or\". Checks with \"or\" between them go together and get a box\n- Mirrors have no outline while playing\n- Mirror settings show a preview of the mirror, with Edit Crop under it\n- Honeycombs with mixed triggers or invisible buttons can't be opened by older versions",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.21/Honeybee.ipa",
-      "size": 10283356
+      "version": "0.1.22",
+      "versionDate": "2026-12-15T08:36:39Z",
+      "versionDescription": "Add macros, memory numbers, bars from memory and stick curves\n\n- Buttons and gestures can play a macro: presses and waits, each with its own time\n- Sticks have a response curve: Linear, Gentle or Sharp\n- Trackpad joysticks have Sensitivity and Inertia Bleed-Off\n- Mirrors can be round, and see-through with Opacity\n- Triggers can use a number that's only in the game's memory: choose Memory in the picker, then say what it is now with It's Now\u2026 until it's found\n- Bars are also found in the game's memory, so their triggers work while the game doesn't show them\n- Searching for numbers and bars while playing does less in each frame\n- The resolution is chosen for the screen: 1.5 times the pixels the phone shows the upper screen with. Swipe a game and tap Options to choose one for that game\n- Options says Edit Honeycomb for a game that has one, and opens the editor\n- New descriptions in the cell list\n- Older versions may not open honeycombs with macros or memory numbers",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.22/Honeybee.ipa",
+      "size": 10327029
     }
   ],
   "news": []
