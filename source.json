@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.26",
-          "buildVersion": "0.1.26",
-          "date": "2026-12-15T15:00:05Z",
-          "localizedDescription": "Draw with less waiting and fewer render passes\n- Each frame no longer waits for the graphics thread before the game goes on\n- Fewer render passes on the iPhone: drawing to another part of the same picture, or without depth, no longer starts a new one\n- The frame log shows waits for the graphics thread and render passes\n- Test replays on a PC run as an old 3DS and can answer the game's text prompt",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.26/Honeybee.ipa",
-          "size": 10356442,
+          "version": "1.0.0",
+          "buildVersion": "1.0.0",
+          "date": "2026-12-15T17:54:28Z",
+          "localizedDescription": "Honeybee 1.0\n\n- Plays 3DS games on iPhones without a JIT, drawing with Metal through MoltenVK\n- Games start once their shaders and code are ready, behind a loading screen\n- Honeycombs: on-screen controls you lay out yourself for each game, with an editor: buttons, d-pads, sticks, a trackpad joystick, mirrors of the touchscreen, gestures, macros, stacks and triggers that react to the game\n- Controllers with motion, and the DualSense touchpad\n- Renders at up to 3x and upscales to the screen with FSR 1\n- Its own keyboard when iOS would show its keyboard on its side",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.0/Honeybee.ipa",
+          "size": 10361571,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.26",
-      "versionDate": "2026-12-15T15:00:05Z",
-      "versionDescription": "Draw with less waiting and fewer render passes\n- Each frame no longer waits for the graphics thread before the game goes on\n- Fewer render passes on the iPhone: drawing to another part of the same picture, or without depth, no longer starts a new one\n- The frame log shows waits for the graphics thread and render passes\n- Test replays on a PC run as an old 3DS and can answer the game's text prompt",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.26/Honeybee.ipa",
-      "size": 10356442
+      "version": "1.0.0",
+      "versionDate": "2026-12-15T17:54:28Z",
+      "versionDescription": "Honeybee 1.0\n\n- Plays 3DS games on iPhones without a JIT, drawing with Metal through MoltenVK\n- Games start once their shaders and code are ready, behind a loading screen\n- Honeycombs: on-screen controls you lay out yourself for each game, with an editor: buttons, d-pads, sticks, a trackpad joystick, mirrors of the touchscreen, gestures, macros, stacks and triggers that react to the game\n- Controllers with motion, and the DualSense touchpad\n- Renders at up to 3x and upscales to the screen with FSR 1\n- Its own keyboard when iOS would show its keyboard on its side",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.0/Honeybee.ipa",
+      "size": 10361571
     }
   ],
   "news": []
