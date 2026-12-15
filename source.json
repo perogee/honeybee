@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.19",
-          "buildVersion": "0.1.19",
-          "date": "2026-12-14T12:54:27Z",
-          "localizedDescription": "Make the trackpad joystick five times as sensitive\n\n- A finger needs only a fifth of the speed for the same push",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.19/Honeybee.ipa",
-          "size": 10121177,
+          "version": "0.1.20",
+          "buildVersion": "0.1.20",
+          "date": "2026-12-15T01:28:30Z",
+          "localizedDescription": "Let behavior triggers watch the game\n\n- The trigger picker has two views, Game and Controller. Game shows both screens as they are right then: tap an icon, word, number or bar\n- Triggers can check whether something is on the screen and how it looks, what a number is, how many there are of something and how full a bar is\n- Honeybee asks once which number it is. While playing, it looks for that number in the game's memory, and remembers where it was\n- The keyboard should match the game's orientation now\n- Honeycombs saved with this version can't be opened by older ones",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.20/Honeybee.ipa",
+          "size": 10261636,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.19",
-      "versionDate": "2026-12-14T12:54:27Z",
-      "versionDescription": "Make the trackpad joystick five times as sensitive\n\n- A finger needs only a fifth of the speed for the same push",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.19/Honeybee.ipa",
-      "size": 10121177
+      "version": "0.1.20",
+      "versionDate": "2026-12-15T01:28:30Z",
+      "versionDescription": "Let behavior triggers watch the game\n\n- The trigger picker has two views, Game and Controller. Game shows both screens as they are right then: tap an icon, word, number or bar\n- Triggers can check whether something is on the screen and how it looks, what a number is, how many there are of something and how full a bar is\n- Honeybee asks once which number it is. While playing, it looks for that number in the game's memory, and remembers where it was\n- The keyboard should match the game's orientation now\n- Honeycombs saved with this version can't be opened by older ones",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.20/Honeybee.ipa",
+      "size": 10261636
     }
   ],
   "news": []
