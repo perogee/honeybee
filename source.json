@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "0.1.23",
-          "buildVersion": "0.1.23",
-          "date": "2026-12-15T09:58:37Z",
-          "localizedDescription": "Render at up to 3x and upscale with FSR 1\n\n- Automatic resolution renders at the size the screen is shown, at most 3x, instead of 1.5 times the phone's pixels\n- AMD FidelityFX FSR 1 makes the screens bigger from there and sharpens them. It only runs when a screen is shown bigger than it's rendered\n- A resolution chosen in Options still counts\n- 3D is always off",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.23/Honeybee.ipa",
-          "size": 10341895,
+          "version": "0.1.24",
+          "buildVersion": "0.1.24",
+          "date": "2026-12-15T10:29:16Z",
+          "localizedDescription": "Use Honeybee's own keyboard when iOS would show its keyboard on its side\n\n- When the app's window is turned differently from what iOS reports, as in landscape under LiveContainer, text is asked for with Honeybee's own keyboard\n- It covers the game's text prompt, number and time prompts, and text in settings\n- Letters, numbers and punctuation, shift, and erase that repeats when held. A plugged-in keyboard still works",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.24/Honeybee.ipa",
+          "size": 10353577,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.1.23",
-      "versionDate": "2026-12-15T09:58:37Z",
-      "versionDescription": "Render at up to 3x and upscale with FSR 1\n\n- Automatic resolution renders at the size the screen is shown, at most 3x, instead of 1.5 times the phone's pixels\n- AMD FidelityFX FSR 1 makes the screens bigger from there and sharpens them. It only runs when a screen is shown bigger than it's rendered\n- A resolution chosen in Options still counts\n- 3D is always off",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.23/Honeybee.ipa",
-      "size": 10341895
+      "version": "0.1.24",
+      "versionDate": "2026-12-15T10:29:16Z",
+      "versionDescription": "Use Honeybee's own keyboard when iOS would show its keyboard on its side\n\n- When the app's window is turned differently from what iOS reports, as in landscape under LiveContainer, text is asked for with Honeybee's own keyboard\n- It covers the game's text prompt, number and time prompts, and text in settings\n- Letters, numbers and punctuation, shift, and erase that repeats when held. A plugged-in keyboard still works",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v0.1.24/Honeybee.ipa",
+      "size": 10353577
     }
   ],
   "news": []
