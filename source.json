@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.3",
-          "buildVersion": "1.0.3",
-          "date": "2026-12-16T06:52:39Z",
-          "localizedDescription": "Edit honeycombs instead of creating them\n\n- The game's Options and the pause menu now say Edit Honeycomb\n- Editing a default honeycomb starts by naming your own copy of it\n- The editor's Options show the screen layouts as pictures: portrait, landscape with one screen, side by side, or a big top screen over a small touchscreen\n- Switching layouts keeps your cells where they were on the phone\n- Switch Honeycomb only lists your own honeycombs\n- Reset Honeycomb puts a honeycomb back to the default for its layout",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.3/Honeybee.ipa",
-          "size": 10370699,
+          "version": "1.0.4",
+          "buildVersion": "1.0.4",
+          "date": "2026-12-16T10:02:52Z",
+          "localizedDescription": "Keep a layout for each orientation\n\n- Each honeycomb keeps its own layout for portrait, one screen, side by side and stacked, and shows it again when you switch back\n- A new orientation starts from its default layout, or you can import the current one\n- Options have Reset Current Layout and Reset Honeycomb",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.4/Honeybee.ipa",
+          "size": 10380365,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.3",
-      "versionDate": "2026-12-16T06:52:39Z",
-      "versionDescription": "Edit honeycombs instead of creating them\n\n- The game's Options and the pause menu now say Edit Honeycomb\n- Editing a default honeycomb starts by naming your own copy of it\n- The editor's Options show the screen layouts as pictures: portrait, landscape with one screen, side by side, or a big top screen over a small touchscreen\n- Switching layouts keeps your cells where they were on the phone\n- Switch Honeycomb only lists your own honeycombs\n- Reset Honeycomb puts a honeycomb back to the default for its layout",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.3/Honeybee.ipa",
-      "size": 10370699
+      "version": "1.0.4",
+      "versionDate": "2026-12-16T10:02:52Z",
+      "versionDescription": "Keep a layout for each orientation\n\n- Each honeycomb keeps its own layout for portrait, one screen, side by side and stacked, and shows it again when you switch back\n- A new orientation starts from its default layout, or you can import the current one\n- Options have Reset Current Layout and Reset Honeycomb",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.4/Honeybee.ipa",
+      "size": 10380365
     }
   ],
   "news": []
