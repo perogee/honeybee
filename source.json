@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.6",
-          "buildVersion": "1.0.6",
-          "date": "2026-12-16T15:53:13Z",
-          "localizedDescription": "Color checks, fonts and buttons without a background\n\n- Buttons: the Invisible switch is now No Background. The text or image stays, the fill and frame go.\n- Invisible Button is its own cell, with no look options.\n- Fonts: text can use any font on the phone, or a TTF/OTF file imported into the honeycomb with Import Font.\n- Behavior triggers: new Color mode in the picker. Pick one pixel, then use \"is this color\" or \"isn't this color\".\n- Color Precision Threshold: tap the color circle in a trigger line to set how close the color has to be.",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.6/Honeybee.ipa",
-          "size": 10411305,
+          "version": "1.0.7",
+          "buildVersion": "1.0.7",
+          "date": "2026-12-16T17:02:06Z",
+          "localizedDescription": "Clean sound after pausing\n\n- Sound fades out when the game pauses (switching apps, Control Center, the menu) and fades back in when it goes on.\n- No more slowed-down, crackling sound for a few seconds after going back to the game.\n- The speed readout no longer dips right after a pause.",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.7/Honeybee.ipa",
+          "size": 10412717,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.6",
-      "versionDate": "2026-12-16T15:53:13Z",
-      "versionDescription": "Color checks, fonts and buttons without a background\n\n- Buttons: the Invisible switch is now No Background. The text or image stays, the fill and frame go.\n- Invisible Button is its own cell, with no look options.\n- Fonts: text can use any font on the phone, or a TTF/OTF file imported into the honeycomb with Import Font.\n- Behavior triggers: new Color mode in the picker. Pick one pixel, then use \"is this color\" or \"isn't this color\".\n- Color Precision Threshold: tap the color circle in a trigger line to set how close the color has to be.",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.6/Honeybee.ipa",
-      "size": 10411305
+      "version": "1.0.7",
+      "versionDate": "2026-12-16T17:02:06Z",
+      "versionDescription": "Clean sound after pausing\n\n- Sound fades out when the game pauses (switching apps, Control Center, the menu) and fades back in when it goes on.\n- No more slowed-down, crackling sound for a few seconds after going back to the game.\n- The speed readout no longer dips right after a pause.",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.7/Honeybee.ipa",
+      "size": 10412717
     }
   ],
   "news": []
