@@ -118,19 +118,22 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
     RowsSection* const section = [self addSection:nil footer:nil];
     UITableViewCell* switch_row = [self cellWithText:@"Switch Honeycomb" detail:nil];
     switch_row.textLabel.enabled = _canSwitch;
-    [self addRowTo:section
-              cell:switch_row
-            tapped:_canSwitch ? ^{
-              [weak_self close:weak_self.switchTapped];
-            }
-                              : nil];
+    void (^switch_tapped)(void) = nil;
+    if (_canSwitch) {
+        switch_tapped = ^{
+          [weak_self close:weak_self.switchTapped];
+        };
+    }
+    [self addRowTo:section cell:switch_row tapped:switch_tapped];
     UITableViewCell* reset = [self cellWithText:@"Reset Honeycomb" detail:nil];
     reset.textLabel.textColor = _locked ? UIColor.secondaryLabelColor : UIColor.systemRedColor;
-    [self addRowTo:section
-              cell:reset
-            tapped:_locked ? nil : ^{
-              [weak_self close:weak_self.resetTapped];
-            }];
+    void (^reset_tapped)(void) = nil;
+    if (!_locked) {
+        reset_tapped = ^{
+          [weak_self close:weak_self.resetTapped];
+        };
+    }
+    [self addRowTo:section cell:reset tapped:reset_tapped];
 }
 
 - (void)choose:(Honeybee::Arrangement)arrangement {
