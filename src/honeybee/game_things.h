@@ -31,6 +31,9 @@ GameThing MakeGameThing(bool top, const std::vector<Element>& elements,
                         const std::vector<std::size_t>& group, std::size_t tapped,
                         const std::string& pixels);
 
+/// A color at a spot of a screen, at the default precision
+GameThing MakePixelThing(bool top, unsigned x, unsigned y, const Color& color);
+
 /// Whether it could be a number
 bool CanBeNumber(const GameThing& thing);
 /// Whether it's one picture, which can be a bar or be there several times
@@ -68,8 +71,10 @@ std::optional<NumberToFind> GetNumberToFind(const GameThing& thing);
 /// Takes over what was found out while playing. False if there's nothing new.
 bool Remember(Honeycomb& honeycomb, const std::vector<GameThing>& things);
 
-/// Looks for a thing on its screen.
+/// Looks for a thing on its screen. Nothing is known about pixels from that.
 GameReading ReadGameThing(const GameThing& thing, const GameScreen& screen);
+/// Whether a pixel has its color. It's "there" if it does.
+GameReading ReadPixel(const GameThing& thing, const std::optional<Color>& color);
 
 /// Reads all game things that a honeycomb uses, again and again.
 class GameThingReader {
@@ -80,7 +85,13 @@ public:
     const std::vector<WatchedPiece>& GetWatched() const {
         return watched;
     }
+    /// The same for pixels
+    const std::vector<WatchedPixel>& GetWatchedPixels() const {
+        return watched_pixels;
+    }
     void See(const GameScreens& screens, double now);
+    /// In the order of GetWatchedPixels
+    void See(const std::vector<std::optional<Color>>& colors, double now);
     /// Something only counts as there, or gone, if it isn't just a flash. So this is needed often.
     void Tick(double now);
     /// Skips that wait.
@@ -116,11 +127,15 @@ private:
         std::optional<int> number_in_memory;
         u64 bar_id; ///< 0 if it isn't a bar
         std::optional<float> level_in_memory;
+        std::size_t pixel = 0; ///< In watched_pixels, if it's one
     };
     void Update(double now, bool at_once);
+    /// Takes over what was seen, and notes when that changed.
+    void Note(Entry& entry, const GameReading& seen, double now);
 
     std::vector<Entry> entries;
     std::vector<WatchedPiece> watched;
+    std::vector<WatchedPixel> watched_pixels;
     std::vector<GameReading> readings;
 };
 

@@ -2,8 +2,10 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #include <numbers>
 #include "common/assert.h"
+#include "common/color.h"
 #include "common/logging/log.h"
 #include "common/memory_detect.h"
 #include "common/microprofile.h"
@@ -12,6 +14,7 @@
 #include "core/frontend/emu_window.h"
 #include "video_core/gpu.h"
 #include "video_core/pica/pica_core.h"
+#include "video_core/pixel_watch.h"
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #include "video_core/renderer_vulkan/vk_memory_util.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -66,6 +69,53 @@ constexpr static std::array<vk::DescriptorSetLayoutBinding, 1> PRESENT_BINDINGS 
 }};
 
 namespace {
+
+/// Bytes of one pixel, or 0 if it can't be read
+u32 PixelBytes(vk::Format format) {
+    switch (format) {
+    case vk::Format::eR8G8B8A8Unorm:
+    case vk::Format::eB8G8R8A8Unorm:
+        return 4;
+    case vk::Format::eB8G8R8Unorm:
+        return 3;
+    case vk::Format::eR5G6B5UnormPack16:
+    case vk::Format::eR5G5B5A1UnormPack16:
+    case vk::Format::eA1R5G5B5UnormPack16:
+    case vk::Format::eR4G4B4A4UnormPack16:
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+VideoCore::PixelColor DecodePixel(vk::Format format, const u8* data) {
+    const u32 packed = data[0] | (data[1] << 8);
+    // The same way as the 3DS's own pictures are read
+    const auto expand = [](u32 value, u32 bits) {
+        return bits == 4   ? Common::Color::Convert4To8(static_cast<u8>(value))
+               : bits == 5 ? Common::Color::Convert5To8(static_cast<u8>(value))
+                           : Common::Color::Convert6To8(static_cast<u8>(value));
+    };
+    switch (format) {
+    case vk::Format::eR8G8B8A8Unorm:
+        return {data[0], data[1], data[2]};
+    case vk::Format::eB8G8R8A8Unorm:
+    case vk::Format::eB8G8R8Unorm:
+        return {data[2], data[1], data[0]};
+    case vk::Format::eR5G6B5UnormPack16:
+        return {expand(packed >> 11, 5), expand((packed >> 5) & 63, 6), expand(packed & 31, 5)};
+    case vk::Format::eR5G5B5A1UnormPack16:
+        return {expand(packed >> 11, 5), expand((packed >> 6) & 31, 5),
+                expand((packed >> 1) & 31, 5)};
+    case vk::Format::eA1R5G5B5UnormPack16:
+        return {expand((packed >> 10) & 31, 5), expand((packed >> 5) & 31, 5),
+                expand(packed & 31, 5)};
+    default: // R4G4B4A4
+        return {expand(packed >> 12, 4), expand((packed >> 8) & 15, 4),
+                expand((packed >> 4) & 15, 4)};
+    }
+}
+
 static bool IsLowRefreshRate() {
 #if (defined(__APPLE__) || defined(ENABLE_SDL2)) && !defined(HAVE_LIBRETRO)
     if (!Settings::values.use_display_refresh_rate_detection) {
@@ -175,6 +225,135 @@ RendererVulkan::~RendererVulkan() {
     device.destroyShaderModule(fsr_easu_shader);
     device.destroyShaderModule(fsr_rcas_shader);
     device.destroyRenderPass(fsr_renderpass);
+    if (pixel_buffer) {
+        vmaDestroyBuffer(instance.GetAllocator(), pixel_buffer, pixel_allocation);
+    }
+}
+
+void RendererVulkan::ReadPixels() {
+    // Those that arrived
+    for (PixelCopy& copy : pixel_copies) {
+        if (copy.tick == 0 || !scheduler.IsFree(copy.tick)) {
+            continue;
+        }
+        vmaInvalidateAllocation(instance.GetAllocator(), pixel_allocation, 0, VK_WHOLE_SIZE);
+        const std::size_t index = &copy - pixel_copies.data();
+        std::vector<std::optional<VideoCore::PixelColor>> colors(copy.formats.size());
+        for (std::size_t i = 0; i < colors.size(); ++i) {
+            if (copy.fills[i]) {
+                const auto& fill = *copy.fills[i];
+                colors[i] = VideoCore::PixelColor{fill.r(), fill.g(), fill.b()};
+            } else if (copy.formats[i] != vk::Format::eUndefined) {
+                colors[i] = DecodePixel(copy.formats[i],
+                                        pixel_data + (index * MaxPixelSpots + i) * PixelSize);
+            }
+        }
+        VideoCore::GetPixelWatch().Publish(copy.version, colors);
+        copy.tick = 0;
+    }
+
+    u64 version = 0;
+    const std::vector<VideoCore::PixelSpot> spots = VideoCore::GetPixelWatch().GetSpots(version);
+    const auto free = std::ranges::find(pixel_copies, u64{0}, &PixelCopy::tick);
+    if (spots.empty() || free == pixel_copies.end()) {
+        return;
+    }
+    if (!pixel_buffer) {
+        const VkBufferCreateInfo buffer_info = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = PixelCopies * MaxPixelSpots * PixelSize,
+            .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        };
+        const VmaAllocationCreateInfo alloc_info = {
+            .flags =
+                VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+        };
+        VkBuffer buffer{};
+        VmaAllocationInfo info{};
+        if (vmaCreateBuffer(instance.GetAllocator(), &buffer_info, &alloc_info, &buffer,
+                            &pixel_allocation, &info) != VK_SUCCESS) {
+            return;
+        }
+        pixel_buffer = buffer;
+        pixel_data = static_cast<u8*>(info.pMappedData);
+    }
+
+    PixelCopy& copy = *free;
+    const std::size_t index = free - pixel_copies.begin();
+    const std::size_t count = std::min(spots.size(), MaxPixelSpots);
+    copy.version = version;
+    copy.formats.assign(spots.size(), vk::Format::eUndefined);
+    copy.fills.assign(spots.size(), std::nullopt);
+    struct Region {
+        vk::Image image;
+        vk::BufferImageCopy copy;
+    };
+    std::vector<Region> regions;
+    for (std::size_t i = 0; i < count; ++i) {
+        const VideoCore::PixelSpot& spot = spots[i];
+        const ScreenInfo& screen = screen_infos[spot.top ? 0 : 2];
+        const u32 width = spot.top ? 400 : 320;
+        if (spot.x >= width || spot.y >= 240) {
+            continue;
+        }
+        if (screen.fill) {
+            copy.fills[i] = screen.fill;
+            continue;
+        }
+        if (!screen.image || PixelBytes(screen.format) == 0) {
+            continue;
+        }
+        // The screens lie on their side in the picture: a row of it is a column of the screen,
+        // from the bottom up. Checked against the 3DS's memory on a PC.
+        const u32 scale = std::max(screen.res_scale, 1u);
+        const Common::Rectangle<u32>& rect = screen.rect;
+        const u32 image_x = rect.left + (239 - spot.y) * scale + scale / 2;
+        const u32 image_y = std::min(rect.top, rect.bottom) + spot.x * scale + scale / 2;
+        if (image_x >= screen.image_width || image_y >= screen.image_height) {
+            continue;
+        }
+        copy.formats[i] = screen.format;
+        regions.push_back(
+            {screen.image,
+             {
+                 .bufferOffset = (index * MaxPixelSpots + i) * PixelSize,
+                 .imageSubresource =
+                     {
+                         .aspectMask = vk::ImageAspectFlagBits::eColor,
+                         .mipLevel = 0,
+                         .baseArrayLayer = 0,
+                         .layerCount = 1,
+                     },
+                 .imageOffset = {static_cast<s32>(image_x), static_cast<s32>(image_y), 0},
+                 .imageExtent = {1, 1, 1},
+             }});
+    }
+    copy.tick = scheduler.CurrentTick();
+    if (regions.empty()) {
+        return; // Only fills, or nothing that can be read. Those count once this tick is done.
+    }
+    renderpass_cache.EndRendering();
+    scheduler.Record([regions = std::move(regions),
+                      buffer = pixel_buffer](vk::CommandBuffer cmdbuf) {
+        static constexpr vk::MemoryBarrier before = {
+            .srcAccessMask = vk::AccessFlagBits::eMemoryWrite,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+        };
+        static constexpr vk::MemoryBarrier after = {
+            .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .dstAccessMask = vk::AccessFlagBits::eHostRead,
+        };
+        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+                               vk::PipelineStageFlagBits::eTransfer,
+                               vk::DependencyFlagBits::eByRegion, before, {}, {});
+        for (const Region& region : regions) {
+            cmdbuf.copyImageToBuffer(region.image, vk::ImageLayout::eGeneral, buffer, region.copy);
+        }
+        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                               vk::PipelineStageFlagBits::eHost, vk::DependencyFlagBits::eByRegion,
+                               after, {}, {});
+    });
 }
 
 void RendererVulkan::PrepareRendertarget() {
@@ -186,7 +365,9 @@ void RendererVulkan::PrepareRendertarget() {
         auto& texture = screen_infos[i].texture;
 
         const auto color_fill = fb_id == 0 ? regs_lcd.color_fill_top : regs_lcd.color_fill_bottom;
+        screen_infos[i].fill.reset();
         if (color_fill.is_enabled) {
+            screen_infos[i].fill = color_fill.AsVector();
             screen_infos[i].image_view = texture.image_view;
             screen_infos[i].image_width = texture.width;
             screen_infos[i].image_height = texture.height;
@@ -308,6 +489,7 @@ void RendererVulkan::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
         screen_info.image_width = screen_info.texture.width;
         screen_info.image_height = screen_info.texture.height;
         screen_info.texcoords = {0.f, 0.f, 1.f, 1.f};
+        screen_info.image = vk::Image{};
 
         ASSERT(false);
     }
@@ -1580,6 +1762,7 @@ void RendererVulkan::SwapBuffers() {
 
     const Layout::FramebufferLayout& layout = render_window.GetFramebufferLayout();
     PrepareRendertarget();
+    ReadPixels();
     RequestFrameScreenshot();
     RenderScreenshot();
     isSecondaryWindow = false;

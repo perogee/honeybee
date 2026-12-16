@@ -44,6 +44,7 @@
 #include "video_core/gpu.h"
 #include "video_core/pica/element_finder.h"
 #include "video_core/pica/pica_core.h"
+#include "video_core/pixel_watch.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
 
@@ -811,6 +812,24 @@ bool GetGameScreens(GameScreens& screens) {
         return false;
     }
     screens = std::move(now);
+    return true;
+}
+
+void WatchPixels(const std::vector<WatchedPixel>& pixels) {
+    std::vector<VideoCore::PixelSpot> spots;
+    for (const WatchedPixel& pixel : pixels) {
+        spots.push_back({pixel.top, pixel.x, pixel.y});
+    }
+    VideoCore::GetPixelWatch().Watch(std::move(spots));
+}
+
+bool GetPixelColors(std::vector<std::optional<Color>>& colors) {
+    static u64 seen = 0;
+    std::vector<std::optional<VideoCore::PixelColor>> got;
+    if (!VideoCore::GetPixelWatch().GetColors(got, seen)) {
+        return false;
+    }
+    colors.assign(got.begin(), got.end());
     return true;
 }
 

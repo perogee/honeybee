@@ -194,6 +194,11 @@ public:
         return traits.aspect;
     }
 
+    /// What the image is made of
+    vk::Format NativeFormat() const noexcept {
+        return traits.native;
+    }
+
     /// Returns the image at index, otherwise the base image
     vk::Image Image(Type type = Type::Current) const noexcept {
         return handles[type == Type::Current ? current : type].image;

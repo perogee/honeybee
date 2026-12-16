@@ -11,6 +11,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include "honeybee/editor.h"
 #import "honeybee/ios/cell_settings.h"
+#import "honeybee/ios/fonts.h"
 
 using Honeybee::Cell;
 using Honeybee::CellType;
@@ -146,7 +147,8 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
     self = [super init];
     _cell = cell;
     _toggles = FindRoots(cell, InteractionKind::Toggle) != nullptr;
-    self.title = @(Honeybee::NameOf(cell.type));
+    self.title = cell.type == CellType::Button && cell.invisible ? @"Invisible Button"
+                                                                 : @(Honeybee::NameOf(cell.type));
     return self;
 }
 
@@ -202,6 +204,9 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
         [self addTriggers];
     }
     __weak CellSettings* weak_self = self;
+    if (type == CellType::Button && _cell.invisible && !_onlyOpacity) {
+        return; // Nothing of it can be seen.
+    }
 
     const bool button = type == CellType::Button && !_onlyOpacity;
     RowsSection* look = [self addSection:button ? @"Button Customization" : nil footer:nil];
@@ -216,6 +221,23 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                               }
                            otherRows:false];
                      }];
+        UITableViewCell* const font = [self cellWithText:@"Font" detail:NameOfFont(_cell.font)];
+        font.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        [self addRowTo:look
+                  cell:font
+                tapped:^{
+                  CellSettings* const settings = weak_self;
+                  if (settings && settings.pickFont) {
+                      settings.pickFont(settings->_cell.font, ^(const std::string& chosen) {
+                        const std::string name = chosen;
+                        [weak_self
+                               change:^(Cell& cell) {
+                                 cell.font = name;
+                               }
+                            otherRows:true];
+                      });
+                  }
+                }];
         [self addSliderTo:look
                      text:@"Text Size"
                     value:_cell.text_size
@@ -260,12 +282,12 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
     }
     if (button) {
         [self addSwitchTo:look
-                     text:@"Invisible"
-                       on:_cell.invisible
+                     text:@"No Background"
+                       on:_cell.no_background
                   changed:^(bool on) {
                     [weak_self
                            change:^(Cell& cell) {
-                             cell.invisible = on;
+                             cell.no_background = on;
                            }
                         otherRows:false];
                   }];

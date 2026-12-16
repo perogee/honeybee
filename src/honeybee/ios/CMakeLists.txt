@@ -2,10 +2,13 @@ set(HONEYBEE_VERSION "0.1.0" CACHE STRING "Version of the app")
 
 set(SOURCES
     cell_settings.mm
+    color_disc.mm
     controller_input.mm
     controls_view.mm
     diagnostics.mm
     editor_view.mm
+    font_list.mm
+    fonts.mm
     game_list_controller.mm
     game_view_controller.mm
     honeycomb_options.mm
@@ -19,10 +22,13 @@ set(SOURCES
 add_executable(honeybee
     ${SOURCES}
     cell_settings.h
+    color_disc.h
     controller_input.h
     controls_view.h
     diagnostics.h
     editor_view.h
+    font_list.h
+    fonts.h
     game_list_controller.h
     game_view_controller.h
     gravity_check.h
@@ -46,6 +52,7 @@ target_link_libraries(honeybee PRIVATE
     "-framework AVFoundation"
     "-framework AudioToolbox"
     "-framework CoreGraphics"
+    "-framework CoreText"
     "-framework CoreMotion"
     "-framework Foundation"
     "-framework GameController"

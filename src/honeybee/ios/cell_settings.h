@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <optional>
+#include <string>
 #include <vector>
 #import <UIKit/UIKit.h>
 #include "honeybee/honeycomb.h"
@@ -35,4 +36,7 @@
      void (^then)(Honeybee::Cell& cell, const std::vector<Honeybee::Button>& buttons));
 /// Asks for a picture for this cell.
 @property(nonatomic, copy) void (^pickImage)(void);
+/// Shows a list of fonts, over these settings. `chosen` gets the new one.
+@property(nonatomic, copy) void (^pickFont)
+    (const std::string& current, void (^chosen)(const std::string& font));
 @end

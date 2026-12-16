@@ -39,6 +39,8 @@ UILabel* MakeLineLabel(NSString* text);
 /// Answers for Honeybee::WhatToAsk. The first one returns false if it can't be that number.
 @property(nonatomic, copy) bool (^learnNumber)(std::string name, std::string text);
 @property(nonatomic, copy) void (^learnBar)(std::string name, float part);
+/// Of a game thing that's a pixel's color
+@property(nonatomic, copy) void (^setPrecision)(std::string name, int precision);
 /// A number that's on no screen, which was just chosen. It's asked what it is.
 @property(nonatomic) std::string newMemory;
 

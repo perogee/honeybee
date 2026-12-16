@@ -115,6 +115,8 @@ UIColor* BarColor() {
 }
 
 constexpr CGFloat BarRow = 44; ///< The height of a row of buttons
+constexpr CGFloat LoupeSize = 110; ///< Shows the pixels around a chosen one
+constexpr int LoupePixels = 11;    ///< Across, with the chosen one in the middle
 
 UIButton* MakeBarButton(NSString* title, NSString* symbol, NSString* label, CGFloat width) {
     UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1199,6 +1201,11 @@ constexpr CGFloat HandleSize = 10;
     CAShapeLayer* _mark;
     UIView* _bar;
     UIButton* _done;
+
+    bool _color; ///< A pixel's color is chosen
+    std::optional<Honeybee::ScreenPixel> _pixel;
+    int _precision;
+    UIImageView* _loupe; ///< The pixels around it, bigger
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -1231,6 +1238,27 @@ constexpr CGFloat HandleSize = 10;
         _inMemory = _showsGame = true;
         _chosenMemory = chosen;
     }
+    _precision = Honeybee::DefaultPrecision;
+    if (const Honeybee::GameThing* const thing = Honeybee::FindGameThing(editor->Get(), chosen);
+        thing && thing->is_pixel) {
+        _color = _showsGame = true;
+        _pixel = Honeybee::ScreenPixel{thing->top, thing->pixel_x, thing->pixel_y};
+        _precision = thing->precision;
+    }
+    _loupe = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, LoupeSize, LoupeSize)];
+    _loupe.layer.magnificationFilter = kCAFilterNearest;
+    _loupe.layer.cornerRadius = LoupeSize / 2;
+    _loupe.layer.borderColor = UIColor.whiteColor.CGColor;
+    _loupe.layer.borderWidth = 2;
+    _loupe.clipsToBounds = YES;
+    _loupe.userInteractionEnabled = NO;
+    CALayer* const middle = [CALayer layer];
+    const CGFloat cell = LoupeSize / LoupePixels;
+    middle.frame =
+        CGRectMake((LoupeSize - cell) / 2 - 1, (LoupeSize - cell) / 2 - 1, cell + 2, cell + 2);
+    middle.borderColor = MarkColor().CGColor;
+    middle.borderWidth = 2;
+    [_loupe.layer addSublayer:middle];
 
     _stacks = MakeStackLayer();
     UIBezierPath* const stacks = [UIBezierPath bezierPath];
@@ -1248,13 +1276,15 @@ constexpr CGFloat HandleSize = 10;
     _bar = MakeQuestionBar(self, nil, width, &_done);
     _bar.frame = CGRectMake(area.x + (area.width - width) / 2, area.y + 6, width, BarRow);
     UISegmentedControl* const views =
-        [[UISegmentedControl alloc] initWithItems:@[ @"Game", @"Controller", @"Memory" ]];
+        [[UISegmentedControl alloc] initWithItems:@[ @"Game", @"Controller", @"Memory", @"Color" ]];
     views.frame = CGRectInset(_bar.bounds, 82, 7);
-    views.selectedSegmentIndex = _inMemory ? 2 : showsGame ? 0 : 1;
+    views.selectedSegmentIndex = _color ? 3 : _inMemory ? 2 : _showsGame ? 0 : 1;
+    views.apportionsSegmentWidthsByContent = YES;
     [views addTarget:self action:@selector(turn:) forControlEvents:UIControlEventValueChanged];
     [_bar addSubview:views];
     [_bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(dragBar:)]];
+    [self addSubview:_loupe];
     [self addSubview:_bar];
     [self draw];
     return self;
@@ -1268,7 +1298,33 @@ constexpr CGFloat HandleSize = 10;
     return _showsGame ? std::nullopt : _thing;
 }
 
+/// Of the chosen pixel, if the game could be looked at
+- (std::optional<Honeybee::Color>)pixelColor {
+    if (!_pixel) {
+        return std::nullopt;
+    }
+    const std::string& pixels = _look.pixels[_pixel->top ? 0 : 1];
+    const unsigned width = _pixel->top ? 400 : 320;
+    const std::size_t at = (std::size_t{_pixel->y} * width + _pixel->x) * 3;
+    if (pixels.size() != std::size_t{width} * 240 * 3) {
+        return std::nullopt;
+    }
+    return Honeybee::Color{static_cast<unsigned char>(pixels[at]),
+                           static_cast<unsigned char>(pixels[at + 1]),
+                           static_cast<unsigned char>(pixels[at + 2])};
+}
+
 - (std::optional<Honeybee::GameThing>)gameThing {
+    if (_color) {
+        const auto color = self.pixelColor;
+        if (!_showsGame || !color) {
+            return std::nullopt;
+        }
+        Honeybee::GameThing thing =
+            Honeybee::MakePixelThing(_pixel->top, _pixel->x, _pixel->y, *color);
+        thing.precision = _precision;
+        return thing;
+    }
     const auto& choice = _elements->GetChoice();
     if (!_showsGame || _inMemory || !choice) {
         return std::nullopt;
@@ -1279,6 +1335,7 @@ constexpr CGFloat HandleSize = 10;
 }
 
 - (void)turn:(UISegmentedControl*)views {
+    _color = views.selectedSegmentIndex == 3;
     _inMemory = views.selectedSegmentIndex == 2;
     _showsGame = views.selectedSegmentIndex != 1;
     [self draw];
@@ -1294,8 +1351,14 @@ constexpr CGFloat HandleSize = 10;
 
 - (void)draw {
     UIBezierPath* path = nil;
+    [self showLoupe];
     if (_inMemory) {
         // Nothing to point at
+    } else if (_color) {
+        if (_pixel && self.pixelColor) {
+            const CGRect rect = ToCGRect(Honeybee::PlaceOf(_screens, *_pixel).Grown(4));
+            path = [UIBezierPath bezierPathWithOvalInRect:rect];
+        }
     } else if (_showsGame) {
         if (_elements->GetChoice()) {
             const CGRect rect = ToCGRect(_elements->GetRect().Grown(2));
@@ -1323,6 +1386,10 @@ constexpr CGFloat HandleSize = 10;
     if (_inMemory) {
         return;
     }
+    if (_color) {
+        [self pointAt:point];
+        return;
+    }
     if (_showsGame) {
         _elements->Down(x, y);
         [self draw];
@@ -1336,6 +1403,10 @@ constexpr CGFloat HandleSize = 10;
 }
 
 - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if (_color) {
+        [self pointAt:[touches.anyObject locationInView:self]];
+        return;
+    }
     if (_showsGame && !_inMemory) {
         const CGPoint point = [touches.anyObject locationInView:self];
         _elements->Move(static_cast<float>(point.x), static_cast<float>(point.y));
@@ -1343,7 +1414,65 @@ constexpr CGFloat HandleSize = 10;
     }
 }
 
+- (void)pointAt:(CGPoint)point {
+    if (auto pixel = Honeybee::FindPixel(_screens, static_cast<float>(point.x),
+                                         static_cast<float>(point.y))) {
+        _pixel = pixel;
+        [self draw];
+    }
+}
+
+/// Over the chosen pixel, or below it if there's no room
+- (void)showLoupe {
+    const auto color = self.pixelColor;
+    _loupe.hidden = !_color || !color;
+    if (_loupe.hidden) {
+        return;
+    }
+    const std::string& pixels = _look.pixels[_pixel->top ? 0 : 1];
+    const int width = _pixel->top ? 400 : 320;
+    std::vector<unsigned char> rgba(LoupePixels * LoupePixels * 4, 0);
+    for (int row = 0; row < LoupePixels; ++row) {
+        for (int column = 0; column < LoupePixels; ++column) {
+            const int x = static_cast<int>(_pixel->x) + column - LoupePixels / 2;
+            const int y = static_cast<int>(_pixel->y) + row - LoupePixels / 2;
+            unsigned char* const out = &rgba[(row * LoupePixels + column) * 4];
+            if (x >= 0 && y >= 0 && x < width && y < 240) {
+                const std::size_t at = (static_cast<std::size_t>(y) * width + x) * 3;
+                out[0] = static_cast<unsigned char>(pixels[at]);
+                out[1] = static_cast<unsigned char>(pixels[at + 1]);
+                out[2] = static_cast<unsigned char>(pixels[at + 2]);
+            }
+            out[3] = 255;
+        }
+    }
+    CGColorSpaceRef const space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef const context =
+        CGBitmapContextCreate(rgba.data(), LoupePixels, LoupePixels, 8, LoupePixels * 4, space,
+                              kCGImageAlphaPremultipliedLast);
+    CGImageRef const image = context ? CGBitmapContextCreateImage(context) : nullptr;
+    _loupe.image = image ? [UIImage imageWithCGImage:image] : nil;
+    if (image) {
+        CGImageRelease(image);
+    }
+    if (context) {
+        CGContextRelease(context);
+    }
+    CGColorSpaceRelease(space);
+
+    const CGRect at = ToCGRect(Honeybee::PlaceOf(_screens, *_pixel));
+    CGFloat top = CGRectGetMidY(at) - LoupeSize - 30;
+    if (top < CGRectGetMaxY(_bar.frame) + 4) {
+        top = CGRectGetMidY(at) + 30;
+    }
+    _loupe.frame = CGRectMake(CGRectGetMidX(at) - LoupeSize / 2, top, LoupeSize, LoupeSize);
+    KeepInside(_loupe, self.bounds);
+}
+
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if (_color) {
+        return;
+    }
     if (_showsGame && !_inMemory) {
         _elements->Up();
         [self draw];

@@ -83,6 +83,18 @@ struct BothScreens {
 };
 BothScreens PlaceBothScreens(const Rect& area);
 
+/// A pixel of one of the 3DS's screens
+struct ScreenPixel {
+    bool top = false;
+    unsigned x = 0;
+    unsigned y = 0;
+    bool operator==(const ScreenPixel&) const = default;
+};
+/// The pixel at a spot of the phone, if a screen is there
+std::optional<ScreenPixel> FindPixel(const BothScreens& places, float x, float y);
+/// Where a pixel is on the phone
+Rect PlaceOf(const BothScreens& places, const ScreenPixel& pixel);
+
 /// Chooses something that the game draws, by touching it. Letters are chosen with the whole word.
 class ElementPicker {
 public:
@@ -291,6 +303,8 @@ public:
     void LearnBar(const std::string& name, float part);
     /// Takes over what was found out while trying the honeycomb.
     void Remember(const std::vector<GameThing>& things);
+    /// Of a game thing that's a pixel's color
+    void SetPrecision(const std::string& name, int precision);
 
     /// Returns the name that triggers use for it. A cell gets one if it doesn't have any.
     std::string NameThing(Thing thing);
@@ -319,6 +333,8 @@ public:
      * again, because that can be undone.
      */
     bool HasRoomForImage(const std::string& image) const;
+    /// Keeps a font for ChangeCell, the same way as images. Check HasRoomForImage first.
+    void AddFont(const std::string& name, const std::string& font);
     /// @param image A file in Base64
     void AddImage(const std::string& image);
     /// Keeps an image for ChangeCell and returns its name.

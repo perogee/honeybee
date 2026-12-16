@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include "common/common_types.h"
 #include "common/math_util.h"
 #include "video_core/renderer_base.h"
@@ -54,6 +55,12 @@ struct ScreenInfo {
     vk::ImageView image_view;
     u32 image_width = 0; ///< Of image_view
     u32 image_height = 0;
+    // For reading pixels of the game's picture
+    vk::Image image;
+    vk::Format format = vk::Format::eUndefined;
+    Common::Rectangle<u32> rect; ///< Of the screen in the image, from its bottom left
+    u32 res_scale = 1;
+    std::optional<Common::Vec3<u8>> fill; ///< If the screen is all one color instead
 };
 
 /// A screen made bigger with FSR 1, in the screen texture's own orientation
@@ -138,6 +145,8 @@ private:
     void LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuffer, ScreenInfo& screen_info,
                             bool right_eye);
     void FillScreen(Common::Vec3<u8> color, const TextureInfo& texture);
+    /// Copies the pixels that VideoCore::GetPixelWatch wants, and passes on those that arrived.
+    void ReadPixels();
 
 private:
     Memory::MemorySystem& memory;
@@ -182,6 +191,20 @@ private:
     bool isSecondaryWindow;
     bool secondaryWindowEnabled;
     bool screenRendered;
+
+    struct PixelCopy {
+        u64 tick = 0; ///< 0 while it's free
+        u64 version = 0;
+        std::vector<vk::Format> formats; ///< Of the spots. Undefined for unknown ones.
+        std::vector<std::optional<Common::Vec3<u8>>> fills;
+    };
+    static constexpr std::size_t PixelCopies = 3;
+    static constexpr std::size_t MaxPixelSpots = 32;
+    static constexpr vk::DeviceSize PixelSize = 48; ///< Room for one, a multiple of every size
+    std::array<PixelCopy, PixelCopies> pixel_copies{};
+    vk::Buffer pixel_buffer{};
+    VmaAllocation pixel_allocation{};
+    u8* pixel_data = nullptr;
 };
 
 } // namespace Vulkan

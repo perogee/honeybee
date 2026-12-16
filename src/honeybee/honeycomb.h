@@ -182,8 +182,10 @@ struct Cell {
     Place place;
     std::string text;
     float text_size = 17;
+    std::string font; ///< Empty for the phone's own. One of the honeycomb's fonts, or the phone's
     bool round = false;
     bool invisible = false;    ///< Only for buttons: only the editor shows where it is.
+    bool no_background = false; ///< Only for buttons that can be seen: just the text or image
     std::string image;         ///< One of the honeycomb's images
     Rect shows;                ///< Only for mirrors, in the bottom screen's pixels
     float joystick_size = 120; ///< Only for smart joysticks
@@ -238,6 +240,13 @@ struct GameThing {
     unsigned picture_height = 0;
     std::string pixels; ///< What it looked like: red, green and blue
 
+    // Instead of all that, a color at one spot of the screen
+    bool is_pixel = false;
+    unsigned pixel_x = 0; ///< On the 3DS's screen, from its top left
+    unsigned pixel_y = 0;
+    Color color{};
+    int precision = 90; ///< In percent, see IsColorClose
+
     bool operator==(const GameThing&) const = default;
 };
 
@@ -252,6 +261,19 @@ struct GameReading {
 
     bool operator==(const GameReading&) const = default;
 };
+
+/// A color the way eyes see it: lightness, then from green to red and from blue to yellow (Oklab)
+using Lab = std::array<float, 3>;
+Lab ToLab(const Color& color);
+/// The nearest color that a screen can show
+Color FromLab(const Lab& lab);
+
+/// Precision goes from MinPrecision (much counts) to 100 (only the same color).
+constexpr int MinPrecision = 50;
+constexpr int DefaultPrecision = 90;
+/// How far from the color others may be, as a distance between Labs
+float ReachOf(int precision);
+bool IsColorClose(const Color& color, const Color& target, int precision);
 
 constexpr float TopScreenWidth = 400;
 constexpr float BottomScreenWidth = 320;
@@ -308,6 +330,7 @@ struct Honeycomb {
     std::vector<Cell> cells; ///< The last ones lie on top.
     std::vector<Stack> stacks;
     std::map<std::string, std::string> images; ///< Files in Base64
+    std::map<std::string, std::string> fonts;  ///< Files in Base64, by the name of the font
     std::vector<GameThing> game_things;        ///< That checks are about
     std::map<Arrangement, Layout> layouts;     ///< Of the other arrangements, as they were left
 };

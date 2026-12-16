@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "honeybee/cell_input.h"
 #include "honeybee/game_things.h"
 #import "honeybee/ios/controls_view.h"
+#import "honeybee/ios/fonts.h"
 
 using Honeybee::CellType;
 
@@ -19,6 +21,7 @@ struct CellViews {
     CellType type;
     bool idle;
     bool invisible; ///< Only the editor shows it.
+    bool bare;      ///< A button without a background: only its text or image
     bool round;     ///< Only mirrors need to know.
     /// The button, the four arrows of a D-pad, or the base and the knob of a stick
     std::vector<UIView*> parts;
@@ -123,12 +126,14 @@ std::uintptr_t IdOf(UITouch* touch) {
     _input.SwitchOn(switched_on);
     _reader.SetHoneycomb(honeycomb);
     Honeybee::WatchElements(_reader.GetWatched());
+    Honeybee::WatchPixels(_reader.GetWatchedPixels());
     _input.SetGameReadings(_reader.GetReadings());
 
     for (const Honeybee::Cell& cell : honeycomb.cells) {
         CellViews views{cell.type,
                         cell.interactions.empty(),
                         cell.type == CellType::Button && cell.invisible,
+                        cell.type == CellType::Button && !cell.invisible && cell.no_background,
                         cell.type == CellType::Mirror && cell.round,
                         {}};
         NSString* const text = @(cell.text.c_str()) ?: @"";
@@ -139,7 +144,7 @@ std::uintptr_t IdOf(UITouch* touch) {
             UILabel* const key = MakeKey(text);
             if (cell.type == CellType::Mirror) {
                 key.backgroundColor = UIColor.clearColor; // The game draws what's below.
-            } else if (views.invisible) {
+            } else if (views.invisible || views.bare) {
                 key.backgroundColor = UIColor.clearColor;
                 key.layer.borderColor = UIColor.whiteColor.CGColor;
             } else if (cell.type == CellType::Text) {
@@ -229,10 +234,12 @@ std::uintptr_t IdOf(UITouch* touch) {
         case CellType::Text: {
             UILabel* const key = static_cast<UILabel*>(parts[0]);
             key.frame = frame;
-            key.font = font(cell.text_size);
+            key.font = FontOf(honeycomb, cell.font, cell.text_size * scale);
             // Only the editor shows where a mirror ends.
             key.layer.borderWidth =
-                (cell.type == CellType::Mirror || _cells[i].invisible) && _editing ? 1 : 0;
+                (cell.type == CellType::Mirror || _cells[i].invisible || _cells[i].bare) && _editing
+                    ? 1
+                    : 0;
             key.layer.cornerRadius =
                 cell.type == CellType::Mirror
                     ? (cell.round ? MIN(frame.size.width, frame.size.height) / 2 : 0)
@@ -320,6 +327,9 @@ std::uintptr_t IdOf(UITouch* touch) {
     const double now = CACurrentMediaTime();
     if (Honeybee::GameScreens screens; Honeybee::GetGameScreens(screens)) {
         _reader.See(screens, now);
+    }
+    if (std::vector<std::optional<Honeybee::Color>> colors; Honeybee::GetPixelColors(colors)) {
+        _reader.See(colors, now);
     }
     Honeybee::FindNumbers(_reader.GetNumbersToFind());
     Honeybee::FindBars(_reader.GetBarsToFind());
@@ -497,7 +507,13 @@ std::uintptr_t IdOf(UITouch* touch) {
         UIColor* const color = state.pressed ? PressedColor() : IdleColor();
         switch (_cells[i].type) {
         case CellType::Button:
-            if (!_cells[i].invisible) {
+            if (_cells[i].bare) {
+                UILabel* const key = static_cast<UILabel*>(parts[0]);
+                key.textColor = state.pressed ? PressedColor() : UIColor.whiteColor;
+                for (UIView* image in key.subviews) {
+                    image.alpha = state.pressed ? 0.5 : 1;
+                }
+            } else if (!_cells[i].invisible) {
                 parts[0].backgroundColor = color;
             }
             break;

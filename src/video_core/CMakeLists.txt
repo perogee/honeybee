@@ -23,6 +23,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     pica/dirty_regs.h
     pica/element_finder.cpp
     pica/element_finder.h
+    pixel_watch.h
     pica/geometry_analysis.cpp
     pica/geometry_analysis.h
     pica/geometry_pipeline.cpp

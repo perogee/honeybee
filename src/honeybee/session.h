@@ -194,6 +194,26 @@ void WatchElements(const std::vector<WatchedPiece>& pieces);
 /// False if there's nothing new since the last time.
 bool GetGameScreens(GameScreens& screens);
 
+/// One pixel of one of the 3DS's screens
+struct WatchedPixel {
+    bool top = false;
+    unsigned x = 0; ///< In the screen's pixels, from its top left
+    unsigned y = 0;
+
+    bool operator==(const WatchedPixel&) const = default;
+};
+
+using Color = std::array<unsigned char, 3>; ///< Red, green and blue
+
+/// Which pixels GetPixelColors has from now on. They're read with every picture.
+void WatchPixels(const std::vector<WatchedPixel>& pixels);
+
+/**
+ * In the order of WatchPixels, a picture or two late. Nothing for one that isn't known yet. False
+ * if nothing changed since the last time.
+ */
+bool GetPixelColors(std::vector<std::optional<Color>>& colors);
+
 /// Everything that's on the screens of a paused game
 struct Look {
     GameScreens screens;

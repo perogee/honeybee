@@ -9,6 +9,7 @@
 #include <vector>
 #import <QuartzCore/QuartzCore.h>
 #include "common/common_types.h"
+#import "honeybee/ios/color_disc.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/trigger_settings.h"
 #include "honeybee/session.h"
@@ -70,6 +71,14 @@ NSString* NameOf(CheckKind kind) {
     default:
         return @"Is Below";
     }
+}
+
+/// For something that a check is about. Pixels have a color or not.
+NSString* NameOf(CheckKind kind, const Honeybee::GameThing* thing) {
+    if (thing && thing->is_pixel) {
+        return kind == CheckKind::IsNotThere ? @"Isn't This Color" : @"Is This Color";
+    }
+    return NameOf(kind);
 }
 
 /// The title of the menu that it's in, or nil
@@ -319,6 +328,104 @@ UILabel* MakeLineLabel(NSString* text) {
 
 // ---------------------------------------------------------------------------------------------
 
+// How close a pixel's color has to be
+@interface ColorPrecision : RowsController
+- (instancetype)initWithColor:(const Honeybee::Color&)color precision:(int)precision;
+/// When the finger lifts
+@property(nonatomic, copy) void (^changed)(int precision);
+@property(nonatomic, copy) void (^another)(void);
+@end
+
+@implementation ColorPrecision {
+    Honeybee::Color _color;
+    int _precision;
+    UIImageView* _disc;
+    UILabel* _percent;
+}
+
+- (instancetype)initWithColor:(const Honeybee::Color&)color precision:(int)precision {
+    self = [super init];
+    _color = color;
+    _precision = precision;
+    self.title = @"Color";
+    return self;
+}
+
+- (void)fill {
+    constexpr CGFloat disc = 88;
+    UITableViewCell* const cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                         reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    _disc = [[UIImageView alloc] initWithImage:MakeColorDisc(_color, _precision, disc)];
+    UILabel* const title = [[UILabel alloc] init];
+    title.text = @"Color Precision Threshold";
+    title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    title.adjustsFontSizeToFitWidth = YES;
+    UISlider* const slider = [[UISlider alloc] init];
+    slider.minimumValue = Honeybee::MinPrecision;
+    slider.maximumValue = 100;
+    slider.value = _precision;
+    [slider addTarget:self action:@selector(slide:) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:self
+                  action:@selector(let:)
+        forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside |
+                         UIControlEventTouchCancel];
+    _percent = [[UILabel alloc] init];
+    _percent.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightSemibold];
+    _percent.textAlignment = NSTextAlignmentRight;
+    _percent.text = [NSString stringWithFormat:@"%d%%", _precision];
+    UIStackView* const row = [[UIStackView alloc] initWithArrangedSubviews:@[ slider, _percent ]];
+    row.spacing = 8;
+    UIStackView* const right = [[UIStackView alloc] initWithArrangedSubviews:@[ title, row ]];
+    right.axis = UILayoutConstraintAxisVertical;
+    right.spacing = 6;
+    UIStackView* const all = [[UIStackView alloc] initWithArrangedSubviews:@[ _disc, right ]];
+    all.spacing = 16;
+    all.alignment = UIStackViewAlignmentCenter;
+    all.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell.contentView addSubview:all];
+    UILayoutGuide* const margins = cell.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_disc.widthAnchor constraintEqualToConstant:disc],
+        [_disc.heightAnchor constraintEqualToConstant:disc],
+        [_percent.widthAnchor constraintEqualToConstant:52],
+        [all.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+        [all.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+        [all.topAnchor constraintEqualToAnchor:margins.topAnchor],
+        [all.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
+    ]];
+    [self addRowTo:[self addSection:nil footer:nil] cell:cell tapped:nil];
+
+    __weak ColorPrecision* weak_self = self;
+    [self addRowTo:[self addSection:nil footer:nil]
+              cell:[self cellWithText:@"Choose Another Pixel" detail:nil]
+            tapped:^{
+              ColorPrecision* const shown = weak_self;
+              if (shown && shown.another) {
+                  shown.another();
+              }
+            }];
+}
+
+- (void)slide:(UISlider*)slider {
+    const int precision = static_cast<int>(std::lround(slider.value));
+    if (precision == _precision) {
+        return;
+    }
+    _precision = precision;
+    _percent.text = [NSString stringWithFormat:@"%d%%", precision];
+    _disc.image = MakeColorDisc(_color, precision, _disc.bounds.size.width ?: 88);
+}
+
+- (void)let:(UISlider*)slider {
+    [self slide:slider];
+    if (self.changed) {
+        self.changed(_precision);
+    }
+}
+
+@end
+
 @implementation TriggerSettings {
     std::string _scanned;       ///< The name of the number that's searched for
     __weak PictureWord* _light; ///< Its picture
@@ -422,9 +529,15 @@ UILabel* MakeLineLabel(NSString* text) {
         if (!name) {
             continue;
         }
-        if (const Honeybee::GameThing* const thing =
-                Honeybee::FindGameThing(self.honeycomb(), hook.checks[i].thing);
-            thing && thing->in_memory) {
+        const Honeybee::GameThing* const game_thing =
+            Honeybee::FindGameThing(self.honeycomb(), hook.checks[i].thing);
+        if (game_thing && game_thing->is_pixel) {
+            const std::string pixel = game_thing->name;
+            [name addAction:[UIAction actionWithHandler:^(UIAction*) {
+                    [weak_self showColorOf:pixel check:i line:line];
+                  }]
+                forControlEvents:UIControlEventTouchUpInside];
+        } else if (const Honeybee::GameThing* const thing = game_thing; thing && thing->in_memory) {
             const std::string told = thing->name;
             name.menu =
                 [UIMenu menuWithTitle:@""
@@ -453,7 +566,7 @@ UILabel* MakeLineLabel(NSString* text) {
         }
         [words addObject:name];
 
-        UIButton* kind = MakeWord(NameOf(hook.checks[i].kind).lowercaseString);
+        UIButton* kind = MakeWord(NameOf(hook.checks[i].kind, game_thing).lowercaseString);
         kind.menu = [UIMenu menuWithTitle:@""
                                  children:[self checksFor:hook.checks[i] number:i line:line]];
         kind.showsMenuAsPrimaryAction = YES;
@@ -514,8 +627,16 @@ UILabel* MakeLineLabel(NSString* text) {
         }
         return word;
     }
+    if (thing->is_pixel) {
+        PictureWord* word = [PictureWord buttonWithType:UIButtonTypeCustom];
+        word.width = WordHeight;
+        [word setImage:MakeColorDisc(thing->color, thing->precision, WordHeight)
+              forState:UIControlStateNormal];
+        word.accessibilityLabel = @"Color";
+        return word;
+    }
     PictureWord* word = [PictureWord buttonWithType:UIButtonTypeCustom];
-    const CGFloat width = WordHeight * thing->picture_width / thing->picture_height;
+    const CGFloat width = WordHeight * thing->picture_width / std::max(thing->picture_height, 1u);
     word.width = MAX(MIN(width, 160), WordHeight);
     word.layer.cornerRadius = 9;
     word.clipsToBounds = YES;
@@ -584,9 +705,11 @@ UILabel* MakeLineLabel(NSString* text) {
         }
         group = nil;
     };
+    const Honeybee::GameThing* const thing =
+        Honeybee::FindGameThing(self.honeycomb(), current.thing);
     for (const CheckKind kind :
          Honeybee::GetChecksByName(self.honeycomb(), _owner, line == ShowLine, current.thing)) {
-        UIAction* action = MakeChoice(NameOf(kind), kind == current.kind, ^{
+        UIAction* action = MakeChoice(NameOf(kind, thing), kind == current.kind, ^{
           [weak_self changeCheck:number ofLine:line to:kind];
         });
         NSString* const wanted = GroupOf(kind);
@@ -864,6 +987,29 @@ UILabel* MakeLineLabel(NSString* text) {
     [alert addAction:done];
     alert.preferredAction = done;
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+/// The precision of a pixel's color, over these settings
+- (void)showColorOf:(const std::string&)name check:(std::size_t)number line:(NSInteger)line {
+    const Honeybee::GameThing* const thing = Honeybee::FindGameThing(self.honeycomb(), name);
+    if (!thing || !self.navigationController) {
+        return;
+    }
+    __weak TriggerSettings* weak_self = self;
+    ColorPrecision* const shown = [[ColorPrecision alloc] initWithColor:thing->color
+                                                              precision:thing->precision];
+    const std::string changed = name;
+    shown.changed = ^(int precision) {
+      TriggerSettings* const settings = weak_self;
+      if (settings && settings.setPrecision) {
+          settings.setPrecision(changed, precision);
+      }
+    };
+    shown.another = ^{
+      [weak_self.navigationController popViewControllerAnimated:NO];
+      [weak_self pickCheck:number ofLine:line];
+    };
+    [self.navigationController pushViewController:shown animated:YES];
 }
 
 /// @param number If there's none with that number yet, it's a new one.

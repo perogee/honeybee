@@ -14,6 +14,7 @@
 #import "honeybee/ios/controls_view.h"
 #import "honeybee/ios/diagnostics.h"
 #import "honeybee/ios/editor_view.h"
+#import "honeybee/ios/font_list.h"
 #import "honeybee/ios/game_view_controller.h"
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
@@ -923,6 +924,10 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
         settings.pickImage = ^{
           [weak_self pickImageForCell];
         };
+        __weak CellSettings* const weak_settings = settings;
+        settings.pickFont = ^(const std::string& current, void (^chosen)(const std::string& font)) {
+          [weak_self showFonts:current over:weak_settings then:chosen];
+        };
     } else {
         const bool menu = item == Honeybee::Editor::MenuItem;
         CellSettings* const settings =
@@ -983,6 +988,10 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     };
     settings.learnBar = ^(std::string name, float part) {
       view.editor.LearnBar(name, part);
+    };
+    settings.setPrecision = ^(std::string name, int precision) {
+      view.editor.SetPrecision(name, precision);
+      [view finishChange];
     };
     settings.newMemory = std::exchange(_newMemory, {});
     settings.pickThing =
@@ -1226,6 +1235,35 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 - (void)addImage:(const std::string&)image {
     _editor.editor.AddImage(image);
     [_editor finishChange];
+}
+
+- (void)showFonts:(const std::string&)current
+             over:(UIViewController*)settings
+             then:(void (^)(const std::string& font))chosen {
+    if (!_editor || !settings.navigationController) {
+        return;
+    }
+    std::vector<std::string> own;
+    for (const auto& [name, file] : _editor.editor.Get().fonts) {
+        own.push_back(name);
+    }
+    __weak GameViewController* weak_self = self;
+    FontList* const list = [[FontList alloc] initWithFonts:own current:current];
+    list.chosen = chosen;
+    list.fontOf = ^UIFont*(const std::string& font, CGFloat size) {
+      GameViewController* const strong = weak_self;
+      return strong && strong->_editor ? FontOf(strong->_editor.editor.Get(), font, size)
+                                       : [UIFont systemFontOfSize:size];
+    };
+    list.imported = ^bool(const FontFile& file) {
+      GameViewController* const strong = weak_self;
+      if (!strong || !strong->_editor || !strong->_editor.editor.HasRoomForImage(file.base64)) {
+          return false;
+      }
+      strong->_editor.editor.AddFont(file.name, file.base64);
+      return true;
+    };
+    [settings.navigationController pushViewController:list animated:YES];
 }
 
 - (void)pickImageForCell {

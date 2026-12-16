@@ -344,6 +344,9 @@ std::vector<CheckKind> GetChecksByName(const Honeycomb& honeycomb, Thing owner, 
     if (thing->in_memory) {
         return {CheckKind::NumberIs, CheckKind::NumberIsAbove, CheckKind::NumberIsBelow};
     }
+    if (thing->is_pixel) {
+        return {CheckKind::IsThere, CheckKind::IsNotThere}; // Has its color, or not
+    }
     std::vector checks{CheckKind::IsThere, CheckKind::IsNotThere, CheckKind::LooksTheSame,
                        CheckKind::LooksDifferent};
     if (CanBeNumber(*thing)) {
@@ -417,10 +420,33 @@ BothScreens PlaceBothScreens(const Rect& area) {
     return {top, bottom};
 }
 
+std::optional<ScreenPixel> FindPixel(const BothScreens& places, float x, float y) {
+    for (const bool top : {true, false}) {
+        const Rect& place = top ? places.top : places.bottom;
+        const float width = top ? TopScreenWidth : BottomScreenWidth;
+        if (place.Contains(x, y) && place.width > 0 && place.height > 0) {
+            const float px = (x - place.x) / place.width * width;
+            const float py = (y - place.y) / place.height * ScreenHeight;
+            return ScreenPixel{top, static_cast<unsigned>(std::clamp(px, 0.0f, width - 1)),
+                               static_cast<unsigned>(std::clamp(py, 0.0f, ScreenHeight - 1))};
+        }
+    }
+    return std::nullopt;
+}
+
+Rect PlaceOf(const BothScreens& places, const ScreenPixel& pixel) {
+    const Rect& place = pixel.top ? places.top : places.bottom;
+    const float size = place.height / ScreenHeight;
+    return {place.x + pixel.x * size, place.y + pixel.y * size, size, size};
+}
+
 ElementPicker::ElementPicker(const BothScreens& places_, GameScreens screens_)
     : places{places_}, screens{std::move(screens_)} {}
 
 void ElementPicker::Choose(const GameThing& thing) {
+    if (thing.is_pixel || thing.parts.empty()) {
+        return; // Nothing that's drawn
+    }
     const auto& elements = screens[thing.top ? 0 : 1].elements;
     const auto has_same_pieces = [&](const std::vector<std::size_t>& group) {
         return std::ranges::equal(
@@ -1042,6 +1068,7 @@ std::optional<Rect> Editor::GetArrows() const {
 void Editor::Remember() {
     Snapshot snapshot{honeycomb, selection, open, changed};
     snapshot.honeycomb.images.clear();
+    snapshot.honeycomb.fonts.clear();
     snapshot.honeycomb.game_things.clear();
     history.push_back(std::move(snapshot));
     if (history.size() > MaxHistory) {
@@ -1058,6 +1085,7 @@ void Editor::Undo() {
     LetGo();
     Snapshot& snapshot = history.back();
     snapshot.honeycomb.images = std::move(honeycomb.images);
+    snapshot.honeycomb.fonts = std::move(honeycomb.fonts);
     snapshot.honeycomb.game_things = std::move(honeycomb.game_things);
     snapshot.honeycomb.name = honeycomb.name;
     snapshot.honeycomb.game = honeycomb.game;
@@ -1836,6 +1864,11 @@ bool Editor::IsTakenAnywhere(const std::string& name) const {
 
 std::string Editor::AddGameThing(GameThing thing) {
     const auto is_same = [&](const GameThing& other) {
+        if (thing.is_pixel || other.is_pixel) {
+            return thing.is_pixel == other.is_pixel && thing.top == other.top &&
+                   thing.pixel_x == other.pixel_x && thing.pixel_y == other.pixel_y &&
+                   thing.color == other.color && thing.precision == other.precision;
+        }
         return thing.top == other.top &&
                std::ranges::equal(thing.parts, other.parts, [](const auto& a, const auto& b) {
                    return a.piece == b.piece && a.color == b.color &&
@@ -1904,6 +1937,14 @@ void Editor::LearnBar(const std::string& name, float part) {
     const auto it = std::ranges::find(honeycomb.game_things, name, &GameThing::name);
     if (it != honeycomb.game_things.end()) {
         Honeybee::LearnBar(*it, part);
+        changed = true;
+    }
+}
+
+void Editor::SetPrecision(const std::string& name, int precision) {
+    const auto it = std::ranges::find(honeycomb.game_things, name, &GameThing::name);
+    if (it != honeycomb.game_things.end() && it->is_pixel) {
+        it->precision = std::clamp(precision, MinPrecision, 100);
         changed = true;
     }
 }
@@ -2027,10 +2068,18 @@ void Editor::Add(CellType type, bool invisible) {
 
 bool Editor::HasRoomForImage(const std::string& image) const {
     std::size_t size = image.size();
-    for (const auto& [name, data] : honeycomb.images) {
-        size += data.size();
+    for (const auto& files : {&honeycomb.images, &honeycomb.fonts}) {
+        for (const auto& [name, data] : *files) {
+            size += data.size();
+        }
     }
     return size <= MaxFileSize * 3 / 4; // The rest is for the cells.
+}
+
+void Editor::AddFont(const std::string& name, const std::string& font) {
+    if (!name.empty()) {
+        honeycomb.fonts.insert_or_assign(name, font);
+    }
 }
 
 void Editor::AddImage(const std::string& image) {

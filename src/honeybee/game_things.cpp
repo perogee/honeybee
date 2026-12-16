@@ -458,7 +458,7 @@ GameThing MakeGameThing(bool top, const std::vector<Element>& elements,
 }
 
 bool CanBeNumber(const GameThing& thing) {
-    return thing.in_memory || (thing.parts.size() <= 2 * MaxDigits &&
+    return thing.in_memory || (!thing.is_pixel && thing.parts.size() <= 2 * MaxDigits &&
                                std::ranges::all_of(thing.parts, [](const Part& part) {
                                    return IsLetter(part.piece, part.place);
                                }));
@@ -813,9 +813,30 @@ void LearnBar(GameThing& thing, float part) {
     thing.bar_level = std::clamp(part, 0.01f, 1.0f);
 }
 
+GameThing MakePixelThing(bool top, unsigned x, unsigned y, const Color& color) {
+    GameThing thing;
+    thing.top = top;
+    thing.is_pixel = true;
+    thing.pixel_x = x;
+    thing.pixel_y = y;
+    thing.color = color;
+    thing.precision = DefaultPrecision;
+    return thing;
+}
+
+GameReading ReadPixel(const GameThing& thing, const std::optional<Color>& color) {
+    GameReading reading;
+    if (color) {
+        reading.known = true;
+        reading.there = IsColorClose(*color, thing.color, thing.precision);
+        reading.amount = reading.there ? 1 : 0;
+    }
+    return reading;
+}
+
 GameReading ReadGameThing(const GameThing& thing, const GameScreen& screen) {
     GameReading reading;
-    if (screen.pictures == 0 || thing.parts.empty()) {
+    if (screen.pictures == 0 || thing.parts.empty() || thing.is_pixel) {
         return reading;
     }
     const auto places = FindPlaces(thing, screen);
@@ -853,6 +874,7 @@ void GameThingReader::SetHoneycomb(const Honeycomb& honeycomb) {
     const std::vector<GameReading> old_readings = std::move(readings);
     entries.clear();
     watched.clear();
+    watched_pixels.clear();
     readings.assign(honeycomb.game_things.size(), {});
     const auto watch = [this](const TexturePiece& piece, bool any_length) {
         if (const WatchedPiece one{piece, any_length};
@@ -877,6 +899,11 @@ void GameThingReader::SetHoneycomb(const Honeycomb& honeycomb) {
             entries.back().index = i;
             entries.back().thing = thing;
             readings[i] = old_readings[it->index];
+        }
+        if (thing.is_pixel) {
+            entries.back().pixel = watched_pixels.size();
+            watched_pixels.push_back({thing.top, thing.pixel_x, thing.pixel_y});
+            continue;
         }
         for (const Part& part : thing.parts) {
             watch(part.piece, false);
@@ -926,21 +953,36 @@ void GameThingReader::See(const GameScreens& screens, double now) {
         } else if (now - entry.letters_seen >= FlashTime) {
             entry.letters.clear();
         }
-        const GameReading& old = entry.seen;
-        if (seen.known != old.known || seen.there != old.there || seen.amount != old.amount ||
-            seen.number.has_value() != old.number.has_value() ||
-            seen.level.has_value() != old.level.has_value()) {
-            entry.since = now;
-        }
-        if (CountDigits(seen) != CountDigits(old)) {
-            entry.digits_since = now;
-        }
-        if (seen.same_look != old.same_look) {
-            entry.look_since = now;
-        }
-        entry.seen = seen;
+        Note(entry, seen, now);
     }
     Update(now, false);
+}
+
+void GameThingReader::See(const std::vector<std::optional<Color>>& colors, double now) {
+    for (Entry& entry : entries) {
+        if (entry.thing.is_pixel && entry.pixel < colors.size()) {
+            if (const GameReading seen = ReadPixel(entry.thing, colors[entry.pixel]); seen.known) {
+                Note(entry, seen, now);
+            }
+        }
+    }
+    Update(now, false);
+}
+
+void GameThingReader::Note(Entry& entry, const GameReading& seen, double now) {
+    const GameReading& old = entry.seen;
+    if (seen.known != old.known || seen.there != old.there || seen.amount != old.amount ||
+        seen.number.has_value() != old.number.has_value() ||
+        seen.level.has_value() != old.level.has_value()) {
+        entry.since = now;
+    }
+    if (CountDigits(seen) != CountDigits(old)) {
+        entry.digits_since = now;
+    }
+    if (seen.same_look != old.same_look) {
+        entry.look_since = now;
+    }
+    entry.seen = seen;
 }
 
 void GameThingReader::Tick(double now) {

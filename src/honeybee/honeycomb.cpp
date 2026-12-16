@@ -602,10 +602,15 @@ Cell ReadCell(const Json& json) {
     if (json.contains("text size")) {
         cell.text_size = GetNumber(json["text size"], "text size", 1, 500);
     }
+    if (json.contains("font") && cell.type != CellType::Mirror) {
+        cell.font = GetText(json["font"], "font");
+    }
     cell.round = (cell.type == CellType::Button || cell.type == CellType::Mirror) &&
                  json.contains("round") && json["round"] == true;
     cell.invisible =
         cell.type == CellType::Button && json.contains("invisible") && json["invisible"] == true;
+    cell.no_background = cell.type == CellType::Button && !cell.invisible &&
+                         json.contains("no background") && json["no background"] == true;
     if (cell.type == CellType::Mirror) {
         cell.shows = ReadSection(Get(json, "shows"), "shows", false);
     }
@@ -648,6 +653,9 @@ Json WriteCell(const Cell& cell) {
         json["text"] = cell.text;
         json["text size"] = Tidy(cell.text_size);
     }
+    if (!cell.font.empty() && (cell.type == CellType::Button || cell.type == CellType::Text)) {
+        json["font"] = cell.font;
+    }
     if (!cell.image.empty()) {
         json["image"] = cell.image;
     }
@@ -656,6 +664,8 @@ Json WriteCell(const Cell& cell) {
     }
     if (cell.invisible && cell.type == CellType::Button) {
         json["invisible"] = true;
+    } else if (cell.no_background && cell.type == CellType::Button) {
+        json["no background"] = true;
     }
     if (cell.type == CellType::SmartJoystick) {
         json["joystick size"] = Tidy(cell.joystick_size);
@@ -862,6 +872,26 @@ GameThing ReadGameThing(const Json& json) {
         ReadValuePlaces(json, thing);
         return thing;
     }
+    if (json.contains("pixel")) {
+        const Json& pixel = json["pixel"];
+        const Json& color = Get(json, "color");
+        if (!pixel.is_array() || pixel.size() != 2 || !color.is_array() || color.size() != 3) {
+            throw Problem{"\"pixel\" or \"color\" has the wrong length."};
+        }
+        thing.is_pixel = true;
+        thing.pixel_x = static_cast<unsigned>(
+            GetInteger(pixel[0], "pixel", 0,
+                       static_cast<int>(thing.top ? TopScreenWidth : BottomScreenWidth) - 1));
+        thing.pixel_y = static_cast<unsigned>(
+            GetInteger(pixel[1], "pixel", 0, static_cast<int>(ScreenHeight) - 1));
+        for (std::size_t i = 0; i < thing.color.size(); ++i) {
+            thing.color[i] = static_cast<unsigned char>(GetInteger(color[i], "color", 0, 255));
+        }
+        if (json.contains("precision")) {
+            thing.precision = GetInteger(json["precision"], "precision", MinPrecision, 100);
+        }
+        return thing;
+    }
 
     const Json& parts = Get(json, "parts");
     if (!parts.is_array() || parts.empty() || parts.size() > MaxParts) {
@@ -942,6 +972,12 @@ Json WriteGameThing(const GameThing& thing) {
         if (!thing.value_places.empty()) {
             json["memory"] = WriteValuePlaces(thing);
         }
+        return json;
+    }
+    if (thing.is_pixel) {
+        json["pixel"] = {thing.pixel_x, thing.pixel_y};
+        json["color"] = {thing.color[0], thing.color[1], thing.color[2]};
+        json["precision"] = thing.precision;
         return json;
     }
     for (const GameThing::Part& part : thing.parts) {
@@ -1142,6 +1178,14 @@ Honeycomb Read(const std::string& text) {
             honeycomb.images[name] = GetText(data, "images");
         }
     }
+    if (json.contains("fonts")) {
+        if (!json["fonts"].is_object()) {
+            throw Problem{"\"fonts\" isn't a list of them."};
+        }
+        for (const auto& [name, data] : json["fonts"].items()) {
+            honeycomb.fonts[name] = GetText(data, "fonts");
+        }
+    }
     if (json.contains("game things")) {
         const Json& things = json["game things"];
         if (!things.is_array() || things.size() > MaxGameThings) {
@@ -1183,6 +1227,58 @@ bool Overlap(const Rect& a, const Rect& b) {
 }
 
 } // Anonymous namespace
+
+namespace {
+
+float ToLinear(unsigned char value) {
+    const float v = value / 255.0f;
+    return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+unsigned char FromLinear(float value) {
+    const float v =
+        value <= 0.0031308f ? 12.92f * value : 1.055f * std::pow(value, 1 / 2.4f) - 0.055f;
+    return static_cast<unsigned char>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255));
+}
+
+} // Anonymous namespace
+
+Lab ToLab(const Color& color) {
+    const float r = ToLinear(color[0]);
+    const float g = ToLinear(color[1]);
+    const float b = ToLinear(color[2]);
+    const float l = std::cbrt(0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b);
+    const float m = std::cbrt(0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b);
+    const float s = std::cbrt(0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b);
+    return {0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s,
+            1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s,
+            0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s};
+}
+
+Color FromLab(const Lab& lab) {
+    const auto cube = [](float v) { return v * v * v; };
+    const float l = cube(lab[0] + 0.3963377774f * lab[1] + 0.2158037573f * lab[2]);
+    const float m = cube(lab[0] - 0.1055613458f * lab[1] - 0.0638541728f * lab[2]);
+    const float s = cube(lab[0] - 0.0894841775f * lab[1] - 1.2914855480f * lab[2]);
+    return {FromLinear(4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s),
+            FromLinear(-1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s),
+            FromLinear(-0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s)};
+}
+
+float ReachOf(int precision) {
+    // At 90% that's about what a fade does in its first moments, at 50% a lot.
+    return (100 - std::clamp(precision, MinPrecision, 100)) / 100.0f * 0.5f;
+}
+
+bool IsColorClose(const Color& color, const Color& target, int precision) {
+    if (color == target) {
+        return true;
+    }
+    const Lab a = ToLab(color);
+    const Lab b = ToLab(target);
+    const float distance = std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    return distance <= ReachOf(precision) + 1e-4f;
+}
 
 Arrangement ArrangementOf(const Honeycomb& honeycomb) {
     if (!honeycomb.landscape) {
@@ -1280,10 +1376,10 @@ void SwitchLayout(Honeycomb& honeycomb, const Honeycomb& model, bool import) {
 bool HasOwnCells(const Honeycomb& honeycomb, const Honeycomb& model) {
     // What a cell is, without where it is
     const auto key = [](const Cell& cell) {
-        std::string text = std::to_string(static_cast<int>(cell.type)) + '|' + cell.text + '|' +
-                           cell.image + '|' + (cell.invisible ? "i" : "") + '|' +
-                           std::to_string(cell.hook.checks.size()) + '|' +
-                           std::to_string(cell.triggers.size());
+        std::string text =
+            std::to_string(static_cast<int>(cell.type)) + '|' + cell.text + '|' + cell.image + '|' +
+            (cell.invisible ? "i" : "") + (cell.no_background ? "n" : "") + '|' + cell.font + '|' +
+            std::to_string(cell.hook.checks.size()) + '|' + std::to_string(cell.triggers.size());
         for (const Interaction& interaction : cell.interactions) {
             text += '|' + std::to_string(static_cast<int>(interaction.kind)) + ':' +
                     Describe(interaction.roots);
@@ -1454,6 +1550,16 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
             std::ranges::any_of(honeycomb.layouts,
                                 [&](const auto& entry) { return uses_it(entry.second.cells); })) {
             json["images"][name] = data;
+        }
+    }
+    for (const auto& [name, data] : honeycomb.fonts) {
+        const auto uses_it = [&name](const std::vector<Cell>& cells) {
+            return std::ranges::find(cells, name, &Cell::font) != cells.end();
+        };
+        if (uses_it(honeycomb.cells) ||
+            std::ranges::any_of(honeycomb.layouts,
+                                [&](const auto& entry) { return uses_it(entry.second.cells); })) {
+            json["fonts"][name] = data;
         }
     }
     for (const GameThing& thing : honeycomb.game_things) {
