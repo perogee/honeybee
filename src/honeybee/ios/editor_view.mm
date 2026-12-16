@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -780,17 +781,36 @@ void KeepInside(UIView* view, CGRect room) {
 
 // ---------------------------------------------------------------------------------------------
 
+namespace {
+
+NSString* const GridKey = @"SectionGrid";
+constexpr std::array<float, 4> Grids{1, 4, 8, 16}; ///< The first is just whole pixels
+constexpr CGFloat HandleSize = 10;
+
+} // Anonymous namespace
+
 @implementation SectionView {
     CGRect _screen;
-    CGRect _section; // In this view
+    CGFloat _scale; // Points per pixel of the bottom screen
     bool _spot;
     void (^_then)(bool done, Honeybee::Rect section);
 
+    bool _has;
+    Honeybee::Rect _box; // In pixels, a spot only has a position.
+    float _grid;
+
     CAShapeLayer* _mark;
+    CAShapeLayer* _handles;
+    UIImageView* _moveSign;
+    UILabel* _readout;
     UIButton* _done;
+
+    // While dragging
+    Honeybee::Rect _before;
     CGPoint _start;
-    CGRect _sectionBefore;
+    unsigned _edges; // Of a handle
     bool _moving;
+    bool _ignoring; // A touch on the bar or the panel
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -802,84 +822,249 @@ void KeepInside(UIView* view, CGRect room) {
     self = [super initWithFrame:frame];
     self.backgroundColor = UIColor.clearColor;
     _screen = screen;
+    _scale = screen.size.width / Honeybee::BottomScreenWidth;
     _spot = spot;
     _then = [then copy];
-    if (section) {
-        const CGFloat scale = screen.size.width / 320;
-        _section =
-            CGRectMake(screen.origin.x + section->x * scale, screen.origin.y + section->y * scale,
-                       section->width * scale, section->height * scale);
-    }
+    _has = section.has_value();
+    _box = section.value_or(Honeybee::Rect{});
+    const NSInteger grid = [NSUserDefaults.standardUserDefaults integerForKey:GridKey];
+    _grid = Grids[static_cast<std::size_t>(std::clamp<NSInteger>(grid, 0, Grids.size() - 1))];
 
     _mark = [CAShapeLayer layer];
     _mark.strokeColor = MarkColor().CGColor;
     _mark.fillColor = [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:0.2].CGColor;
     _mark.lineWidth = 2;
     [self.layer addSublayer:_mark];
+    _handles = [CAShapeLayer layer];
+    _handles.fillColor = MarkColor().CGColor;
+    _handles.strokeColor = UIColor.blackColor.CGColor;
+    _handles.lineWidth = 1;
+    [self.layer addSublayer:_handles];
+    _moveSign = [[UIImageView alloc]
+        initWithImage:[UIImage systemImageNamed:@"arrow.up.and.down.and.arrow.left.and.right"]];
+    _moveSign.tintColor = [UIColor colorWithWhite:1 alpha:0.8];
+    _moveSign.userInteractionEnabled = NO;
+    [self addSubview:_moveSign];
 
     const CGFloat width = MIN(MAX(screen.size.width, 300), frame.size.width - 10);
     UIView* bar = MakeQuestionBar(self, title, width, &_done);
-    _done.enabled = section.has_value();
-    _mark.hidden = !section;
     bar.frame =
         CGRectMake(CGRectGetMidX(screen) - width / 2, CGRectGetMinY(screen) - 50, width, BarRow);
     [self addSubview:bar];
+    if (!spot) {
+        [self addPanel];
+    }
     [self draw];
     return self;
 }
 
-- (void)draw {
-    UIBezierPath* path;
-    if (_spot) {
-        path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(_section.origin.x - 14,
-                                                                 _section.origin.y - 14, 28, 28)];
-        [path appendPath:[UIBezierPath
-                             bezierPathWithOvalInRect:CGRectMake(_section.origin.x - 2,
-                                                                 _section.origin.y - 2, 4, 4)]];
+/// Next to the screen if there's room: the grid, where the section is, and Clear
+- (void)addPanel {
+    constexpr CGFloat width = 136;
+    UILabel* grid_label = [[UILabel alloc] init];
+    grid_label.text = @"Grid";
+    grid_label.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+    grid_label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+
+    UISegmentedControl* grid =
+        [[UISegmentedControl alloc] initWithItems:@[ @"Off", @"4", @"8", @"16" ]];
+    grid.selectedSegmentIndex = std::ranges::find(Grids, _grid) - Grids.begin();
+    grid.selectedSegmentTintColor = MarkColor();
+    [grid setTitleTextAttributes:@{NSForegroundColorAttributeName : UIColor.whiteColor}
+                        forState:UIControlStateNormal];
+    [grid setTitleTextAttributes:@{NSForegroundColorAttributeName : UIColor.blackColor}
+                        forState:UIControlStateSelected];
+    __weak SectionView* weak_self = self;
+    [grid addAction:[UIAction actionWithHandler:^(UIAction* action) {
+            const NSInteger index =
+                static_cast<UISegmentedControl*>(action.sender).selectedSegmentIndex;
+            [weak_self setGridIndex:index];
+          }]
+        forControlEvents:UIControlEventValueChanged];
+
+    _readout = [[UILabel alloc] init];
+    _readout.numberOfLines = 2;
+    _readout.textAlignment = NSTextAlignmentCenter;
+    _readout.textColor = UIColor.whiteColor;
+    _readout.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+
+    UIButton* clear = [UIButton buttonWithType:UIButtonTypeSystem];
+    [clear setTitle:@"Clear" forState:UIControlStateNormal];
+    clear.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    clear.tintColor = UIColor.whiteColor;
+    [clear addTarget:self action:@selector(clear) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView* stack =
+        [[UIStackView alloc] initWithArrangedSubviews:@[ grid_label, grid, _readout, clear ]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 10;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView* panel = [[UIView alloc] init];
+    panel.backgroundColor = BarColor();
+    panel.layer.cornerRadius = 12;
+    [panel addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:10],
+        [stack.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-10],
+        [stack.topAnchor constraintEqualToAnchor:panel.topAnchor constant:10],
+        [stack.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor constant:-10],
+        [panel.widthAnchor constraintEqualToConstant:width],
+    ]];
+    [_readout.heightAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;
+    const CGFloat height = [panel systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].height;
+
+    const CGRect room = self.bounds;
+    CGPoint origin;
+    if (CGRectGetMaxX(room) - CGRectGetMaxX(_screen) >= width + 16) {
+        origin = CGPointMake(CGRectGetMaxX(_screen) + 12, CGRectGetMidY(_screen) - height / 2);
+    } else if (CGRectGetMaxY(room) - CGRectGetMaxY(_screen) >= height + 16) {
+        origin = CGPointMake(CGRectGetMidX(_screen) - width / 2, CGRectGetMaxY(_screen) + 12);
+    } else if (CGRectGetMinX(_screen) - CGRectGetMinX(room) >= width + 16) {
+        origin =
+            CGPointMake(CGRectGetMinX(_screen) - 12 - width, CGRectGetMidY(_screen) - height / 2);
     } else {
-        path = [UIBezierPath bezierPathWithRect:_section];
+        origin = CGPointMake(CGRectGetMaxX(room) - width - 6, CGRectGetMaxY(room) - height - 6);
+    }
+    panel.translatesAutoresizingMaskIntoConstraints = YES;
+    panel.frame = CGRectMake(origin.x, origin.y, width, height);
+    [self addSubview:panel];
+}
+
+- (void)setGridIndex:(NSInteger)index {
+    const auto i = static_cast<std::size_t>(std::clamp<NSInteger>(index, 0, Grids.size() - 1));
+    _grid = Grids[i];
+    [NSUserDefaults.standardUserDefaults setInteger:static_cast<NSInteger>(i) forKey:GridKey];
+}
+
+- (void)clear {
+    _has = false;
+    [self draw];
+}
+
+/// On this view
+- (CGRect)boxRect {
+    return CGRectMake(_screen.origin.x + _box.x * _scale, _screen.origin.y + _box.y * _scale,
+                      _box.width * _scale, _box.height * _scale);
+}
+
+/// Where the handles are, with the edges that each moves
+- (std::array<std::pair<CGPoint, unsigned>, 8>)handlesOf:(CGRect)box {
+    using namespace Honeybee;
+    const CGFloat left = CGRectGetMinX(box);
+    const CGFloat right = CGRectGetMaxX(box);
+    const CGFloat top = CGRectGetMinY(box);
+    const CGFloat bottom = CGRectGetMaxY(box);
+    const CGFloat x = CGRectGetMidX(box);
+    const CGFloat y = CGRectGetMidY(box);
+    return {{
+        {{left, top}, LeftEdge | TopEdge},
+        {{right, top}, RightEdge | TopEdge},
+        {{left, bottom}, LeftEdge | BottomEdge},
+        {{right, bottom}, RightEdge | BottomEdge},
+        {{x, top}, TopEdge},
+        {{x, bottom}, BottomEdge},
+        {{left, y}, LeftEdge},
+        {{right, y}, RightEdge},
+    }};
+}
+
+- (void)draw {
+    UIBezierPath* path = [UIBezierPath bezierPath];
+    UIBezierPath* handles = [UIBezierPath bezierPath];
+    const CGRect box = [self boxRect];
+    if (_spot) {
+        const CGPoint at = box.origin;
+        [path appendPath:[UIBezierPath
+                             bezierPathWithOvalInRect:CGRectMake(at.x - 14, at.y - 14, 28, 28)]];
+        [path appendPath:[UIBezierPath
+                             bezierPathWithOvalInRect:CGRectMake(at.x - 2, at.y - 2, 4, 4)]];
+    } else if (_has) {
+        [path appendPath:[UIBezierPath bezierPathWithRect:box]];
+        for (const auto& [point, edges] : [self handlesOf:box]) {
+            [handles
+                appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(point.x - HandleSize / 2,
+                                                                       point.y - HandleSize / 2,
+                                                                       HandleSize, HandleSize)]];
+        }
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _mark.path = path.CGPath;
+    _handles.path = handles.CGPath;
     [CATransaction commit];
+    _mark.hidden = !_has;
+    _handles.hidden = !_has;
+    _done.enabled = _has;
+    _moveSign.hidden = _spot || !_has || box.size.width < 70 || box.size.height < 70;
+    _moveSign.center = CGPointMake(CGRectGetMidX(box), CGRectGetMidY(box));
+    if (_has) {
+        _readout.text =
+            [NSString stringWithFormat:@"X %d  Y %d\n%d × %d", static_cast<int>(std::round(_box.x)),
+                                       static_cast<int>(std::round(_box.y)),
+                                       static_cast<int>(std::round(_box.width)),
+                                       static_cast<int>(std::round(_box.height))];
+    } else {
+        _readout.text = @"";
+    }
 }
 
-- (CGPoint)keepOnScreen:(CGPoint)point {
-    return CGPointMake(MAX(MIN(point.x, CGRectGetMaxX(_screen)), CGRectGetMinX(_screen)),
-                       MAX(MIN(point.y, CGRectGetMaxY(_screen)), CGRectGetMinY(_screen)));
+/// In pixels of the bottom screen
+- (CGPoint)pixelsOf:(CGPoint)point {
+    return CGPointMake((point.x - _screen.origin.x) / _scale,
+                       (point.y - _screen.origin.y) / _scale);
 }
 
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    _ignoring = touches.anyObject.view != self;
+    if (_ignoring) {
+        return;
+    }
     _start = [touches.anyObject locationInView:self];
-    _sectionBefore = _section;
-    _moving = !_spot && CGRectContainsPoint(_section, _start) &&
-              !CGRectContainsRect(CGRectInset(_section, 2, 2), _screen) &&
-              _section.size.width < _screen.size.width * 0.98;
+    _before = _box;
+    _edges = 0;
+    _moving = false;
+    if (!_spot && _has) {
+        // Small enough that the middle of a small box is still for moving it
+        const CGRect box = [self boxRect];
+        const CGFloat reach =
+            std::clamp(std::min(box.size.width, box.size.height) / 3, CGFloat{10}, CGFloat{22});
+        CGFloat nearest = reach;
+        for (const auto& [point, edges] : [self handlesOf:box]) {
+            const CGFloat distance = std::hypot(point.x - _start.x, point.y - _start.y);
+            if (distance <= nearest) {
+                nearest = distance;
+                _edges = edges;
+            }
+        }
+        _moving = !_edges && CGRectContainsPoint(box, _start);
+    }
     [self touchesMoved:touches withEvent:event];
 }
 
 - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if (_ignoring) {
+        return;
+    }
     const CGPoint point = [touches.anyObject locationInView:self];
+    const float dx = static_cast<float>((point.x - _start.x) / _scale);
+    const float dy = static_cast<float>((point.y - _start.y) / _scale);
     if (_spot) {
-        _section.origin = [self keepOnScreen:point];
-        _mark.hidden = NO;
-        _done.enabled = YES;
+        const CGPoint at = [self pixelsOf:point];
+        _box.x = std::clamp(static_cast<float>(at.x), 0.0f, Honeybee::BottomScreenWidth - 1);
+        _box.y = std::clamp(static_cast<float>(at.y), 0.0f, Honeybee::ScreenHeight - 1);
+        _has = true;
+    } else if (_edges) {
+        _box = Honeybee::ResizeSection(_before, _edges, dx, dy, _grid);
     } else if (_moving) {
-        _section.origin.x = MAX(MIN(_sectionBefore.origin.x + point.x - _start.x,
-                                    CGRectGetMaxX(_screen) - _section.size.width),
-                                CGRectGetMinX(_screen));
-        _section.origin.y = MAX(MIN(_sectionBefore.origin.y + point.y - _start.y,
-                                    CGRectGetMaxY(_screen) - _section.size.height),
-                                CGRectGetMinY(_screen));
+        _box = Honeybee::MoveSection(_before, dx, dy, _grid);
     } else {
-        const CGPoint from = [self keepOnScreen:_start];
-        const CGPoint to = [self keepOnScreen:point];
-        const CGRect box = CGRectMake(MIN(from.x, to.x), MIN(from.y, to.y), std::abs(to.x - from.x),
-                                      std::abs(to.y - from.y));
-        const CGFloat smallest = 8 * _screen.size.width / 320;
-        if (box.size.width >= smallest && box.size.height >= smallest) {
-            _section = box;
+        const CGPoint from = [self pixelsOf:_start];
+        const CGPoint to = [self pixelsOf:point];
+        if (const auto box =
+                Honeybee::DrawSection(static_cast<float>(from.x), static_cast<float>(from.y),
+                                      static_cast<float>(to.x), static_cast<float>(to.y), _grid)) {
+            _box = *box;
+            _has = true;
         }
     }
     [self draw];
@@ -890,19 +1075,20 @@ void KeepInside(UIView* view, CGRect room) {
 }
 
 - (void)finish {
+    if (!_has) {
+        return;
+    }
     // Whole pixels of the 3DS
-    const CGFloat scale = _screen.size.width / 320;
-    const auto pixel = [scale](CGFloat position, CGFloat begin, float most) {
-        return std::clamp(static_cast<float>(std::round((position - begin) / scale)), 0.0f, most);
+    const auto whole = [](float value, float most) {
+        return std::clamp(std::round(value), 0.0f, most);
     };
-    const float left = pixel(CGRectGetMinX(_section), _screen.origin.x, _spot ? 319 : 312);
-    const float top = pixel(CGRectGetMinY(_section), _screen.origin.y, _spot ? 239 : 232);
-    Honeybee::Rect section{left, top, 0, 0};
+    Honeybee::Rect section{whole(_box.x, Honeybee::BottomScreenWidth - (_spot ? 1 : 8)),
+                           whole(_box.y, Honeybee::ScreenHeight - (_spot ? 1 : 8)), 0, 0};
     if (!_spot) {
         section.width =
-            std::max(pixel(CGRectGetMaxX(_section), _screen.origin.x, 320) - left, 8.0f);
+            std::max(whole(_box.x + _box.width, Honeybee::BottomScreenWidth) - section.x, 8.0f);
         section.height =
-            std::max(pixel(CGRectGetMaxY(_section), _screen.origin.y, 240) - top, 8.0f);
+            std::max(whole(_box.y + _box.height, Honeybee::ScreenHeight) - section.y, 8.0f);
     }
     _then(true, section);
 }

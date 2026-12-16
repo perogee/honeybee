@@ -377,6 +377,19 @@ std::optional<Honeycomb> ReadHoneycomb(const std::string& text, std::string& err
 
 std::string WriteHoneycomb(const Honeycomb& honeycomb);
 
+/// Which edges of a section of the bottom screen a handle moves
+enum SectionEdges : unsigned { LeftEdge = 1, RightEdge = 2, TopEdge = 4, BottomEdge = 8 };
+constexpr float SmallestSection = 8; ///< In pixels
+
+/**
+ * A section of the bottom screen after it was dragged, in its pixels. `grid` is what the edges snap
+ * to, at least 1. It stays on the screen and doesn't get smaller than SmallestSection or the grid.
+ */
+Rect ResizeSection(const Rect& section, unsigned edges, float dx, float dy, float grid);
+Rect MoveSection(const Rect& section, float dx, float dy, float grid);
+/// From one corner to the other, or nothing if that's too small.
+std::optional<Rect> DrawSection(float x0, float y0, float x1, float y1, float grid);
+
 /// What's left of something below the holes, in pieces that don't overlap.
 std::vector<Rect> CutOut(const Rect& rect, const std::vector<Rect>& holes);
 

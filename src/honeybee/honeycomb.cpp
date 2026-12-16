@@ -1304,6 +1304,58 @@ bool HasOwnCells(const Honeycomb& honeycomb, const Honeycomb& model) {
     return honeycomb.stacks.size() > model.stacks.size();
 }
 
+namespace {
+
+float Snap(float value, float grid) {
+    return std::round(value / grid) * grid;
+}
+
+} // Anonymous namespace
+
+Rect ResizeSection(const Rect& section, unsigned edges, float dx, float dy, float grid) {
+    float left = section.x;
+    float right = section.x + section.width;
+    float top = section.y;
+    float bottom = section.y + section.height;
+    const float smallest = std::max(SmallestSection, grid);
+    if (edges & LeftEdge) {
+        left = std::clamp(Snap(left + dx, grid), 0.0f, std::max(right - smallest, 0.0f));
+    }
+    if (edges & RightEdge) {
+        right = std::clamp(Snap(right + dx, grid), std::min(left + smallest, BottomScreenWidth),
+                           BottomScreenWidth);
+    }
+    if (edges & TopEdge) {
+        top = std::clamp(Snap(top + dy, grid), 0.0f, std::max(bottom - smallest, 0.0f));
+    }
+    if (edges & BottomEdge) {
+        bottom = std::clamp(Snap(bottom + dy, grid), std::min(top + smallest, ScreenHeight),
+                            ScreenHeight);
+    }
+    return {left, top, right - left, bottom - top};
+}
+
+Rect MoveSection(const Rect& section, float dx, float dy, float grid) {
+    return {std::clamp(Snap(section.x + dx, grid), 0.0f, BottomScreenWidth - section.width),
+            std::clamp(Snap(section.y + dy, grid), 0.0f, ScreenHeight - section.height),
+            section.width, section.height};
+}
+
+std::optional<Rect> DrawSection(float x0, float y0, float x1, float y1, float grid) {
+    const auto x = [grid](float value) {
+        return std::clamp(Snap(value, grid), 0.0f, BottomScreenWidth);
+    };
+    const auto y = [grid](float value) {
+        return std::clamp(Snap(value, grid), 0.0f, ScreenHeight);
+    };
+    const Rect section{std::min(x(x0), x(x1)), std::min(y(y0), y(y1)), std::abs(x(x1) - x(x0)),
+                       std::abs(y(y1) - y(y0))};
+    if (section.width < SmallestSection || section.height < SmallestSection) {
+        return std::nullopt;
+    }
+    return section;
+}
+
 std::vector<Rect> CutOut(const Rect& rect, const std::vector<Rect>& holes) {
     std::vector<Rect> pieces{rect};
     for (const Rect& hole : holes) {
