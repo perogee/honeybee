@@ -18,6 +18,7 @@
 #ifdef __APPLE__
 #include <pthread.h>
 #endif
+#include "audio_core/dsp_interface.h"
 #include "common/color.h"
 #include "common/file_util.h"
 #include "common/logging/backend.h"
@@ -608,8 +609,13 @@ std::string Run(const Options& options, Listener& listener) {
     }
     listener.OnGameRunning();
 
+    bool stood_still = false;
     while (!g_stop) {
         if (std::unique_lock lock{g_pause_mutex}; g_pause_wanted) {
+            if (!stood_still) {
+                system.DSP().SetPaused(true);
+                stood_still = true;
+            }
             g_standing_still = true;
             g_pause_changed.notify_all();
             g_pause_changed.wait(lock, [] {
@@ -663,6 +669,12 @@ std::string Run(const Options& options, Listener& listener) {
                 system.GPU().Renderer().SwapBuffers();
             }
             continue;
+        }
+        if (stood_still) {
+            // The sound starts afresh, and the time it stood still doesn't count as slow.
+            stood_still = false;
+            system.DSP().SetPaused(false);
+            static_cast<void>(system.GetAndResetPerfStats());
         }
         const auto status = system.RunLoop();
         if (status == Core::System::ResultStatus::ShutdownRequested) {

@@ -30,6 +30,8 @@ public:
     std::size_t Process(const s16* in, std::size_t num_in, s16* out, std::size_t num_out);
 
     void Clear();
+    /// Clears it, and plays at normal speed again.
+    void Reset();
 
     void Flush();
 

@@ -109,6 +109,12 @@ void TimeStretcher::Clear() {
     sound_touch->clear();
 }
 
+void TimeStretcher::Reset() {
+    sound_touch->clear();
+    stretch_ratio = 1.0;
+    sound_touch->setTempo(stretch_ratio);
+}
+
 void TimeStretcher::Flush() {
     sound_touch->flush();
 }

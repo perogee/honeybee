@@ -102,6 +102,11 @@ public:
     Sink& GetSink();
     /// Enable/Disable audio stretching.
     void EnableStretching(bool enable);
+    /**
+     * While the game stands still, the sound fades out instead of being stretched toward a
+     * standstill, and it starts afresh when the game goes on.
+     */
+    void SetPaused(bool paused);
 
 protected:
     void OutputFrame(StereoFrame16 frame);
@@ -116,6 +121,9 @@ private:
     std::atomic<bool> enable_time_stretching = false;
     std::atomic<bool> performing_time_stretching = false;
     std::atomic<bool> flushing_time_stretcher = false;
+    std::atomic<bool> paused = false;
+    bool was_paused = false; ///< Only for the sink's thread
+    float gain = 1;          ///< For fading in and out
     Common::RingBuffer<s16, 0x2000, 2> fifo;
     std::array<s16, 2> last_frame{};
     TimeStretcher time_stretcher;

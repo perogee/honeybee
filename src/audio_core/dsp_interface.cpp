@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #include <cstddef>
 #include "audio_core/dsp_interface.h"
 #include "audio_core/sink.h"
@@ -34,6 +35,10 @@ Sink& DspInterface::GetSink() {
 
 void DspInterface::EnableStretching(bool enable) {
     enable_time_stretching = enable;
+}
+
+void DspInterface::SetPaused(bool paused_) {
+    paused = paused_;
 }
 
 void DspInterface::OutputFrame(StereoFrame16 frame) {
@@ -71,6 +76,41 @@ void DspInterface::OutputSample(std::array<s16, 2> sample) {
 }
 
 void DspInterface::OutputCallback(s16* buffer, std::size_t num_frames) {
+    // About 20 ms to fade in or out, so it doesn't click
+    const float fade_step = 1.0f / (native_sample_rate / 50.0f);
+    // Implementation of the hardware volume slider
+    // A cubic curve is used to approximate a linear change in human-perceived loudness
+    const auto apply_volume = [&] {
+        const float linear_volume = std::clamp(Settings::Volume(), 0.0f, 1.0f);
+        if (linear_volume != 1.0) {
+            const float volume_scale_factor = linear_volume * linear_volume * linear_volume;
+            for (std::size_t i = 0; i < num_frames; i++) {
+                buffer[i * 2 + 0] = static_cast<s16>(buffer[i * 2 + 0] * volume_scale_factor);
+                buffer[i * 2 + 1] = static_cast<s16>(buffer[i * 2 + 1] * volume_scale_factor);
+            }
+        }
+    };
+    if (paused) {
+        // What the game made last fades out. Nothing goes to the stretcher, which would take a
+        // standstill for a slow game and play everything after it far too slowly.
+        for (std::size_t i = 0; i < num_frames; i++) {
+            gain = std::max(gain - fade_step, 0.0f);
+            buffer[i * 2 + 0] = static_cast<s16>(last_frame[0] * gain);
+            buffer[i * 2 + 1] = static_cast<s16>(last_frame[1] * gain);
+        }
+        was_paused = true;
+        apply_volume();
+        return;
+    }
+    if (was_paused) {
+        // What was made while it stood still is old, and the speed starts out as normal.
+        was_paused = false;
+        static_cast<void>(fifo.Pop());
+        time_stretcher.Reset();
+        flushing_time_stretcher = false;
+        last_frame = {};
+        gain = 0;
+    }
     // Determine if we should stretch based on the current emulation speed.
     // TODO: Only activate audio stretching when emulation speed goes below 95% threshold
     //       (see #2487) -OS
@@ -107,16 +147,15 @@ void DspInterface::OutputCallback(s16* buffer, std::size_t num_frames) {
         std::memcpy(buffer + 2 * i, &last_frame[0], 2 * sizeof(s16));
     }
 
-    // Implementation of the hardware volume slider
-    // A cubic curve is used to approximate a linear change in human-perceived loudness
-    const float linear_volume = std::clamp(Settings::Volume(), 0.0f, 1.0f);
-    if (linear_volume != 1.0) {
-        const float volume_scale_factor = linear_volume * linear_volume * linear_volume;
+    if (gain < 1) {
         for (std::size_t i = 0; i < num_frames; i++) {
-            buffer[i * 2 + 0] = static_cast<s16>(buffer[i * 2 + 0] * volume_scale_factor);
-            buffer[i * 2 + 1] = static_cast<s16>(buffer[i * 2 + 1] * volume_scale_factor);
+            gain = std::min(gain + fade_step, 1.0f);
+            buffer[i * 2 + 0] = static_cast<s16>(buffer[i * 2 + 0] * gain);
+            buffer[i * 2 + 1] = static_cast<s16>(buffer[i * 2 + 1] * gain);
         }
     }
+
+    apply_volume();
 }
 
 } // namespace AudioCore
