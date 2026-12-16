@@ -289,6 +289,24 @@ struct Honeycomb {
     std::vector<GameThing> game_things;        ///< That checks are about
 };
 
+/// How the 3DS's screens are shown
+enum class Arrangement {
+    Portrait,
+    OneScreen,  ///< Landscape, only the top screen
+    SideBySide, ///< Landscape
+    Stacked,    ///< Landscape, a big top screen over a small bottom one
+};
+constexpr std::size_t NumArrangements = 4;
+
+Arrangement ArrangementOf(const Honeycomb& honeycomb);
+
+/**
+ * Shows the screens the way `model` does, on its size of sheet. When that's another size, the
+ * cells keep their spot on it: one 80% across stays 80% across. The menu button and the speed do
+ * the same, unless they'd lie on a screen; then they go where the model has them.
+ */
+void Arrange(Honeycomb& honeycomb, const Honeycomb& model);
+
 /// The buttons and what they're called, in a good order for lists
 const std::vector<std::pair<std::string, Button>>& GetButtonNames();
 

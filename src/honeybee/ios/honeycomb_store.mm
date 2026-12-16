@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #import "honeybee/ios/honeycomb_store.h"
 
 @implementation HoneycombEntry
@@ -45,22 +46,41 @@ void Add(NSMutableArray<HoneycombEntry*>* list, NSString* identifier, u64 game) 
     [list addObject:entry];
 }
 
+/// The first number that no file of the game has yet. 0 if there's none left.
+int FreeNumber(NSString* game_file) {
+    NSString* game = game_file.stringByDeletingPathExtension;
+    for (int number = 1; number < 1000; ++number) {
+        NSString* file = [NSString stringWithFormat:@"%@ %d.%@", game, number, Extension];
+        if (![NSFileManager.defaultManager
+                fileExistsAtPath:[Folder() stringByAppendingPathComponent:file]]) {
+            return number;
+        }
+    }
+    return 0;
+}
+
 } // Anonymous namespace
 
-NSString* DefaultHoneycomb(bool landscape, bool one_screen) {
-    NSString* name = !landscape   ? @"default"
-                     : one_screen ? @"default-landscape-one"
-                                  : @"default-landscape";
+NSString* DefaultHoneycomb(Honeybee::Arrangement arrangement) {
+    NSString* name = @"default";
+    switch (arrangement) {
+    case Honeybee::Arrangement::Portrait:
+        break;
+    case Honeybee::Arrangement::OneScreen:
+        name = @"default-landscape-one";
+        break;
+    case Honeybee::Arrangement::SideBySide:
+        name = @"default-landscape";
+        break;
+    case Honeybee::Arrangement::Stacked:
+        name = @"default-landscape-stacked";
+        break;
+    }
     return [DefaultPrefix stringByAppendingString:name];
 }
 
 NSArray<HoneycombEntry*>* HoneycombsFor(u64 game) {
     NSMutableArray<HoneycombEntry*>* list = [NSMutableArray array];
-    Add(list, DefaultHoneycomb(false, false), game);
-    Add(list, DefaultHoneycomb(true, false), game);
-    Add(list, DefaultHoneycomb(true, true), game);
-    Add(list, [DefaultPrefix stringByAppendingString:@"test"], game);
-
     NSArray<NSString*>* files = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:Folder()
                                                                                    error:nil]
         sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
@@ -82,18 +102,18 @@ std::optional<Honeybee::Honeycomb> LoadHoneycomb(NSString* identifier, std::stri
     return Honeybee::ReadHoneycomb({static_cast<const char*>(data.bytes), data.length}, error);
 }
 
-NSString* SaveNewHoneycomb(Honeybee::Honeycomb& honeycomb, NSString* game_file) {
-    NSString* game = game_file.stringByDeletingPathExtension;
-    for (int number = 1; number < 1000; ++number) {
-        NSString* file = [NSString stringWithFormat:@"%@ %d.%@", game, number, Extension];
-        NSString* path = [Folder() stringByAppendingPathComponent:file];
-        if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
-            continue;
-        }
-        honeycomb.name = "Honeycomb " + std::to_string(number);
-        return SaveHoneycomb(honeycomb, file) ? file : nil;
+NSString* NewHoneycombName(NSString* game_file) {
+    return [NSString stringWithFormat:@"Honeycomb %d", std::max(FreeNumber(game_file), 1)];
+}
+
+NSString* SaveNewHoneycomb(const Honeybee::Honeycomb& honeycomb, NSString* game_file) {
+    const int number = FreeNumber(game_file);
+    if (number == 0) {
+        return nil;
     }
-    return nil;
+    NSString* file = [NSString
+        stringWithFormat:@"%@ %d.%@", game_file.stringByDeletingPathExtension, number, Extension];
+    return SaveHoneycomb(honeycomb, file) ? file : nil;
 }
 
 bool IsDefaultHoneycomb(NSString* identifier) {
@@ -109,7 +129,9 @@ bool SaveHoneycomb(const Honeybee::Honeycomb& honeycomb, NSString* identifier) {
 NSString* RememberedHoneycomb(NSString* game_file) {
     NSString* identifier =
         [NSUserDefaults.standardUserDefaults dictionaryForKey:RememberedKey][game_file];
-    return [identifier isKindOfClass:NSString.class] ? identifier : DefaultHoneycomb(false, false);
+    return [identifier isKindOfClass:NSString.class]
+               ? identifier
+               : DefaultHoneycomb(Honeybee::Arrangement::Portrait);
 }
 
 void RememberHoneycomb(NSString* identifier, NSString* game_file) {

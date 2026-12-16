@@ -23,8 +23,11 @@
 @property(nonatomic, copy) void (^addImageTapped)(void);
 /// Other cells need what should go away. `what` is what's done to it, like "Delete".
 @property(nonatomic, copy) void (^needsAnswer)(NSString* what, void (^then)(void));
+@property(nonatomic, copy) void (^continueTapped)(void);
 /// The game runs, and only the bar is there to come back.
 @property(nonatomic) BOOL trying;
+/// For a default honeycomb: it's greyed out until Continue makes a new one. Exit and Options work.
+@property(nonatomic) BOOL locked;
 
 - (Honeybee::Editor&)editor;
 /// Call this after changing something with the editor directly.

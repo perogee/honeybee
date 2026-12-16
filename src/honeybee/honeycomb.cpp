@@ -1149,7 +1149,69 @@ Honeycomb Read(const std::string& text) {
     return honeycomb;
 }
 
+bool Overlap(const Rect& a, const Rect& b) {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height &&
+           b.y < a.y + a.height;
+}
+
 } // Anonymous namespace
+
+Arrangement ArrangementOf(const Honeycomb& honeycomb) {
+    if (!honeycomb.landscape) {
+        return Arrangement::Portrait;
+    }
+    if (!honeycomb.top_screen || !honeycomb.bottom_screen) {
+        return Arrangement::OneScreen;
+    }
+    const Rect& top = honeycomb.top_screen->rect;
+    const Rect& bottom = honeycomb.bottom_screen->rect;
+    return top.y + top.height <= bottom.y + 1 ? Arrangement::Stacked : Arrangement::SideBySide;
+}
+
+void Arrange(Honeycomb& honeycomb, const Honeycomb& model) {
+    const bool resized = honeycomb.width != model.width || honeycomb.height != model.height;
+    const float scale_x = honeycomb.width > 0 ? model.width / honeycomb.width : 1;
+    const float scale_y = honeycomb.height > 0 ? model.height / honeycomb.height : 1;
+    const auto move = [&](Place& place) {
+        if (!resized) {
+            return;
+        }
+        Rect& rect = place.rect;
+        rect.width = std::min(rect.width, model.width);
+        rect.height = std::min(rect.height, model.height);
+        const float center_x = (rect.x + rect.width / 2) * scale_x;
+        const float center_y = (rect.y + rect.height / 2) * scale_y;
+        rect.x = std::clamp(center_x - rect.width / 2, 0.0f, model.width - rect.width);
+        rect.y = std::clamp(center_y - rect.height / 2, 0.0f, model.height - rect.height);
+    };
+    for (Cell& cell : honeycomb.cells) {
+        move(cell.place);
+    }
+    for (Stack& stack : honeycomb.stacks) {
+        if (stack.place) {
+            move(*stack.place);
+        }
+    }
+    const auto on_screen = [&](const Place& place) {
+        return (model.top_screen && Overlap(place.rect, model.top_screen->rect)) ||
+               (model.bottom_screen && Overlap(place.rect, model.bottom_screen->rect));
+    };
+    move(honeycomb.menu);
+    if (on_screen(honeycomb.menu)) {
+        honeycomb.menu = model.menu;
+    }
+    if (honeycomb.stats) {
+        move(*honeycomb.stats);
+        if (on_screen(*honeycomb.stats) && model.stats) {
+            honeycomb.stats = model.stats;
+        }
+    }
+    honeycomb.landscape = model.landscape;
+    honeycomb.width = model.width;
+    honeycomb.height = model.height;
+    honeycomb.top_screen = model.top_screen;
+    honeycomb.bottom_screen = model.bottom_screen;
+}
 
 std::vector<Rect> CutOut(const Rect& rect, const std::vector<Rect>& holes) {
     std::vector<Rect> pieces{rect};

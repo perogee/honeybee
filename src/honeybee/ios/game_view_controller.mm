@@ -14,6 +14,7 @@
 #import "honeybee/ios/diagnostics.h"
 #import "honeybee/ios/editor_view.h"
 #import "honeybee/ios/game_view_controller.h"
+#import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/stack_settings.h"
@@ -186,10 +187,10 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     NSString* _honeycombId;
     bool _learned;      ///< Something about the honeycomb's game things that isn't saved yet
     NSString* _problem; // To tell when the game runs
-    bool _createHoneycomb;
     bool _editHoneycomb;
-    bool _asking;  // For the kind of the new honeycomb
     bool _telling; // About a problem
+    /// How the screens are laid out at the moment
+    Honeybee::Arrangement _arrangement;
     std::optional<Honeybee::Screens> _placed;
     Honeybee::Sheet _sheet;
     bool _turned; // iOS didn't turn the app, so this does it.
@@ -216,12 +217,10 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 
 - (instancetype)initWithGame:(NSString*)path
                   resolution:(unsigned)resolution
-             createHoneycomb:(bool)create
                editHoneycomb:(bool)edit {
     self = [super initWithNibName:nil bundle:nil];
     _path = [path copy];
     _resolution = resolution;
-    _createHoneycomb = create;
     _editHoneycomb = edit;
     self.modalPresentationStyle = UIModalPresentationFullScreen;
 
@@ -231,7 +230,7 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     auto honeycomb = LoadHoneycomb(_honeycombId, error);
     if (!honeycomb) {
         _problem = @(error.c_str());
-        _honeycombId = DefaultHoneycomb(false, false);
+        _honeycombId = DefaultHoneycomb(Honeybee::Arrangement::Portrait);
         honeycomb = LoadHoneycomb(_honeycombId, error);
     }
     if (honeycomb) {
@@ -347,7 +346,7 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 /// Whether the app is turned the way the honeycomb needs it.
 - (bool)isTurnedRight {
     const CGSize size = self.view.bounds.size;
-    return (size.width > size.height) == _honeycomb.landscape;
+    return (size.width > size.height) == self.honeycomb.landscape;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -412,14 +411,15 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     _controls.frame = _content.bounds;
     _editor.frame = _content.bounds;
 
-    if (_honeycomb.landscape) {
+    if (self.honeycomb.landscape) {
         insets.top = insets.bottom = 0; // There's only the line at the bottom, which hides itself.
     }
     const CGRect area = UIEdgeInsetsInsetRect(_content.bounds, insets);
     if (CGRectIsEmpty(area)) {
         return;
     }
-    _sheet = {_honeycomb,
+    _arrangement = Honeybee::ArrangementOf(self.honeycomb);
+    _sheet = {self.honeycomb,
               {static_cast<float>(area.origin.x), static_cast<float>(area.origin.y),
                static_cast<float>(area.size.width), static_cast<float>(area.size.height)}};
     if (_editor) {
@@ -574,12 +574,7 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         [self leaveApp];
     }
-    if (_asking) {
-        _menuOpen = true;
-        [self setGamePaused:true];
-    } else if (_createHoneycomb) {
-        [self saveNewHoneycomb];
-    } else if (_problem) {
+    if (_problem) {
         [self tell:_problem title:@"Your honeycomb couldn't be opened"];
         _problem = nil;
     } else if (_editHoneycomb) {
@@ -592,65 +587,62 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 
 // Honeycombs ------------------------------------------------------------------------------------
 
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    if (_createHoneycomb && !_asking && !_running) {
-        _asking = true;
-        [self askForOrientation];
-    }
-}
-
-- (void)askForOrientation {
-    __weak GameViewController* weak_self = self;
-    [self ask:@"How do you want to hold the phone?"
-        options:@[ @"Landscape", @"Portrait" ]
-         cancel:@"Cancel"
-           then:^(NSInteger choice) {
-             if (choice == 0) {
-                 [weak_self askForScreens];
-             } else {
-                 [weak_self createHoneycomb:choice < 0 ? nil : DefaultHoneycomb(false, false)];
-             }
-           }];
-}
-
-- (void)askForScreens {
-    __weak GameViewController* weak_self = self;
-    [self ask:@"How many screens do you want to see?"
-        options:@[ @"One", @"Two, side by side" ]
-         cancel:@"Cancel"
-           then:^(NSInteger choice) {
-             [weak_self createHoneycomb:choice < 0 ? nil : DefaultHoneycomb(true, choice == 0)];
-           }];
-}
-
-/// Starts with a copy of one of the default honeycombs. nil if nothing should be created.
-- (void)createHoneycomb:(NSString*)original {
-    _asking = false;
-    _createHoneycomb = original && [self useHoneycomb:original];
-    if (_createHoneycomb && _running) {
-        [self saveNewHoneycomb];
-    }
-    if (_running && !_telling) {
-        [self closeMenu];
-    }
-}
-
 - (void)tellAboutSaving {
     [self tell:@"Maybe the phone is full." title:@"The honeycomb couldn't be saved"];
 }
 
-/// Only when the game runs, because before that it's unknown which one it is.
-- (void)saveNewHoneycomb {
-    _createHoneycomb = false;
-    _honeycomb.game = Honeybee::GetGameId();
-    NSString* identifier = SaveNewHoneycomb(_honeycomb, self.gameFile);
+/// For Continue in the editor of a default honeycomb
+- (void)askForName {
+    if (self.presentedViewController) {
+        return;
+    }
+    UIAlertController* alert =
+        [UIAlertController alertControllerWithTitle:@"New Honeycomb"
+                                            message:nil
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    NSString* suggested = NewHoneycombName(self.gameFile);
+    [alert addTextFieldWithConfigurationHandler:^(UITextField* field) {
+      field.text = suggested;
+      field.placeholder = suggested;
+      field.clearButtonMode = UITextFieldViewModeWhileEditing;
+      field.autocapitalizationType = UITextAutocapitalizationTypeWords;
+    }];
+    __weak GameViewController* weak_self = self;
+    __weak UIAlertController* weak_alert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    UIAlertAction* create = [UIAlertAction
+        actionWithTitle:@"Create"
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction*) {
+                  NSString* typed = [weak_alert.textFields.firstObject.text
+                      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                  [weak_self createHoneycombNamed:typed.length > 0 ? typed : suggested];
+                }];
+    [alert addAction:create];
+    alert.preferredAction = create;
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+/// A copy of the default honeycomb that's open in the editor
+- (void)createHoneycombNamed:(NSString*)name {
+    if (!_editor) {
+        return;
+    }
+    Honeybee::Honeycomb honeycomb = _editor.editor.Get();
+    honeycomb.name = name.UTF8String;
+    honeycomb.game = Honeybee::GetGameId();
+    NSString* identifier = SaveNewHoneycomb(honeycomb, self.gameFile);
     if (!identifier) {
         [self tellAboutSaving];
         return;
     }
     _honeycombId = identifier;
+    _honeycomb = honeycomb;
     RememberHoneycomb(identifier, self.gameFile);
+    _editor.editor.SetSaved(honeycomb.name, honeycomb.game);
+    _editor.locked = NO;
 }
 
 /// Returns whether that worked.
@@ -670,6 +662,7 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     [_controls forgetSwitches];
     if (_editor) {
         _editor.editor.Open(_honeycomb, _sheet);
+        _editor.locked = IsDefaultHoneycomb(identifier);
     }
     _turned = false;
     // Windows that close at the moment would keep the app from turning.
@@ -736,11 +729,15 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     editor.needsAnswer = ^(NSString* what, void (^then)(void)) {
       [weak_self askTo:what then:then];
     };
+    editor.continueTapped = ^{
+      [weak_self askForName];
+    };
     _editor = editor;
     _controls.editing = YES;
     editor.editor.SetHidden(_controls.hiddenCells, _controls.hiddenStacks);
     [_content addSubview:editor];
     [self layOut];
+    editor.locked = IsDefaultHoneycomb(_honeycombId);
 }
 
 /// What the paused game shows on the bottom screen. It only goes on for that the first time.
@@ -825,7 +822,14 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 }
 
 - (void)honeycombChanged:(bool)moved {
-    if (moved) {
+    if (Honeybee::ArrangementOf(self.honeycomb) != _arrangement) {
+        // The screens are shown another way now, maybe with the phone turned.
+        _turned = false;
+        [self layOut];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [self turnApp];
+        });
+    } else if (moved) {
         [_controls moveHoneycomb:self.honeycomb sheet:_sheet];
         [self placeScreens];
     } else {
@@ -834,7 +838,8 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 }
 
 /**
- * The default honeycombs stay as they are: changing one makes a copy for this game.
+ * The default honeycombs stay as they are: changing one makes a copy for this game. That's only
+ * for safety, because the editor of a default one is locked.
  * Returns false if that didn't work.
  */
 - (bool)saveEdits {
@@ -844,6 +849,7 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     Honeybee::Honeycomb honeycomb = _editor.editor.Get();
     NSString* identifier = _honeycombId;
     if (IsDefaultHoneycomb(identifier)) {
+        honeycomb.name = NewHoneycombName(self.gameFile).UTF8String;
         honeycomb.game = Honeybee::GetGameId();
         identifier = SaveNewHoneycomb(honeycomb, self.gameFile);
     } else if (!SaveHoneycomb(honeycomb, identifier)) {
@@ -1055,7 +1061,10 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
                  then:(void (^)(Honeybee::Cell& cell,
                                 const std::vector<Honeybee::Button>& buttons))then {
     std::string error;
-    const auto controller = LoadHoneycomb(DefaultHoneycomb(_honeycomb.landscape, false), error);
+    const auto controller =
+        LoadHoneycomb(DefaultHoneycomb(self.honeycomb.landscape ? Honeybee::Arrangement::SideBySide
+                                                                : Honeybee::Arrangement::Portrait),
+                      error);
     if (!_editor || self.isAsking || !controller) {
         return;
     }
@@ -1290,19 +1299,93 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 // -----------------------------------------------------------------------------------------------
 
 - (void)openEditOptions {
+    if (!_editor || self.presentedViewController) {
+        return;
+    }
+    Arrangements models{};
+    for (std::size_t i = 0; i < models.size(); ++i) {
+        std::string error;
+        auto model = LoadHoneycomb(DefaultHoneycomb(static_cast<Honeybee::Arrangement>(i)), error);
+        if (model) {
+            models[i] = std::move(*model);
+        }
+    }
+    bool can_switch = false;
+    for (HoneycombEntry* entry in HoneycombsFor(Honeybee::GetGameId())) {
+        can_switch |= ![entry.identifier isEqualToString:_honeycombId];
+    }
+    HoneycombOptions* const options =
+        [[HoneycombOptions alloc] initWithModels:models
+                                          chosen:Honeybee::ArrangementOf(self.honeycomb)
+                                       canSwitch:can_switch
+                                          locked:_editor.locked];
     __weak GameViewController* weak_self = self;
-    [self ask:@"Options"
-        options:@[ @"Switch Honeycomb" ]
+    options.arrangementChosen = ^(Honeybee::Arrangement arrangement) {
+      [weak_self arrange:arrangement];
+    };
+    options.switchTapped = ^{
+      [weak_self openHoneycombList];
+    };
+    options.resetTapped = ^{
+      [weak_self askToReset];
+    };
+    SettingsNavigation* const navigation =
+        [[SettingsNavigation alloc] initWithRootViewController:options];
+    if (@available(iOS 15.0, *)) {
+        navigation.sheetPresentationController.detents = @[
+            UISheetPresentationControllerDetent.mediumDetent,
+            UISheetPresentationControllerDetent.largeDetent
+        ];
+    }
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+
+/// Shows the screens another way. The cells stay where they are on the phone, as far as can be.
+- (void)arrange:(Honeybee::Arrangement)arrangement {
+    if (!_editor || arrangement == Honeybee::ArrangementOf(self.honeycomb)) {
+        return;
+    }
+    std::string error;
+    const auto model = LoadHoneycomb(DefaultHoneycomb(arrangement), error);
+    if (!model) {
+        [self tell:@(error.c_str()) title:@"The screens couldn't be changed"];
+        return;
+    }
+    _editor.editor.Arrange(*model);
+    [_editor finishChange];
+}
+
+- (void)askToReset {
+    __weak GameViewController* weak_self = self;
+    [self ask:@"Reset this honeycomb?"
+        options:@[ @"Reset" ]
          cancel:@"Cancel"
            then:^(NSInteger choice) {
              if (choice == 0) {
-                 [weak_self openHoneycombList];
+                 [weak_self resetHoneycomb];
              }
            }];
 }
 
+/// Back to the default honeycomb for how the screens are shown. Undo brings it back.
+- (void)resetHoneycomb {
+    std::string error;
+    const auto model =
+        LoadHoneycomb(DefaultHoneycomb(Honeybee::ArrangementOf(self.honeycomb)), error);
+    if (!_editor || !model) {
+        return;
+    }
+    _editor.editor.Reset(*model);
+    [_controls forgetSwitches];
+    [_editor finishChange];
+    [self layOut];
+}
+
 - (void)openHoneycombList {
     NSArray<HoneycombEntry*>* list = HoneycombsFor(Honeybee::GetGameId());
+    if (list.count == 0) {
+        return;
+    }
     NSMutableArray<NSString*>* names = [NSMutableArray array];
     for (HoneycombEntry* entry in list) {
         const bool current = [entry.identifier isEqualToString:_honeycombId];
@@ -1583,13 +1666,13 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return _honeycomb.landscape ? UIInterfaceOrientationMaskLandscape
-                                : UIInterfaceOrientationMaskPortrait;
+    return self.honeycomb.landscape ? UIInterfaceOrientationMaskLandscape
+                                    : UIInterfaceOrientationMaskPortrait;
 }
 
 - (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
-    return _honeycomb.landscape ? UIInterfaceOrientationLandscapeRight
-                                : UIInterfaceOrientationPortrait;
+    return self.honeycomb.landscape ? UIInterfaceOrientationLandscapeRight
+                                    : UIInterfaceOrientationPortrait;
 }
 
 @end

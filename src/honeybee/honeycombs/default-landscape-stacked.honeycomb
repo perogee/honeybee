@@ -1,0 +1,28 @@
+{
+ "honeycomb": 1,
+ "name": "Default, Landscape, Stacked",
+ "orientation": "landscape",
+ "size": [750, 390],
+ "screens": {
+  "top": {"place": [180, 0, 390, 234], "align": "middle top"},
+  "bottom": {"place": [271, 234, 208, 156], "align": "middle top"}
+ },
+ "menu": {"place": [188, 322, 74, 28], "align": "middle bottom", "opacity": 0.6},
+ "stats": {"place": [616, 2, 130, 34], "align": "right top", "opacity": 0.6},
+ "cells": [
+  {"type": "stick", "interactions": {"drag": "Circle Pad"}, "place": [6, 254, 130, 130], "align": "left bottom", "opacity": 0.45},
+  {"type": "stick", "interactions": {"drag": "C-Stick"}, "place": [664, 144, 80, 80], "align": "right bottom", "opacity": 0.45},
+  {"type": "d-pad", "interactions": {"press": "D-pad"}, "place": [8, 138, 102, 102], "align": "left bottom", "opacity": 0.45},
+  {"type": "button", "interactions": {"press": "L"}, "place": [6, 46, 64, 36], "align": "left middle", "opacity": 0.45},
+  {"type": "button", "interactions": {"press": "ZL"}, "place": [6, 90, 64, 36], "align": "left middle", "opacity": 0.45},
+  {"type": "button", "interactions": {"press": "ZR"}, "place": [680, 90, 64, 36], "align": "right middle", "opacity": 0.45},
+  {"type": "button", "interactions": {"press": "R"}, "place": [680, 46, 64, 36], "align": "right middle", "opacity": 0.45},
+  {"type": "button", "interactions": {"press": "X"}, "place": [656, 238, 46, 46], "align": "right bottom", "opacity": 0.45, "text": "X", "round": true},
+  {"type": "button", "interactions": {"press": "Y"}, "place": [612, 282, 46, 46], "align": "right bottom", "opacity": 0.45, "text": "Y", "round": true},
+  {"type": "button", "interactions": {"press": "A"}, "place": [700, 282, 46, 46], "align": "right bottom", "opacity": 0.45, "text": "A", "round": true},
+  {"type": "button", "interactions": {"press": "B"}, "place": [656, 326, 46, 46], "align": "right bottom", "opacity": 0.45, "text": "B", "round": true},
+  {"type": "button", "interactions": {"press": "Select"}, "place": [190, 358, 70, 28], "align": "middle bottom", "opacity": 0.45, "text": "SELECT", "text size": 12},
+  {"type": "button", "interactions": {"press": "Home"}, "place": [490, 322, 70, 28], "align": "middle bottom", "opacity": 0.45, "text": "HOME", "text size": 12},
+  {"type": "button", "interactions": {"press": "Start"}, "place": [490, 358, 70, 28], "align": "middle bottom", "opacity": 0.45, "text": "START", "text size": 12}
+ ]
+}

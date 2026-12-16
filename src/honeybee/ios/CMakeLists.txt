@@ -8,6 +8,7 @@ set(SOURCES
     editor_view.mm
     game_list_controller.mm
     game_view_controller.mm
+    honeycomb_options.mm
     honeycomb_store.mm
     main.mm
     own_keyboard.mm
@@ -25,6 +26,7 @@ add_executable(honeybee
     game_list_controller.h
     game_view_controller.h
     gravity_check.h
+    honeycomb_options.h
     honeycomb_store.h
     own_keyboard.h
     rows_controller.h

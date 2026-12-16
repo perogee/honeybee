@@ -215,6 +215,8 @@ void KeepInside(UIView* view, CGRect room) {
     UIButton* _add;
     UIButton* _undo;
     UIButton* _back;
+    NSArray<UIButton*>* _lockedButtons;
+    UIView* _cover; ///< While it's locked
     bool _barMoved;
     std::vector<Editor::Item> _shownSelection; ///< For selectionChanged
 
@@ -310,6 +312,7 @@ void KeepInside(UIView* view, CGRect room) {
                   action:@selector(tapOptions)
         forControlEvents:UIControlEventTouchUpInside];
     _mainButtons = MakeBarRow(@[ _exit, _add, _undo, list, play, options ], 344);
+    _lockedButtons = @[ _add, list, play ];
 
     NSMutableArray<UIButton*>* steps = [NSMutableArray array];
     NSArray<NSString*>* const directions = @[ @"left", @"up", @"down", @"right" ];
@@ -340,6 +343,61 @@ void KeepInside(UIView* view, CGRect room) {
     [_bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(dragBar:)]];
     [self addSubview:_bar];
+}
+
+- (void)setLocked:(BOOL)locked {
+    _locked = locked;
+    [_cover removeFromSuperview];
+    _cover = nil;
+    if (locked) {
+        _editor.Deselect();
+        _cover = [self makeCover];
+        [self insertSubview:_cover belowSubview:_bar];
+    }
+    [self refresh];
+}
+
+- (UIView*)makeCover {
+    UIView* cover = [[UIView alloc] initWithFrame:self.bounds];
+    cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    cover.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+
+    UILabel* text = [[UILabel alloc] init];
+    text.text = @"Currently running the default honeycomb. Editing will create a new honeycomb.";
+    text.textColor = UIColor.whiteColor;
+    text.textAlignment = NSTextAlignmentCenter;
+    text.numberOfLines = 0;
+    text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+
+    UIButton* go = [UIButton buttonWithType:UIButtonTypeSystem];
+    [go setTitle:@"Continue" forState:UIControlStateNormal];
+    [go setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    go.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    go.backgroundColor = MarkColor();
+    go.layer.cornerRadius = 10;
+    [go addTarget:self action:@selector(tapContinue) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView* column = [[UIStackView alloc] initWithArrangedSubviews:@[ text, go ]];
+    column.axis = UILayoutConstraintAxisVertical;
+    column.alignment = UIStackViewAlignmentCenter;
+    column.spacing = 18;
+    column.translatesAutoresizingMaskIntoConstraints = NO;
+    [cover addSubview:column];
+    [NSLayoutConstraint activateConstraints:@[
+        [column.centerXAnchor constraintEqualToAnchor:cover.centerXAnchor],
+        [column.centerYAnchor constraintEqualToAnchor:cover.centerYAnchor],
+        [column.widthAnchor constraintLessThanOrEqualToConstant:320],
+        [column.widthAnchor constraintLessThanOrEqualToAnchor:cover.widthAnchor constant:-40],
+        [go.widthAnchor constraintEqualToConstant:180],
+        [go.heightAnchor constraintEqualToConstant:46],
+    ]];
+    return cover;
+}
+
+- (void)tapContinue {
+    if (self.continueTapped) {
+        self.continueTapped();
+    }
 }
 
 - (void)fitBar {
@@ -653,7 +711,10 @@ void KeepInside(UIView* view, CGRect room) {
         }
     }
 
-    _undo.enabled = _editor.CanUndo();
+    _undo.enabled = _editor.CanUndo() && !_locked;
+    for (UIButton* button in _lockedButtons) {
+        button.enabled = !_locked;
+    }
     [_exit setTitle:open ? @"Back" : @"Exit" forState:UIControlStateNormal];
     [_exit setImage:open ? [UIImage systemImageNamed:@"chevron.left"] : nil
            forState:UIControlStateNormal];

@@ -6,7 +6,6 @@
 #import "honeybee/ios/diagnostics.h"
 #import "honeybee/ios/game_list_controller.h"
 #import "honeybee/ios/game_view_controller.h"
-#import "honeybee/ios/honeycomb_store.h"
 
 namespace {
 
@@ -53,30 +52,21 @@ bool IsGame(NSString* name) {
 
 /// What can be chosen for one game.
 @interface GameOptions : UITableViewController <UIPickerViewDataSource, UIPickerViewDelegate>
-- (instancetype)initWithGame:(NSString*)game play:(void (^)(bool create))play;
+- (instancetype)initWithGame:(NSString*)game edit:(void (^)(void))edit;
 @end
 
 @implementation GameOptions {
     NSString* _game;
-    void (^_play)(bool create);
+    void (^_edit)(void);
     bool _picking; // The resolution
 }
 
-- (instancetype)initWithGame:(NSString*)game play:(void (^)(bool create))play {
+- (instancetype)initWithGame:(NSString*)game edit:(void (^)(void))edit {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     _game = [game copy];
-    _play = play;
+    _edit = edit;
     self.title = game.stringByDeletingPathExtension;
     return self;
-}
-
-- (bool)hasHoneycomb {
-    return !IsDefaultHoneycomb(RememberedHoneycomb(_game));
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self.tableView reloadData]; // It may have a honeycomb now.
 }
 
 - (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
@@ -88,7 +78,7 @@ bool IsGame(NSString* name) {
     if (indexPath.row == 0) {
         UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
                                                        reuseIdentifier:nil];
-        cell.textLabel.text = self.hasHoneycomb ? @"Edit Honeycomb" : @"Create Honeycomb";
+        cell.textLabel.text = @"Edit Honeycomb";
         cell.textLabel.textColor = self.view.tintColor;
         return cell;
     }
@@ -123,7 +113,7 @@ bool IsGame(NSString* name) {
 - (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.row == 0) {
-        _play(!self.hasHoneycomb);
+        _edit();
     } else if (indexPath.row == 1) {
         _picking = !_picking;
         NSIndexPath* const picker = [NSIndexPath indexPathForRow:2 inSection:0];
@@ -324,15 +314,14 @@ bool IsGame(NSString* name) {
 
 - (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    [self play:_games[static_cast<NSUInteger>(indexPath.row)] createHoneycomb:false edit:false];
+    [self play:_games[static_cast<NSUInteger>(indexPath.row)] edit:false];
 }
 
-- (void)play:(NSString*)name createHoneycomb:(bool)create edit:(bool)edit {
+- (void)play:(NSString*)name edit:(bool)edit {
     NSString* path = [GamesFolder() stringByAppendingPathComponent:name];
     GameViewController* game =
         [[GameViewController alloc] initWithGame:path
                                       resolution:static_cast<unsigned>(ResolutionOf(name))
-                                 createHoneycomb:create
                                    editHoneycomb:edit];
     [self presentViewController:game animated:YES completion:nil];
 }
@@ -363,10 +352,8 @@ bool IsGame(NSString* name) {
 - (void)openOptions:(NSString*)name {
     __weak GameListController* weak_self = self;
     GameOptions* options = [[GameOptions alloc] initWithGame:name
-                                                        play:^(bool create) {
-                                                          [weak_self play:name
-                                                              createHoneycomb:create
-                                                                         edit:!create];
+                                                        edit:^{
+                                                          [weak_self play:name edit:true];
                                                         }];
     [self.navigationController pushViewController:options animated:YES];
 }

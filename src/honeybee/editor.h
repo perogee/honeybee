@@ -153,6 +153,11 @@ public:
     /// The phone was turned, or something like that.
     void SetSheet(const Sheet& sheet);
 
+    /// Shows the screens the way `model` does (see Arrange in honeycomb.h).
+    void Arrange(const Honeycomb& model);
+    /// Takes the model's screens, cells and stacks. Keeps the name, the images and game things.
+    void Reset(const Honeycomb& model);
+
     const Honeycomb& Get() const {
         return honeycomb;
     }

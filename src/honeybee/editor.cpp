@@ -592,6 +592,25 @@ void Editor::SetSheet(const Sheet& new_sheet) {
     sheet = new_sheet;
 }
 
+void Editor::Arrange(const Honeycomb& model) {
+    LetGo();
+    Remember();
+    Honeybee::Arrange(honeycomb, model);
+}
+
+void Editor::Reset(const Honeycomb& model) {
+    LetGo();
+    Remember();
+    selection.clear();
+    open.reset();
+    Honeycomb reset = model;
+    reset.name = std::move(honeycomb.name);
+    reset.game = honeycomb.game;
+    reset.images = std::move(honeycomb.images);
+    reset.game_things = std::move(honeycomb.game_things);
+    honeycomb = std::move(reset);
+}
+
 namespace {
 
 /// The place of an item, as a const pointer for a const honeycomb.

@@ -17,17 +17,20 @@
 @property(nonatomic, copy) NSString* name;
 @end
 
-/// The default honeycomb for a way to hold the phone. One screen is only there for landscape.
-NSString* DefaultHoneycomb(bool landscape, bool one_screen);
+/// The default honeycomb for a way of showing the screens
+NSString* DefaultHoneycomb(Honeybee::Arrangement arrangement);
 
-/// All that a game can use, the default ones first.
+/// The saved ones that a game can use. The default ones aren't in it.
 NSArray<HoneycombEntry*>* HoneycombsFor(u64 game);
+
+/// A name that a new honeycomb for the game can have, like "Honeycomb 2"
+NSString* NewHoneycombName(NSString* game_file);
 
 /// Returns nothing if that's not possible, and why in `error`.
 std::optional<Honeybee::Honeycomb> LoadHoneycomb(NSString* identifier, std::string& error);
 
-/// Saves a new honeycomb for the game and gives it a name. Returns its ID, or nil if that failed.
-NSString* SaveNewHoneycomb(Honeybee::Honeycomb& honeycomb, NSString* game_file);
+/// Saves a new honeycomb for the game. Returns its ID, or nil if that failed.
+NSString* SaveNewHoneycomb(const Honeybee::Honeycomb& honeycomb, NSString* game_file);
 
 /// The default ones can't be changed.
 bool IsDefaultHoneycomb(NSString* identifier);
