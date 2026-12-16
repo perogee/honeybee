@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.5",
-          "buildVersion": "1.0.5",
-          "date": "2026-12-16T10:53:12Z",
-          "localizedDescription": "Precise crop boxes\n\n- Crop boxes for mirrors and touch regions have handles on the corners and sides\n- Drag inside a box to move it\n- A grid of 4, 8 or 16 pixels that the box snaps to\n- Shows where the box is in the 3DS's pixels, and Clear starts over",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.5/Honeybee.ipa",
-          "size": 10382943,
+          "version": "1.0.6",
+          "buildVersion": "1.0.6",
+          "date": "2026-12-16T15:53:13Z",
+          "localizedDescription": "Color checks, fonts and buttons without a background\n\n- Buttons: the Invisible switch is now No Background. The text or image stays, the fill and frame go.\n- Invisible Button is its own cell, with no look options.\n- Fonts: text can use any font on the phone, or a TTF/OTF file imported into the honeycomb with Import Font.\n- Behavior triggers: new Color mode in the picker. Pick one pixel, then use \"is this color\" or \"isn't this color\".\n- Color Precision Threshold: tap the color circle in a trigger line to set how close the color has to be.",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.6/Honeybee.ipa",
+          "size": 10411305,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.5",
-      "versionDate": "2026-12-16T10:53:12Z",
-      "versionDescription": "Precise crop boxes\n\n- Crop boxes for mirrors and touch regions have handles on the corners and sides\n- Drag inside a box to move it\n- A grid of 4, 8 or 16 pixels that the box snaps to\n- Shows where the box is in the 3DS's pixels, and Clear starts over",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.5/Honeybee.ipa",
-      "size": 10382943
+      "version": "1.0.6",
+      "versionDate": "2026-12-16T15:53:13Z",
+      "versionDescription": "Color checks, fonts and buttons without a background\n\n- Buttons: the Invisible switch is now No Background. The text or image stays, the fill and frame go.\n- Invisible Button is its own cell, with no look options.\n- Fonts: text can use any font on the phone, or a TTF/OTF file imported into the honeycomb with Import Font.\n- Behavior triggers: new Color mode in the picker. Pick one pixel, then use \"is this color\" or \"isn't this color\".\n- Color Precision Threshold: tap the color circle in a trigger line to set how close the color has to be.",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.6/Honeybee.ipa",
+      "size": 10411305
     }
   ],
   "news": []
