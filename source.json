@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.4",
-          "buildVersion": "1.0.4",
-          "date": "2026-12-16T10:02:52Z",
-          "localizedDescription": "Keep a layout for each orientation\n\n- Each honeycomb keeps its own layout for portrait, one screen, side by side and stacked, and shows it again when you switch back\n- A new orientation starts from its default layout, or you can import the current one\n- Options have Reset Current Layout and Reset Honeycomb",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.4/Honeybee.ipa",
-          "size": 10380365,
+          "version": "1.0.5",
+          "buildVersion": "1.0.5",
+          "date": "2026-12-16T10:53:12Z",
+          "localizedDescription": "Precise crop boxes\n\n- Crop boxes for mirrors and touch regions have handles on the corners and sides\n- Drag inside a box to move it\n- A grid of 4, 8 or 16 pixels that the box snaps to\n- Shows where the box is in the 3DS's pixels, and Clear starts over",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.5/Honeybee.ipa",
+          "size": 10382943,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.4",
-      "versionDate": "2026-12-16T10:02:52Z",
-      "versionDescription": "Keep a layout for each orientation\n\n- Each honeycomb keeps its own layout for portrait, one screen, side by side and stacked, and shows it again when you switch back\n- A new orientation starts from its default layout, or you can import the current one\n- Options have Reset Current Layout and Reset Honeycomb",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.4/Honeybee.ipa",
-      "size": 10380365
+      "version": "1.0.5",
+      "versionDate": "2026-12-16T10:53:12Z",
+      "versionDescription": "Precise crop boxes\n\n- Crop boxes for mirrors and touch regions have handles on the corners and sides\n- Drag inside a box to move it\n- A grid of 4, 8 or 16 pixels that the box snaps to\n- Shows where the box is in the 3DS's pixels, and Clear starts over",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.5/Honeybee.ipa",
+      "size": 10382943
     }
   ],
   "news": []
