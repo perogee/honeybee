@@ -20,5 +20,6 @@ using Arrangements = std::array<Honeybee::Honeycomb, Honeybee::NumArrangements>;
                         locked:(bool)locked;
 @property(nonatomic, copy) void (^arrangementChosen)(Honeybee::Arrangement arrangement);
 @property(nonatomic, copy) void (^switchTapped)(void);
+@property(nonatomic, copy) void (^resetLayoutTapped)(void);
 @property(nonatomic, copy) void (^resetTapped)(void);
 @end

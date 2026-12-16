@@ -592,23 +592,23 @@ void Editor::SetSheet(const Sheet& new_sheet) {
     sheet = new_sheet;
 }
 
-void Editor::Arrange(const Honeycomb& model) {
-    LetGo();
-    Remember();
-    Honeybee::Arrange(honeycomb, model);
-}
-
-void Editor::Reset(const Honeycomb& model) {
+void Editor::SwitchLayout(const Honeycomb& model, bool import) {
     LetGo();
     Remember();
     selection.clear();
     open.reset();
-    Honeycomb reset = model;
-    reset.name = std::move(honeycomb.name);
-    reset.game = honeycomb.game;
-    reset.images = std::move(honeycomb.images);
-    reset.game_things = std::move(honeycomb.game_things);
-    honeycomb = std::move(reset);
+    Honeybee::SwitchLayout(honeycomb, model, import);
+}
+
+void Editor::Reset(const Honeycomb& model, bool only_shown) {
+    LetGo();
+    Remember();
+    selection.clear();
+    open.reset();
+    Show(honeycomb, LayoutOf(model));
+    if (!only_shown) {
+        honeycomb.layouts.clear();
+    }
 }
 
 namespace {
@@ -1825,6 +1825,15 @@ bool Editor::IsTaken(const std::string& name) const {
     return FindThing(honeycomb, name) || FindGameThing(honeycomb, name);
 }
 
+/// Game things are in all layouts, so their names can't be anywhere else.
+bool Editor::IsTakenAnywhere(const std::string& name) const {
+    return IsTaken(name) || std::ranges::any_of(honeycomb.layouts, [&name](const auto& entry) {
+               const Layout& layout = entry.second;
+               return std::ranges::find(layout.cells, name, &Cell::name) != layout.cells.end() ||
+                      std::ranges::find(layout.stacks, name, &Stack::name) != layout.stacks.end();
+           });
+}
+
 std::string Editor::AddGameThing(GameThing thing) {
     const auto is_same = [&](const GameThing& other) {
         return thing.top == other.top &&
@@ -1843,7 +1852,7 @@ std::string Editor::AddGameThing(GameThing thing) {
     if (used >= static_cast<std::ptrdiff_t>(MaxGameThings)) {
         return {};
     }
-    for (int number = 1; thing.name.empty() || IsTaken(thing.name); ++number) {
+    for (int number = 1; thing.name.empty() || IsTakenAnywhere(thing.name); ++number) {
         thing.name = "Game " + std::to_string(number);
     }
     for (const GameThing& other : honeycomb.game_things) {
@@ -1861,7 +1870,7 @@ std::string Editor::AddMemoryThing() {
     if (used >= static_cast<std::ptrdiff_t>(MaxGameThings)) {
         return {};
     }
-    for (int number = 1; thing.name.empty() || IsTaken(thing.name); ++number) {
+    for (int number = 1; thing.name.empty() || IsTakenAnywhere(thing.name); ++number) {
         thing.name = "Memory " + std::to_string(number);
     }
     honeycomb.game_things.push_back(std::move(thing));

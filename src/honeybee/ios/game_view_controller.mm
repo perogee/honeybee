@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #import <AVFoundation/AVFoundation.h>
 #import <PhotosUI/PhotosUI.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -1326,8 +1327,11 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     options.switchTapped = ^{
       [weak_self openHoneycombList];
     };
+    options.resetLayoutTapped = ^{
+      [weak_self askToReset:true];
+    };
     options.resetTapped = ^{
-      [weak_self askToReset];
+      [weak_self askToReset:false];
     };
     SettingsNavigation* const navigation =
         [[SettingsNavigation alloc] initWithRootViewController:options];
@@ -1340,42 +1344,69 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     [self presentViewController:navigation animated:YES completion:nil];
 }
 
-/// Shows the screens another way. The cells stay where they are on the phone, as far as can be.
+/**
+ * Shows the screens another way, with the layout that was left there. If there's none yet, it's the
+ * default one, or the one shown now moved over: that's asked if this one has cells of its own.
+ */
 - (void)arrange:(Honeybee::Arrangement)arrangement {
     if (!_editor || arrangement == Honeybee::ArrangementOf(self.honeycomb)) {
         return;
     }
     std::string error;
     const auto model = LoadHoneycomb(DefaultHoneycomb(arrangement), error);
-    if (!model) {
+    const auto shown_model =
+        LoadHoneycomb(DefaultHoneycomb(Honeybee::ArrangementOf(self.honeycomb)), error);
+    if (!model || !shown_model) {
         [self tell:@(error.c_str()) title:@"The screens couldn't be changed"];
         return;
     }
-    _editor.editor.Arrange(*model);
-    [_editor finishChange];
-}
-
-- (void)askToReset {
+    if (self.honeycomb.layouts.contains(arrangement) ||
+        !Honeybee::HasOwnCells(self.honeycomb, *shown_model)) {
+        [self switchLayout:*model import:false];
+        return;
+    }
     __weak GameViewController* weak_self = self;
-    [self ask:@"Reset this honeycomb?"
-        options:@[ @"Reset" ]
+    auto shared = std::make_shared<Honeybee::Honeycomb>(std::move(*model));
+    [self ask:@"New Layout"
+        options:@[ @"Start from Default", @"Import Current Layout" ]
          cancel:@"Cancel"
            then:^(NSInteger choice) {
-             if (choice == 0) {
-                 [weak_self resetHoneycomb];
+             if (choice >= 0) {
+                 [weak_self switchLayout:*shared import:choice == 1];
              }
            }];
 }
 
-/// Back to the default honeycomb for how the screens are shown. Undo brings it back.
-- (void)resetHoneycomb {
+- (void)switchLayout:(const Honeybee::Honeycomb&)model import:(bool)import {
+    if (!_editor) {
+        return;
+    }
+    _editor.editor.SwitchLayout(model, import);
+    [_controls forgetSwitches];
+    [_editor finishChange];
+}
+
+- (void)askToReset:(bool)only_layout {
+    __weak GameViewController* weak_self = self;
+    [self ask:only_layout ? @"Reset this layout?" : @"Reset all layouts of this honeycomb?"
+        options:@[ @"Reset" ]
+         cancel:@"Cancel"
+           then:^(NSInteger choice) {
+             if (choice == 0) {
+                 [weak_self reset:only_layout];
+             }
+           }];
+}
+
+/// Back to the default layout for how the screens are shown. Undo brings it back.
+- (void)reset:(bool)only_layout {
     std::string error;
     const auto model =
         LoadHoneycomb(DefaultHoneycomb(Honeybee::ArrangementOf(self.honeycomb)), error);
     if (!_editor || !model) {
         return;
     }
-    _editor.editor.Reset(*model);
+    _editor.editor.Reset(*model, only_layout);
     [_controls forgetSwitches];
     [_editor finishChange];
     [self layOut];

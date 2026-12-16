@@ -862,7 +862,7 @@ void GameThingReader::SetHoneycomb(const Honeycomb& honeycomb) {
     };
     for (std::size_t i = 0; i < honeycomb.game_things.size(); ++i) {
         const GameThing& thing = honeycomb.game_things[i];
-        if (!IsUsed(honeycomb, thing)) {
+        if (!IsUsedHere(honeycomb, thing)) {
             continue;
         }
         const u64 id = GetNumberId(thing);

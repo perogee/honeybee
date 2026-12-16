@@ -273,6 +273,28 @@ constexpr int MaxNumber = 999999999; ///< For checks
 constexpr float MaxPicturePixels = 4096;
 constexpr std::size_t MaxFileSize = 16 * 1024 * 1024;
 
+/// How the 3DS's screens are shown
+enum class Arrangement {
+    Portrait,
+    OneScreen,  ///< Landscape, only the top screen
+    SideBySide, ///< Landscape
+    Stacked,    ///< Landscape, a big top screen over a small bottom one
+};
+constexpr std::size_t NumArrangements = 4;
+
+/// Where everything is for one arrangement of the screens
+struct Layout {
+    bool landscape = false;
+    float width = 0;
+    float height = 0;
+    std::optional<Place> top_screen;
+    std::optional<Place> bottom_screen;
+    Place menu;
+    std::optional<Place> stats;
+    std::vector<Cell> cells;
+    std::vector<Stack> stacks;
+};
+
 struct Honeycomb {
     std::string name;
     u64 game = 0; ///< The title ID of the game it's for. 0 = any
@@ -287,16 +309,8 @@ struct Honeycomb {
     std::vector<Stack> stacks;
     std::map<std::string, std::string> images; ///< Files in Base64
     std::vector<GameThing> game_things;        ///< That checks are about
+    std::map<Arrangement, Layout> layouts;     ///< Of the other arrangements, as they were left
 };
-
-/// How the 3DS's screens are shown
-enum class Arrangement {
-    Portrait,
-    OneScreen,  ///< Landscape, only the top screen
-    SideBySide, ///< Landscape
-    Stacked,    ///< Landscape, a big top screen over a small bottom one
-};
-constexpr std::size_t NumArrangements = 4;
 
 Arrangement ArrangementOf(const Honeycomb& honeycomb);
 
@@ -306,6 +320,20 @@ Arrangement ArrangementOf(const Honeycomb& honeycomb);
  * the same, unless they'd lie on a screen; then they go where the model has them.
  */
 void Arrange(Honeycomb& honeycomb, const Honeycomb& model);
+
+/// What's shown now
+Layout LayoutOf(const Honeycomb& honeycomb);
+void Show(Honeycomb& honeycomb, Layout layout);
+
+/**
+ * Shows the layout for the arrangement of `model`, and keeps the one shown for later. If there's
+ * none for it yet, it starts as the model's, or with `import` as the one shown now, moved onto the
+ * model's screens.
+ */
+void SwitchLayout(Honeycomb& honeycomb, const Honeycomb& model, bool import);
+
+/// Whether it has cells that `model` doesn't, wherever they are. They'd be gone with its layout.
+bool HasOwnCells(const Honeycomb& honeycomb, const Honeycomb& model);
 
 /// The buttons and what they're called, in a good order for lists
 const std::vector<std::pair<std::string, Button>>& GetButtonNames();
@@ -327,8 +355,10 @@ std::optional<Thing> FindThing(const Honeycomb& honeycomb, const std::string& na
 /// nullptr if there's none with that name
 const GameThing* FindGameThing(const Honeycomb& honeycomb, const std::string& name);
 
-/// Whether a check is about it
+/// Whether a check is about it, in any of the layouts
 bool IsUsed(const Honeycomb& honeycomb, const GameThing& thing);
+/// Only in the one that's shown
+bool IsUsedHere(const Honeycomb& honeycomb, const GameThing& thing);
 
 /// The stack a cell is in.
 std::optional<std::size_t> StackOf(const Honeycomb& honeycomb, std::size_t cell);

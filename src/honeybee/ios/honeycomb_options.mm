@@ -125,15 +125,21 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
         };
     }
     [self addRowTo:section cell:switch_row tapped:switch_tapped];
-    UITableViewCell* reset = [self cellWithText:@"Reset Honeycomb" detail:nil];
-    reset.textLabel.textColor = _locked ? UIColor.secondaryLabelColor : UIColor.systemRedColor;
-    void (^reset_tapped)(void) = nil;
-    if (!_locked) {
-        reset_tapped = ^{
-          [weak_self close:weak_self.resetTapped];
-        };
-    }
-    [self addRowTo:section cell:reset tapped:reset_tapped];
+    const bool locked = _locked;
+    const auto add_reset = [&](NSString* text, void (^tapped)(void)) {
+        UITableViewCell* reset = [self cellWithText:text detail:nil];
+        reset.textLabel.textColor = locked ? UIColor.secondaryLabelColor : UIColor.systemRedColor;
+        if (locked) {
+            tapped = nil;
+        }
+        [self addRowTo:section cell:reset tapped:tapped];
+    };
+    add_reset(@"Reset Current Layout", ^{
+      [weak_self close:weak_self.resetLayoutTapped];
+    });
+    add_reset(@"Reset Honeycomb", ^{
+      [weak_self close:weak_self.resetTapped];
+    });
 }
 
 - (void)choose:(Honeybee::Arrangement)arrangement {

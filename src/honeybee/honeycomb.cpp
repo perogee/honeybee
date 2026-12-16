@@ -1074,27 +1074,8 @@ void CheckNames(const Honeycomb& honeycomb) {
     }
 }
 
-Honeycomb Read(const std::string& text) {
-    if (text.size() > MaxFileSize) {
-        throw Problem{"The file is too big."};
-    }
-    const Json json = Json::parse(text, nullptr, false);
-    if (!json.is_object() || !json.contains("honeycomb")) {
-        throw Problem{"This isn't a honeycomb."};
-    }
-    if (GetNumber(json["honeycomb"], "honeycomb", 1, 1000000) > Format) {
-        throw Problem{"This was made with a newer version of Honeybee."};
-    }
-
-    Honeycomb honeycomb;
-    honeycomb.name = GetText(Get(json, "name"), "name");
-    if (json.contains("game")) {
-        const std::string game = GetText(json["game"], "game");
-        if (game.size() != 16 || game.find_first_not_of("0123456789ABCDEF") != std::string::npos) {
-            throw Problem{"\"game\" isn't a title ID."};
-        }
-        honeycomb.game = std::stoull(game, nullptr, 16);
-    }
+/// All that's part of a layout. The checks come later, once the game things are there.
+void ReadLayout(const Json& json, Honeycomb& honeycomb) {
     const std::string orientation = GetText(Get(json, "orientation"), "orientation");
     if (orientation != "portrait" && orientation != "landscape") {
         throw Problem{"Honeybee doesn't know \"" + orientation + "\"."};
@@ -1123,6 +1104,36 @@ Honeycomb Read(const std::string& text) {
         honeycomb.stats = ReadPlace(json["stats"]);
     }
 
+    ReadCells(Get(json, "cells"), std::nullopt, 0, honeycomb);
+    if (std::ranges::count(honeycomb.cells, CellType::Mirror, &Cell::type) >
+        static_cast<std::ptrdiff_t>(Screens::MaxMirrors)) {
+        throw Problem{"There are too many mirrors."};
+    }
+}
+
+Honeycomb Read(const std::string& text) {
+    if (text.size() > MaxFileSize) {
+        throw Problem{"The file is too big."};
+    }
+    const Json json = Json::parse(text, nullptr, false);
+    if (!json.is_object() || !json.contains("honeycomb")) {
+        throw Problem{"This isn't a honeycomb."};
+    }
+    if (GetNumber(json["honeycomb"], "honeycomb", 1, 1000000) > Format) {
+        throw Problem{"This was made with a newer version of Honeybee."};
+    }
+
+    Honeycomb honeycomb;
+    honeycomb.name = GetText(Get(json, "name"), "name");
+    if (json.contains("game")) {
+        const std::string game = GetText(json["game"], "game");
+        if (game.size() != 16 || game.find_first_not_of("0123456789ABCDEF") != std::string::npos) {
+            throw Problem{"\"game\" isn't a title ID."};
+        }
+        honeycomb.game = std::stoull(game, nullptr, 16);
+    }
+    ReadLayout(json, honeycomb);
+
     if (json.contains("images")) {
         if (!json["images"].is_object()) {
             throw Problem{"\"images\" isn't a list of them."};
@@ -1140,12 +1151,29 @@ Honeycomb Read(const std::string& text) {
             honeycomb.game_things.push_back(ReadGameThing(thing));
         }
     }
-    ReadCells(Get(json, "cells"), std::nullopt, 0, honeycomb);
-    if (std::ranges::count(honeycomb.cells, CellType::Mirror, &Cell::type) >
-        static_cast<std::ptrdiff_t>(Screens::MaxMirrors)) {
-        throw Problem{"There are too many mirrors."};
-    }
     CheckNames(honeycomb);
+
+    if (json.contains("other layouts")) {
+        const Json& layouts = json["other layouts"];
+        if (!layouts.is_array() || layouts.size() >= NumArrangements) {
+            throw Problem{"\"other layouts\" isn't a list, or it's too long."};
+        }
+        for (const Json& entry : layouts) {
+            Honeycomb other;
+            ReadLayout(entry, other);
+            // It shares those.
+            other.images.swap(honeycomb.images);
+            other.game_things.swap(honeycomb.game_things);
+            CheckNames(other);
+            other.images.swap(honeycomb.images);
+            other.game_things.swap(honeycomb.game_things);
+            const Arrangement arrangement = ArrangementOf(other);
+            if (arrangement == ArrangementOf(honeycomb) ||
+                !honeycomb.layouts.emplace(arrangement, LayoutOf(other)).second) {
+                throw Problem{"Two layouts show the screens the same way."};
+            }
+        }
+    }
     return honeycomb;
 }
 
@@ -1213,6 +1241,69 @@ void Arrange(Honeycomb& honeycomb, const Honeycomb& model) {
     honeycomb.bottom_screen = model.bottom_screen;
 }
 
+Layout LayoutOf(const Honeycomb& honeycomb) {
+    return {honeycomb.landscape,  honeycomb.width,         honeycomb.height,
+            honeycomb.top_screen, honeycomb.bottom_screen, honeycomb.menu,
+            honeycomb.stats,      honeycomb.cells,         honeycomb.stacks};
+}
+
+void Show(Honeycomb& honeycomb, Layout layout) {
+    honeycomb.landscape = layout.landscape;
+    honeycomb.width = layout.width;
+    honeycomb.height = layout.height;
+    honeycomb.top_screen = std::move(layout.top_screen);
+    honeycomb.bottom_screen = std::move(layout.bottom_screen);
+    honeycomb.menu = std::move(layout.menu);
+    honeycomb.stats = std::move(layout.stats);
+    honeycomb.cells = std::move(layout.cells);
+    honeycomb.stacks = std::move(layout.stacks);
+}
+
+void SwitchLayout(Honeycomb& honeycomb, const Honeycomb& model, bool import) {
+    const Arrangement from = ArrangementOf(honeycomb);
+    const Arrangement to = ArrangementOf(model);
+    if (from == to) {
+        return;
+    }
+    Layout left = LayoutOf(honeycomb);
+    if (const auto it = honeycomb.layouts.find(to); it != honeycomb.layouts.end()) {
+        Show(honeycomb, std::move(it->second));
+        honeycomb.layouts.erase(it);
+    } else if (import) {
+        Arrange(honeycomb, model);
+    } else {
+        Show(honeycomb, LayoutOf(model));
+    }
+    honeycomb.layouts.insert_or_assign(from, std::move(left));
+}
+
+bool HasOwnCells(const Honeycomb& honeycomb, const Honeycomb& model) {
+    // What a cell is, without where it is
+    const auto key = [](const Cell& cell) {
+        std::string text = std::to_string(static_cast<int>(cell.type)) + '|' + cell.text + '|' +
+                           cell.image + '|' + (cell.invisible ? "i" : "") + '|' +
+                           std::to_string(cell.hook.checks.size()) + '|' +
+                           std::to_string(cell.triggers.size());
+        for (const Interaction& interaction : cell.interactions) {
+            text += '|' + std::to_string(static_cast<int>(interaction.kind)) + ':' +
+                    Describe(interaction.roots);
+        }
+        return text;
+    };
+    std::multiset<std::string> theirs;
+    for (const Cell& cell : model.cells) {
+        theirs.insert(key(cell));
+    }
+    for (const Cell& cell : honeycomb.cells) {
+        const auto it = theirs.find(key(cell));
+        if (it == theirs.end()) {
+            return true;
+        }
+        theirs.erase(it);
+    }
+    return honeycomb.stacks.size() > model.stacks.size();
+}
+
 std::vector<Rect> CutOut(const Rect& rect, const std::vector<Rect>& holes) {
     std::vector<Rect> pieces{rect};
     for (const Rect& hole : holes) {
@@ -1263,18 +1354,9 @@ std::optional<Honeycomb> ReadHoneycomb(const std::string& text, std::string& err
     }
 }
 
-std::string WriteHoneycomb(const Honeycomb& honeycomb) {
-    Json json;
-    const bool has_game_things = std::ranges::any_of(
-        honeycomb.game_things, [&](const GameThing& thing) { return IsUsed(honeycomb, thing); });
-    json["honeycomb"] = has_game_things ? Format : FormatWithoutGameThings;
-    json["name"] = honeycomb.name;
-    if (honeycomb.game != 0) {
-        std::array<char, 17> game{};
-        std::snprintf(game.data(), game.size(), "%016llX",
-                      static_cast<unsigned long long>(honeycomb.game));
-        json["game"] = game.data();
-    }
+namespace {
+
+void WriteLayout(Json& json, const Honeycomb& honeycomb) {
     json["orientation"] = honeycomb.landscape ? "landscape" : "portrait";
     json["size"] = {Tidy(honeycomb.width), Tidy(honeycomb.height)};
     if (honeycomb.top_screen) {
@@ -1288,8 +1370,37 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
         json["stats"] = WritePlace(*honeycomb.stats);
     }
     json["cells"] = WriteCells(honeycomb, std::nullopt, 0, honeycomb.cells.size());
+}
+
+} // Anonymous namespace
+
+std::string WriteHoneycomb(const Honeycomb& honeycomb) {
+    Json json;
+    const bool has_game_things = std::ranges::any_of(
+        honeycomb.game_things, [&](const GameThing& thing) { return IsUsed(honeycomb, thing); });
+    json["honeycomb"] = has_game_things ? Format : FormatWithoutGameThings;
+    json["name"] = honeycomb.name;
+    if (honeycomb.game != 0) {
+        std::array<char, 17> game{};
+        std::snprintf(game.data(), game.size(), "%016llX",
+                      static_cast<unsigned long long>(honeycomb.game));
+        json["game"] = game.data();
+    }
+    WriteLayout(json, honeycomb);
+    for (const auto& [arrangement, layout] : honeycomb.layouts) {
+        Honeycomb other;
+        Show(other, layout);
+        Json entry;
+        WriteLayout(entry, other);
+        json["other layouts"].push_back(std::move(entry));
+    }
     for (const auto& [name, data] : honeycomb.images) {
-        if (std::ranges::find(honeycomb.cells, name, &Cell::image) != honeycomb.cells.end()) {
+        const auto uses_it = [&name](const std::vector<Cell>& cells) {
+            return std::ranges::find(cells, name, &Cell::image) != cells.end();
+        };
+        if (uses_it(honeycomb.cells) ||
+            std::ranges::any_of(honeycomb.layouts,
+                                [&](const auto& entry) { return uses_it(entry.second.cells); })) {
             json["images"][name] = data;
         }
     }
@@ -1410,20 +1521,38 @@ const GameThing* FindGameThing(const Honeycomb& honeycomb, const std::string& na
     return it == honeycomb.game_things.end() ? nullptr : &*it;
 }
 
-bool IsUsed(const Honeycomb& honeycomb, const GameThing& thing) {
+namespace {
+
+bool Uses(const std::vector<Cell>& cells, const std::vector<Stack>& stacks,
+          const GameThing& thing) {
     const auto uses_it = [&](const Hook& hook) {
         return std::ranges::find(hook.checks, thing.name, &Check::thing) != hook.checks.end();
     };
-    if (FindThing(honeycomb, thing.name)) {
+    if (!thing.name.empty() &&
+        (std::ranges::find(cells, thing.name, &Cell::name) != cells.end() ||
+         std::ranges::find(stacks, thing.name, &Stack::name) != stacks.end())) {
         return false; // That goes first. It only happens if something got its old name back.
     }
-    return std::ranges::any_of(honeycomb.cells,
+    return std::ranges::any_of(cells,
                                [&](const Cell& cell) {
                                    return uses_it(cell.hook) ||
                                           std::ranges::any_of(cell.triggers, uses_it,
                                                               &Trigger::hook);
                                }) ||
-           std::ranges::any_of(honeycomb.stacks, uses_it, &Stack::hook);
+           std::ranges::any_of(stacks, uses_it, &Stack::hook);
+}
+
+} // Anonymous namespace
+
+bool IsUsed(const Honeycomb& honeycomb, const GameThing& thing) {
+    return IsUsedHere(honeycomb, thing) ||
+           std::ranges::any_of(honeycomb.layouts, [&](const auto& entry) {
+               return Uses(entry.second.cells, entry.second.stacks, thing);
+           });
+}
+
+bool IsUsedHere(const Honeycomb& honeycomb, const GameThing& thing) {
+    return Uses(honeycomb.cells, honeycomb.stacks, thing);
 }
 
 std::optional<std::size_t> StackOf(const Honeycomb& honeycomb, std::size_t cell) {

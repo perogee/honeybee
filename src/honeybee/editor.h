@@ -153,10 +153,13 @@ public:
     /// The phone was turned, or something like that.
     void SetSheet(const Sheet& sheet);
 
-    /// Shows the screens the way `model` does (see Arrange in honeycomb.h).
-    void Arrange(const Honeycomb& model);
-    /// Takes the model's screens, cells and stacks. Keeps the name, the images and game things.
-    void Reset(const Honeycomb& model);
+    /// Shows the layout for the model's arrangement (see SwitchLayout in honeycomb.h).
+    void SwitchLayout(const Honeycomb& model, bool import);
+    /**
+     * Takes the model's layout. Keeps the name, the images and game things, and with `only_shown`
+     * the layouts of the other arrangements.
+     */
+    void Reset(const Honeycomb& model, bool only_shown);
 
     const Honeycomb& Get() const {
         return honeycomb;
@@ -416,6 +419,7 @@ private:
     /// Closes open stacks until that can be selected.
     void LeaveStacksFor(Thing thing);
     bool IsTaken(const std::string& name) const;
+    bool IsTakenAnywhere(const std::string& name) const;
     std::string NewName(const std::string& name, bool can_be_same) const;
     void Rename(const std::string& from, const std::string& to);
     void RemoveReferences(const std::vector<std::string>& names);
