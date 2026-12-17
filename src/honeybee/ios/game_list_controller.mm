@@ -293,7 +293,7 @@ bool IsGame(NSString* name) {
 - (void)openSharedList {
     if (_gameId == 0) {
         [self tell:@"This game's title ID couldn't be read."
-             title:@"Online honeycombs can't be shown"];
+             title:@"Shared honeycombs can't be shown"];
         return;
     }
     __weak GameOptions* weak_self = self;

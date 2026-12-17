@@ -62,7 +62,7 @@ NSString* DownloadsText(NSInteger downloads) {
     _list = @[];
     _message = @"Loading...";
     _voting = [NSMutableSet set];
-    self.title = @"Honeycombs Online";
+    self.title = @"Shared Honeycombs";
     return self;
 }
 
