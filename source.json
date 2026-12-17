@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.10",
-          "buildVersion": "1.0.10",
-          "date": "2026-12-17T04:11:32Z",
-          "localizedDescription": "Thumbs up and down for shared honeycombs\n\n- Shared Honeycombs can be voted on with a thumbs up or down, once you have downloaded them. Tap the same thumb again to take the vote back.\n- The list shows each honeycomb's score and puts the best voted first, then the most downloaded.\n- Only your phone knows how you voted; the server only counts the votes.",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.10/Honeybee.ipa",
-          "size": 9929072,
+          "version": "1.0.11",
+          "buildVersion": "1.0.11",
+          "date": "2026-12-17T11:40:30Z",
+          "localizedDescription": "Upright keyboard inside LiveContainer\n\n- Inside LiveContainer, Honeybee now notices right away when iOS would show its keyboard on its side in landscape, and shows its own keyboard instead.\n- Once iOS shows a sideways keyboard, Honeybee remembers it, also after the app is closed.\n- Naming a new honeycomb, Rename Honeycomb and Description use Honeybee's keyboard too when needed.",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.11/Honeybee.ipa",
+          "size": 9932072,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.10",
-      "versionDate": "2026-12-17T04:11:32Z",
-      "versionDescription": "Thumbs up and down for shared honeycombs\n\n- Shared Honeycombs can be voted on with a thumbs up or down, once you have downloaded them. Tap the same thumb again to take the vote back.\n- The list shows each honeycomb's score and puts the best voted first, then the most downloaded.\n- Only your phone knows how you voted; the server only counts the votes.",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.10/Honeybee.ipa",
-      "size": 9929072
+      "version": "1.0.11",
+      "versionDate": "2026-12-17T11:40:30Z",
+      "versionDescription": "Upright keyboard inside LiveContainer\n\n- Inside LiveContainer, Honeybee now notices right away when iOS would show its keyboard on its side in landscape, and shows its own keyboard instead.\n- Once iOS shows a sideways keyboard, Honeybee remembers it, also after the app is closed.\n- Naming a new honeycomb, Rename Honeycomb and Description use Honeybee's keyboard too when needed.",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.11/Honeybee.ipa",
+      "size": 9932072
     }
   ],
   "news": []
