@@ -20,6 +20,7 @@ NSString* const AllowedKey = @"online allowed";
 NSString* const SharedKey = @"shared copies";  // Saved honeycomb -> {"id", "key"}
 NSString* const DownloadedKey = @"downloaded"; // Shared one -> {"version", "local"}
 NSString* const VotesKey = @"votes";           // Shared one -> 1 or -1
+NSString* const ReportedKey = @"reported";     // Shared one -> true
 NSString* const Server = @"https://honeycombs.honeybee-emu.workers.dev/v1";
 
 NSString* const NotAllowed = @"Online features are off.";
@@ -53,13 +54,20 @@ void Send(NSMutableURLRequest* request, void (^then)(NSData* data, NSString* err
                                          ? static_cast<NSHTTPURLResponse*>(response).statusCode
                                          : 0;
             if (error || !data) {
-                problem = NoConnection;
+                // Without internet it's the phone, else the server.
+                const bool offline = error && [error.domain isEqualToString:NSURLErrorDomain] &&
+                                     (error.code == NSURLErrorNotConnectedToInternet ||
+                                      error.code == NSURLErrorDataNotAllowed);
+                problem = offline ? NoConnection : ServerUnavailable;
             } else if (status < 200 || status >= 300) {
+                // Our own server explains; anything else is Cloudflare saying it's too busy or
+                // down.
                 NSDictionary* const answer = [NSJSONSerialization JSONObjectWithData:data
                                                                              options:0
                                                                                error:nil];
                 id const text = [answer isKindOfClass:NSDictionary.class] ? answer[@"error"] : nil;
-                problem = [text isKindOfClass:NSString.class] ? text : NoConnection;
+                problem =
+                    [text isKindOfClass:NSString.class] && status < 500 ? text : ServerUnavailable;
             }
             dispatch_async(dispatch_get_main_queue(), ^{
               then(problem ? nil : data, problem);
@@ -120,6 +128,8 @@ UIAlertController* Question(NSString* message, void (^then)(bool allowed)) {
 
 } // Anonymous namespace
 
+NSString* const ServerUnavailable = @"Server is currently unavailable. Please try again later!";
+
 bool OnlineAsked() {
     return [NSUserDefaults.standardUserDefaults integerForKey:AskedKey] >= OnlineVersion;
 }
@@ -169,7 +179,8 @@ void ListShared(u64 game, void (^then)(NSArray<SharedHoneycomb*>* list, NSString
           for (NSDictionary* entry in entries) {
               if (![entry isKindOfClass:NSDictionary.class] ||
                   ![entry[@"id"] isKindOfClass:NSString.class] ||
-                  ![entry[@"name"] isKindOfClass:NSString.class]) {
+                  ![entry[@"name"] isKindOfClass:NSString.class] ||
+                  Stored(ReportedKey)[entry[@"id"]]) {
                   continue;
               }
               SharedHoneycomb* const shared = [[SharedHoneycomb alloc] init];
@@ -339,5 +350,20 @@ void Vote(NSString* shared_identifier, NSInteger vote,
       }
       id const score = JsonOf(data)[@"score"];
       then([score isKindOfClass:NSNumber.class] ? [score integerValue] : -1, nil);
+    });
+}
+
+void ReportShared(NSString* shared_identifier, void (^then)(NSString* error)) {
+    NSMutableURLRequest* const request = RequestTo(
+        [@"/report/" stringByAppendingString:[shared_identifier
+                                                 stringByAddingPercentEncodingWithAllowedCharacters:
+                                                     NSCharacterSet.alphanumericCharacterSet]]);
+    request.HTTPMethod = @"POST";
+    Send(request, ^(NSData*, NSString* error) {
+      if (!error || [error isEqualToString:@"That honeycomb isn't shared anymore."]) {
+          Store(ReportedKey, shared_identifier, @YES);
+          error = nil;
+      }
+      then(error);
     });
 }

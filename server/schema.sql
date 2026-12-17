@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS honeycombs (
     downloads INTEGER NOT NULL DEFAULT 0,
     ups INTEGER NOT NULL DEFAULT 0,   -- Thumbs up and down, as totals only
     downs INTEGER NOT NULL DEFAULT 0,
+    reports INTEGER NOT NULL DEFAULT 0, -- As a total only; hidden from the list at HideAt
     owner TEXT NOT NULL,              -- SHA-256 of the random key the sharing phone keeps
     created INTEGER NOT NULL,
     updated INTEGER NOT NULL

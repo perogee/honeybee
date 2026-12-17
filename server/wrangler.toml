@@ -28,3 +28,9 @@ simple = { limit = 3, period = 60 }
 name = "VOTE_LIMIT"
 namespace_id = "1002"
 simple = { limit = 20, period = 60 }
+
+# Reports per connection per minute, the same way
+[[ratelimits]]
+name = "REPORT_LIMIT"
+namespace_id = "1003"
+simple = { limit = 5, period = 60 }

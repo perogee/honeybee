@@ -9,6 +9,9 @@
 namespace {
 
 void Tell(UIViewController* from, NSString* title, NSString* message) {
+    if ([message isEqualToString:ServerUnavailable]) {
+        title = @"Error!";
+    }
     UIAlertController* const alert =
         [UIAlertController alertControllerWithTitle:title
                                             message:message
@@ -83,6 +86,9 @@ NSString* DownloadsText(NSInteger downloads) {
       strong->_message = error ?: (list.count == 0 ? @"Nothing shared for this game yet." : nil);
       [strong.refreshControl endRefreshing];
       [strong.tableView reloadData];
+      if ([error isEqualToString:ServerUnavailable]) {
+          Tell(strong, nil, error);
+      }
     });
 }
 
@@ -205,6 +211,74 @@ NSString* DownloadsText(NSInteger downloads) {
       if (error) {
           Tell(strong, @"The vote didn't go through", error);
       }
+    });
+}
+
+- (UISwipeActionsConfiguration*)tableView:(UITableView*)tableView
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)indexPath {
+    if (_message || static_cast<NSUInteger>(indexPath.row) >= _list.count) {
+        return nil;
+    }
+    SharedHoneycomb* const shared = _list[static_cast<NSUInteger>(indexPath.row)];
+    __weak SharedList* weak_self = self;
+    UIContextualAction* const report = [UIContextualAction
+        contextualActionWithStyle:UIContextualActionStyleDestructive
+                            title:@"Report"
+                          handler:^(UIContextualAction*, UIView*, void (^done)(BOOL)) {
+                            done(NO);
+                            [weak_self askToReport:shared];
+                          }];
+    UISwipeActionsConfiguration* const actions =
+        [UISwipeActionsConfiguration configurationWithActions:@[ report ]];
+    actions.performsFirstActionWithFullSwipe = NO;
+    return actions;
+}
+
+- (void)askToReport:(SharedHoneycomb*)shared {
+    UIAlertController* const alert =
+        [UIAlertController alertControllerWithTitle:@"Report this honeycomb?"
+                                            message:shared.name
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    __weak SharedList* weak_self = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Report"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction*) {
+                                              [weak_self report:shared];
+                                            }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+/// It leaves this phone's list once the report is in.
+- (void)report:(SharedHoneycomb*)shared {
+    __weak SharedList* weak_self = self;
+    ReportShared(shared.identifier, ^(NSString* error) {
+      SharedList* const strong = weak_self;
+      if (!strong) {
+          return;
+      }
+      if (error) {
+          Tell(strong, @"The report didn't go through", error);
+          return;
+      }
+      const NSUInteger index = [strong->_list indexOfObject:shared];
+      if (strong->_message || index == NSNotFound) {
+          return;
+      }
+      NSMutableArray<SharedHoneycomb*>* const rest = [strong->_list mutableCopy];
+      [rest removeObjectAtIndex:index];
+      strong->_list = rest;
+      if (rest.count == 0) {
+          strong->_message = @"Nothing shared for this game yet.";
+          [strong.tableView reloadData];
+          return;
+      }
+      [strong.tableView
+          deleteRowsAtIndexPaths:@[ [NSIndexPath indexPathForRow:static_cast<NSInteger>(index)
+                                                       inSection:0] ]
+                withRowAnimation:UITableViewRowAnimationAutomatic];
     });
 }
 

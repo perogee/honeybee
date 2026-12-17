@@ -26,8 +26,11 @@ void AskAboutOnline(UIViewController* from, void (^then)(bool allowed));
 @property(nonatomic) NSInteger version;
 @end
 
-/// The ones shared for a game, the best voted first, then the most downloaded. Error is nil if it
-/// worked.
+/// The error when the server can't be reached or is too busy, while the phone is online
+extern NSString* const ServerUnavailable;
+
+/// The ones shared for a game, without those this phone reported, the best voted first, then the
+/// most downloaded. Error is nil if it worked.
 void ListShared(u64 game, void (^then)(NSArray<SharedHoneycomb*>* list, NSString* error));
 
 /// `then` gets the honeycomb, or why there's none.
@@ -56,3 +59,6 @@ NSInteger VoteOn(NSString* shared_identifier);
 /// `then` gets the new score, or why it didn't work.
 void Vote(NSString* shared_identifier, NSInteger vote,
           void (^then)(NSInteger score, NSString* error));
+
+/// Once per phone, which remembers it and doesn't list it anymore. Error is nil if it worked.
+void ReportShared(NSString* shared_identifier, void (^then)(NSString* error));

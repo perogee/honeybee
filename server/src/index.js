@@ -3,8 +3,9 @@
 
 // The shared honeycombs of Honeybee. The files are in KV, the list and the download counts in D1.
 // Nothing about the people who share, download or vote is kept: no addresses, no accounts, no
-// device IDs. Votes are totals; which way a phone voted is only known by that phone. Who may change a shared honeycomb is only known by a random key that the sharing
-// phone made and keeps; the database has a hash of it.
+// device IDs. Votes and reports are totals; which way a phone voted, or what it reported, is
+// only known by that phone. Who may change a shared honeycomb is only known by a random key that
+// the sharing phone made and keeps; the database has a hash of it.
 
 const MaxFileSize = 5 * 1024 * 1024;
 const MaxStored = 900 * 1024 * 1024; // KV has 1 GB on the free plan.
@@ -12,6 +13,7 @@ const MaxSharesPerDay = 300;         // For everyone together
 const MaxName = 100;
 const MaxDescription = 300;
 const MaxListed = 200;
+const HideAt = 5; // Reports that take one off the list, until the admin looks at it
 
 export default {
     async fetch(request, env) {
@@ -48,6 +50,15 @@ async function handle(request, env) {
     if (parts[1] === "vote" && parts.length === 3 && method === "POST") {
         return vote(request, env, parts[2]);
     }
+    if (parts[1] === "report" && parts.length === 3 && method === "POST") {
+        return report(request, env, parts[2]);
+    }
+    if (parts[1] === "reported" && parts.length === 2 && method === "GET") {
+        return reported(request, env);
+    }
+    if (parts[1] === "unhide" && parts.length === 3 && method === "POST") {
+        return unhide(request, env, parts[2]);
+    }
     return problem(404, "There's nothing here.");
 }
 
@@ -58,16 +69,20 @@ async function list(url, env) {
     }
     const { results } = await env.DB.prepare(
         "SELECT id, name, description, downloads, MAX(ups - downs, 0) AS score, version, size, " +
-            "updated FROM honeycombs WHERE game = ? " +
+            "updated FROM honeycombs WHERE game = ? AND reports < ? " +
             "ORDER BY score DESC, downloads DESC, updated DESC LIMIT ?",
     )
-        .bind(game, MaxListed)
+        .bind(game, HideAt, MaxListed)
         .all();
     return json({ honeycombs: results });
 }
 
 async function download(id, env) {
     if (!isId(id)) {
+        return problem(404, "That honeycomb isn't shared anymore.");
+    }
+    const row = await env.DB.prepare("SELECT reports FROM honeycombs WHERE id = ?").bind(id).first();
+    if (!row || row.reports >= HideAt) {
         return problem(404, "That honeycomb isn't shared anymore.");
     }
     const file = await env.FILES.get(id, "arrayBuffer");
@@ -194,10 +209,67 @@ async function vote(request, env, id) {
     return json({ score: row.score });
 }
 
+/** Once per phone; the phone remembers it. At HideAt it's off the list. */
+async function report(request, env, id) {
+    if (!isId(id)) {
+        return problem(404, "That honeycomb isn't shared anymore.");
+    }
+    if (env.REPORT_LIMIT) {
+        // Counted for a minute by Cloudflare, and never stored by this server
+        const address = request.headers.get("CF-Connecting-IP") || "";
+        const { success } = await env.REPORT_LIMIT.limit({ key: address });
+        if (!success) {
+            return problem(429, "Too many at once. Try again in a minute.");
+        }
+    }
+    const row = await env.DB.prepare(
+        "UPDATE honeycombs SET reports = reports + 1 WHERE id = ? RETURNING reports",
+    )
+        .bind(id)
+        .first();
+    if (!row) {
+        return problem(404, "That honeycomb isn't shared anymore.");
+    }
+    return json({ hidden: row.reports >= HideAt });
+}
+
+/** For the admin: the ones with reports, the most first */
+async function reported(request, env) {
+    if (!isAdmin(request, env)) {
+        return problem(403, "Only the admin can see that.");
+    }
+    const { results } = await env.DB.prepare(
+        "SELECT id, game, name, description, reports, downloads, updated FROM honeycombs " +
+            "WHERE reports > 0 ORDER BY reports DESC LIMIT ?",
+    )
+        .bind(MaxListed)
+        .all();
+    return json({ hide_at: HideAt, honeycombs: results });
+}
+
+/** For the admin: back on the list, its reports forgotten */
+async function unhide(request, env, id) {
+    if (!isAdmin(request, env)) {
+        return problem(403, "Only the admin can do that.");
+    }
+    const row = await env.DB.prepare("UPDATE honeycombs SET reports = 0 WHERE id = ? RETURNING id")
+        .bind(id)
+        .first();
+    if (!row) {
+        return problem(404, "That honeycomb isn't shared anymore.");
+    }
+    return json({ unhidden: id });
+}
+
+function isAdmin(request, env) {
+    const key = request.headers.get("X-Owner-Key") || "";
+    return Boolean(env.ADMIN_KEY) && key.length > 0 && key === env.ADMIN_KEY;
+}
+
 /** By the phone that shared it, or with the admin key. */
 async function remove(request, env, id) {
     const key = request.headers.get("X-Owner-Key") || "";
-    const admin = env.ADMIN_KEY && key.length > 0 && key === env.ADMIN_KEY;
+    const admin = isAdmin(request, env);
     if (!admin && !/^[0-9a-f]{64}$/.test(key)) {
         return problem(400, "The key is missing.");
     }
