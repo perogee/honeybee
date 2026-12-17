@@ -48,8 +48,9 @@ NSString* DownloadsText(NSInteger downloads) {
 @implementation SharedList {
     u64 _game;
     NSArray<SharedHoneycomb*>* _list;
-    NSString* _message; ///< Instead of the list: while it loads, or what went wrong
-    NSString* _loading; ///< The one that's downloading
+    NSString* _message;               ///< Instead of the list: while it loads, or what went wrong
+    NSString* _loading;               ///< The one that's downloading
+    NSMutableSet<NSString*>* _voting; ///< Whose vote is on its way
 }
 
 - (instancetype)initWithGame:(u64)game {
@@ -57,6 +58,7 @@ NSString* DownloadsText(NSInteger downloads) {
     _game = game;
     _list = @[];
     _message = @"Loading...";
+    _voting = [NSMutableSet set];
     self.title = @"Shared Honeycombs";
     return self;
 }
@@ -115,10 +117,107 @@ NSString* DownloadsText(NSInteger downloads) {
             initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
         [spinner startAnimating];
         cell.accessoryView = spinner;
-    } else if (DownloadedCopyOf(shared.identifier, shared.version)) {
-        cell.accessoryType = UITableViewCellAccessoryCheckmark;
+    } else {
+        cell.accessoryView = [self votesOf:shared row:indexPath.row];
     }
     return cell;
+}
+
+/// The score between thumbs up and thumbs down, with a checkmark first if it's saved here
+- (UIView*)votesOf:(SharedHoneycomb*)shared row:(NSInteger)row {
+    const NSInteger vote = VoteOn(shared.identifier);
+    const bool can_vote =
+        WasDownloaded(shared.identifier) && ![_voting containsObject:shared.identifier];
+    UIStackView* const stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 2;
+    if (DownloadedCopyOf(shared.identifier, shared.version)) {
+        UIImageView* const saved =
+            [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark"]];
+        saved.accessibilityLabel = @"Downloaded";
+        [stack addArrangedSubview:saved];
+        [stack setCustomSpacing:8 afterView:saved];
+    }
+    const auto thumb = [&](bool up) {
+        const bool chosen = vote == (up ? 1 : -1);
+        NSString* const symbol = [NSString
+            stringWithFormat:@"hand.thumbs%@%@", up ? @"up" : @"down", chosen ? @".fill" : @""];
+        UIButton* const button = [UIButton buttonWithType:UIButtonTypeSystem];
+        [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+        button.tag = row;
+        button.enabled = can_vote;
+        button.accessibilityLabel = up ? @"Thumbs Up" : @"Thumbs Down";
+        button.selected = chosen;
+        [button addTarget:self
+                      action:up ? @selector(thumbsUp:) : @selector(thumbsDown:)
+            forControlEvents:UIControlEventTouchUpInside];
+        [NSLayoutConstraint activateConstraints:@[
+            [button.widthAnchor constraintEqualToConstant:36],
+            [button.heightAnchor constraintEqualToConstant:36],
+        ]];
+        return button;
+    };
+    [stack addArrangedSubview:thumb(true)];
+    UILabel* const score = [[UILabel alloc] init];
+    score.text = [NSString stringWithFormat:@"%ld", static_cast<long>(shared.score)];
+    score.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+    score.textAlignment = NSTextAlignmentCenter;
+    [score.widthAnchor constraintGreaterThanOrEqualToConstant:24].active = YES;
+    [stack addArrangedSubview:score];
+    [stack addArrangedSubview:thumb(false)];
+    stack.frame = CGRectMake(
+        0, 0, [stack systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].width, 36);
+    return stack;
+}
+
+- (void)thumbsUp:(UIButton*)button {
+    [self vote:1 row:button.tag];
+}
+
+- (void)thumbsDown:(UIButton*)button {
+    [self vote:-1 row:button.tag];
+}
+
+/// The same thumb again takes the vote back.
+- (void)vote:(NSInteger)vote row:(NSInteger)row {
+    if (_message || row < 0 || static_cast<NSUInteger>(row) >= _list.count) {
+        return;
+    }
+    SharedHoneycomb* const shared = _list[static_cast<NSUInteger>(row)];
+    if ([_voting containsObject:shared.identifier]) {
+        return;
+    }
+    const NSInteger wanted = VoteOn(shared.identifier) == vote ? 0 : vote;
+    [_voting addObject:shared.identifier];
+    [self reloadShared:shared];
+    __weak SharedList* weak_self = self;
+    Vote(shared.identifier, wanted, ^(NSInteger score, NSString* error) {
+      SharedList* const strong = weak_self;
+      if (!strong) {
+          return;
+      }
+      [strong->_voting removeObject:shared.identifier];
+      if (score >= 0) {
+          shared.score = score;
+      }
+      [strong reloadShared:shared];
+      if (error) {
+          Tell(strong, @"The vote didn't go through", error);
+      }
+    });
+}
+
+/// Its row, if it's still in the list
+- (void)reloadShared:(SharedHoneycomb*)shared {
+    const NSUInteger index = [_list indexOfObject:shared];
+    if (_message || index == NSNotFound) {
+        return;
+    }
+    [self.tableView
+        reloadRowsAtIndexPaths:@[ [NSIndexPath indexPathForRow:static_cast<NSInteger>(index)
+                                                     inSection:0] ]
+              withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath {

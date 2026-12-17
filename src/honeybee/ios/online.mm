@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 #import "honeybee/ios/honeycomb_store.h"
@@ -18,6 +19,7 @@ NSString* const AskedKey = @"online asked";
 NSString* const AllowedKey = @"online allowed";
 NSString* const SharedKey = @"shared copies";  // Saved honeycomb -> {"id", "key"}
 NSString* const DownloadedKey = @"downloaded"; // Shared one -> {"version", "local"}
+NSString* const VotesKey = @"votes";           // Shared one -> 1 or -1
 NSString* const Server = @"https://honeycombs.honeybee-emu.workers.dev/v1";
 
 NSString* const NotAllowed = @"Online features are off.";
@@ -179,6 +181,9 @@ void ListShared(u64 game, void (^then)(NSArray<SharedHoneycomb*>* list, NSString
               shared.downloads = [entry[@"downloads"] isKindOfClass:NSNumber.class]
                                      ? [entry[@"downloads"] integerValue]
                                      : 0;
+              shared.score = [entry[@"score"] isKindOfClass:NSNumber.class]
+                                 ? [entry[@"score"] integerValue]
+                                 : 0;
               shared.version = [entry[@"version"] isKindOfClass:NSNumber.class]
                                    ? [entry[@"version"] integerValue]
                                    : 1;
@@ -293,4 +298,46 @@ NSString* DownloadedCopyOf(NSString* shared_identifier, NSInteger version) {
     }
     std::string error;
     return LoadHoneycomb(entry[@"local"], error) ? entry[@"local"] : nil;
+}
+
+bool WasDownloaded(NSString* shared_identifier) {
+    return [Stored(DownloadedKey)[shared_identifier] isKindOfClass:NSDictionary.class];
+}
+
+NSInteger VoteOn(NSString* shared_identifier) {
+    id const vote = Stored(VotesKey)[shared_identifier];
+    return [vote isKindOfClass:NSNumber.class] ? std::clamp<NSInteger>([vote integerValue], -1, 1)
+                                               : 0;
+}
+
+void Vote(NSString* shared_identifier, NSInteger vote,
+          void (^then)(NSInteger score, NSString* error)) {
+    const NSInteger from = VoteOn(shared_identifier);
+    const NSInteger to = std::clamp<NSInteger>(vote, -1, 1);
+    if (from == to || !WasDownloaded(shared_identifier)) {
+        then(-1, nil);
+        return;
+    }
+    NSMutableURLRequest* const request =
+        RequestTo([@"/vote/" stringByAppendingString:shared_identifier]);
+    request.HTTPMethod = @"POST";
+    request.HTTPBody =
+        [[NSString stringWithFormat:@"{\"from\":%ld,\"to\":%ld}", static_cast<long>(from),
+                                    static_cast<long>(to)] dataUsingEncoding:NSUTF8StringEncoding];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    Send(request, ^(NSData* data, NSString* error) {
+      if (error) {
+          then(-1, error);
+          return;
+      }
+      if (to == 0) {
+          NSMutableDictionary* all = [Stored(VotesKey) mutableCopy];
+          [all removeObjectForKey:shared_identifier];
+          [NSUserDefaults.standardUserDefaults setObject:all forKey:VotesKey];
+      } else {
+          Store(VotesKey, shared_identifier, @(to));
+      }
+      id const score = JsonOf(data)[@"score"];
+      then([score isKindOfClass:NSNumber.class] ? [score integerValue] : -1, nil);
+    });
 }

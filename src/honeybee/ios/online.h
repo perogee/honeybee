@@ -22,10 +22,12 @@ void AskAboutOnline(UIViewController* from, void (^then)(bool allowed));
 @property(nonatomic, copy) NSString* name;
 @property(nonatomic, copy) NSString* summary; ///< The description
 @property(nonatomic) NSInteger downloads;
+@property(nonatomic) NSInteger score; ///< Thumbs up minus thumbs down, at least 0
 @property(nonatomic) NSInteger version;
 @end
 
-/// The ones shared for a game, the most downloaded first. Error is nil if it worked.
+/// The ones shared for a game, the best voted first, then the most downloaded. Error is nil if it
+/// worked.
 void ListShared(u64 game, void (^then)(NSArray<SharedHoneycomb*>* list, NSString* error));
 
 /// `then` gets the honeycomb, or why there's none.
@@ -46,3 +48,11 @@ void RemoveSharedCopy(NSString* local_identifier, void (^then)(NSString* error))
 void NoteDownloaded(NSString* shared_identifier, NSInteger version, NSString* local_identifier);
 /// The saved honeycomb that came from that version of a shared one, if it's still there
 NSString* DownloadedCopyOf(NSString* shared_identifier, NSInteger version);
+/// Any version, even if it was deleted since. Only those can be voted on.
+bool WasDownloaded(NSString* shared_identifier);
+
+/// 1 thumbs up, -1 thumbs down, 0 none. Only this phone knows it.
+NSInteger VoteOn(NSString* shared_identifier);
+/// `then` gets the new score, or why it didn't work.
+void Vote(NSString* shared_identifier, NSInteger vote,
+          void (^then)(NSInteger score, NSString* error));

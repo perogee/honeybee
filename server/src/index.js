@@ -2,8 +2,8 @@
 // Licensed under GPLv2 or any later version
 
 // The shared honeycombs of Honeybee. The files are in KV, the list and the download counts in D1.
-// Nothing about the people who share or download them is kept: no addresses, no accounts, no
-// device IDs. Who may change a shared honeycomb is only known by a random key that the sharing
+// Nothing about the people who share, download or vote is kept: no addresses, no accounts, no
+// device IDs. Votes are totals; which way a phone voted is only known by that phone. Who may change a shared honeycomb is only known by a random key that the sharing
 // phone made and keeps; the database has a hash of it.
 
 const MaxFileSize = 5 * 1024 * 1024;
@@ -45,6 +45,9 @@ async function handle(request, env) {
     if (parts[1] === "share" && parts.length === 3 && method === "DELETE") {
         return remove(request, env, parts[2]);
     }
+    if (parts[1] === "vote" && parts.length === 3 && method === "POST") {
+        return vote(request, env, parts[2]);
+    }
     return problem(404, "There's nothing here.");
 }
 
@@ -54,8 +57,9 @@ async function list(url, env) {
         return problem(400, "That isn't a title ID.");
     }
     const { results } = await env.DB.prepare(
-        "SELECT id, name, description, downloads, version, size, updated FROM honeycombs " +
-            "WHERE game = ? ORDER BY downloads DESC, updated DESC LIMIT ?",
+        "SELECT id, name, description, downloads, MAX(ups - downs, 0) AS score, version, size, " +
+            "updated FROM honeycombs WHERE game = ? " +
+            "ORDER BY score DESC, downloads DESC, updated DESC LIMIT ?",
     )
         .bind(game, MaxListed)
         .all();
@@ -147,6 +151,47 @@ async function share(request, env, id) {
         .bind(new_id, read.game, read.name, read.description, body.byteLength, owner, now, now)
         .run();
     return json({ id: new_id, version: 1 });
+}
+
+/**
+ * A phone's vote changes from `from` to `to`: 1 up, -1 down, 0 none. The phone remembers its
+ * vote; the server only keeps the totals.
+ */
+async function vote(request, env, id) {
+    if (!isId(id)) {
+        return problem(404, "That honeycomb isn't shared anymore.");
+    }
+    if (env.VOTE_LIMIT) {
+        // Counted for a minute by Cloudflare, and never stored by this server
+        const address = request.headers.get("CF-Connecting-IP") || "";
+        const { success } = await env.VOTE_LIMIT.limit({ key: address });
+        if (!success) {
+            return problem(429, "Too many at once. Try again in a minute.");
+        }
+    }
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return problem(400, "That isn't a vote.");
+    }
+    const from = body && body.from;
+    const to = body && body.to;
+    if (![-1, 0, 1].includes(from) || ![-1, 0, 1].includes(to) || from === to) {
+        return problem(400, "That isn't a vote.");
+    }
+    const ups = (to === 1 ? 1 : 0) - (from === 1 ? 1 : 0);
+    const downs = (to === -1 ? 1 : 0) - (from === -1 ? 1 : 0);
+    const row = await env.DB.prepare(
+        "UPDATE honeycombs SET ups = MAX(ups + ?, 0), downs = MAX(downs + ?, 0) WHERE id = ? " +
+            "RETURNING MAX(ups - downs, 0) AS score",
+    )
+        .bind(ups, downs, id)
+        .first();
+    if (!row) {
+        return problem(404, "That honeycomb isn't shared anymore.");
+    }
+    return json({ score: row.score });
 }
 
 /** By the phone that shared it, or with the admin key. */

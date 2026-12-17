@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS honeycombs (
     size INTEGER NOT NULL,            -- Of the file, in bytes
     version INTEGER NOT NULL DEFAULT 1,
     downloads INTEGER NOT NULL DEFAULT 0,
+    ups INTEGER NOT NULL DEFAULT 0,   -- Thumbs up and down, as totals only
+    downs INTEGER NOT NULL DEFAULT 0,
     owner TEXT NOT NULL,              -- SHA-256 of the random key the sharing phone keeps
     created INTEGER NOT NULL,
     updated INTEGER NOT NULL

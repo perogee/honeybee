@@ -22,3 +22,9 @@ id = "adf822147f124764932e40d4534c461c"
 name = "SHARE_LIMIT"
 namespace_id = "1001"
 simple = { limit = 3, period = 60 }
+
+# Votes per connection per minute, the same way
+[[ratelimits]]
+name = "VOTE_LIMIT"
+namespace_id = "1002"
+simple = { limit = 20, period = 60 }
