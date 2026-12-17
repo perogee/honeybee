@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.14",
-          "buildVersion": "1.0.14",
-          "date": "2026-12-17T17:13:43Z",
-          "localizedDescription": "Browse Honeycombs Online\n\n- Shared Honeycombs is now called Browse Honeycombs Online, in the game list and in the editor.\n- It opens from inside a game again.\n- Copy in the cell menu is now Duplicate.",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.14/Honeybee.ipa",
-          "size": 9953538,
+          "version": "1.0.16",
+          "buildVersion": "1.0.16",
+          "date": "2026-12-17T19:19:39Z",
+          "localizedDescription": "Controller layouts\n\n- Each honeycomb now has its own layouts for playing with a controller, one for each way of showing the screens. They start empty, with only the screens and the menu button, and you can put anything on them.\n- Connecting a controller switches to them, in the orientation you last used with a controller. Disconnecting it goes back to the touch layout.\n- To edit them, connect a controller and open the editor. It says Controller Mode Enabled at the bottom.\n- Shared Honeycombs is the title of the list again.",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.16/Honeybee.ipa",
+          "size": 9960903,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.14",
-      "versionDate": "2026-12-17T17:13:43Z",
-      "versionDescription": "Browse Honeycombs Online\n\n- Shared Honeycombs is now called Browse Honeycombs Online, in the game list and in the editor.\n- It opens from inside a game again.\n- Copy in the cell menu is now Duplicate.",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.14/Honeybee.ipa",
-      "size": 9953538
+      "version": "1.0.16",
+      "versionDate": "2026-12-17T19:19:39Z",
+      "versionDescription": "Controller layouts\n\n- Each honeycomb now has its own layouts for playing with a controller, one for each way of showing the screens. They start empty, with only the screens and the menu button, and you can put anything on them.\n- Connecting a controller switches to them, in the orientation you last used with a controller. Disconnecting it goes back to the touch layout.\n- To edit them, connect a controller and open the editor. It says Controller Mode Enabled at the bottom.\n- Shared Honeycombs is the title of the list again.",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.16/Honeybee.ipa",
+      "size": 9960903
     }
   ],
   "news": []
