@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.12",
-          "buildVersion": "1.0.12",
-          "date": "2026-12-17T12:06:46Z",
-          "localizedDescription": "Soft edges and image masks for mirrors\n\n- Edge Softness rounds a mirror's corners and softens its edges; Edge Fade sets how see-through the soft edges get.\n- Image Mask uses an image to shape a mirror: where the image is see-through, so is the mirror. An image without see-through parts shows the mirror where it's bright.\n- Cells below a soft or masked mirror show through its soft parts too.",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.12/Honeybee.ipa",
-          "size": 9953734,
+          "version": "1.0.13",
+          "buildVersion": "1.0.13",
+          "date": "2026-12-17T14:02:14Z",
+          "localizedDescription": "Report shared honeycombs\n\n- Swipe a shared honeycomb to report it. It leaves your list, and after a few reports it's hidden for everyone until it's checked.\n- When the shared honeycomb server is busy or down, Honeybee says so.",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.13/Honeybee.ipa",
+          "size": 9954238,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.12",
-      "versionDate": "2026-12-17T12:06:46Z",
-      "versionDescription": "Soft edges and image masks for mirrors\n\n- Edge Softness rounds a mirror's corners and softens its edges; Edge Fade sets how see-through the soft edges get.\n- Image Mask uses an image to shape a mirror: where the image is see-through, so is the mirror. An image without see-through parts shows the mirror where it's bright.\n- Cells below a soft or masked mirror show through its soft parts too.",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.12/Honeybee.ipa",
-      "size": 9953734
+      "version": "1.0.13",
+      "versionDate": "2026-12-17T14:02:14Z",
+      "versionDescription": "Report shared honeycombs\n\n- Swipe a shared honeycomb to report it. It leaves your list, and after a few reports it's hidden for everyone until it's checked.\n- When the shared honeycomb server is busy or down, Honeybee says so.",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.13/Honeybee.ipa",
+      "size": 9954238
     }
   ],
   "news": []
