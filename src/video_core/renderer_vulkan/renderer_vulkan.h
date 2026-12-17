@@ -188,6 +188,20 @@ private:
     vk::ShaderModule cursor_fragment_shader{};
     vk::Pipeline cursor_pipeline{};
     vk::UniquePipelineLayout cursor_pipeline_layout{};
+
+    /// Mirrors with soft edges or a mask. Each mirror has a layer of the masks.
+    void UploadMirrorMasks(const Layout::FramebufferLayout& layout);
+    static constexpr u32 MaskLayers = 16;
+    vk::ShaderModule mirror_vertex_shader{};
+    vk::ShaderModule mirror_fragment_shader{};
+    vk::Pipeline mirror_pipeline{};
+    vk::Image mask_image{};
+    vk::ImageView mask_view{};
+    VmaAllocation mask_allocation{};
+    vk::Buffer mask_buffer{}; ///< For uploads
+    VmaAllocation mask_buffer_allocation{};
+    u8* mask_data = nullptr;
+    std::array<std::shared_ptr<const std::vector<u8>>, MaskLayers> uploaded_masks{};
     bool isSecondaryWindow;
     bool secondaryWindowEnabled;
     bool screenRendered;

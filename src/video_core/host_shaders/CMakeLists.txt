@@ -26,6 +26,8 @@ set(SHADER_FILES
     vulkan_blit_depth_stencil.frag
     vulkan_cursor.frag
     vulkan_cursor.vert
+    vulkan_mirror.frag
+    vulkan_mirror.vert
     vulkan_fsr.vert
     vulkan_fsr_easu.frag
     vulkan_fsr_rcas.frag

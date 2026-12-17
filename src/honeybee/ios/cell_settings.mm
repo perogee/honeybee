@@ -319,6 +319,46 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                         otherRows:false];
                   }];
     }
+    if (type == CellType::Mirror && !_onlyOpacity) {
+        [self addSliderTo:look
+                     text:@"Edge Softness"
+                    value:_cell.softness
+                     from:0
+                       to:1
+                  changed:^(float value) {
+                    [weak_self
+                           change:^(Cell& cell) {
+                             cell.softness = value;
+                           }
+                        otherRows:false];
+                  }];
+        [self addSliderTo:look
+                     text:@"Edge Fade"
+                    value:_cell.fade
+                     from:0
+                       to:1
+                  changed:^(float value) {
+                    [weak_self
+                           change:^(Cell& cell) {
+                             cell.fade = value;
+                           }
+                        otherRows:false];
+                  }];
+        [self addSwitchTo:look
+                     text:@"Image Mask"
+                       on:!_cell.mask.empty()
+                  changed:^(bool on) {
+                    if (on) {
+                        weak_self.pickImage();
+                        return;
+                    }
+                    [weak_self
+                           change:^(Cell& cell) {
+                             cell.mask.clear();
+                           }
+                        otherRows:false];
+                  }];
+    }
     if (button || type == CellType::Image) {
         UITableViewCell* choose = [self cellWithText:@"Choose Image…" detail:nil];
         choose.accessoryType = UITableViewCellAccessoryDisclosureIndicator;

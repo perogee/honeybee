@@ -189,6 +189,11 @@ struct Cell {
     bool no_background = false; ///< Only for buttons that can be seen: just the text or image
     std::string image;         ///< One of the honeycomb's images
     Rect shows;                ///< Only for mirrors, in the bottom screen's pixels
+    // Only for mirrors
+    float softness = 0; ///< How far in the edges fade and how round the corners get: 0 to 1 of
+                        ///< half the shorter side
+    float fade = 1;     ///< How see-through the soft edges get, 0 to 1
+    std::string mask;   ///< One of the honeycomb's images: where it's bright or opaque, it shows.
     float joystick_size = 120; ///< Only for smart joysticks
     // Only for sticks and joysticks
     float curve = 1; ///< How far a push goes: its part of a full one, to this power
@@ -318,6 +323,16 @@ struct Layout {
     std::vector<Cell> cells;
     std::vector<Stack> stacks;
 };
+
+/// Of each side of a mirror's mask, in pixels
+constexpr int MirrorMaskSize = 256;
+
+/**
+ * How much of a mirror is seen at (x, y) in its box, from 0 to 1, without its mask. The game's
+ * renderer works it out the same way.
+ * @param radius Of the corners and the soft edge, in the same units as the box
+ */
+float MirrorEdge(float x, float y, float width, float height, float radius, float fade, bool round);
 
 /// At most `count` characters of UTF-8 text, without cutting one in half
 std::string CutText(const std::string& text, std::size_t count);

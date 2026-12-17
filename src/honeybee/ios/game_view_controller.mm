@@ -19,6 +19,7 @@
 #import "honeybee/ios/game_view_controller.h"
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
+#import "honeybee/ios/mirror_mask.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/shared_list.h"
@@ -476,9 +477,14 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 - (void)placeScreens {
     const CGFloat scale = UIScreen.mainScreen.nativeScale;
     const bool editing = _editor && !_editor.trying;
+    const Honeybee::Honeycomb& honeycomb = self.honeycomb;
     auto [rect, screens] = Honeybee::PlaceScreens(
-        self.honeycomb, _sheet, static_cast<float>(scale),
+        honeycomb, _sheet, static_cast<float>(scale),
         [&](std::size_t cell) { return [_controls showsMirror:cell]; }, editing);
+    for (Honeybee::Screens::Mirror& mirror : screens.mirrors) {
+        const auto image = honeycomb.images.find(mirror.mask_image);
+        mirror.mask = image == honeycomb.images.end() ? nullptr : MirrorMaskOf(image->second);
+    }
     const auto box = [scale, &area = rect](CGRect place) {
         return Honeybee::Screens::Box{static_cast<unsigned>((place.origin.x - area.x) * scale),
                                       static_cast<unsigned>((place.origin.y - area.y) * scale),
@@ -1298,7 +1304,9 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     Honeybee::Editor& editor = _editor.editor;
     if (editor.HasSettings() && editor.GetSelection()[0] < editor.Get().cells.size()) {
         Honeybee::Cell cell = editor.Get().cells[editor.GetSelection()[0]];
-        cell.image = editor.StoreImage(image);
+        // A mirror's image is its mask.
+        (cell.type == Honeybee::CellType::Mirror ? cell.mask : cell.image) =
+            editor.StoreImage(image);
         [self changeCell:cell];
     }
 }

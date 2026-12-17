@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,6 +64,11 @@ struct Screens {
         float part[4]; ///< Left, top, right and bottom, from 0 to 1
         float opacity = 1;
         bool round = false; ///< An oval in the box
+        float radius = 0;   ///< Of the corners and soft edges, in pixels
+        float fade = 0;     ///< How see-through the soft edges get, 0 to 1
+        std::string mask_image; ///< The honeycomb's image for `mask`
+        /// MirrorMaskSize x MirrorMaskSize, row by row from the top left: 255 shows it all.
+        std::shared_ptr<const std::vector<u8>> mask;
         bool operator==(const Mirror&) const = default;
     };
     static constexpr std::size_t MaxMirrors = 16;

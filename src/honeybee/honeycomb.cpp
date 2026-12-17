@@ -615,6 +615,15 @@ Cell ReadCell(const Json& json) {
                          json.contains("no background") && json["no background"] == true;
     if (cell.type == CellType::Mirror) {
         cell.shows = ReadSection(Get(json, "shows"), "shows", false);
+        if (json.contains("softness")) {
+            cell.softness = GetNumber(json["softness"], "softness", 0, 1);
+        }
+        if (json.contains("fade")) {
+            cell.fade = GetNumber(json["fade"], "fade", 0, 1);
+        }
+        if (json.contains("mask")) {
+            cell.mask = GetText(json["mask"], "mask");
+        }
     }
     if (IsStickCell(cell.type) && json.contains("curve")) {
         cell.curve = GetNumber(json["curve"], "curve", 0.25f, 4);
@@ -652,6 +661,15 @@ Json WriteCell(const Cell& cell) {
     }
     if (cell.type == CellType::Mirror) {
         json["shows"] = WriteSection(cell.shows);
+        if (cell.softness > 0) {
+            json["softness"] = Tidy(cell.softness);
+        }
+        if (cell.fade != 1) {
+            json["fade"] = Tidy(cell.fade);
+        }
+        if (!cell.mask.empty()) {
+            json["mask"] = cell.mask;
+        }
     }
     json.update(WritePlace(cell.place));
     if (cell.type == CellType::Button || !cell.text.empty()) {
@@ -1025,8 +1043,10 @@ void CheckNames(const Honeycomb& honeycomb) {
     };
     for (const Cell& cell : honeycomb.cells) {
         add(cell.name);
-        if (!cell.image.empty() && !honeycomb.images.contains(cell.image)) {
-            throw Problem{"There's no image called \"" + cell.image + "\"."};
+        for (const std::string* const image : {&cell.image, &cell.mask}) {
+            if (!image->empty() && !honeycomb.images.contains(*image)) {
+                throw Problem{"There's no image called \"" + *image + "\"."};
+            }
         }
     }
     for (const Stack& stack : honeycomb.stacks) {
@@ -1385,10 +1405,11 @@ void SwitchLayout(Honeycomb& honeycomb, const Honeycomb& model, bool import) {
 bool HasOwnCells(const Honeycomb& honeycomb, const Honeycomb& model) {
     // What a cell is, without where it is
     const auto key = [](const Cell& cell) {
-        std::string text =
-            std::to_string(static_cast<int>(cell.type)) + '|' + cell.text + '|' + cell.image + '|' +
-            (cell.invisible ? "i" : "") + (cell.no_background ? "n" : "") + '|' + cell.font + '|' +
-            std::to_string(cell.hook.checks.size()) + '|' + std::to_string(cell.triggers.size());
+        std::string text = std::to_string(static_cast<int>(cell.type)) + '|' + cell.text + '|' +
+                           cell.image + '|' + cell.mask + '|' + (cell.invisible ? "i" : "") +
+                           (cell.no_background ? "n" : "") + '|' + cell.font + '|' +
+                           std::to_string(cell.hook.checks.size()) + '|' +
+                           std::to_string(cell.triggers.size());
         for (const Interaction& interaction : cell.interactions) {
             text += '|' + std::to_string(static_cast<int>(interaction.kind)) + ':' +
                     Describe(interaction.roots);
@@ -1531,6 +1552,34 @@ void WriteLayout(Json& json, const Honeycomb& honeycomb) {
 
 } // Anonymous namespace
 
+float MirrorEdge(float x, float y, float width, float height, float radius, float fade,
+                 bool round) {
+    const float half_width = width / 2;
+    const float half_height = height / 2;
+    const float px = x - half_width;
+    const float py = y - half_height;
+    const float shorter = std::min(half_width, half_height);
+    radius = std::clamp(radius, 0.0f, shorter);
+    float distance; // From the edge, below 0 inside
+    if (round) {
+        const float nx = px / std::max(half_width, 1e-4f);
+        const float ny = py / std::max(half_height, 1e-4f);
+        distance = (std::sqrt(nx * nx + ny * ny) - 1) * shorter;
+    } else {
+        const float qx = std::abs(px) - half_width + radius;
+        const float qy = std::abs(py) - half_height + radius;
+        const float outside = std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f));
+        distance = outside + std::min(std::max(qx, qy), 0.0f) - radius;
+    }
+    const float edge = std::clamp(0.5f - distance, 0.0f, 1.0f);
+    float soft = 1;
+    if (radius > 0) {
+        const float t = std::clamp(-distance / radius, 0.0f, 1.0f);
+        soft = t * t * (3 - 2 * t);
+    }
+    return edge * (1 + (soft - 1) * std::clamp(fade, 0.0f, 1.0f));
+}
+
 std::string CutText(const std::string& text, std::size_t count) {
     std::size_t at = 0;
     for (std::size_t characters = 0; at < text.size() && characters < count; ++characters) {
@@ -1568,7 +1617,9 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
     }
     for (const auto& [name, data] : honeycomb.images) {
         const auto uses_it = [&name](const std::vector<Cell>& cells) {
-            return std::ranges::find(cells, name, &Cell::image) != cells.end();
+            return std::ranges::any_of(cells, [&name](const Cell& cell) {
+                return cell.image == name || cell.mask == name;
+            });
         };
         if (uses_it(honeycomb.cells) ||
             std::ranges::any_of(honeycomb.layouts,
@@ -1874,13 +1925,17 @@ Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float densi
             // While a honeycomb is edited, one has to see where it is.
             const float opacity =
                 whole_area ? std::max(OpacityOf(honeycomb, i), 0.25f) : OpacityOf(honeycomb, i);
-            screens.mirrors.push_back(
-                {box(cell.place),
-                 {cell.shows.x / BottomScreenWidth, cell.shows.y / ScreenHeight,
-                  (cell.shows.x + cell.shows.width) / BottomScreenWidth,
-                  (cell.shows.y + cell.shows.height) / ScreenHeight},
-                 opacity,
-                 cell.round});
+            Screens::Mirror& mirror = screens.mirrors.emplace_back(
+                Screens::Mirror{box(cell.place),
+                                {cell.shows.x / BottomScreenWidth, cell.shows.y / ScreenHeight,
+                                 (cell.shows.x + cell.shows.width) / BottomScreenWidth,
+                                 (cell.shows.y + cell.shows.height) / ScreenHeight},
+                                opacity,
+                                cell.round});
+            mirror.radius = cell.softness *
+                            static_cast<float>(std::min(mirror.box.width, mirror.box.height)) / 2;
+            mirror.fade = cell.fade;
+            mirror.mask_image = cell.mask;
         }
     }
     return surface;

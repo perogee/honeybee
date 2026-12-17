@@ -5,6 +5,8 @@
 #pragma once
 
 #include <array>
+#include <memory>
+#include <vector>
 #include "common/math_util.h"
 #include "common/settings.h"
 
@@ -49,6 +51,10 @@ struct FramebufferLayout {
         Common::Rectangle<float> part; ///< 0 to 1, from the top left
         float opacity = 1.0f;
         bool round = false;
+        float radius = 0.0f; ///< Of the corners and soft edges, in pixels
+        float fade = 0.0f;   ///< How see-through the soft edges get
+        /// Square, row by row from the top left: 255 shows it all. Empty: none.
+        std::shared_ptr<const std::vector<u8>> mask;
     };
     std::array<Mirror, 16> mirrors{};
     u32 num_mirrors = 0;

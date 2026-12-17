@@ -177,6 +177,9 @@ public:
             added.part = {mirror.part[0], mirror.part[1], mirror.part[2], mirror.part[3]};
             added.opacity = mirror.opacity;
             added.round = mirror.round;
+            added.radius = mirror.radius;
+            added.fade = mirror.fade;
+            added.mask = mirror.mask;
         }
         NotifyFramebufferLayoutChanged(layout);
     }

@@ -14,6 +14,7 @@ set(SOURCES
     honeycomb_options.mm
     honeycomb_store.mm
     main.mm
+    mirror_mask.mm
     online.mm
     own_keyboard.mm
     rows_controller.mm
@@ -36,6 +37,7 @@ add_executable(honeybee
     gravity_check.h
     honeycomb_options.h
     honeycomb_store.h
+    mirror_mask.h
     online.h
     own_keyboard.h
     rows_controller.h

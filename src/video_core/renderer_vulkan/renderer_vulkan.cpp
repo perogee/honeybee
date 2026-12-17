@@ -19,6 +19,8 @@
 #include "video_core/renderer_vulkan/vk_memory_util.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
+#include "video_core/host_shaders/vulkan_mirror_frag.h"
+#include "video_core/host_shaders/vulkan_mirror_vert.h"
 #include "video_core/host_shaders/vulkan_present_anaglyph_frag.h"
 #include "video_core/host_shaders/vulkan_present_frag.h"
 #include "video_core/host_shaders/vulkan_present_interlaced_frag.h"
@@ -64,8 +66,9 @@ constexpr std::array<f32, 4 * 4> MakeOrthographicMatrix(u32 width, u32 height) {
     // clang-format on
 }
 
-constexpr static std::array<vk::DescriptorSetLayoutBinding, 1> PRESENT_BINDINGS = {{
+constexpr static std::array<vk::DescriptorSetLayoutBinding, 2> PRESENT_BINDINGS = {{
     {0, vk::DescriptorType::eCombinedImageSampler, 3, vk::ShaderStageFlagBits::eFragment},
+    {1, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment}, // Masks
 }};
 
 namespace {
@@ -210,6 +213,19 @@ RendererVulkan::~RendererVulkan() {
     for (auto& info : screen_infos) {
         device.destroyImageView(info.texture.image_view);
         vmaDestroyImage(instance.GetAllocator(), info.texture.image, info.texture.allocation);
+    }
+
+    device.destroyPipeline(mirror_pipeline);
+    device.destroyShaderModule(mirror_vertex_shader);
+    device.destroyShaderModule(mirror_fragment_shader);
+    if (mask_view) {
+        device.destroyImageView(mask_view);
+    }
+    if (mask_image) {
+        vmaDestroyImage(instance.GetAllocator(), mask_image, mask_allocation);
+    }
+    if (mask_buffer) {
+        vmaDestroyBuffer(instance.GetAllocator(), mask_buffer, mask_buffer_allocation);
     }
 
     device.destroyPipeline(cursor_pipeline);
@@ -385,12 +401,14 @@ void RendererVulkan::PrepareRendertarget() {
 }
 
 void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& layout) {
+    UploadMirrorMasks(layout);
     const auto sampler = present_samplers[!Settings::values.filter_mode.GetValue()];
     present_set = present_heap.Commit();
     for (u32 index = 0; index < screen_infos.size(); index++) {
         update_queue.AddImageSampler(present_set, 0, index, screen_infos[index].image_view,
                                      sampler);
     }
+    update_queue.AddImageSampler(present_set, 1, 0, mask_view, present_samplers[0]);
 
     renderpass_cache.EndRendering();
     scheduler.Record([this, layout, frame, present_set = present_set,
@@ -507,6 +525,11 @@ void RendererVulkan::CompileShaders() {
                                  vk::ShaderStageFlagBits::eFragment, device, preamble);
     present_shaders[2] = Compile(HostShaders::VULKAN_PRESENT_INTERLACED_FRAG,
                                  vk::ShaderStageFlagBits::eFragment, device, preamble);
+
+    mirror_vertex_shader =
+        Compile(HostShaders::VULKAN_MIRROR_VERT, vk::ShaderStageFlagBits::eVertex, device);
+    mirror_fragment_shader =
+        Compile(HostShaders::VULKAN_MIRROR_FRAG, vk::ShaderStageFlagBits::eFragment, device);
 
     cursor_vertex_shader =
         Compile(HostShaders::VULKAN_CURSOR_VERT, vk::ShaderStageFlagBits::eVertex, device);
@@ -692,6 +715,50 @@ void RendererVulkan::BuildPipelines() {
             instance.GetDevice().createGraphicsPipeline({}, pipeline_info);
         ASSERT_MSG(result == vk::Result::eSuccess, "Unable to build present pipelines");
         present_pipelines[i] = pipeline;
+    }
+
+    // Mirrors with soft edges or a mask: their opacity is in the shader.
+    {
+        const std::array shader_stages = {
+            vk::PipelineShaderStageCreateInfo{
+                .stage = vk::ShaderStageFlagBits::eVertex,
+                .module = mirror_vertex_shader,
+                .pName = "main",
+            },
+            vk::PipelineShaderStageCreateInfo{
+                .stage = vk::ShaderStageFlagBits::eFragment,
+                .module = mirror_fragment_shader,
+                .pName = "main",
+            },
+        };
+        vk::PipelineColorBlendAttachmentState mirror_blend = colorblend_attachment;
+        mirror_blend.srcColorBlendFactor = vk::BlendFactor::eSrcAlpha;
+        mirror_blend.dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+        mirror_blend.srcAlphaBlendFactor = vk::BlendFactor::eOne;
+        mirror_blend.dstAlphaBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+        const vk::PipelineColorBlendStateCreateInfo mirror_blending = {
+            .logicOpEnable = false,
+            .attachmentCount = 1,
+            .pAttachments = &mirror_blend,
+        };
+        const vk::GraphicsPipelineCreateInfo pipeline_info = {
+            .stageCount = static_cast<u32>(shader_stages.size()),
+            .pStages = shader_stages.data(),
+            .pVertexInputState = &vertex_input_info,
+            .pInputAssemblyState = &input_assembly,
+            .pViewportState = &viewport_info,
+            .pRasterizationState = &raster_state,
+            .pMultisampleState = &multisampling,
+            .pDepthStencilState = &depth_info,
+            .pColorBlendState = &mirror_blending,
+            .pDynamicState = &dynamic_info,
+            .layout = *present_pipeline_layout,
+            .renderPass = main_present_window.Renderpass(),
+        };
+        const auto [result, pipeline] =
+            instance.GetDevice().createGraphicsPipeline({}, pipeline_info);
+        ASSERT_MSG(result == vk::Result::eSuccess, "Unable to build the mirror pipeline");
+        mirror_pipeline = pipeline;
     }
 
     // Draws a screen that FSR 1 made bigger, and sharpens it. Otherwise like the others.
@@ -1608,6 +1675,157 @@ void RendererVulkan::UpscaleScreen(u32 screen_id, u32 width, u32 height) {
     });
 }
 
+/// Of each side of a mask, as Honeybee::MirrorMaskSize
+constexpr u32 MaskSize = 256;
+constexpr vk::DeviceSize MaskBytes = MaskSize * MaskSize;
+
+/// The mask that a mirror can use, if it has one
+static bool HasMask(const Layout::FramebufferLayout::Mirror& mirror) {
+    return mirror.mask && mirror.mask->size() == MaskBytes;
+}
+
+void RendererVulkan::UploadMirrorMasks(const Layout::FramebufferLayout& layout) {
+    const bool first = !mask_image;
+    if (first) {
+        const vk::ImageCreateInfo image_info = {
+            .imageType = vk::ImageType::e2D,
+            .format = vk::Format::eR8Unorm,
+            .extent = {MaskSize, MaskSize, 1},
+            .mipLevels = 1,
+            .arrayLayers = MaskLayers,
+            .samples = vk::SampleCountFlagBits::e1,
+            .usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
+        };
+        const VmaAllocationCreateInfo image_alloc = {
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+        };
+        VkImage image{};
+        const VkImageCreateInfo unsafe_image_info = static_cast<VkImageCreateInfo>(image_info);
+        if (vmaCreateImage(instance.GetAllocator(), &unsafe_image_info, &image_alloc, &image,
+                           &mask_allocation, nullptr) != VK_SUCCESS) {
+            LOG_CRITICAL(Render_Vulkan, "Failed to make the mirror masks");
+            UNREACHABLE();
+        }
+        mask_image = vk::Image{image};
+        mask_view = instance.GetDevice().createImageView(vk::ImageViewCreateInfo{
+            .image = mask_image,
+            .viewType = vk::ImageViewType::e2DArray,
+            .format = vk::Format::eR8Unorm,
+            .subresourceRange{
+                .aspectMask = vk::ImageAspectFlagBits::eColor,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = MaskLayers,
+            },
+        });
+        const VkBufferCreateInfo buffer_info = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = MaskBytes * MaskLayers,
+            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        };
+        const VmaAllocationCreateInfo buffer_alloc = {
+            .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                     VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+        };
+        VkBuffer buffer{};
+        VmaAllocationInfo info{};
+        if (vmaCreateBuffer(instance.GetAllocator(), &buffer_info, &buffer_alloc, &buffer,
+                            &mask_buffer_allocation, &info) != VK_SUCCESS) {
+            LOG_CRITICAL(Render_Vulkan, "Failed to make the mirror masks");
+            UNREACHABLE();
+        }
+        mask_buffer = vk::Buffer{buffer};
+        mask_data = static_cast<u8*>(info.pMappedData);
+    }
+
+    std::vector<u32> layers;
+    for (u32 i = 0; i < layout.num_mirrors && i < MaskLayers; ++i) {
+        const auto& mirror = layout.mirrors[i];
+        if (HasMask(mirror) && mirror.mask != uploaded_masks[i]) {
+            layers.push_back(i);
+        }
+    }
+    if (!first && layers.empty()) {
+        return;
+    }
+    if (!first) {
+        scheduler.Finish(); // Earlier copies from the buffer are done.
+    }
+    if (first) {
+        // Until one is there, a layer shows all of a mirror.
+        std::memset(mask_data, 0xFF, MaskBytes * MaskLayers);
+    }
+    for (const u32 i : layers) {
+        std::memcpy(mask_data + MaskBytes * i, layout.mirrors[i].mask->data(), MaskBytes);
+        uploaded_masks[i] = layout.mirrors[i].mask;
+    }
+    vmaFlushAllocation(instance.GetAllocator(), mask_buffer_allocation, 0, VK_WHOLE_SIZE);
+    if (first) {
+        layers.clear();
+        for (u32 i = 0; i < MaskLayers; ++i) {
+            layers.push_back(i);
+        }
+    }
+    std::vector<vk::BufferImageCopy> regions;
+    for (const u32 i : layers) {
+        regions.push_back({
+            .bufferOffset = MaskBytes * i,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource{
+                .aspectMask = vk::ImageAspectFlagBits::eColor,
+                .mipLevel = 0,
+                .baseArrayLayer = i,
+                .layerCount = 1,
+            },
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {MaskSize, MaskSize, 1},
+        });
+    }
+    renderpass_cache.EndRendering();
+    scheduler.Record([image = mask_image, buffer = mask_buffer, regions = std::move(regions),
+                      first](vk::CommandBuffer cmdbuf) {
+        const vk::ImageSubresourceRange all{
+            .aspectMask = vk::ImageAspectFlagBits::eColor,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = MaskLayers,
+        };
+        const vk::ImageMemoryBarrier to_copy = {
+            .srcAccessMask = first ? vk::AccessFlags{} : vk::AccessFlagBits::eShaderRead,
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .oldLayout =
+                first ? vk::ImageLayout::eUndefined : vk::ImageLayout::eShaderReadOnlyOptimal,
+            .newLayout = vk::ImageLayout::eTransferDstOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = image,
+            .subresourceRange = all,
+        };
+        cmdbuf.pipelineBarrier(first ? vk::PipelineStageFlagBits::eTopOfPipe
+                                     : vk::PipelineStageFlagBits::eFragmentShader,
+                               vk::PipelineStageFlagBits::eTransfer,
+                               vk::DependencyFlagBits::eByRegion, {}, {}, to_copy);
+        cmdbuf.copyBufferToImage(buffer, image, vk::ImageLayout::eTransferDstOptimal, regions);
+        const vk::ImageMemoryBarrier to_read = {
+            .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+            .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = image,
+            .subresourceRange = all,
+        };
+        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                               vk::PipelineStageFlagBits::eFragmentShader,
+                               vk::DependencyFlagBits::eByRegion, {}, {}, to_read);
+    });
+}
+
 void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
     if (layout.num_mirrors == 0) {
         return;
@@ -1632,6 +1850,36 @@ void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
                                     std::lerp(all.bottom, all.top, part_y),
                                     std::lerp(all.left, all.right, part_x));
         };
+        const bool masked = i < MaskLayers && HasMask(mirror) && uploaded_masks[i] == mirror.mask;
+        if (mirror.radius > 0.0f || masked) {
+            // Soft edges or a mask: the shader works out how much is seen of each pixel.
+            const std::array quad = {vertex(0, 0), vertex(w, 0), vertex(0, h), vertex(w, h)};
+            const u64 size = sizeof(quad);
+            auto [data, offset, invalidate] = vertex_buffer.Map(size, 16);
+            std::memcpy(data, quad.data(), size);
+            vertex_buffer.Commit(size);
+            PresentUniformData info = draw_info;
+            info.i_resolution = Common::MakeVec(w, h, mirror.radius, mirror.fade);
+            info.o_resolution =
+                Common::MakeVec(std::clamp(mirror.opacity, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+            info.screen_id_l = 2;
+            info.screen_id_r = mirror.round ? 1 : 0;
+            info.layer = masked ? static_cast<int>(i) : -1;
+            scheduler.Record(
+                [this, offset = offset, info,
+                 present = present_pipelines[current_pipeline]](vk::CommandBuffer cmdbuf) {
+                    cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, mirror_pipeline);
+                    cmdbuf.pushConstants(*present_pipeline_layout,
+                                         vk::ShaderStageFlagBits::eFragment |
+                                             vk::ShaderStageFlagBits::eVertex,
+                                         0, sizeof(info), &info);
+                    // The shader counts the corners from 0.
+                    cmdbuf.bindVertexBuffers(0, vertex_buffer.Handle(), {offset});
+                    cmdbuf.draw(4, 1, 0, 0);
+                    cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, present);
+                });
+            continue;
+        }
         std::array<ScreenRectVertex, 4 * (RoundRows + 1)> vertices;
         u32 count = 0;
         if (mirror.round) {

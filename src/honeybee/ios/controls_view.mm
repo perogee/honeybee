@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -12,6 +13,7 @@
 #include "honeybee/game_things.h"
 #import "honeybee/ios/controls_view.h"
 #import "honeybee/ios/fonts.h"
+#import "honeybee/ios/mirror_mask.h"
 
 using Honeybee::CellType;
 
@@ -25,6 +27,10 @@ struct CellViews {
     bool round;     ///< Only mirrors need to know.
     /// The button, the four arrows of a D-pad, or the base and the knob of a stick
     std::vector<UIView*> parts;
+    // Only for mirrors
+    CGFloat radius = 0; ///< Of its corners and soft edges, in points
+    CGFloat fade = 0;
+    std::shared_ptr<const std::vector<u8>> mask;
 };
 
 UIColor* IdleColor() {
@@ -213,6 +219,13 @@ std::uintptr_t IdOf(UITouch* touch) {
         const CGRect frame = ToCGRect(sheet.Fit(cell.place));
         const auto& parts = _cells[i].parts;
         _cells[i].round = cell.type == CellType::Mirror && cell.round; // Settings can change it.
+        if (cell.type == CellType::Mirror) {
+            _cells[i].radius = cell.softness * MIN(frame.size.width, frame.size.height) / 2;
+            _cells[i].fade = cell.fade;
+            const auto image = honeycomb.images.find(cell.mask);
+            _cells[i].mask =
+                image == honeycomb.images.end() ? nullptr : MirrorMaskOf(image->second);
+        }
         // While it's edited, one has to see where it is.
         CGFloat opacity = Honeybee::OpacityOf(honeycomb, i);
         if (_editing) {
@@ -440,6 +453,8 @@ std::uintptr_t IdOf(UITouch* touch) {
         const CGRect frame = part.frame;
         std::vector<Honeybee::Rect> holes;
         std::vector<CGRect> round_holes;
+        std::vector<MirrorHole> soft_holes; // All of them, if one is soft or has a mask
+        bool soft = false;
         for (std::size_t i = cell + 1; i < _cells.size(); ++i) {
             if (_cells[i].type != CellType::Mirror || ![self showsMirror:i]) {
                 continue;
@@ -449,6 +464,9 @@ std::uintptr_t IdOf(UITouch* touch) {
                 continue;
             }
             const CGRect hole = CGRectOffset(mirror, -frame.origin.x, -frame.origin.y);
+            soft_holes.push_back(
+                {hole, _cells[i].radius, _cells[i].fade, _cells[i].round, _cells[i].mask});
+            soft |= _cells[i].radius > 0 || _cells[i].mask;
             if (_cells[i].round) {
                 round_holes.push_back(hole);
             } else {
@@ -461,6 +479,16 @@ std::uintptr_t IdOf(UITouch* touch) {
             if (part.layer.mask) {
                 part.layer.mask = nil;
             }
+            continue;
+        }
+        if (soft) {
+            // As see-through as the mirrors are seen
+            CGImageRef const image = MakeCutOut(frame.size, soft_holes);
+            CALayer* const mask = [CALayer layer];
+            mask.frame = CGRectMake(0, 0, frame.size.width, frame.size.height);
+            mask.contents = (__bridge id)image;
+            CGImageRelease(image);
+            part.layer.mask = mask;
             continue;
         }
         const Honeybee::Rect whole{0, 0, static_cast<float>(frame.size.width),
