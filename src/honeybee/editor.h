@@ -172,6 +172,8 @@ public:
      * the layouts of the other arrangements.
      */
     void Reset(const Honeycomb& model, bool only_shown);
+    /// See UseControllerLayouts in honeycomb.h. That can't be undone; it's a change to save.
+    void UseControllerLayouts(bool controller, const Honeycomb& model);
 
     const Honeycomb& Get() const {
         return honeycomb;

@@ -18,8 +18,6 @@
 @property(nonatomic, copy) void (^thingsLearned)(const std::vector<Honeybee::GameThing>& things);
 /// Whether the game runs. Cells only work while it does.
 @property(nonatomic) BOOL playing;
-/// Leaves only the menu and the mirrors that are just to look at, for playing with a controller.
-@property(nonatomic) BOOL onlyMenu;
 /// While a honeycomb is edited: the cells are there, but nothing can be pressed.
 @property(nonatomic) BOOL editing;
 /// While one is edited: everything that isn't in this stack is faint.

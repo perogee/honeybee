@@ -123,7 +123,7 @@ std::uintptr_t IdOf(UITouch* touch) {
         }
     }
     _cells.clear();
-    if (_playing && !_onlyMenu) {
+    if (_playing) {
         Honeybee::ReleaseAllButtons(); // The old cells can't do that anymore.
     }
     const std::vector<std::string> switched_on = _input.GetSwitchedOn();
@@ -368,14 +368,7 @@ std::uintptr_t IdOf(UITouch* touch) {
 }
 
 - (BOOL)canPress {
-    return _playing && !_onlyMenu && !_editing;
-}
-
-- (void)setOnlyMenu:(BOOL)onlyMenu {
-    _onlyMenu = onlyMenu;
-    // Whatever was pressed is released together with the change of the controller.
-    _input.Reset();
-    [self showCells];
+    return _playing && !_editing;
 }
 
 - (void)setShownAnyway:(std::vector<bool>)shownAnyway {
@@ -422,8 +415,7 @@ std::uintptr_t IdOf(UITouch* touch) {
         return _picking || _input.GetStates()[cell].there ||
                (cell < _shownAnyway.size() && _shownAnyway[cell]);
     }
-    const bool only_to_see = _cells[cell].type == CellType::Mirror && _cells[cell].idle;
-    return _input.GetStates()[cell].there && (!_onlyMenu || only_to_see);
+    return _input.GetStates()[cell].there;
 }
 
 /// The game can't draw faint ones.
@@ -590,8 +582,7 @@ std::uintptr_t IdOf(UITouch* touch) {
     if (hit != self || _editing || !CGRectContainsPoint(_touchScreen, point)) {
         return hit;
     }
-    const bool on_cell =
-        !_onlyMenu && _input.IsOnCell(static_cast<float>(point.x), static_cast<float>(point.y));
+    const bool on_cell = _input.IsOnCell(static_cast<float>(point.x), static_cast<float>(point.y));
     return on_cell ? self : nil;
 }
 

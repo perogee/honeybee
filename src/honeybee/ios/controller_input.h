@@ -15,6 +15,9 @@
 /// How many quarter turns to the left the phone is held, 0 to 3. Only asked on the main thread.
 @property(nonatomic, copy) int (^quarterTurns)(void);
 
+/// Whether a controller is there now, before the game starts
++ (bool)anyConnected;
+
 /// Only while this is on, the game gets anything.
 - (void)setActive:(bool)active;
 @end

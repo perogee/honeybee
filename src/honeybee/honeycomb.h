@@ -354,9 +354,30 @@ struct Honeycomb {
     std::map<std::string, std::string> fonts;  ///< Files in Base64, by the name of the font
     std::vector<GameThing> game_things;        ///< That checks are about
     std::map<Arrangement, Layout> layouts;     ///< Of the other arrangements, as they were left
+    /// Whether the layouts shown are those for playing with a controller
+    bool controller = false;
+    /// The layouts for playing the other way, by touch or with a controller. The first is the one
+    /// that was shown last; there's at most one for each arrangement.
+    std::vector<Layout> other_set;
 };
 
 Arrangement ArrangementOf(const Honeycomb& honeycomb);
+Arrangement ArrangementOf(const Layout& layout);
+
+/// All the layouts that aren't shown, of both sets
+std::vector<const Layout*> HiddenLayouts(const Honeycomb& honeycomb);
+
+/// Only the screens, the menu button and the speed of the model: a layout for a controller starts
+/// so.
+Layout EmptyLayout(const Honeycomb& model);
+
+/**
+ * Shows the layouts for playing with a controller, or by touch, as they were left. The first time
+ * for a controller it's an empty layout of the arrangement shown now, on `model`'s screens.
+ * `model` is the default honeycomb for the arrangement shown now; it's also used if a honeycomb
+ * has no layouts for touch.
+ */
+void UseControllerLayouts(Honeycomb& honeycomb, bool controller, const Honeycomb& model);
 
 /**
  * Shows the screens the way `model` does, on its size of sheet. When that's another size, the

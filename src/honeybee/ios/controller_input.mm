@@ -48,6 +48,15 @@ using Honeybee::Button;
     [_phone stopDeviceMotionUpdates];
 }
 
++ (bool)anyConnected {
+    for (GCController* controller in GCController.controllers) {
+        if (controller.extendedGamepad) {
+            return true;
+        }
+    }
+    return false;
+}
+
 - (void)setActive:(bool)active {
     if (_active == active) {
         return;

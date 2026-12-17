@@ -1247,6 +1247,32 @@ Honeycomb Read(const std::string& text) {
             }
         }
     }
+    if (json.contains("controller")) {
+        if (!json["controller"].is_boolean()) {
+            throw Problem{"\"controller\" isn't true or false."};
+        }
+        honeycomb.controller = json["controller"].get<bool>();
+    }
+    if (json.contains("other set")) {
+        const Json& layouts = json["other set"];
+        if (!layouts.is_array() || layouts.size() > NumArrangements) {
+            throw Problem{"\"other set\" isn't a list, or it's too long."};
+        }
+        std::set<Arrangement> seen;
+        for (const Json& entry : layouts) {
+            Honeycomb other;
+            ReadLayout(entry, other);
+            other.images.swap(honeycomb.images);
+            other.game_things.swap(honeycomb.game_things);
+            CheckNames(other);
+            other.images.swap(honeycomb.images);
+            other.game_things.swap(honeycomb.game_things);
+            if (!seen.insert(ArrangementOf(other)).second) {
+                throw Problem{"Two layouts show the screens the same way."};
+            }
+            honeycomb.other_set.push_back(LayoutOf(other));
+        }
+    }
     return honeycomb;
 }
 
@@ -1319,6 +1345,53 @@ Arrangement ArrangementOf(const Honeycomb& honeycomb) {
     const Rect& top = honeycomb.top_screen->rect;
     const Rect& bottom = honeycomb.bottom_screen->rect;
     return top.y + top.height <= bottom.y + 1 ? Arrangement::Stacked : Arrangement::SideBySide;
+}
+
+Arrangement ArrangementOf(const Layout& layout) {
+    Honeycomb shown;
+    Show(shown, layout);
+    return ArrangementOf(shown);
+}
+
+std::vector<const Layout*> HiddenLayouts(const Honeycomb& honeycomb) {
+    std::vector<const Layout*> hidden;
+    for (const auto& [arrangement, layout] : honeycomb.layouts) {
+        hidden.push_back(&layout);
+    }
+    for (const Layout& layout : honeycomb.other_set) {
+        hidden.push_back(&layout);
+    }
+    return hidden;
+}
+
+Layout EmptyLayout(const Honeycomb& model) {
+    Layout layout = LayoutOf(model);
+    layout.cells.clear();
+    layout.stacks.clear();
+    return layout;
+}
+
+void UseControllerLayouts(Honeycomb& honeycomb, bool controller, const Honeycomb& model) {
+    if (honeycomb.controller == controller) {
+        return;
+    }
+    std::vector<Layout> left{LayoutOf(honeycomb)};
+    for (auto& [arrangement, layout] : honeycomb.layouts) {
+        left.push_back(std::move(layout));
+    }
+    honeycomb.layouts.clear();
+    std::vector<Layout> next = std::move(honeycomb.other_set);
+    if (next.empty()) {
+        Show(honeycomb, controller ? EmptyLayout(model) : LayoutOf(model));
+    } else {
+        Show(honeycomb, std::move(next.front()));
+        for (std::size_t i = 1; i < next.size(); ++i) {
+            const Arrangement arrangement = ArrangementOf(next[i]);
+            honeycomb.layouts.emplace(arrangement, std::move(next[i]));
+        }
+    }
+    honeycomb.other_set = std::move(left);
+    honeycomb.controller = controller;
 }
 
 void Arrange(Honeycomb& honeycomb, const Honeycomb& model) {
@@ -1397,7 +1470,7 @@ void SwitchLayout(Honeycomb& honeycomb, const Honeycomb& model, bool import) {
     } else if (import) {
         Arrange(honeycomb, model);
     } else {
-        Show(honeycomb, LayoutOf(model));
+        Show(honeycomb, honeycomb.controller ? EmptyLayout(model) : LayoutOf(model));
     }
     honeycomb.layouts.insert_or_assign(from, std::move(left));
 }
@@ -1615,6 +1688,16 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
         WriteLayout(entry, other);
         json["other layouts"].push_back(std::move(entry));
     }
+    if (honeycomb.controller) {
+        json["controller"] = true;
+    }
+    for (const Layout& layout : honeycomb.other_set) {
+        Honeycomb other;
+        Show(other, layout);
+        Json entry;
+        WriteLayout(entry, other);
+        json["other set"].push_back(std::move(entry));
+    }
     for (const auto& [name, data] : honeycomb.images) {
         const auto uses_it = [&name](const std::vector<Cell>& cells) {
             return std::ranges::any_of(cells, [&name](const Cell& cell) {
@@ -1622,8 +1705,8 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
             });
         };
         if (uses_it(honeycomb.cells) ||
-            std::ranges::any_of(honeycomb.layouts,
-                                [&](const auto& entry) { return uses_it(entry.second.cells); })) {
+            std::ranges::any_of(HiddenLayouts(honeycomb),
+                                [&](const Layout* layout) { return uses_it(layout->cells); })) {
             json["images"][name] = data;
         }
     }
@@ -1632,8 +1715,8 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
             return std::ranges::find(cells, name, &Cell::font) != cells.end();
         };
         if (uses_it(honeycomb.cells) ||
-            std::ranges::any_of(honeycomb.layouts,
-                                [&](const auto& entry) { return uses_it(entry.second.cells); })) {
+            std::ranges::any_of(HiddenLayouts(honeycomb),
+                                [&](const Layout* layout) { return uses_it(layout->cells); })) {
             json["fonts"][name] = data;
         }
     }
@@ -1779,8 +1862,8 @@ bool Uses(const std::vector<Cell>& cells, const std::vector<Stack>& stacks,
 
 bool IsUsed(const Honeycomb& honeycomb, const GameThing& thing) {
     return IsUsedHere(honeycomb, thing) ||
-           std::ranges::any_of(honeycomb.layouts, [&](const auto& entry) {
-               return Uses(entry.second.cells, entry.second.stacks, thing);
+           std::ranges::any_of(HiddenLayouts(honeycomb), [&](const Layout* layout) {
+               return Uses(layout->cells, layout->stacks, thing);
            });
 }
 

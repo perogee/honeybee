@@ -232,6 +232,7 @@ void KeepInside(UIView* view, CGRect room) {
     UIView* _arrows;
     UIButton* _raise;
     UIButton* _lower;
+    UILabel* _controllerSign; ///< While the layouts for a controller are edited
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -346,6 +347,36 @@ void KeepInside(UIView* view, CGRect room) {
     [_bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(dragBar:)]];
     [self addSubview:_bar];
+
+    _controllerSign = [[UILabel alloc] init];
+    UIFont* const font = [UIFont systemFontOfSize:13];
+    NSMutableAttributedString* const sign =
+        [[NSMutableAttributedString alloc] initWithString:@"Controller Mode "
+                                               attributes:@{NSFontAttributeName : font}];
+    [sign appendAttributedString:[[NSAttributedString alloc]
+                                     initWithString:@"Enabled"
+                                         attributes:@{
+                                             NSFontAttributeName : [UIFont boldSystemFontOfSize:13]
+                                         }]];
+    _controllerSign.attributedText = sign;
+    _controllerSign.textColor = UIColor.whiteColor;
+    _controllerSign.textAlignment = NSTextAlignmentCenter;
+    _controllerSign.backgroundColor = BarColor();
+    _controllerSign.layer.cornerRadius = 10;
+    _controllerSign.layer.masksToBounds = YES;
+    _controllerSign.userInteractionEnabled = NO;
+    _controllerSign.hidden = YES;
+    [self addSubview:_controllerSign];
+}
+
+/// At the bottom in the middle
+- (void)placeControllerSign {
+    const CGSize text = [_controllerSign intrinsicContentSize];
+    const CGFloat width = text.width + 24;
+    const CGFloat height = text.height + 10;
+    const CGFloat bottom = CGRectGetMaxY(self.bounds) - MAX(self.safeAreaInsets.bottom, 8) - 6;
+    _controllerSign.frame =
+        CGRectMake(CGRectGetMidX(self.bounds) - width / 2, bottom - height, width, height);
 }
 
 - (void)setLocked:(BOOL)locked {
@@ -649,6 +680,10 @@ void KeepInside(UIView* view, CGRect room) {
 - (void)refresh {
     const bool dragging = _editor.IsDragging();
     const bool selected = !_trying && !_editor.GetSelection().empty();
+    _controllerSign.hidden = _trying || !_editor.Get().controller;
+    if (!_controllerSign.hidden) {
+        [self placeControllerSign];
+    }
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES]; // Layers would follow the finger with a delay.

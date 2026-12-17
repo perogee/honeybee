@@ -634,10 +634,24 @@ void Editor::Reset(const Honeycomb& model, bool only_shown) {
     Remember();
     selection.clear();
     open.reset();
-    Show(honeycomb, LayoutOf(model));
+    Show(honeycomb, honeycomb.controller ? EmptyLayout(model) : LayoutOf(model));
     if (!only_shown) {
         honeycomb.layouts.clear();
+        honeycomb.other_set.clear(); // The other way starts over too.
     }
+}
+
+void Editor::UseControllerLayouts(bool controller, const Honeycomb& model) {
+    if (honeycomb.controller == controller) {
+        return;
+    }
+    LetGo();
+    selection.clear();
+    open.reset();
+    history.clear(); // Undo would bring back cells of the other way to play.
+    nudging = false;
+    Honeybee::UseControllerLayouts(honeycomb, controller, model);
+    changed = true;
 }
 
 namespace {
@@ -1858,10 +1872,10 @@ bool Editor::IsTaken(const std::string& name) const {
 
 /// Game things are in all layouts, so their names can't be anywhere else.
 bool Editor::IsTakenAnywhere(const std::string& name) const {
-    return IsTaken(name) || std::ranges::any_of(honeycomb.layouts, [&name](const auto& entry) {
-               const Layout& layout = entry.second;
-               return std::ranges::find(layout.cells, name, &Cell::name) != layout.cells.end() ||
-                      std::ranges::find(layout.stacks, name, &Stack::name) != layout.stacks.end();
+    return IsTaken(name) ||
+           std::ranges::any_of(HiddenLayouts(honeycomb), [&name](const Layout* layout) {
+               return std::ranges::find(layout->cells, name, &Cell::name) != layout->cells.end() ||
+                      std::ranges::find(layout->stacks, name, &Stack::name) != layout->stacks.end();
            });
 }
 

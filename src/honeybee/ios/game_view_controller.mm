@@ -167,6 +167,18 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     return static_cast<unsigned>(std::clamp(std::ceil(shown - 0.01), 1.0, double{AutomaticMost}));
 }
 
+/// Shows its layouts for a controller if there's one, else those for touch.
+void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
+    if (honeycomb.controller == connected) {
+        return;
+    }
+    std::string error;
+    const auto model = LoadHoneycomb(DefaultHoneycomb(Honeybee::ArrangementOf(honeycomb)), error);
+    if (model) {
+        Honeybee::UseControllerLayouts(honeycomb, connected, *model);
+    }
+}
+
 } // Anonymous namespace
 
 // Can only be turned the way the game is. Otherwise the keyboard can be turned differently.
@@ -182,6 +194,7 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 
 @implementation GameViewController {
     NSString* _path;
+    bool _controllerConnected;
     unsigned _resolution;
     bool _started;
     bool _running;
@@ -242,6 +255,8 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     if (honeycomb) {
         _honeycomb = *honeycomb;
     }
+    _controllerConnected = [ControllerInput anyConnected];
+    MatchController(_honeycomb, _controllerConnected);
     return self;
 }
 
@@ -684,6 +699,7 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
         return false;
     }
     _honeycomb = *honeycomb;
+    MatchController(_honeycomb, _controllerConnected);
     _honeycombId = identifier;
     [_controls forgetSwitches];
     if (_editor) {
@@ -1769,8 +1785,29 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
 
 // -----------------------------------------------------------------------------------------------
 
+/// A controller has layouts of its own, as they were left.
 - (void)controllerConnected:(bool)connected {
-    _controls.onlyMenu = connected;
+    _controllerConnected = connected;
+    if (self.honeycomb.controller == connected) {
+        return;
+    }
+    std::string error;
+    const auto model =
+        LoadHoneycomb(DefaultHoneycomb(Honeybee::ArrangementOf(self.honeycomb)), error);
+    if (!model) {
+        return;
+    }
+    if (_editor) {
+        _editor.editor.UseControllerLayouts(connected, *model);
+    } else {
+        Honeybee::UseControllerLayouts(_honeycomb, connected, *model);
+        if (!IsDefaultHoneycomb(_honeycombId)) {
+            SaveHoneycomb(_honeycomb, _honeycombId); // Which one was shown last
+        }
+    }
+    [_controls forgetSwitches];
+    [self honeycombChanged:false];
+    [_editor refresh];
 }
 
 - (void)showCursor:(bool)visible pressed:(bool)pressed x:(float)x y:(float)y {
