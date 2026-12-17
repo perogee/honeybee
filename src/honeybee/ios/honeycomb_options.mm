@@ -3,6 +3,8 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <string>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "honeybee/ios/honeycomb_options.h"
 
 namespace {
@@ -116,29 +118,61 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
     [self addRowTo:[self addSection:nil footer:nil] cell:cell tapped:nil];
 
     RowsSection* const section = [self addSection:nil footer:nil];
-    UITableViewCell* switch_row = [self cellWithText:@"Switch Honeycomb" detail:nil];
-    switch_row.textLabel.enabled = _canSwitch;
-    void (^switch_tapped)(void) = nil;
-    if (_canSwitch) {
-        switch_tapped = ^{
-          [weak_self close:weak_self.switchTapped];
-        };
-    }
-    [self addRowTo:section cell:switch_row tapped:switch_tapped];
-    const bool locked = _locked;
-    const auto add_reset = [&](NSString* text, void (^tapped)(void)) {
-        UITableViewCell* reset = [self cellWithText:text detail:nil];
-        reset.textLabel.textColor = locked ? UIColor.secondaryLabelColor : UIColor.systemRedColor;
-        if (locked) {
-            tapped = nil;
+    const auto add = [&](RowsSection* to, NSString* text, bool possible, bool red,
+                         void (^tapped)(void)) {
+        UITableViewCell* row = [self cellWithText:text detail:nil];
+        if (red) {
+            row.textLabel.textColor =
+                possible ? UIColor.systemRedColor : UIColor.secondaryLabelColor;
+        } else {
+            row.textLabel.enabled = possible;
         }
-        [self addRowTo:section cell:reset tapped:tapped];
+        void (^const what)(void) = [tapped copy];
+        void (^action)(void) = nil;
+        if (possible) {
+            action = ^{
+              [weak_self close:what];
+            };
+        }
+        [self addRowTo:to cell:row tapped:action];
     };
-    add_reset(@"Reset Current Layout", ^{
-      [weak_self close:weak_self.resetLayoutTapped];
+    // The blocks are read when a row is tapped, so they can be set after this.
+    add(section, @"Switch Honeycomb", _canSwitch, false, ^{
+      if (weak_self.switchTapped) {
+          weak_self.switchTapped();
+      }
     });
-    add_reset(@"Reset Honeycomb", ^{
-      [weak_self close:weak_self.resetTapped];
+    add(section, @"Import Honeycomb", true, false, ^{
+      if (weak_self.importTapped) {
+          weak_self.importTapped();
+      }
+    });
+    const bool locked = _locked;
+    add(section, @"Export Honeycomb", !locked, false, ^{
+      if (weak_self.exportTapped) {
+          weak_self.exportTapped();
+      }
+    });
+    add(section, @"Rename Honeycomb", !locked, false, ^{
+      if (weak_self.renameTapped) {
+          weak_self.renameTapped();
+      }
+    });
+    RowsSection* const resets = [self addSection:nil footer:nil];
+    add(resets, @"Reset Current Layout", !locked, true, ^{
+      if (weak_self.resetLayoutTapped) {
+          weak_self.resetLayoutTapped();
+      }
+    });
+    add(resets, @"Reset Honeycomb", !locked, true, ^{
+      if (weak_self.resetTapped) {
+          weak_self.resetTapped();
+      }
+    });
+    add(resets, @"Delete Honeycomb", !locked, true, ^{
+      if (weak_self.deleteTapped) {
+          weak_self.deleteTapped();
+      }
     });
 }
 
@@ -156,3 +190,127 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
 }
 
 @end
+
+// ---------------------------------------------------------------------------------------------
+
+/// Stays until a file is chosen or the picker is closed.
+@interface HoneycombFilePicker : NSObject <UIDocumentPickerDelegate>
+@property(nonatomic, copy) void (^then)
+    (std::optional<Honeybee::Honeycomb> honeycomb, NSString* error);
+@property(nonatomic, strong) HoneycombFilePicker* keepAlive;
+@end
+
+@implementation HoneycombFilePicker
+
+- (void)documentPicker:(UIDocumentPickerViewController*)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+    NSURL* const url = urls.firstObject;
+    const BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSData* const data = url ? [NSData dataWithContentsOfURL:url] : nil;
+    if (scoped) {
+        [url stopAccessingSecurityScopedResource];
+    }
+    std::string error;
+    std::optional<Honeybee::Honeycomb> honeycomb;
+    if (!data) {
+        error = "The file couldn't be read.";
+    } else {
+        honeycomb = Honeybee::ReadHoneycomb(
+            {static_cast<const char*>(data.bytes), static_cast<std::size_t>(data.length)}, error);
+    }
+    if (self.then) {
+        self.then(std::move(honeycomb), honeycomb ? nil : (@(error.c_str()) ?: @""));
+    }
+    self.keepAlive = nil;
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller {
+    self.keepAlive = nil;
+}
+
+@end
+
+void AskForHoneycombName(UIViewController* from, NSString* title, NSString* current,
+                         NSString* button, void (^then)(NSString* name)) {
+    UIAlertController* const alert =
+        [UIAlertController alertControllerWithTitle:title
+                                            message:nil
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField* field) {
+      field.text = current;
+      field.placeholder = current;
+      field.clearButtonMode = UITextFieldViewModeWhileEditing;
+      field.autocapitalizationType = UITextAutocapitalizationTypeWords;
+    }];
+    __weak UIAlertController* weak_alert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    UIAlertAction* const done = [UIAlertAction
+        actionWithTitle:button
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction*) {
+                  NSString* const typed = [weak_alert.textFields.firstObject.text
+                      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                  then(typed.length > 0 ? typed : current);
+                }];
+    [alert addAction:done];
+    alert.preferredAction = done;
+    [from presentViewController:alert animated:YES completion:nil];
+}
+
+void PickHoneycombFile(UIViewController* from,
+                       void (^then)(std::optional<Honeybee::Honeycomb> honeycomb,
+                                    NSString* error)) {
+    HoneycombFilePicker* const delegate = [[HoneycombFilePicker alloc] init];
+    delegate.then = then;
+    delegate.keepAlive = delegate;
+    UIDocumentPickerViewController* const picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeData ]
+                                                                    asCopy:YES];
+    picker.delegate = delegate;
+    [from presentViewController:picker animated:YES completion:nil];
+}
+
+void ShareHoneycombFile(UIViewController* from, NSURL* file, UIView* source) {
+    UIActivityViewController* const share =
+        [[UIActivityViewController alloc] initWithActivityItems:@[ file ]
+                                          applicationActivities:nil];
+    share.popoverPresentationController.sourceView = source;
+    share.popoverPresentationController.sourceRect = source.bounds;
+    [from presentViewController:share animated:YES completion:nil];
+}
+
+void AskToDeleteHoneycomb(UIViewController* from, NSString* name, void (^then)(void)) {
+    UIAlertController* const alert = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:@"Delete \u201C%@\u201D?", name]
+                         message:@"It can't be brought back."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Delete"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction*) {
+                                              then();
+                                            }]];
+    [from presentViewController:alert animated:YES completion:nil];
+}
+
+void AskToUseForThisGame(UIViewController* from, void (^then)(void)) {
+    UIAlertController* const alert =
+        [UIAlertController alertControllerWithTitle:@"Made for another game"
+                                            message:@"Use it for this game anyway?"
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    UIAlertAction* const use = [UIAlertAction actionWithTitle:@"Use It"
+                                                        style:UIAlertActionStyleDefault
+                                                      handler:^(UIAlertAction*) {
+                                                        then();
+                                                      }];
+    [alert addAction:use];
+    alert.preferredAction = use;
+    [from presentViewController:alert animated:YES completion:nil];
+}

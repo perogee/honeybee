@@ -38,6 +38,22 @@ bool IsDefaultHoneycomb(NSString* identifier);
 /// Returns whether that worked.
 bool SaveHoneycomb(const Honeybee::Honeycomb& honeycomb, NSString* identifier);
 
+/// A name that no other honeycomb of the game has, like "Mine 2" if there's a "Mine" already.
+NSString* UniqueHoneycombName(NSString* name, u64 game, NSString* except);
+
+/// Saves a honeycomb from somewhere else for the game, with a name of its own. Returns its ID.
+NSString* ImportHoneycomb(Honeybee::Honeycomb honeycomb, NSString* game_file);
+
+/// A file to share, with the honeycomb's name. Nil if it couldn't be written.
+NSURL* ExportHoneycomb(const Honeybee::Honeycomb& honeycomb);
+
+/// Gives a saved honeycomb another name, which may be changed to make it unique. Returns it, or
+/// nil.
+NSString* RenameHoneycomb(NSString* identifier, NSString* name);
+
+/// Default ones can't be deleted. Returns whether that worked.
+bool DeleteHoneycomb(NSString* identifier);
+
 /// The one that a game was played with last.
 NSString* RememberedHoneycomb(NSString* game_file);
 void RememberHoneycomb(NSString* identifier, NSString* game_file);

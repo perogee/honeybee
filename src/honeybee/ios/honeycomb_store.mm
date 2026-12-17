@@ -126,6 +126,69 @@ bool SaveHoneycomb(const Honeybee::Honeycomb& honeycomb, NSString* identifier) {
     return [data writeToFile:PathOf(identifier) atomically:YES];
 }
 
+NSString* UniqueHoneycombName(NSString* name, u64 game, NSString* except) {
+    NSString* const wanted =
+        [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString* const base = wanted.length > 0 ? wanted : @"Honeycomb";
+    NSMutableSet<NSString*>* taken = [NSMutableSet set];
+    for (HoneycombEntry* entry in HoneycombsFor(game)) {
+        if (![entry.identifier isEqualToString:except]) {
+            [taken addObject:entry.name];
+        }
+    }
+    NSString* result = base;
+    for (int number = 2; [taken containsObject:result]; ++number) {
+        result = [NSString stringWithFormat:@"%@ %d", base, number];
+    }
+    return result;
+}
+
+NSString* ImportHoneycomb(Honeybee::Honeycomb honeycomb, NSString* game_file) {
+    honeycomb.name =
+        UniqueHoneycombName(@(honeycomb.name.c_str()) ?: @"", honeycomb.game, nil).UTF8String;
+    return SaveNewHoneycomb(honeycomb, game_file);
+}
+
+NSURL* ExportHoneycomb(const Honeybee::Honeycomb& honeycomb) {
+    // Characters that file names can't have
+    NSCharacterSet* const bad = [NSCharacterSet characterSetWithCharactersInString:@"/\\:?*\"<>|"];
+    NSString* name = [[(@(honeycomb.name.c_str()) ?: @"") componentsSeparatedByCharactersInSet:bad]
+        componentsJoinedByString:@"-"];
+    if ([name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length == 0) {
+        name = @"Honeycomb";
+    }
+    NSString* const folder = [NSTemporaryDirectory() stringByAppendingPathComponent:@"Export"];
+    [NSFileManager.defaultManager removeItemAtPath:folder error:nil];
+    [NSFileManager.defaultManager createDirectoryAtPath:folder
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+    NSString* const path =
+        [folder stringByAppendingPathComponent:[name stringByAppendingPathExtension:Extension]];
+    const std::string text = Honeybee::WriteHoneycomb(honeycomb);
+    NSData* const data = [NSData dataWithBytes:text.data() length:text.size()];
+    return [data writeToFile:path atomically:YES] ? [NSURL fileURLWithPath:path] : nil;
+}
+
+NSString* RenameHoneycomb(NSString* identifier, NSString* name) {
+    std::string error;
+    auto honeycomb =
+        IsDefaultHoneycomb(identifier) ? std::nullopt : LoadHoneycomb(identifier, error);
+    if (!honeycomb) {
+        return nil;
+    }
+    NSString* const unique = UniqueHoneycombName(name, honeycomb->game, identifier);
+    honeycomb->name = unique.UTF8String;
+    return SaveHoneycomb(*honeycomb, identifier) ? unique : nil;
+}
+
+bool DeleteHoneycomb(NSString* identifier) {
+    if (IsDefaultHoneycomb(identifier) || identifier.length == 0) {
+        return false;
+    }
+    return [NSFileManager.defaultManager removeItemAtPath:PathOf(identifier) error:nil];
+}
+
 NSString* RememberedHoneycomb(NSString* game_file) {
     NSString* identifier =
         [NSUserDefaults.standardUserDefaults dictionaryForKey:RememberedKey][game_file];

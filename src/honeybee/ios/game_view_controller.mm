@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #import <AVFoundation/AVFoundation.h>
 #import <PhotosUI/PhotosUI.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -1371,6 +1372,18 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     options.resetTapped = ^{
       [weak_self askToReset:false];
     };
+    options.importTapped = ^{
+      [weak_self importHoneycomb];
+    };
+    options.exportTapped = ^{
+      [weak_self exportHoneycomb];
+    };
+    options.renameTapped = ^{
+      [weak_self renameHoneycomb];
+    };
+    options.deleteTapped = ^{
+      [weak_self deleteHoneycomb];
+    };
     SettingsNavigation* const navigation =
         [[SettingsNavigation alloc] initWithRootViewController:options];
     if (@available(iOS 15.0, *)) {
@@ -1448,6 +1461,107 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     [_controls forgetSwitches];
     [_editor finishChange];
     [self layOut];
+}
+
+- (void)importHoneycomb {
+    __weak GameViewController* weak_self = self;
+    PickHoneycombFile(self, ^(std::optional<Honeybee::Honeycomb> honeycomb, NSString* error) {
+      GameViewController* const strong = weak_self;
+      if (!strong) {
+          return;
+      }
+      if (!honeycomb) {
+          [strong tell:error title:@"This honeycomb couldn't be imported"];
+          return;
+      }
+      auto shared = std::make_shared<Honeybee::Honeycomb>(std::move(*honeycomb));
+      const u64 game = Honeybee::GetGameId();
+      if (shared->game == 0 || shared->game == game) {
+          [strong addImported:*shared];
+          return;
+      }
+      AskToUseForThisGame(strong, ^{
+        shared->game = game;
+        [weak_self addImported:*shared];
+      });
+    });
+}
+
+/// Saves it for this game, and shows it.
+- (void)addImported:(const Honeybee::Honeycomb&)honeycomb {
+    NSString* const identifier = ImportHoneycomb(honeycomb, self.gameFile);
+    if (!identifier) {
+        [self tellAboutSaving];
+        return;
+    }
+    [self switchTo:identifier];
+}
+
+- (void)exportHoneycomb {
+    if (!_editor || IsDefaultHoneycomb(_honeycombId)) {
+        return;
+    }
+    if (![self saveEdits]) {
+        [self tellAboutSaving];
+        return;
+    }
+    NSURL* const file = ExportHoneycomb(_editor.editor.Get());
+    if (!file) {
+        [self tell:@"The file couldn't be written." title:@"This honeycomb couldn't be exported"];
+        return;
+    }
+    ShareHoneycombFile(self, file, self.view);
+}
+
+- (void)renameHoneycomb {
+    if (!_editor || IsDefaultHoneycomb(_honeycombId)) {
+        return;
+    }
+    __weak GameViewController* weak_self = self;
+    AskForHoneycombName(self, @"Rename Honeycomb", @(_editor.editor.Get().name.c_str()) ?: @"",
+                        @"Rename", ^(NSString* name) {
+                          [weak_self renameHoneycombTo:name];
+                        });
+}
+
+- (void)renameHoneycombTo:(NSString*)name {
+    if (!_editor || IsDefaultHoneycomb(_honeycombId) || ![self saveEdits]) {
+        return;
+    }
+    Honeybee::Honeycomb honeycomb = _editor.editor.Get();
+    honeycomb.name = UniqueHoneycombName(name, honeycomb.game, _honeycombId).UTF8String;
+    if (!SaveHoneycomb(honeycomb, _honeycombId)) {
+        [self tellAboutSaving];
+        return;
+    }
+    _editor.editor.SetSaved(honeycomb.name, honeycomb.game);
+    _honeycomb.name = honeycomb.name;
+}
+
+- (void)deleteHoneycomb {
+    if (!_editor || IsDefaultHoneycomb(_honeycombId)) {
+        return;
+    }
+    __weak GameViewController* weak_self = self;
+    AskToDeleteHoneycomb(self, @(_editor.editor.Get().name.c_str()) ?: @"", ^{
+      [weak_self deleteShownHoneycomb];
+    });
+}
+
+/// Goes on with the default one for how the screens are shown now.
+- (void)deleteShownHoneycomb {
+    if (!_editor || IsDefaultHoneycomb(_honeycombId)) {
+        return;
+    }
+    // What wasn't saved yet goes with it.
+    const Honeybee::Honeycomb& shown = _editor.editor.Get();
+    _editor.editor.SetSaved(shown.name, shown.game);
+    if (!DeleteHoneycomb(_honeycombId)) {
+        [self tell:@"The file couldn't be deleted." title:@"This honeycomb couldn't be deleted"];
+        return;
+    }
+    NSString* const fallback = DefaultHoneycomb(Honeybee::ArrangementOf(self.honeycomb));
+    [self switchTo:fallback];
 }
 
 - (void)openHoneycombList {

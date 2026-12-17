@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <array>
+#include <optional>
 #include "honeybee/honeycomb.h"
 #import "honeybee/ios/rows_controller.h"
 
@@ -22,4 +23,22 @@ using Arrangements = std::array<Honeybee::Honeycomb, Honeybee::NumArrangements>;
 @property(nonatomic, copy) void (^switchTapped)(void);
 @property(nonatomic, copy) void (^resetLayoutTapped)(void);
 @property(nonatomic, copy) void (^resetTapped)(void);
+@property(nonatomic, copy) void (^importTapped)(void);
+@property(nonatomic, copy) void (^exportTapped)(void);
+@property(nonatomic, copy) void (^renameTapped)(void);
+@property(nonatomic, copy) void (^deleteTapped)(void);
 @end
+
+// Questions about honeycomb files, for the editor and the list of games
+
+/// `then` gets what was typed, or `current` if nothing was.
+void AskForHoneycombName(UIViewController* from, NSString* title, NSString* current,
+                         NSString* button, void (^then)(NSString* name));
+/// A honeycomb file from Files. `then` gets it, or why it can't be used.
+void PickHoneycombFile(UIViewController* from,
+                       void (^then)(std::optional<Honeybee::Honeycomb> honeycomb, NSString* error));
+/// The share sheet, to save or send a file
+void ShareHoneycombFile(UIViewController* from, NSURL* file, UIView* source);
+void AskToDeleteHoneycomb(UIViewController* from, NSString* name, void (^then)(void));
+/// For a honeycomb that was made for another game. `then` is only called for yes.
+void AskToUseForThisGame(UIViewController* from, void (^then)(void));

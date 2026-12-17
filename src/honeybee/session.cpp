@@ -923,6 +923,15 @@ u64 GetGameId() {
     return g_game_id;
 }
 
+u64 ReadGameId(const std::string& path) {
+    u64 id = 0;
+    const auto loader = Loader::GetLoader(path);
+    if (!loader || loader->ReadProgramId(id) != Loader::ResultStatus::Success) {
+        return 0;
+    }
+    return id;
+}
+
 Stats GetStats() {
     if (!g_running) {
         return {};

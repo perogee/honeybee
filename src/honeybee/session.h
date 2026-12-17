@@ -319,6 +319,8 @@ Stats GetStats();
 
 /// The title ID, which is another one for every region. 0 before OnGameRunning.
 u64 GetGameId();
+/// The same for a game that isn't running. 0 if the file can't tell.
+u64 ReadGameId(const std::string& path);
 
 void SetButton(Button button, bool pressed);
 void SetCirclePad(float x, float y); ///< -1 to 1, y up

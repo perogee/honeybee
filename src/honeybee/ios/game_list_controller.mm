@@ -2,14 +2,23 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <memory>
+#include <optional>
+#include <string>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "honeybee/ios/diagnostics.h"
 #import "honeybee/ios/game_list_controller.h"
 #import "honeybee/ios/game_view_controller.h"
+#import "honeybee/ios/honeycomb_options.h"
+#import "honeybee/ios/honeycomb_store.h"
+#include "honeybee/session.h"
 
 namespace {
 
 constexpr NSInteger MaxResolution = 10;
+
+/// Of a game's options
+enum HoneycombRow : NSInteger { EditRow, ImportRow, ExportRow, RenameRow, DeleteRow, NumRows };
 NSString* const ResolutionsKey = @"resolutions";
 
 /// 0 lets the game choose one for the screen.
@@ -58,31 +67,71 @@ bool IsGame(NSString* name) {
 @implementation GameOptions {
     NSString* _game;
     void (^_edit)(void);
-    bool _picking; // The resolution
+    bool _picking;          // The resolution
+    u64 _gameId;            // 0 if it isn't known
+    NSString* _honeycombId; // The one the game starts with
+    NSString* _honeycombName;
 }
 
 - (instancetype)initWithGame:(NSString*)game edit:(void (^)(void))edit {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     _game = [game copy];
     _edit = edit;
+    _gameId = Honeybee::ReadGameId([GamesFolder() stringByAppendingPathComponent:game].UTF8String);
     self.title = game.stringByDeletingPathExtension;
     return self;
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self findHoneycomb];
+    [self.tableView reloadData];
+}
+
+/// The one the game starts with, if it's still there
+- (void)findHoneycomb {
+    _honeycombId = RememberedHoneycomb(_game);
+    std::string error;
+    const auto honeycomb = LoadHoneycomb(_honeycombId, error);
+    if (!honeycomb) {
+        _honeycombId = DefaultHoneycomb(Honeybee::Arrangement::Portrait);
+    }
+    _honeycombName = honeycomb && !IsDefaultHoneycomb(_honeycombId)
+                         ? (@(honeycomb->name.c_str()) ?: @"")
+                         : @"Default";
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView*)tableView {
+    return 2;
+}
+
+- (NSString*)tableView:(UITableView*)tableView titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? [@"Honeycomb: " stringByAppendingString:_honeycombName ?: @""] : nil;
+}
+
 - (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
-    return _picking ? 3 : 2;
+    return section == 0 ? NumRows : _picking ? 2 : 1;
 }
 
 - (UITableViewCell*)tableView:(UITableView*)tableView
         cellForRowAtIndexPath:(NSIndexPath*)indexPath {
-    if (indexPath.row == 0) {
+    if (indexPath.section == 0) {
         UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
                                                        reuseIdentifier:nil];
-        cell.textLabel.text = @"Edit Honeycomb";
-        cell.textLabel.textColor = self.view.tintColor;
+        static NSString* const texts[NumRows] = {@"Edit Honeycomb", @"Import Honeycomb",
+                                                 @"Export Honeycomb", @"Rename Honeycomb",
+                                                 @"Delete Honeycomb"};
+        cell.textLabel.text = texts[indexPath.row];
+        const bool own = !IsDefaultHoneycomb(_honeycombId);
+        const bool possible = indexPath.row <= ImportRow || own;
+        cell.textLabel.textColor = !possible                    ? UIColor.secondaryLabelColor
+                                   : indexPath.row == DeleteRow ? UIColor.systemRedColor
+                                                                : self.view.tintColor;
+        cell.selectionStyle =
+            possible ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
         return cell;
     }
-    if (indexPath.row == 1) {
+    if (indexPath.row == 0) {
         UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1
                                                        reuseIdentifier:nil];
         cell.textLabel.text = @"Resolution";
@@ -112,11 +161,39 @@ bool IsGame(NSString* name) {
 
 - (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 0) {
+        UIView* const row = [tableView cellForRowAtIndexPath:indexPath] ?: self.view;
+        const bool own = !IsDefaultHoneycomb(_honeycombId);
+        switch (indexPath.row) {
+        case EditRow:
+            _edit();
+            break;
+        case ImportRow:
+            [self importHoneycomb];
+            break;
+        case ExportRow:
+            if (own) {
+                [self exportHoneycombFrom:row];
+            }
+            break;
+        case RenameRow:
+            if (own) {
+                [self renameHoneycomb];
+            }
+            break;
+        case DeleteRow:
+            if (own) {
+                [self deleteHoneycomb];
+            }
+            break;
+        default:
+            break;
+        }
+        return;
+    }
     if (indexPath.row == 0) {
-        _edit();
-    } else if (indexPath.row == 1) {
         _picking = !_picking;
-        NSIndexPath* const picker = [NSIndexPath indexPathForRow:2 inSection:0];
+        NSIndexPath* const picker = [NSIndexPath indexPathForRow:1 inSection:1];
         [tableView
             performBatchUpdates:^{
               if (_picking) {
@@ -131,6 +208,94 @@ bool IsGame(NSString* name) {
             }
                      completion:nil];
     }
+}
+
+- (void)refresh {
+    [self findHoneycomb];
+    [self.tableView reloadData];
+}
+
+- (void)tell:(NSString*)message title:(NSString*)title {
+    UIAlertController* const alert =
+        [UIAlertController alertControllerWithTitle:title
+                                            message:message
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                              style:UIAlertActionStyleDefault
+                                            handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)importHoneycomb {
+    __weak GameOptions* weak_self = self;
+    PickHoneycombFile(self, ^(std::optional<Honeybee::Honeycomb> honeycomb, NSString* error) {
+      GameOptions* const strong = weak_self;
+      if (!strong) {
+          return;
+      }
+      if (!honeycomb) {
+          [strong tell:error title:@"This honeycomb couldn't be imported"];
+          return;
+      }
+      auto shared = std::make_shared<Honeybee::Honeycomb>(std::move(*honeycomb));
+      const u64 game = strong->_gameId;
+      if (game == 0 || shared->game == 0 || shared->game == game) {
+          [strong addImported:*shared];
+          return;
+      }
+      AskToUseForThisGame(strong, ^{
+        shared->game = game;
+        [weak_self addImported:*shared];
+      });
+    });
+}
+
+/// Saves it for this game, and the game starts with it from now on.
+- (void)addImported:(const Honeybee::Honeycomb&)honeycomb {
+    NSString* const identifier = ImportHoneycomb(honeycomb, _game);
+    if (!identifier) {
+        [self tell:@"There's not enough room for it, or it couldn't be written."
+             title:@"This honeycomb couldn't be imported"];
+        return;
+    }
+    RememberHoneycomb(identifier, _game);
+    [self refresh];
+}
+
+- (void)exportHoneycombFrom:(UIView*)row {
+    std::string error;
+    const auto honeycomb = LoadHoneycomb(_honeycombId, error);
+    NSURL* const file = honeycomb ? ExportHoneycomb(*honeycomb) : nil;
+    if (!file) {
+        [self tell:honeycomb ? @"The file couldn't be written." : @(error.c_str())
+             title:@"This honeycomb couldn't be exported"];
+        return;
+    }
+    ShareHoneycombFile(self, file, row);
+}
+
+- (void)renameHoneycomb {
+    __weak GameOptions* weak_self = self;
+    NSString* const identifier = _honeycombId;
+    AskForHoneycombName(self, @"Rename Honeycomb", _honeycombName, @"Rename", ^(NSString* name) {
+      if (!RenameHoneycomb(identifier, name)) {
+          [weak_self tell:@"The file couldn't be written."
+                    title:@"This honeycomb couldn't be renamed"];
+      }
+      [weak_self refresh];
+    });
+}
+
+- (void)deleteHoneycomb {
+    __weak GameOptions* weak_self = self;
+    NSString* const identifier = _honeycombId;
+    NSString* const game = _game;
+    AskToDeleteHoneycomb(self, _honeycombName, ^{
+      if (DeleteHoneycomb(identifier)) {
+          RememberHoneycomb(DefaultHoneycomb(Honeybee::Arrangement::Portrait), game);
+      }
+      [weak_self refresh];
+    });
 }
 
 - (NSInteger)numberOfComponentsInPickerView:(UIPickerView*)pickerView {
@@ -151,7 +316,7 @@ bool IsGame(NSString* name) {
       didSelectRow:(NSInteger)row
        inComponent:(NSInteger)component {
     SetResolution(_game, row);
-    [self.tableView reloadRowsAtIndexPaths:@[ [NSIndexPath indexPathForRow:1 inSection:0] ]
+    [self.tableView reloadRowsAtIndexPaths:@[ [NSIndexPath indexPathForRow:0 inSection:1] ]
                           withRowAnimation:UITableViewRowAnimationNone];
 }
 
