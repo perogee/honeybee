@@ -1,0 +1,13 @@
+{
+  "name": "honeycombs",
+  "private": true,
+  "description": "The server of Honeybee's shared honeycombs",
+  "license": "GPL-2.0-or-later",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.175.0"
+  }
+}
