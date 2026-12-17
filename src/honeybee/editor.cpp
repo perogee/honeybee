@@ -314,6 +314,9 @@ std::string GetLabel(const Honeycomb& honeycomb, Thing thing) {
         return honeycomb.stacks[thing.index].name;
     }
     const Cell& cell = honeycomb.cells[thing.index];
+    if (cell.named && !cell.name.empty()) {
+        return cell.name;
+    }
     const std::string line = cell.text.substr(0, cell.text.find('\n'));
     return line.empty() ? NameOf(cell.type) : line;
 }
@@ -1964,6 +1967,42 @@ std::string Editor::NewName(const std::string& name, bool can_be_same) const {
     return result;
 }
 
+void Editor::NameCell(std::size_t index, const std::string& wanted) {
+    const auto first = wanted.find_first_not_of(" \t\n");
+    const std::string trimmed =
+        first == std::string::npos
+            ? std::string{}
+            : CutText(wanted.substr(first, wanted.find_last_not_of(" \t\n") - first + 1), 60);
+    Cell& cell = honeycomb.cells[index];
+    if (trimmed.empty()) {
+        cell.named = false; // The name stays for what refers to it.
+        return;
+    }
+    // Names nobody sees make room.
+    if (const auto other = FindThing(honeycomb, trimmed); other && !other->is_stack &&
+                                                          other->index != index &&
+                                                          !honeycomb.cells[other->index].named) {
+        Rename(trimmed, NewName(trimmed, false));
+    }
+    const auto taken = [&](const std::string& name) {
+        const auto thing = FindThing(honeycomb, name);
+        return (thing && (thing->is_stack || thing->index != index)) ||
+               FindGameThing(honeycomb, name) != nullptr;
+    };
+    std::string name = trimmed;
+    for (int number = 2; taken(name); ++number) {
+        name = trimmed + " " + std::to_string(number);
+    }
+    Cell& named = honeycomb.cells[index];
+    if (named.name.empty()) {
+        named.name = name;
+    } else if (named.name != name) {
+        const std::string old = named.name; // Rename changes it while it goes.
+        Rename(old, name);
+    }
+    named.named = true;
+}
+
 /// Also wherever a trigger uses it
 void Editor::Rename(const std::string& from, const std::string& to) {
     const auto rename = [&](std::string& name) {
@@ -2006,9 +2045,10 @@ void Editor::ChangeStack(const Stack& stack) {
     if (stack.name == old) {
         return;
     }
-    // Nobody sees the names of cells, so they make room.
+    // Names of cells that nobody sees make room.
     const std::string name = stack.name.empty() ? "Stack" : stack.name;
-    if (const auto other = FindThing(honeycomb, name); other && !other->is_stack) {
+    if (const auto other = FindThing(honeycomb, name);
+        other && !other->is_stack && !honeycomb.cells[other->index].named) {
         Rename(name, NewName(name, false));
     }
     if (name != old) {
@@ -2341,6 +2381,12 @@ void Editor::ChangeCell(const Cell& cell) {
     const float opacity = cell.place.opacity;
     mine.place = old.place;
     mine.place.opacity = opacity;
+    // Triggers refer to the name, so it changes everywhere at once.
+    mine.name = old.name;
+    mine.named = old.named;
+    if (cell.named != old.named || (cell.named && cell.name != old.name)) {
+        NameCell(selection[0], cell.named ? cell.name : std::string{});
+    }
 
     const bool new_shape =
         cell.type == CellType::Mirror && cell.shows.height > 0 && old.shows.height > 0 &&

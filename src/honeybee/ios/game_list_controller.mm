@@ -11,6 +11,9 @@
 #import "honeybee/ios/game_view_controller.h"
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
+#import "honeybee/ios/online.h"
+#import "honeybee/ios/rows_controller.h"
+#import "honeybee/ios/shared_list.h"
 #include "honeybee/session.h"
 
 namespace {
@@ -18,7 +21,17 @@ namespace {
 constexpr NSInteger MaxResolution = 10;
 
 /// Of a game's options
-enum HoneycombRow : NSInteger { EditRow, ImportRow, ExportRow, RenameRow, DeleteRow, NumRows };
+enum HoneycombRow : NSInteger {
+    EditRow,
+    SharedRow,
+    ImportRow,
+    ShareRow,
+    ExportRow,
+    RenameRow,
+    DescriptionRow,
+    DeleteRow,
+    NumRows
+};
 NSString* const ResolutionsKey = @"resolutions";
 
 /// 0 lets the game choose one for the screen.
@@ -118,9 +131,9 @@ bool IsGame(NSString* name) {
     if (indexPath.section == 0) {
         UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
                                                        reuseIdentifier:nil];
-        static NSString* const texts[NumRows] = {@"Edit Honeycomb", @"Import Honeycomb",
-                                                 @"Export Honeycomb", @"Rename Honeycomb",
-                                                 @"Delete Honeycomb"};
+        static NSString* const texts[NumRows] = {
+            @"Edit Honeycomb",   @"Shared Honeycombs", @"Import Honeycomb", @"Share Honeycomb",
+            @"Export Honeycomb", @"Rename Honeycomb",  @"Description",      @"Delete Honeycomb"};
         cell.textLabel.text = texts[indexPath.row];
         const bool own = !IsDefaultHoneycomb(_honeycombId);
         const bool possible = indexPath.row <= ImportRow || own;
@@ -168,8 +181,21 @@ bool IsGame(NSString* name) {
         case EditRow:
             _edit();
             break;
+        case SharedRow:
+            [self openSharedList];
+            break;
         case ImportRow:
             [self importHoneycomb];
+            break;
+        case ShareRow:
+            if (own) {
+                [self shareHoneycomb];
+            }
+            break;
+        case DescriptionRow:
+            if (own) {
+                [self editDescription];
+            }
             break;
         case ExportRow:
             if (own) {
@@ -262,6 +288,84 @@ bool IsGame(NSString* name) {
     [self refresh];
 }
 
+- (void)openSharedList {
+    if (_gameId == 0) {
+        [self tell:@"This game's title ID couldn't be read."
+             title:@"Shared honeycombs can't be shown"];
+        return;
+    }
+    __weak GameOptions* weak_self = self;
+    WhenOnline(self, ^{
+      GameOptions* const strong = weak_self;
+      if (!strong) {
+          return;
+      }
+      SharedList* const list = [[SharedList alloc] initWithGame:strong->_gameId];
+      __weak SharedList* weak_list = list;
+      list.downloaded = ^(const Honeybee::Honeycomb& honeycomb, SharedHoneycomb* shared) {
+        GameOptions* const options = weak_self;
+        if (!options) {
+            return;
+        }
+        NSString* const identifier = ImportHoneycomb(honeycomb, options->_game);
+        if (!identifier) {
+            [weak_list.navigationController popViewControllerAnimated:YES];
+            [options tell:@"There's not enough room for it, or it couldn't be written."
+                    title:@"This honeycomb couldn't be saved"];
+            return;
+        }
+        NoteDownloaded(shared.identifier, shared.version, identifier);
+        RememberHoneycomb(identifier, options->_game);
+        [options refresh];
+        [options.navigationController popToViewController:options animated:YES];
+      };
+      list.alreadyHave = ^(NSString* local) {
+        GameOptions* const options = weak_self;
+        if (!options) {
+            return;
+        }
+        RememberHoneycomb(local, options->_game);
+        [options refresh];
+        [options.navigationController popToViewController:options animated:YES];
+      };
+      [strong.navigationController pushViewController:list animated:YES];
+    });
+}
+
+- (void)shareHoneycomb {
+    std::string error;
+    const auto honeycomb = LoadHoneycomb(_honeycombId, error);
+    if (!honeycomb) {
+        [self tell:@(error.c_str()) title:@"This honeycomb couldn't be shared"];
+        return;
+    }
+    OfferSharing(self, *honeycomb, _honeycombId);
+}
+
+- (void)editDescription {
+    std::string error;
+    const auto honeycomb = LoadHoneycomb(_honeycombId, error);
+    if (!honeycomb) {
+        [self tell:@(error.c_str()) title:@"This honeycomb couldn't be opened"];
+        return;
+    }
+    __weak GameOptions* weak_self = self;
+    NSString* const identifier = _honeycombId;
+    EditHoneycombDescription(
+        self, @(honeycomb->description.c_str()) ?: @"", ^(NSString* description) {
+          std::string problem;
+          auto saved = LoadHoneycomb(identifier, problem);
+          if (!saved) {
+              return;
+          }
+          saved->description = Honeybee::CutText(description.UTF8String, Honeybee::MaxDescription);
+          if (!SaveHoneycomb(*saved, identifier)) {
+              [weak_self tell:@"The file couldn't be written."
+                        title:@"The description couldn't be saved"];
+          }
+        });
+}
+
 - (void)exportHoneycombFrom:(UIView*)row {
     std::string error;
     const auto honeycomb = LoadHoneycomb(_honeycombId, error);
@@ -322,20 +426,57 @@ bool IsGame(NSString* name) {
 
 @end
 
+/// The app's few settings
+@interface AppSettings : RowsController
+@end
+
+@implementation AppSettings
+
+- (instancetype)init {
+    self = [super init];
+    self.title = @"Settings";
+    return self;
+}
+
+- (void)fill {
+    RowsSection* const online = [self
+        addSection:nil
+            footer:@"Honeybee currently only connects online for the shared honeycomb database. "
+                   @"When new online features are added, Honeybee will ask permission once "
+                   @"more. We will never collect any data about you."];
+    [self addSwitchTo:online
+                 text:@"Online Features"
+                   on:OnlineAllowed()
+              changed:^(bool on) {
+                SetOnlineAllowed(on);
+              }];
+}
+
+@end
+
 @interface GameListController () <UIDocumentPickerDelegate>
 @end
 
 @implementation GameListController {
     NSArray<NSString*>* _games;
+    bool _askedOnline; ///< This time the app runs
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Honeybee";
-    self.navigationItem.rightBarButtonItem =
+    UIBarButtonItem* const settings =
+        [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(openSettings)];
+    settings.accessibilityLabel = @"Settings";
+    self.navigationItem.rightBarButtonItems = @[
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
                                                       target:self
-                                                      action:@selector(pickFiles)];
+                                                      action:@selector(pickFiles)],
+        settings
+    ];
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"Send Log"
                                          style:UIBarButtonItemStylePlain
@@ -350,6 +491,19 @@ bool IsGame(NSString* name) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self reload];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!OnlineAsked() && !_askedOnline && !self.presentedViewController) {
+        _askedOnline = true;
+        AskAboutOnline(self, ^(bool){
+                       });
+    }
+}
+
+- (void)openSettings {
+    [self.navigationController pushViewController:[[AppSettings alloc] init] animated:YES];
 }
 
 - (void)reload {

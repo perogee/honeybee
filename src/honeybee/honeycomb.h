@@ -175,7 +175,8 @@ struct Trigger {
 
 struct Cell {
     CellType type = CellType::Button;
-    std::string name;                      ///< Only if something refers to it
+    std::string name;   ///< If something refers to it, or the person named it
+    bool named = false; ///< The name is one the person gave, so the list shows it.
     std::vector<Interaction> interactions; ///< None: it's only there to look at.
     Hook hook;
     std::vector<Trigger> triggers; ///< Only for toggles
@@ -280,6 +281,7 @@ constexpr float BottomScreenWidth = 320;
 constexpr float ScreenHeight = 240;
 
 /// More can't be saved.
+constexpr std::size_t MaxDescription = 300; ///< Characters
 constexpr std::size_t MaxCells = 500;
 constexpr std::size_t MaxRoots = 16;    ///< Of one interaction, also checks of one line
 constexpr std::size_t MaxTriggers = 16; ///< Of one cell
@@ -317,9 +319,13 @@ struct Layout {
     std::vector<Stack> stacks;
 };
 
+/// At most `count` characters of UTF-8 text, without cutting one in half
+std::string CutText(const std::string& text, std::size_t count);
+
 struct Honeycomb {
     std::string name;
-    u64 game = 0; ///< The title ID of the game it's for. 0 = any
+    std::string description; ///< At most MaxDescription characters
+    u64 game = 0;            ///< The title ID of the game it's for. 0 = any
     bool landscape = false;
     float width = 0; ///< Of the sheet
     float height = 0;

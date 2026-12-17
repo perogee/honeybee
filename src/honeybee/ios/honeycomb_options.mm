@@ -137,9 +137,15 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
         [self addRowTo:to cell:row tapped:action];
     };
     // The blocks are read when a row is tapped, so they can be set after this.
+    const bool locked = _locked;
     add(section, @"Switch Honeycomb", _canSwitch, false, ^{
       if (weak_self.switchTapped) {
           weak_self.switchTapped();
+      }
+    });
+    add(section, @"Shared Honeycombs", true, false, ^{
+      if (weak_self.sharedTapped) {
+          weak_self.sharedTapped();
       }
     });
     add(section, @"Import Honeycomb", true, false, ^{
@@ -147,15 +153,25 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
           weak_self.importTapped();
       }
     });
-    const bool locked = _locked;
-    add(section, @"Export Honeycomb", !locked, false, ^{
+    RowsSection* const own = [self addSection:nil footer:nil];
+    add(own, @"Share Honeycomb", !locked, false, ^{
+      if (weak_self.shareTapped) {
+          weak_self.shareTapped();
+      }
+    });
+    add(own, @"Export Honeycomb", !locked, false, ^{
       if (weak_self.exportTapped) {
           weak_self.exportTapped();
       }
     });
-    add(section, @"Rename Honeycomb", !locked, false, ^{
+    add(own, @"Rename Honeycomb", !locked, false, ^{
       if (weak_self.renameTapped) {
           weak_self.renameTapped();
+      }
+    });
+    add(own, @"Description", !locked, false, ^{
+      if (weak_self.descriptionTapped) {
+          weak_self.descriptionTapped();
       }
     });
     RowsSection* const resets = [self addSection:nil footer:nil];
@@ -219,7 +235,8 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
             {static_cast<const char*>(data.bytes), static_cast<std::size_t>(data.length)}, error);
     }
     if (self.then) {
-        self.then(std::move(honeycomb), honeycomb ? nil : (@(error.c_str()) ?: @""));
+        NSString* const reason = honeycomb ? nil : (@(error.c_str()) ?: @"");
+        self.then(std::move(honeycomb), reason);
     }
     self.keepAlive = nil;
 }
@@ -313,4 +330,112 @@ void AskToUseForThisGame(UIViewController* from, void (^then)(void)) {
     [alert addAction:use];
     alert.preferredAction = use;
     [from presentViewController:alert animated:YES completion:nil];
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/// A text of at most Honeybee::MaxDescription characters
+@interface DescriptionEditor : UIViewController <UITextViewDelegate>
+@property(nonatomic, copy) NSString* text;
+@property(nonatomic, copy) void (^saved)(NSString* description);
+@end
+
+@implementation DescriptionEditor {
+    UITextView* _field;
+    UILabel* _count;
+}
+
+/// Characters as the file counts them
+static NSUInteger CharactersIn(NSString* text) {
+    return [text lengthOfBytesUsingEncoding:NSUTF32LittleEndianStringEncoding] / 4;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Description";
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
+                                                      target:self
+                                                      action:@selector(cancel)];
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSave
+                                                      target:self
+                                                      action:@selector(save)];
+    _field = [[UITextView alloc] init];
+    _field.text = self.text ?: @"";
+    _field.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    _field.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    _field.layer.cornerRadius = 10;
+    _field.textContainerInset = UIEdgeInsetsMake(10, 8, 10, 8);
+    _field.delegate = self;
+    _count = [[UILabel alloc] init];
+    _count.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    _count.textColor = UIColor.secondaryLabelColor;
+    _count.textAlignment = NSTextAlignmentRight;
+    for (UIView* view in @[ _field, _count ]) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:view];
+    }
+    UILayoutGuide* const safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_field.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+        [_field.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [_field.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],
+        [_field.heightAnchor constraintEqualToConstant:180],
+        [_count.trailingAnchor constraintEqualToAnchor:_field.trailingAnchor],
+        [_count.topAnchor constraintEqualToAnchor:_field.bottomAnchor constant:6],
+    ]];
+    [self showCount];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [_field becomeFirstResponder];
+}
+
+- (void)showCount {
+    _count.text = [NSString stringWithFormat:@"%lu/%zu",
+                                             static_cast<unsigned long>(CharactersIn(_field.text)),
+                                             Honeybee::MaxDescription];
+}
+
+- (BOOL)textView:(UITextView*)textView
+    shouldChangeTextInRange:(NSRange)range
+            replacementText:(NSString*)text {
+    NSString* const result = [textView.text stringByReplacingCharactersInRange:range
+                                                                    withString:text];
+    return CharactersIn(result) <= Honeybee::MaxDescription;
+}
+
+- (void)textViewDidChange:(UITextView*)textView {
+    [self showCount];
+}
+
+- (void)cancel {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)save {
+    NSString* const text = [_field.text
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    void (^const saved)(NSString*) = self.saved;
+    [self dismissViewControllerAnimated:YES
+                             completion:^{
+                               if (saved) {
+                                   saved(text);
+                               }
+                             }];
+}
+
+@end
+
+void EditHoneycombDescription(UIViewController* from, NSString* current,
+                              void (^then)(NSString* description)) {
+    DescriptionEditor* const editor = [[DescriptionEditor alloc] init];
+    editor.text = current;
+    editor.saved = then;
+    UINavigationController* const navigation =
+        [[UINavigationController alloc] initWithRootViewController:editor];
+    [from presentViewController:navigation animated:YES completion:nil];
 }

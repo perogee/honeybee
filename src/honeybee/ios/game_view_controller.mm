@@ -19,7 +19,9 @@
 #import "honeybee/ios/game_view_controller.h"
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
+#import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
+#import "honeybee/ios/shared_list.h"
 #import "honeybee/ios/stack_settings.h"
 #include "honeybee/session.h"
 
@@ -1384,6 +1386,15 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     options.deleteTapped = ^{
       [weak_self deleteHoneycomb];
     };
+    options.sharedTapped = ^{
+      [weak_self openSharedList];
+    };
+    options.shareTapped = ^{
+      [weak_self shareHoneycomb];
+    };
+    options.descriptionTapped = ^{
+      [weak_self editDescription];
+    };
     SettingsNavigation* const navigation =
         [[SettingsNavigation alloc] initWithRootViewController:options];
     if (@available(iOS 15.0, *)) {
@@ -1511,6 +1522,93 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
         return;
     }
     ShareHoneycombFile(self, file, self.view);
+}
+
+- (void)openSharedList {
+    __weak GameViewController* weak_self = self;
+    WhenOnline(self, ^{
+      GameViewController* const strong = weak_self;
+      if (!strong || strong.presentedViewController) {
+          return;
+      }
+      SharedList* const list = [[SharedList alloc] initWithGame:Honeybee::GetGameId()];
+      list.downloaded = ^(const Honeybee::Honeycomb& honeycomb, SharedHoneycomb* shared) {
+        auto copy = std::make_shared<Honeybee::Honeycomb>(honeycomb);
+        NSString* const shared_id = shared.identifier;
+        const NSInteger version = shared.version;
+        [weak_self dismissViewControllerAnimated:YES
+                                      completion:^{
+                                        [weak_self addDownloaded:*copy
+                                                          shared:shared_id
+                                                         version:version];
+                                      }];
+      };
+      list.alreadyHave = ^(NSString* local) {
+        [weak_self dismissViewControllerAnimated:YES
+                                      completion:^{
+                                        [weak_self switchTo:local];
+                                      }];
+      };
+      UINavigationController* const navigation =
+          [[UINavigationController alloc] initWithRootViewController:list];
+      list.navigationItem.rightBarButtonItem =
+          [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                        target:strong
+                                                        action:@selector(closeSharedList)];
+      [strong presentViewController:navigation animated:YES completion:nil];
+    });
+}
+
+- (void)closeSharedList {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)addDownloaded:(const Honeybee::Honeycomb&)honeycomb
+               shared:(NSString*)shared_id
+              version:(NSInteger)version {
+    NSString* const identifier = ImportHoneycomb(honeycomb, self.gameFile);
+    if (!identifier) {
+        [self tellAboutSaving];
+        return;
+    }
+    NoteDownloaded(shared_id, version, identifier);
+    [self switchTo:identifier];
+}
+
+- (void)shareHoneycomb {
+    if (!_editor || IsDefaultHoneycomb(_honeycombId)) {
+        return;
+    }
+    if (![self saveEdits]) {
+        [self tellAboutSaving];
+        return;
+    }
+    OfferSharing(self, _editor.editor.Get(), _honeycombId);
+}
+
+- (void)editDescription {
+    if (!_editor || IsDefaultHoneycomb(_honeycombId)) {
+        return;
+    }
+    __weak GameViewController* weak_self = self;
+    EditHoneycombDescription(self, @(_editor.editor.Get().description.c_str()) ?: @"",
+                             ^(NSString* description) {
+                               [weak_self saveDescription:description];
+                             });
+}
+
+- (void)saveDescription:(NSString*)description {
+    if (!_editor || IsDefaultHoneycomb(_honeycombId) || ![self saveEdits]) {
+        return;
+    }
+    Honeybee::Honeycomb honeycomb = _editor.editor.Get();
+    honeycomb.description = Honeybee::CutText(description.UTF8String, Honeybee::MaxDescription);
+    if (!SaveHoneycomb(honeycomb, _honeycombId)) {
+        [self tellAboutSaving];
+        return;
+    }
+    _editor.editor.SetSavedDescription(honeycomb.description);
+    _honeycomb.description = honeycomb.description;
 }
 
 - (void)renameHoneycomb {

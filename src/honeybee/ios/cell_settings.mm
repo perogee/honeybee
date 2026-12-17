@@ -200,6 +200,21 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
     const CellType type = _cell.type;
     const bool has_text = type == CellType::Button || type == CellType::Text;
     if (!_onlyOpacity) {
+        __weak CellSettings* weak_cell = self;
+        [self addTextFieldTo:[self addSection:nil footer:nil]
+                        text:@"Name"
+                       value:_cell.named ? (@(_cell.name.c_str()) ?: @"") : @""
+                     changed:^(NSString* value) {
+                       [weak_cell
+                              change:^(Cell& cell) {
+                                const std::string name = value.UTF8String ?: "";
+                                cell.named = !name.empty();
+                                if (cell.named) {
+                                    cell.name = name;
+                                }
+                              }
+                           otherRows:false];
+                     }];
         [self fillInteractions];
         [self addTriggers];
     }

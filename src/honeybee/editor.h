@@ -185,6 +185,10 @@ public:
         honeycomb.game = game;
         changed = false;
     }
+    /// After it was saved with that
+    void SetSavedDescription(const std::string& description) {
+        honeycomb.description = description;
+    }
 
     // Fingers. One selects and drags. While one is on the screen, others select more.
     void Down(std::uintptr_t finger, float x, float y);
@@ -363,6 +367,7 @@ public:
      * Replaces the selected cell. Its place can only be changed by fingers, except for mirrors
      * that show something with another shape.
      */
+    /// The name is only used if `cell.named` changed, or it's named and the name did.
     void ChangeCell(const Cell& cell);
     float GetOpacity() const;
     void SetOpacity(float opacity);
@@ -437,6 +442,8 @@ private:
     bool IsTaken(const std::string& name) const;
     bool IsTakenAnywhere(const std::string& name) const;
     std::string NewName(const std::string& name, bool can_be_same) const;
+    /// Gives it the name someone typed, with a number if another one has it. Empty: none.
+    void NameCell(std::size_t index, const std::string& wanted);
     void Rename(const std::string& from, const std::string& to);
     void RemoveReferences(const std::vector<std::string>& names);
 

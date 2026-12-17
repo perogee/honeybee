@@ -530,6 +530,11 @@ if (ENABLE_SCRIPTING)
     )
 endif()
 
+if (ENABLE_HONEYBEE_APP)
+    # Games stay offline in Honeybee: its only online feature is the shared honeycombs.
+    target_compile_definitions(honeybee_core PRIVATE HONEYBEE_GAMES_OFFLINE)
+endif()
+
 if (ENABLE_GDBSTUB)
     target_compile_definitions(honeybee_core PUBLIC -DENABLE_GDBSTUB)
     target_sources(honeybee_core PRIVATE

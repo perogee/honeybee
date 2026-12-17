@@ -576,6 +576,8 @@ Cell ReadCell(const Json& json) {
     cell.type = Find(Types, GetText(Get(json, "type"), "type"));
     if (json.contains("name")) {
         cell.name = GetText(json["name"], "name");
+        cell.named = json.contains("named") && json["named"].is_boolean() &&
+                     json["named"].get<bool>() && !cell.name.empty();
     }
     cell.place = ReadPlace(json);
     cell.interactions = ReadInteractions(json, cell.type);
@@ -634,6 +636,9 @@ Json WriteCell(const Cell& cell) {
     json["type"] = NameOf(Types, cell.type);
     if (!cell.name.empty()) {
         json["name"] = cell.name;
+        if (cell.named) {
+            json["named"] = true;
+        }
     }
     for (const Interaction& interaction : cell.interactions) {
         json["interactions"][std::string{NameOf(Interactions, interaction.kind)}] =
@@ -1161,6 +1166,10 @@ Honeycomb Read(const std::string& text) {
 
     Honeycomb honeycomb;
     honeycomb.name = GetText(Get(json, "name"), "name");
+    if (json.contains("description")) {
+        honeycomb.description =
+            CutText(GetText(json["description"], "description"), MaxDescription);
+    }
     if (json.contains("game")) {
         const std::string game = GetText(json["game"], "game");
         if (game.size() != 16 || game.find_first_not_of("0123456789ABCDEF") != std::string::npos) {
@@ -1522,12 +1531,27 @@ void WriteLayout(Json& json, const Honeycomb& honeycomb) {
 
 } // Anonymous namespace
 
+std::string CutText(const std::string& text, std::size_t count) {
+    std::size_t at = 0;
+    for (std::size_t characters = 0; at < text.size() && characters < count; ++characters) {
+        // Past the bytes that continue this character
+        ++at;
+        while (at < text.size() && (static_cast<unsigned char>(text[at]) & 0xC0) == 0x80) {
+            ++at;
+        }
+    }
+    return text.substr(0, at);
+}
+
 std::string WriteHoneycomb(const Honeycomb& honeycomb) {
     Json json;
     const bool has_game_things = std::ranges::any_of(
         honeycomb.game_things, [&](const GameThing& thing) { return IsUsed(honeycomb, thing); });
     json["honeycomb"] = has_game_things ? Format : FormatWithoutGameThings;
     json["name"] = honeycomb.name;
+    if (!honeycomb.description.empty()) {
+        json["description"] = honeycomb.description;
+    }
     if (honeycomb.game != 0) {
         std::array<char, 17> game{};
         std::snprintf(game.data(), game.size(), "%016llX",

@@ -381,6 +381,14 @@ void Context::MakeRequest() {
 
     state = RequestState::SendingRequest;
 
+#ifdef HONEYBEE_GAMES_OFFLINE
+    // As if there were no connection
+    LOG_INFO(Service_HTTP, "Games stay offline in Honeybee");
+    state = RequestState::Completed;
+    FinishTransfer();
+    return;
+#endif
+
     static const std::unordered_map<RequestMethod, std::string> request_method_strings{
         {RequestMethod::Get, "GET"},       {RequestMethod::Post, "POST"},
         {RequestMethod::Head, "HEAD"},     {RequestMethod::Put, "PUT"},

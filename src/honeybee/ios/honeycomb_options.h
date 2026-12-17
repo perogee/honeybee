@@ -27,6 +27,9 @@ using Arrangements = std::array<Honeybee::Honeycomb, Honeybee::NumArrangements>;
 @property(nonatomic, copy) void (^exportTapped)(void);
 @property(nonatomic, copy) void (^renameTapped)(void);
 @property(nonatomic, copy) void (^deleteTapped)(void);
+@property(nonatomic, copy) void (^sharedTapped)(void);
+@property(nonatomic, copy) void (^shareTapped)(void);
+@property(nonatomic, copy) void (^descriptionTapped)(void);
 @end
 
 // Questions about honeycomb files, for the editor and the list of games
@@ -40,5 +43,8 @@ void PickHoneycombFile(UIViewController* from,
 /// The share sheet, to save or send a file
 void ShareHoneycombFile(UIViewController* from, NSURL* file, UIView* source);
 void AskToDeleteHoneycomb(UIViewController* from, NSString* name, void (^then)(void));
+/// At most Honeybee::MaxDescription characters. `then` only gets it if it was saved.
+void EditHoneycombDescription(UIViewController* from, NSString* current,
+                              void (^then)(NSString* description));
 /// For a honeycomb that was made for another game. `then` is only called for yes.
 void AskToUseForThisGame(UIViewController* from, void (^then)(void));
