@@ -12,6 +12,7 @@
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
 #import "honeybee/ios/online.h"
+#import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/rows_controller.h"
 #import "honeybee/ios/shared_list.h"
 #include "honeybee/session.h"
@@ -352,7 +353,7 @@ bool IsGame(NSString* name) {
     __weak GameOptions* weak_self = self;
     NSString* const identifier = _honeycombId;
     EditHoneycombDescription(
-        self, @(honeycomb->description.c_str()) ?: @"", ^(NSString* description) {
+        self, nil, @(honeycomb->description.c_str()) ?: @"", ^(NSString* description) {
           std::string problem;
           auto saved = LoadHoneycomb(identifier, problem);
           if (!saved) {
@@ -381,13 +382,14 @@ bool IsGame(NSString* name) {
 - (void)renameHoneycomb {
     __weak GameOptions* weak_self = self;
     NSString* const identifier = _honeycombId;
-    AskForHoneycombName(self, @"Rename Honeycomb", _honeycombName, @"Rename", ^(NSString* name) {
-      if (!RenameHoneycomb(identifier, name)) {
-          [weak_self tell:@"The file couldn't be written."
-                    title:@"This honeycomb couldn't be renamed"];
-      }
-      [weak_self refresh];
-    });
+    AskForHoneycombName(self, nil, @"Rename Honeycomb", _honeycombName, @"Rename",
+                        ^(NSString* name) {
+                          if (!RenameHoneycomb(identifier, name)) {
+                              [weak_self tell:@"The file couldn't be written."
+                                        title:@"This honeycomb couldn't be renamed"];
+                          }
+                          [weak_self refresh];
+                        });
 }
 
 - (void)deleteHoneycomb {
@@ -464,6 +466,7 @@ bool IsGame(NSString* name) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    WatchSystemKeyboard();
     self.title = @"Honeybee";
     UIBarButtonItem* const settings =
         [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]

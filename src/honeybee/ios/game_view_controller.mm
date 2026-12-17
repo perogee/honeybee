@@ -606,6 +606,21 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
                                             message:nil
                                      preferredStyle:UIAlertControllerStyleAlert];
     NSString* suggested = NewHoneycombName(self.gameFile);
+    if (_turned || NeedsOwnKeyboard(self.view)) {
+        // iOS would show its keyboard on its side.
+        __weak GameViewController* weak_self = self;
+        AskWithOwnKeyboard(
+            _turned ? _content : self.view.window, @"New Honeycomb", nil, suggested, suggested, nil,
+            OwnKeyboardText, @"Create",
+            ^(NSString* text) {
+              NSString* const typed =
+                  [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+              [weak_self createHoneycombNamed:typed.length > 0 ? typed : suggested];
+            },
+            ^{
+            });
+        return;
+    }
     [alert addTextFieldWithConfigurationHandler:^(UITextField* field) {
       field.text = suggested;
       field.placeholder = suggested;
@@ -1591,7 +1606,8 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
         return;
     }
     __weak GameViewController* weak_self = self;
-    EditHoneycombDescription(self, @(_editor.editor.Get().description.c_str()) ?: @"",
+    EditHoneycombDescription(self, _turned ? _content : nil,
+                             @(_editor.editor.Get().description.c_str()) ?: @"",
                              ^(NSString* description) {
                                [weak_self saveDescription:description];
                              });
@@ -1616,8 +1632,8 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
         return;
     }
     __weak GameViewController* weak_self = self;
-    AskForHoneycombName(self, @"Rename Honeycomb", @(_editor.editor.Get().name.c_str()) ?: @"",
-                        @"Rename", ^(NSString* name) {
+    AskForHoneycombName(self, _turned ? _content : nil, @"Rename Honeycomb",
+                        @(_editor.editor.Get().name.c_str()) ?: @"", @"Rename", ^(NSString* name) {
                           [weak_self renameHoneycombTo:name];
                         });
 }

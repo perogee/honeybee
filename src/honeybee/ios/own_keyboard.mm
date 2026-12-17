@@ -8,8 +8,14 @@
 
 namespace {
 
-bool g_learned = false; ///< iOS showed its keyboard on its side.
-bool g_told = false;    ///< The log knows that Honeybee shows its own.
+NSString* const LearnedKey = @"keyboard on its side";
+
+bool g_told = false; ///< The log knows that Honeybee shows its own.
+
+/// iOS showed its keyboard on its side once, this time or before.
+bool Learned() {
+    return [NSUserDefaults.standardUserDefaults boolForKey:LearnedKey];
+}
 
 void TellLog(const char* why) {
     if (!g_told) {
@@ -35,19 +41,43 @@ NSString* const Gap = @""; ///< Half a key of nothing
 
 } // Anonymous namespace
 
+/// Inside an app like LiveContainer, which runs apps from its own files
+bool InsideOtherApp() {
+    static const bool inside = [] {
+        NSString* const path = NSBundle.mainBundle.bundlePath;
+        // Installed apps are in the system's place for apps, not in an app's data.
+        return [path containsString:@"/Data/Application/"] ||
+               [path containsString:@"/Documents/Applications/"];
+    }();
+    return inside;
+}
+
 bool NeedsOwnKeyboard(UIView* view) {
-    if (g_learned) {
-        return true;
-    }
     UIWindow* const window = view.window;
     if (!window) {
-        return false;
+        return Learned();
     }
+    const bool wide = IsWide(window.bounds.size);
     UIWindowScene* const scene = window.windowScene;
     const CGSize screen = scene ? scene.screen.bounds.size : window.bounds.size;
-    if (IsWide(screen) != IsWide(window.bounds.size)) {
+    if (IsWide(screen) != wide) {
+        TellLog("The app's window is turned differently from the screen, so Honeybee shows its "
+                "own keyboard");
+        return true;
+    }
+    if (scene && scene.interfaceOrientation != UIInterfaceOrientationUnknown &&
+        UIInterfaceOrientationIsPortrait(scene.interfaceOrientation) == wide) {
         TellLog("The app's window is turned differently from iOS, so Honeybee shows its own "
                 "keyboard");
+        return true;
+    }
+    // iOS keeps the keyboard upright for the phone held upright: only sideways is a problem.
+    if (wide && InsideOtherApp()) {
+        TellLog("Honeybee runs inside another app and is turned, so it shows its own keyboard");
+        return true;
+    }
+    if (wide && Learned()) {
+        TellLog("iOS showed its keyboard on its side before, so Honeybee shows its own");
         return true;
     }
     return false;
@@ -58,10 +88,36 @@ void NoteSystemKeyboard(CGRect frame, UIWindow* window) {
         return; // Not a keyboard that's shown
     }
     const CGFloat width = window.bounds.size.width;
-    if (frame.size.width < width * 0.8 || frame.size.width > width * 1.2) {
-        g_learned = true;
-        TellLog("iOS shows its keyboard on its side, so Honeybee shows its own from now on");
+    if ((frame.size.width < width * 0.8 || frame.size.width > width * 1.2) && !Learned()) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:LearnedKey];
+        Honeybee::Log("iOS showed its keyboard on its side, so Honeybee shows its own from now on");
     }
+}
+
+void WatchSystemKeyboard() {
+    static id observer = nil;
+    if (observer) {
+        return;
+    }
+    observer = [NSNotificationCenter.defaultCenter
+        addObserverForName:UIKeyboardDidShowNotification
+                    object:nil
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification* notification) {
+                  const CGRect frame =
+                      [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+                  UIWindow* window = nil;
+                  for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+                      if ([scene isKindOfClass:UIWindowScene.class]) {
+                          for (UIWindow* candidate in static_cast<UIWindowScene*>(scene).windows) {
+                              if (candidate.isKeyWindow) {
+                                  window = candidate;
+                              }
+                          }
+                      }
+                  }
+                  NoteSystemKeyboard(frame, window);
+                }];
 }
 
 // The keys ---------------------------------------------------------------------------------------

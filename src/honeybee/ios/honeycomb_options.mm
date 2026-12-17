@@ -6,6 +6,7 @@
 #include <string>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "honeybee/ios/honeycomb_options.h"
+#import "honeybee/ios/own_keyboard.h"
 
 namespace {
 
@@ -247,8 +248,22 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
 
 @end
 
-void AskForHoneycombName(UIViewController* from, NSString* title, NSString* current,
+void AskForHoneycombName(UIViewController* from, UIView* turned, NSString* title, NSString* current,
                          NSString* button, void (^then)(NSString* name)) {
+    if (turned || NeedsOwnKeyboard(from.view)) {
+        // iOS would show its keyboard on its side.
+        void (^const named)(NSString*) = [then copy];
+        AskWithOwnKeyboard(
+            turned ?: from.view.window, title, nil, current, current, nil, OwnKeyboardText, button,
+            ^(NSString* text) {
+              NSString* const typed =
+                  [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+              named(typed.length > 0 ? typed : current);
+            },
+            ^{
+            });
+        return;
+    }
     UIAlertController* const alert =
         [UIAlertController alertControllerWithTitle:title
                                             message:nil
@@ -430,8 +445,24 @@ static NSUInteger CharactersIn(NSString* text) {
 
 @end
 
-void EditHoneycombDescription(UIViewController* from, NSString* current,
+void EditHoneycombDescription(UIViewController* from, UIView* turned, NSString* current,
                               void (^then)(NSString* description)) {
+    if (turned || NeedsOwnKeyboard(from.view)) {
+        // iOS would show its keyboard on its side.
+        void (^const saved)(NSString*) = [then copy];
+        AskWithOwnKeyboard(
+            turned ?: from.view.window, @"Description", nil, current, nil, nil, OwnKeyboardText,
+            @"Save",
+            ^(NSString* text) {
+              NSString* const trimmed = [text
+                  stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+              saved(@(Honeybee::CutText(trimmed.UTF8String ?: "", Honeybee::MaxDescription).c_str())
+                        ?: @"");
+            },
+            ^{
+            });
+        return;
+    }
     DescriptionEditor* const editor = [[DescriptionEditor alloc] init];
     editor.text = current;
     editor.saved = then;

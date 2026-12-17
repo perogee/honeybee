@@ -17,9 +17,11 @@ bool NeedsOwnKeyboard(UIView* view);
 
 /**
  * What iOS said about its keyboard, in screen coordinates. If it's on its side, Honeybee's own is
- * used from then on.
+ * used from then on, also the next times the app runs.
  */
 void NoteSystemKeyboard(CGRect frame, UIWindow* window);
+/// Notes every keyboard iOS shows from now on. Called once when the app starts.
+void WatchSystemKeyboard();
 
 /**
  * Asks over everything in `host`, usually a window.

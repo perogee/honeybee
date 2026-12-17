@@ -34,8 +34,10 @@ using Arrangements = std::array<Honeybee::Honeycomb, Honeybee::NumArrangements>;
 
 // Questions about honeycomb files, for the editor and the list of games
 
+// `turned`: where Honeybee's own keyboard has to be shown because Honeybee turned it, or nil.
+
 /// `then` gets what was typed, or `current` if nothing was.
-void AskForHoneycombName(UIViewController* from, NSString* title, NSString* current,
+void AskForHoneycombName(UIViewController* from, UIView* turned, NSString* title, NSString* current,
                          NSString* button, void (^then)(NSString* name));
 /// A honeycomb file from Files. `then` gets it, or why it can't be used.
 void PickHoneycombFile(UIViewController* from,
@@ -44,7 +46,7 @@ void PickHoneycombFile(UIViewController* from,
 void ShareHoneycombFile(UIViewController* from, NSURL* file, UIView* source);
 void AskToDeleteHoneycomb(UIViewController* from, NSString* name, void (^then)(void));
 /// At most Honeybee::MaxDescription characters. `then` only gets it if it was saved.
-void EditHoneycombDescription(UIViewController* from, NSString* current,
+void EditHoneycombDescription(UIViewController* from, UIView* turned, NSString* current,
                               void (^then)(NSString* description));
 /// For a honeycomb that was made for another game. `then` is only called for yes.
 void AskToUseForThisGame(UIViewController* from, void (^then)(void));
