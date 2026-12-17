@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.8",
-          "buildVersion": "1.0.8",
-          "date": "2026-12-17T01:04:12Z",
-          "localizedDescription": "Import, export, rename and delete honeycombs\n\n- Export Honeycomb: share or save a honeycomb as a .honeycomb file, with every layout, image, font and game thing in it.\n- Import Honeycomb: pick a .honeycomb file from Files. If it was made for another game, Honeybee asks before using it.\n- Rename Honeycomb and Delete Honeycomb. Delete asks first.\n- All four are in the editor's Options and in a game's Options on the game list, which also shows the game's honeycomb.\n- Names stay unique: a second \"Mine\" becomes \"Mine 2\".",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.8/Honeybee.ipa",
-          "size": 10425904,
+          "version": "1.0.9",
+          "buildVersion": "1.0.9",
+          "date": "2026-12-17T03:53:47Z",
+          "localizedDescription": "Shared honeycombs and cell names\n\n- Shared Honeycombs: browse the honeycombs other people shared for a game, the most downloaded first, and download one with a tap.\n- Share Honeycomb: put a honeycomb on the shared list, no account needed. Only the phone that shared it can update it or take it off.\n- Description: give a honeycomb a description of up to 300 characters. It's shown on the shared list and kept in exports.\n- On first launch, Honeybee asks before turning on its online features. The answer can be changed in Settings (the gear on the game list).\n- Cells can have names of their own, set at the top of their settings, and the cell list shows them. A name that's taken gets a number, like \"Jump 2\".\n- Games stay offline in Honeybee.",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.9/Honeybee.ipa",
+          "size": 9923546,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.8",
-      "versionDate": "2026-12-17T01:04:12Z",
-      "versionDescription": "Import, export, rename and delete honeycombs\n\n- Export Honeycomb: share or save a honeycomb as a .honeycomb file, with every layout, image, font and game thing in it.\n- Import Honeycomb: pick a .honeycomb file from Files. If it was made for another game, Honeybee asks before using it.\n- Rename Honeycomb and Delete Honeycomb. Delete asks first.\n- All four are in the editor's Options and in a game's Options on the game list, which also shows the game's honeycomb.\n- Names stay unique: a second \"Mine\" becomes \"Mine 2\".",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.8/Honeybee.ipa",
-      "size": 10425904
+      "version": "1.0.9",
+      "versionDate": "2026-12-17T03:53:47Z",
+      "versionDescription": "Shared honeycombs and cell names\n\n- Shared Honeycombs: browse the honeycombs other people shared for a game, the most downloaded first, and download one with a tap.\n- Share Honeycomb: put a honeycomb on the shared list, no account needed. Only the phone that shared it can update it or take it off.\n- Description: give a honeycomb a description of up to 300 characters. It's shown on the shared list and kept in exports.\n- On first launch, Honeybee asks before turning on its online features. The answer can be changed in Settings (the gear on the game list).\n- Cells can have names of their own, set at the top of their settings, and the cell list shows them. A name that's taken gets a number, like \"Jump 2\".\n- Games stay offline in Honeybee.",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.9/Honeybee.ipa",
+      "size": 9923546
     }
   ],
   "news": []
