@@ -1551,7 +1551,7 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
     __weak GameViewController* weak_self = self;
     WhenOnline(self, ^{
       GameViewController* const strong = weak_self;
-      if (!strong || strong.presentedViewController) {
+      if (!strong) {
           return;
       }
       SharedList* const list = [[SharedList alloc] initWithGame:Honeybee::GetGameId()];
@@ -1578,7 +1578,12 @@ unsigned AutomaticResolution(const Honeybee::Screens& screens) {
           [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
                                                         target:strong
                                                         action:@selector(closeSharedList)];
-      [strong presentViewController:navigation animated:YES completion:nil];
+      // Over whatever is still showing, such as the question about going online
+      UIViewController* top = strong;
+      while (top.presentedViewController && !top.presentedViewController.isBeingDismissed) {
+          top = top.presentedViewController;
+      }
+      [top presentViewController:navigation animated:YES completion:nil];
     });
 }
 

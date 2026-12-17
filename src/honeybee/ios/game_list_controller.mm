@@ -132,9 +132,10 @@ bool IsGame(NSString* name) {
     if (indexPath.section == 0) {
         UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
                                                        reuseIdentifier:nil];
-        static NSString* const texts[NumRows] = {
-            @"Edit Honeycomb",   @"Shared Honeycombs", @"Import Honeycomb", @"Share Honeycomb",
-            @"Export Honeycomb", @"Rename Honeycomb",  @"Description",      @"Delete Honeycomb"};
+        static NSString* const texts[NumRows] = {@"Edit Honeycomb",   @"Browse Honeycombs Online",
+                                                 @"Import Honeycomb", @"Share Honeycomb",
+                                                 @"Export Honeycomb", @"Rename Honeycomb",
+                                                 @"Description",      @"Delete Honeycomb"};
         cell.textLabel.text = texts[indexPath.row];
         const bool own = !IsDefaultHoneycomb(_honeycombId);
         const bool possible = indexPath.row <= ImportRow || own;
@@ -292,7 +293,7 @@ bool IsGame(NSString* name) {
 - (void)openSharedList {
     if (_gameId == 0) {
         [self tell:@"This game's title ID couldn't be read."
-             title:@"Shared honeycombs can't be shown"];
+             title:@"Online honeycombs can't be shown"];
         return;
     }
     __weak GameOptions* weak_self = self;

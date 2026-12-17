@@ -592,7 +592,7 @@ void KeepInside(UIView* view, CGRect room) {
                                        }]];
     }
     if (_editor.CanCopy()) {
-        [actions addObject:[self makeAction:@"Copy"
+        [actions addObject:[self makeAction:@"Duplicate"
                                      symbol:@"plus.square.on.square"
                                        then:^(Editor& editor) {
                                          editor.Copy();

@@ -144,7 +144,7 @@ NSString* LabelOf(Honeybee::Arrangement arrangement) {
           weak_self.switchTapped();
       }
     });
-    add(section, @"Shared Honeycombs", true, false, ^{
+    add(section, @"Browse Honeycombs Online", true, false, ^{
       if (weak_self.sharedTapped) {
           weak_self.sharedTapped();
       }

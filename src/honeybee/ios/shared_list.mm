@@ -62,7 +62,7 @@ NSString* DownloadsText(NSInteger downloads) {
     _list = @[];
     _message = @"Loading...";
     _voting = [NSMutableSet set];
-    self.title = @"Shared Honeycombs";
+    self.title = @"Honeycombs Online";
     return self;
 }
 
@@ -402,7 +402,7 @@ void OfferSharing(UIViewController* from, const Honeybee::Honeycomb& honeycomb,
                                                         Share(weak_from, copy, identifier, true);
                                                     }
                                                   }]];
-          [alert addAction:[UIAlertAction actionWithTitle:@"Remove from Shared List"
+          [alert addAction:[UIAlertAction actionWithTitle:@"Stop Sharing"
                                                     style:UIAlertActionStyleDestructive
                                                   handler:^(UIAlertAction*) {
                                                     if (weak_from) {
