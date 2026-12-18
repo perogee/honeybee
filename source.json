@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.16",
-          "buildVersion": "1.0.16",
-          "date": "2026-12-17T19:19:39Z",
-          "localizedDescription": "Controller layouts\n\n- Each honeycomb now has its own layouts for playing with a controller, one for each way of showing the screens. They start empty, with only the screens and the menu button, and you can put anything on them.\n- Connecting a controller switches to them, in the orientation you last used with a controller. Disconnecting it goes back to the touch layout.\n- To edit them, connect a controller and open the editor. It says Controller Mode Enabled at the bottom.\n- Shared Honeycombs is the title of the list again.",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.16/Honeybee.ipa",
-          "size": 9960903,
+          "version": "1.0.17",
+          "buildVersion": "1.0.17",
+          "date": "2026-12-18T11:55:50Z",
+          "localizedDescription": "Packed honeycombs\n\n- Honeycombs are saved packed, so they take much less space\n- A honeycomb can hold up to 64 MB\n- Shared honeycombs can be up to 64 MB\n- Pictures and fonts in honeycombs are checked before they're opened or shared\n- Editing a honeycomb with many pictures is smoother\n- Older honeycomb files still open",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.17/Honeybee.ipa",
+          "size": 9972664,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.16",
-      "versionDate": "2026-12-17T19:19:39Z",
-      "versionDescription": "Controller layouts\n\n- Each honeycomb now has its own layouts for playing with a controller, one for each way of showing the screens. They start empty, with only the screens and the menu button, and you can put anything on them.\n- Connecting a controller switches to them, in the orientation you last used with a controller. Disconnecting it goes back to the touch layout.\n- To edit them, connect a controller and open the editor. It says Controller Mode Enabled at the bottom.\n- Shared Honeycombs is the title of the list again.",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.16/Honeybee.ipa",
-      "size": 9960903
+      "version": "1.0.17",
+      "versionDate": "2026-12-18T11:55:50Z",
+      "versionDescription": "Packed honeycombs\n\n- Honeycombs are saved packed, so they take much less space\n- A honeycomb can hold up to 64 MB\n- Shared honeycombs can be up to 64 MB\n- Pictures and fonts in honeycombs are checked before they're opened or shared\n- Editing a honeycomb with many pictures is smoother\n- Older honeycomb files still open",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.17/Honeybee.ipa",
+      "size": 9972664
     }
   ],
   "news": []
