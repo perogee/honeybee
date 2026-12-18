@@ -195,7 +195,7 @@ public:
 
     /**
      * Starts preparing the loaded game's code before the game runs: compiling it on other threads
-     * (JIT) or finding what to decode (FastInterp). Returns false if this core doesn't do that.
+     * (JIT) or finding what to decode (Nectar). Returns false if this core doesn't do that.
      */
     virtual bool StartBootCompile() {
         return false;

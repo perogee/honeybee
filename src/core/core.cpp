@@ -24,8 +24,8 @@
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #endif
 #include "core/arm/dyncom/arm_dyncom.h"
-#ifdef HAVE_FASTINTERP
-#include "core/arm/fastinterp/fastinterp.h"
+#ifdef HAVE_NECTAR
+#include "core/arm/nectar/nectar.h"
 #endif
 #include "core/cheats/cheats.h"
 #include "core/core.h"
@@ -634,10 +634,10 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
         }
         LOG_WARNING(Core, "CPU JIT requested, but Dynarmic not available");
 #endif
-#ifdef HAVE_FASTINTERP
-    } else if (Settings::values.use_fastinterp) {
+#ifdef HAVE_NECTAR
+    } else if (Settings::values.use_nectar) {
         for (u32 i = 0; i < num_cores; ++i) {
-            cpu_cores.push_back(std::make_shared<FastInterp::ARM_FastInterp>(*this, *memory, i,
+            cpu_cores.push_back(std::make_shared<Nectar::ARM_Nectar>(*this, *memory, i,
                                                                              timing->GetTimer(i)));
         }
 #endif

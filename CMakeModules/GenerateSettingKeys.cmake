@@ -7,7 +7,7 @@ foreach(KEY IN ITEMS
     "use_artic_base_controller"
     "enable_gamemode"
     "use_cpu_jit"
-    "use_fastinterp"
+    "use_nectar"
     "cpu_clock_percentage"
     "is_new_3ds"
     "lle_applets"

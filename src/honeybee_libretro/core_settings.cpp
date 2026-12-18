@@ -39,7 +39,7 @@ static constexpr const char* input = "input";
 
 namespace cpu {
 static constexpr const char* use_cpu_jit = honeybee_setting(BaseKeys::use_cpu_jit);
-static constexpr const char* use_fastinterp = honeybee_setting(BaseKeys::use_fastinterp);
+static constexpr const char* use_nectar = honeybee_setting(BaseKeys::use_nectar);
 static constexpr const char* cpu_clock_percentage =
     honeybee_setting(BaseKeys::cpu_clock_percentage);
 } // namespace cpu
@@ -166,7 +166,7 @@ static constexpr retro_core_option_v2_definition option_definitions[] = {
     },
 #endif
     {
-        config::cpu::use_fastinterp,
+        config::cpu::use_nectar,
         "Use Fast Interpreter",
         "Fast Interpreter",
         "When the CPU JIT is disabled or unavailable, use the fast interpreter "
@@ -853,8 +853,8 @@ static void ParseCpuOptions(void) {
         LibRetro::FetchVariable(config::cpu::use_cpu_jit, config::enabled) == config::enabled;
 #endif
 
-    Settings::values.use_fastinterp =
-        LibRetro::FetchVariable(config::cpu::use_fastinterp, config::enabled) == config::enabled;
+    Settings::values.use_nectar =
+        LibRetro::FetchVariable(config::cpu::use_nectar, config::enabled) == config::enabled;
 
     auto cpu_clock = LibRetro::FetchVariable(config::cpu::cpu_clock_percentage, "100");
     Settings::values.cpu_clock_percentage = std::stoi(cpu_clock);

@@ -561,44 +561,44 @@ if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
     target_link_libraries(honeybee_core PRIVATE dynarmic)
 endif()
 
-# FastInterp's dispatch loop requires GCC/Clang computed goto; MSVC builds
+# Nectar's dispatch loop requires GCC/Clang computed goto; MSVC builds
 # fall back to DynCom when the JIT is off.
 if (NOT MSVC)
-    target_compile_definitions(honeybee_core PUBLIC HAVE_FASTINTERP)
+    target_compile_definitions(honeybee_core PUBLIC HAVE_NECTAR)
     target_sources(honeybee_core PRIVATE
-        arm/fastinterp/fastinterp.cpp
-        arm/fastinterp/fastinterp.h
-        arm/fastinterp/fastinterp_cache.h
-        arm/fastinterp/fastinterp_decode.cpp
-        arm/fastinterp/fastinterp_decode.h
-        arm/fastinterp/fastinterp_flags.h
-        arm/fastinterp/fastinterp_fpu.h
-        arm/fastinterp/fastinterp_pieces.cpp
-        arm/fastinterp/fastinterp_pieces.h
-        arm/fastinterp/fastinterp_pieces_env.h
-        arm/fastinterp/fastinterp_trace.cpp
-        arm/fastinterp/fastinterp_trace.h
-        arm/fastinterp/fastinterp_trace_exec.cpp
-        arm/fastinterp/fastinterp_trace_ops.h
-        arm/fastinterp/fastinterp_types.h
-        arm/fastinterp/pieces/part0.cpp
-        arm/fastinterp/pieces/part1.cpp
-        arm/fastinterp/pieces/part2.cpp
-        arm/fastinterp/pieces/part3.cpp
+        arm/nectar/nectar.cpp
+        arm/nectar/nectar.h
+        arm/nectar/nectar_cache.h
+        arm/nectar/nectar_decode.cpp
+        arm/nectar/nectar_decode.h
+        arm/nectar/nectar_flags.h
+        arm/nectar/nectar_fpu.h
+        arm/nectar/nectar_pieces.cpp
+        arm/nectar/nectar_pieces.h
+        arm/nectar/nectar_pieces_env.h
+        arm/nectar/nectar_trace.cpp
+        arm/nectar/nectar_trace.h
+        arm/nectar/nectar_trace_exec.cpp
+        arm/nectar/nectar_trace_ops.h
+        arm/nectar/nectar_types.h
+        arm/nectar/pieces/part0.cpp
+        arm/nectar/pieces/part1.cpp
+        arm/nectar/pieces/part2.cpp
+        arm/nectar/pieces/part3.cpp
     )
     # VMLA rounds twice; don't let the compiler use fused multiply-add instructions for it.
     set_source_files_properties(
-        arm/fastinterp/fastinterp.cpp
-        arm/fastinterp/fastinterp_trace_exec.cpp
+        arm/nectar/nectar.cpp
+        arm/nectar/nectar_trace_exec.cpp
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
     # Stack protection would give many of these tiny functions a stack frame.
     set_source_files_properties(
-        arm/fastinterp/fastinterp_pieces.cpp
-        arm/fastinterp/pieces/part0.cpp
-        arm/fastinterp/pieces/part1.cpp
-        arm/fastinterp/pieces/part2.cpp
-        arm/fastinterp/pieces/part3.cpp
+        arm/nectar/nectar_pieces.cpp
+        arm/nectar/pieces/part0.cpp
+        arm/nectar/pieces/part1.cpp
+        arm/nectar/pieces/part2.cpp
+        arm/nectar/pieces/part3.cpp
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-stack-protector"
     )
 endif()
