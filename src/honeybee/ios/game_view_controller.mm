@@ -22,6 +22,7 @@
 #import "honeybee/ios/mirror_mask.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
+#import "honeybee/ios/pause_menu.h"
 #import "honeybee/ios/shared_list.h"
 #import "honeybee/ios/stack_settings.h"
 #include "honeybee/session.h"
@@ -107,6 +108,7 @@
 - (void)gameRunning;
 - (void)gameStopped:(NSString*)error;
 - (void)askForText:(Honeybee::KeyboardRequest)request text:(NSString*)text error:(NSString*)error;
+- (void)stateDone:(bool)loaded error:(NSString*)error;
 @end
 
 namespace {
@@ -142,6 +144,13 @@ public:
         const Honeybee::KeyboardRequest copy = request;
         dispatch_async(dispatch_get_main_queue(), ^{
           [controller askForText:copy text:@"" error:nil];
+        });
+    }
+
+    void OnStateDone(bool loaded, const std::string& error) override {
+        NSString* message = @(error.c_str());
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [controller stateDone:loaded error:message];
         });
     }
 };
@@ -201,6 +210,10 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     bool _stopping;
     bool _paused;
     bool _menuOpen; // Or anything else that the game has to wait for
+    PauseMenuView* _pauseMenu;
+    SaveStatesView* _statesView; // Over the menu
+    bool _stateBusy;             // Saving or loading
+    CFAbsoluteTime _playStart;   // While the game runs, when it started running
 
     Honeybee::Honeycomb _honeycomb;
     NSString* _honeycombId;
@@ -431,6 +444,10 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     _loading.frame = _content.bounds;
     _controls.frame = _content.bounds;
     _editor.frame = _content.bounds;
+    _pauseMenu.frame = _content.bounds;
+    _pauseMenu.insets = insets;
+    _statesView.frame = _content.bounds;
+    _statesView.insets = insets;
 
     if (self.honeycomb.landscape) {
         insets.top = insets.bottom = 0; // There's only the line at the bottom, which hides itself.
@@ -587,6 +604,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 
 - (void)gameRunning {
     _running = true;
+    _playStart = CFAbsoluteTimeGetCurrent();
     _loading.hidden = YES;
     _controls.hidden = NO;
     _controls.playing = YES;
@@ -1836,6 +1854,9 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 }
 
 - (void)gameStopped:(NSString*)error {
+    if (!_paused) {
+        [self countPlayTime];
+    }
     [_statsTimer invalidate];
     _controls.playing = NO;
     [_input setActive:false];
@@ -1871,6 +1892,11 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     _paused = paused;
     _controls.playing = !paused;
     if (paused) {
+        [self countPlayTime];
+    } else {
+        _playStart = CFAbsoluteTimeGetCurrent();
+    }
+    if (paused) {
         [_input setActive:false];
         Honeybee::ReleaseAllButtons();
     }
@@ -1897,41 +1923,247 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 }
 
 - (void)openMenu {
-    if (_stopping || self.presentedViewController) {
+    if (_stopping || self.presentedViewController || _pauseMenu) {
         return;
     }
     _menuOpen = true;
     [self setGamePaused:true];
-    UIAlertController* menu =
-        [UIAlertController alertControllerWithTitle:@"Paused"
-                                            message:nil
-                                     preferredStyle:UIAlertControllerStyleAlert];
     __weak GameViewController* weak_self = self;
-    [menu addAction:[UIAlertAction actionWithTitle:@"Continue"
-                                             style:UIAlertActionStyleCancel
-                                           handler:^(UIAlertAction*) {
-                                             [weak_self closeMenu];
-                                           }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Edit Honeycomb"
-                                             style:UIAlertActionStyleDefault
-                                           handler:^(UIAlertAction*) {
-                                             [weak_self startEditing];
-                                           }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Quit Game"
-                                             style:UIAlertActionStyleDestructive
-                                           handler:^(UIAlertAction*) {
-                                             [weak_self quit];
-                                           }]];
-    [self presentViewController:menu animated:YES completion:nil];
+    PauseMenuView* menu = [[PauseMenuView alloc] initWithFrame:_content.bounds];
+    menu.continueTapped = ^{
+      [weak_self closeMenu];
+    };
+    menu.saveStatesTapped = ^{
+      [weak_self openSaveStates];
+    };
+    menu.editTapped = ^{
+      [weak_self removePauseMenu];
+      [weak_self startEditing];
+    };
+    menu.quitTapped = ^{
+      [weak_self quit];
+    };
+    menu.quickSaveTapped = ^{
+      [weak_self quickSave];
+    };
+    menu.quickLoadTapped = ^{
+      [weak_self askToLoadQuickSave];
+    };
+    _pauseMenu = menu;
+    [_content addSubview:menu];
+    [self showSavedStates];
+    [self layOut];
+}
+
+- (void)removePauseMenu {
+    [_statesView removeFromSuperview];
+    _statesView = nil;
+    [_pauseMenu removeFromSuperview];
+    _pauseMenu = nil;
 }
 
 - (void)closeMenu {
+    [self removePauseMenu];
     _menuOpen = false;
     [self setGamePaused:false];
 }
 
+// Save states ------------------------------------------------------------------------------------
+
+- (NSString*)playTimeKey {
+    return [@"play seconds " stringByAppendingString:self.gameFile];
+}
+
+/// Adds the time since the game last started running to the time it was played.
+- (void)countPlayTime {
+    if (!_running || _playStart == 0) {
+        return;
+    }
+    const double played = MAX(CFAbsoluteTimeGetCurrent() - _playStart, 0);
+    _playStart = 0;
+    NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setDouble:[defaults doubleForKey:self.playTimeKey] + played forKey:self.playTimeKey];
+}
+
+- (u64)playSeconds {
+    double seconds = [NSUserDefaults.standardUserDefaults doubleForKey:self.playTimeKey];
+    if (_playStart != 0) {
+        seconds += MAX(CFAbsoluteTimeGetCurrent() - _playStart, 0);
+    }
+    return static_cast<u64>(seconds);
+}
+
+- (void)showSavedStates {
+    const std::vector<Honeybee::SavedState> states = Honeybee::ListStates(Honeybee::GetGameId());
+    [_pauseMenu showStates:states];
+    [_statesView showStates:states];
+}
+
+- (void)openSaveStates {
+    if (_statesView || _stateBusy) {
+        return;
+    }
+    __weak GameViewController* weak_self = self;
+    SaveStatesView* view = [[SaveStatesView alloc] initWithFrame:_content.bounds];
+    view.exitTapped = ^{
+      [weak_self closeSaveStates];
+    };
+    view.slotTapped = ^(unsigned slot, bool filled) {
+      if (filled) {
+          [weak_self askAboutSlot:slot];
+      } else {
+          [weak_self saveState:slot];
+      }
+    };
+    view.deleteTapped = ^(unsigned slot) {
+      [weak_self askToDelete:slot];
+    };
+    _statesView = view;
+    _pauseMenu.hidden = YES;
+    [_content addSubview:view];
+    [self showSavedStates];
+    [self layOut];
+}
+
+- (void)closeSaveStates {
+    [_statesView removeFromSuperview];
+    _statesView = nil;
+    _pauseMenu.hidden = NO;
+    [self showSavedStates];
+}
+
+- (NSString*)describeSlot:(unsigned)slot {
+    for (const Honeybee::SavedState& state : Honeybee::ListStates(Honeybee::GetGameId())) {
+        if (state.slot == slot) {
+            return [NSString stringWithFormat:@"Saved at %@\nTotal Playtime: %@",
+                                              DescribeSavedAt(state.saved_at, true),
+                                              DescribePlayTime(state.play_seconds)];
+        }
+    }
+    return nil;
+}
+
+- (void)askToLoadQuickSave {
+    const auto states = Honeybee::ListStates(Honeybee::GetGameId());
+    if (const Honeybee::SavedState* latest = LatestQuickSave(states)) {
+        [self askToLoad:latest->slot title:@"Load Quick Save?"];
+    }
+}
+
+- (void)askToLoad:(unsigned)slot title:(NSString*)title {
+    UIAlertController* alert =
+        [UIAlertController alertControllerWithTitle:title
+                                            message:[self describeSlot:slot]
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    __weak GameViewController* weak_self = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Load"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction*) {
+                                              [weak_self loadState:slot];
+                                            }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+/// Load it or save over it
+- (void)askAboutSlot:(unsigned)slot {
+    UIAlertController* alert = [UIAlertController
+        alertControllerWithTitle:slot <= Honeybee::QuickSlots ? @"Quick Save" : @"Save State"
+                         message:[self describeSlot:slot]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    __weak GameViewController* weak_self = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Load"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction*) {
+                                              [weak_self loadState:slot];
+                                            }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Overwrite"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction*) {
+                                              [weak_self saveState:slot];
+                                            }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)askToDelete:(unsigned)slot {
+    UIAlertController* alert =
+        [UIAlertController alertControllerWithTitle:@"Delete this save state?"
+                                            message:@"It can't be brought back."
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    __weak GameViewController* weak_self = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Delete"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction*) {
+                                              Honeybee::DeleteState(Honeybee::GetGameId(), slot);
+                                              [weak_self showSavedStates];
+                                            }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)quickSave {
+    [self saveState:NextQuickSlot(Honeybee::ListStates(Honeybee::GetGameId()))];
+}
+
+- (void)saveState:(unsigned)slot {
+    if (_stateBusy || !_running) {
+        return;
+    }
+    _stateBusy = true;
+    [_pauseMenu setBusy:YES];
+    [_statesView setBusy:YES];
+    Honeybee::SaveState(slot, [self playSeconds]);
+}
+
+- (void)loadState:(unsigned)slot {
+    if (_stateBusy || !_running) {
+        return;
+    }
+    _stateBusy = true;
+    _pauseMenu.hidden = YES;
+    _statesView.hidden = YES;
+    _stageLabel.text = @"Loading Save State...";
+    _progress.progress = 0;
+    _progress.hidden = NO;
+    _loading.hidden = NO;
+    [_content bringSubviewToFront:_loading];
+    Honeybee::LoadState(slot);
+}
+
+- (void)stateDone:(bool)loaded error:(NSString*)error {
+    _stateBusy = false;
+    [_pauseMenu setBusy:NO];
+    [_statesView setBusy:NO];
+    if (loaded) {
+        _loading.hidden = YES;
+        _bottomScreen = nil;
+        [self showHoneycomb]; // The game watches what the honeycomb needs again.
+    }
+    if (error.length > 0) {
+        _pauseMenu.hidden = _statesView != nil;
+        _statesView.hidden = NO;
+        [self showSavedStates];
+        [self tell:error title:loaded ? @"The save state couldn't be loaded"
+                                      : @"The game couldn't be saved"];
+        return;
+    }
+    if (loaded) {
+        [self closeMenu];
+    } else {
+        [self showSavedStates];
+    }
+}
+
 - (void)quit {
     [self saveEdits];
+    [self removePauseMenu];
     _menuOpen = false;
     _stopping = true;
     _controls.hidden = YES;

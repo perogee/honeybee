@@ -17,6 +17,8 @@ set(SOURCES
     mirror_mask.mm
     online.mm
     own_keyboard.mm
+    pause_menu.h
+    pause_menu.mm
     rows_controller.mm
     shared_list.mm
     stack_settings.mm

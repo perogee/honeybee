@@ -27,6 +27,7 @@ namespace {
 std::atomic_bool g_stopped{};
 std::atomic_bool g_running{};
 std::atomic_bool g_keyboard_open{};
+std::atomic_bool g_state_done{};
 std::mutex g_print_mutex;
 
 struct Printer final : Honeybee::Listener {
@@ -47,6 +48,10 @@ struct Printer final : Honeybee::Listener {
     void OnKeyboard(const Honeybee::KeyboardRequest& request) override {
         std::printf("keyboard: '%s', up to %zu\n", request.hint.c_str(), request.max_length);
         g_keyboard_open = true;
+    }
+    void OnStateDone(bool loaded, const std::string& error) override {
+        std::printf("%s: '%s'\n", loaded ? "loaded" : "saved", error.c_str());
+        g_state_done = true;
     }
 };
 
@@ -240,6 +245,34 @@ int main(int argc, char** argv) {
                 if (!honeycombs.empty() && last % 4 == 2) {
                     Switch(input, honeycombs[current], "More",
                            static_cast<double>(GetTickCount64()) / 1000);
+                }
+                // HONEYBEE_STATE_TEST=<seconds> saves into slot 1 then and loads it 6 s later.
+                static const int state_test = [] {
+                    const char* value = std::getenv("HONEYBEE_STATE_TEST");
+                    return value ? std::atoi(value) : 0;
+                }();
+                if (state_test > 0 && (last == state_test || last == state_test + 6)) {
+                    const bool saving = last == state_test;
+                    const ULONGLONG before = GetTickCount64();
+                    Honeybee::SetPaused(true);
+                    g_state_done = false;
+                    if (saving) {
+                        Honeybee::SaveState(1, 123);
+                    } else {
+                        Honeybee::LoadState(1);
+                    }
+                    while (!g_state_done && !g_stopped) {
+                        Sleep(5);
+                    }
+                    std::printf("%s took %llu ms\n", saving ? "saving" : "loading",
+                                GetTickCount64() - before);
+                    for (const auto& state : Honeybee::ListStates(Honeybee::GetGameId())) {
+                        std::printf("slot %u: saved at %lld, played %llu s, picture %zu bytes\n",
+                                    state.slot, static_cast<long long>(state.saved_at),
+                                    static_cast<unsigned long long>(state.play_seconds),
+                                    state.picture.size());
+                    }
+                    Honeybee::SetPaused(false);
                 }
                 if (last == 3) { // Like switching to another app and back.
                     const ULONGLONG before = GetTickCount64();

@@ -9,6 +9,8 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <exception>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -40,7 +42,10 @@
 #include "core/loader/loader.h"
 #include "core/memory.h"
 #include "core/movie.h"
+#include "core/savestate.h"
 #include "honeybee/session.h"
+#include <json.hpp>
+#include <lodepng.h>
 #include "honeybee/value_finder.h"
 #include "video_core/gpu.h"
 #include "video_core/pica/element_finder.h"
@@ -376,6 +381,13 @@ std::array<u64, 2> g_known_pictures{}; // The last ones that GetGameScreens retu
 
 // Guarded by pause_mutex
 bool g_look_wanted{};
+
+struct StateRequest {
+    bool load;
+    unsigned slot;
+    u64 play_seconds;
+};
+std::optional<StateRequest> g_state_request; // Under g_pause_mutex
 std::optional<Look> g_finished_look;
 
 Pica::ElementFinder& GetElementFinder() {
@@ -551,6 +563,83 @@ void ReportLoading(Listener& listener, VideoCore::LoadCallbackStage stage, std::
     }
 }
 
+std::string StatePath(u64 game, unsigned slot) {
+    return Core::GetSaveStatePath(game, 0, slot);
+}
+
+std::string SaveStateNow(unsigned slot, u64 play_seconds) {
+    Core::System& system = Core::System::GetInstance();
+    try {
+        system.SaveState(slot);
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "Saving state {} failed: {}", slot, e.what());
+        return "The game couldn't be saved.";
+    }
+    const std::string path = StatePath(g_game_id, slot);
+
+    // The middle of the top screen, as it's shown now
+    constexpr unsigned Width = 400;
+    constexpr unsigned Height = 240;
+    const std::string pixels = ReadScreen(0);
+    std::vector<unsigned char> square;
+    if (pixels.size() == Width * Height * 3) {
+        square.reserve(Height * Height * 3);
+        const unsigned left = (Width - Height) / 2;
+        for (unsigned y = 0; y < Height; ++y) {
+            const auto row = pixels.begin() + (y * Width + left) * 3;
+            square.insert(square.end(), row, row + Height * 3);
+        }
+    }
+    std::vector<unsigned char> png;
+    if (square.empty() || lodepng::encode(png, square, Height, Height, LCT_RGB) != 0) {
+        png.clear();
+    }
+    std::ofstream{path + ".png", std::ios::binary | std::ios::trunc}.write(
+        reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+
+    const s64 now = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
+    const nlohmann::json info{{"saved at", now}, {"play seconds", play_seconds}};
+    std::ofstream{path + ".json", std::ios::trunc} << info.dump() << "\n";
+    LOG_INFO(Frontend, "Saved state {}", slot);
+    return {};
+}
+
+std::string LoadStateNow(unsigned slot, Listener& listener) {
+    Core::System& system = Core::System::GetInstance();
+    // To go back to if the state can't be read, from another version for example
+    std::vector<u8> before;
+    try {
+        before = system.SaveStateBuffer();
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "Keeping the game before loading failed: {}", e.what());
+        return "The save state couldn't be loaded.";
+    }
+    std::string error;
+    try {
+        system.LoadState(slot);
+        LOG_INFO(Frontend, "Loaded state {}", slot);
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "Loading state {} failed: {}", slot, e.what());
+        error = "This save state can't be loaded. It may be from another version of Honeybee.";
+        if (!system.LoadStateBuffer(std::move(before))) {
+            throw std::runtime_error("The game couldn't go back to where it was.");
+        }
+    }
+    // Loading made a new CPU and GPU: the code is decoded again, and the elements are watched again.
+    system.StartBootCompile();
+    system.WaitBootCompile(g_stop, [&listener](std::size_t percent) {
+        listener.OnProgress(Stage::DecodingCode, percent, 100);
+    });
+    {
+        std::scoped_lock lock{g_elements_mutex};
+        WatchPieces();
+    }
+    system.DSP().SetPaused(true);
+    return error;
+}
+
 /// Runs the game until it ends. Returns an error for the user, if any.
 std::string Run(const Options& options, Listener& listener) {
     Core::System& system = Core::System::GetInstance();
@@ -623,9 +712,19 @@ std::string Run(const Options& options, Listener& listener) {
             g_pause_changed.notify_all();
             g_pause_changed.wait(lock, [] {
                 return !g_pause_wanted || g_stop || g_look_wanted || g_number_to_search ||
+                       g_state_request ||
                        NeedsRedraw();
             });
             g_standing_still = false;
+            if (g_pause_wanted && !g_stop && g_state_request) {
+                const StateRequest request = *std::exchange(g_state_request, std::nullopt);
+                lock.unlock();
+                const std::string error = request.load ? LoadStateNow(request.slot, listener)
+                                                       : SaveStateNow(request.slot, request.play_seconds);
+                listener.OnStateDone(request.load, error);
+                lock.lock();
+                continue;
+            }
             if (g_pause_wanted && !g_stop && g_look_wanted) {
                 lock.unlock();
                 std::optional<Look> look = TakeLook();
@@ -804,6 +903,50 @@ void SetScreens(const Screens& screens) {
     {
         std::scoped_lock lock{g_pause_mutex, g_objects_mutex};
         g_new_screens = screens;
+    }
+    g_pause_changed.notify_all();
+}
+
+std::vector<SavedState> ListStates(u64 game) {
+    std::vector<SavedState> states;
+    for (unsigned slot = 1; slot <= StateSlots; ++slot) {
+        const std::string path = StatePath(game, slot);
+        if (!FileUtil::Exists(path)) {
+            continue;
+        }
+        SavedState state{.slot = slot};
+        std::ifstream info_file{path + ".json"};
+        const nlohmann::json info = nlohmann::json::parse(info_file, nullptr, false);
+        if (info.is_object()) {
+            state.saved_at = info.value("saved at", s64{});
+            state.play_seconds = info.value("play seconds", u64{});
+        }
+        std::ifstream picture{path + ".png", std::ios::binary};
+        state.picture.assign(std::istreambuf_iterator<char>{picture}, {});
+        states.push_back(std::move(state));
+    }
+    return states;
+}
+
+void DeleteState(u64 game, unsigned slot) {
+    const std::string path = StatePath(game, slot);
+    for (const std::string& file : {path, path + ".png", path + ".json"}) {
+        FileUtil::Delete(file);
+    }
+}
+
+void SaveState(unsigned slot, u64 play_seconds) {
+    {
+        std::scoped_lock lock{g_pause_mutex};
+        g_state_request = StateRequest{false, slot, play_seconds};
+    }
+    g_pause_changed.notify_all();
+}
+
+void LoadState(unsigned slot) {
+    {
+        std::scoped_lock lock{g_pause_mutex};
+        g_state_request = StateRequest{true, slot, 0};
     }
     g_pause_changed.notify_all();
 }

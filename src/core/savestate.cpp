@@ -45,12 +45,25 @@ struct CSTHeader {
     std::array<u8, 20> build_version{}; /// Latest build version, used as compatibility.
     u32_le zero_2{};                    /// Should be zero, just in case.
 
-    std::array<u8, 168> reserved{}; /// Make heading 256 bytes so it has consistent size
+    std::array<u8, 8> honeybee_format{}; /// HoneybeeFormat when Honeybee made it
+    std::array<u8, 160> reserved{};      /// Make heading 256 bytes so it has consistent size
 };
 static_assert(sizeof(CSTHeader) == 256, "CSTHeader should be 256 bytes");
 #pragma pack(pop)
 
 constexpr std::array<u8, 4> header_magic_bytes{{'C', 'S', 'T', 0x1B}};
+
+/**
+ * Save states of Honeybee load in other versions of Honeybee with the same format, so they last
+ * through updates. Raise the last number when a change makes older ones unreadable.
+ */
+constexpr std::array<u8, 8> HoneybeeFormat{{'H', 'B', 'S', 'T', 'A', 'T', 'E', 1}};
+
+/// Whether a save state was made by the same build, or in the same format of Honeybee
+static bool IsReadable(const CSTHeader& header, const std::string& revision) {
+    return revision == Common::g_scm_rev || header.honeybee_format == HoneybeeFormat ||
+           AllowStateMismatch();
+}
 
 namespace {
 std::atomic<u64> g_save_state_op_count{0};
@@ -97,7 +110,7 @@ static bool ValidateSaveState(const CSTHeader& header, SaveStateInfo& info, u64 
     const std::string build_version =
         header.zero_2 == 0 ? reinterpret_cast<const char*>(header.build_version.data()) : "";
 
-    if (revision == Common::g_scm_rev || AllowStateMismatch()) {
+    if (IsReadable(header, revision)) {
         info.status = SaveStateInfo::ValidationStatus::OK;
     } else {
         info.build_name = build_name;
@@ -211,6 +224,7 @@ void System::SaveState(u32 slot) const {
     header.time = std::chrono::duration_cast<std::chrono::seconds>(
                       std::chrono::system_clock::now().time_since_epoch())
                       .count();
+    header.honeybee_format = HoneybeeFormat;
     const std::string build_fullname = Common::g_build_fullname;
     std::memset(header.build_name.data(), 0, sizeof(header.build_name));
     std::memcpy(header.build_name.data(), build_fullname.c_str(),
@@ -291,6 +305,7 @@ std::vector<u8> System::SaveStateBuffer() const {
     header.time = std::chrono::duration_cast<std::chrono::seconds>(
                       std::chrono::system_clock::now().time_since_epoch())
                       .count();
+    header.honeybee_format = HoneybeeFormat;
     const std::string build_fullname = Common::g_build_fullname;
     std::memset(header.build_name.data(), 0, sizeof(header.build_name));
     std::memcpy(header.build_name.data(), build_fullname.c_str(),
@@ -327,7 +342,7 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
         return false;
     }
     std::string revision = fmt::format("{:02x}", fmt::join(header.revision, ""));
-    if (revision != Common::g_scm_rev && !AllowStateMismatch()) {
+    if (!IsReadable(header, revision)) {
         LOG_ERROR(Core,
                   "Save state file created from a different revision (core: {}, savestate: {})",
                   Common::g_scm_rev, revision);

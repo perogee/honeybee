@@ -42,6 +42,8 @@ public:
     /// The last call of a session. `error` is empty if the game just ended or was stopped.
     virtual void OnStopped(const std::string& error) = 0;
     virtual void OnKeyboard(const KeyboardRequest& request) = 0;
+    /// A save state was made, or loaded if `loaded`. `error` is empty if that worked.
+    virtual void OnStateDone([[maybe_unused]] bool loaded, [[maybe_unused]] const std::string& error) {}
 };
 
 /// Where the 3DS's screens are on the surface, in pixels.
@@ -83,6 +85,17 @@ struct Options {
     Screens screens;
     unsigned resolution;  ///< Times the 3DS's own resolution.
     bool use_jit = false; ///< Only for tests on a PC; iOS doesn't allow it.
+};
+
+/// Save states, per game. The first QuickSlots are the quick saves.
+constexpr unsigned StateSlots = 6;
+constexpr unsigned QuickSlots = 2;
+
+struct SavedState {
+    unsigned slot{};       ///< 1 to StateSlots
+    s64 saved_at{};        ///< Seconds since 1970
+    u64 play_seconds{};    ///< How long the game had been played when it was saved
+    std::string picture;   ///< PNG of the top screen, cut square. Can be empty.
 };
 
 /// Same order as Settings::NativeButton.
@@ -149,6 +162,24 @@ void SetPaused(bool paused);
 
 /// Moves the screens, at any time after Start. A paused game's picture is drawn again.
 void SetScreens(const Screens& screens);
+
+/// The save states of a game, by slot
+std::vector<SavedState> ListStates(u64 game);
+
+void DeleteState(u64 game, unsigned slot);
+
+/**
+ * While the game is paused: saves it into a slot, with how long it was played. The listener hears
+ * OnStateDone when it's over.
+ */
+void SaveState(unsigned slot, u64 play_seconds);
+
+/**
+ * While the game is paused: loads a slot, then decodes the game's code again, which the listener
+ * hears about with OnProgress. Then it hears OnStateDone. If the state can't be loaded, the game is
+ * back where it was.
+ */
+void LoadState(unsigned slot);
 
 /**
  * A piece of one of the game's textures. It's recognized by what's in it, not by where it is. What
