@@ -13,9 +13,10 @@ binding = "DB"
 database_name = "honeycombs"
 database_id = "d4ab35a6-6faa-4e7b-bd94-7f3f8dc81fbd"
 
-[[kv_namespaces]]
-binding = "FILES"
-id = "adf822147f124764932e40d4534c461c"
+# The files. Its key is in the secrets B2_KEY_ID and B2_KEY.
+[vars]
+B2_ENDPOINT = "s3.us-east-005.backblazeb2.com"
+B2_BUCKET = "honeycombs"
 
 # Shares per connection per minute. Counted by Cloudflare, never stored by the server.
 [[ratelimits]]

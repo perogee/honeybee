@@ -2121,13 +2121,14 @@ void Editor::Add(CellType type, bool invisible) {
 }
 
 bool Editor::HasRoomForImage(const std::string& image) const {
+    // They're kept as Base64, and saved as they were before that.
     std::size_t size = image.size();
     for (const auto& files : {&honeycomb.images, &honeycomb.fonts}) {
         for (const auto& [name, data] : *files) {
             size += data.size();
         }
     }
-    return size <= MaxFileSize * 3 / 4; // The rest is for the cells.
+    return size / 4 * 3 <= MaxFileSize - MaxFileSize / 16; // The rest is for the cells.
 }
 
 void Editor::AddFont(const std::string& name, const std::string& font) {

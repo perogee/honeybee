@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "common/common_types.h"
@@ -185,10 +186,10 @@ struct Cell {
     float text_size = 17;
     std::string font; ///< Empty for the phone's own. One of the honeycomb's fonts, or the phone's
     bool round = false;
-    bool invisible = false;    ///< Only for buttons: only the editor shows where it is.
+    bool invisible = false;     ///< Only for buttons: only the editor shows where it is.
     bool no_background = false; ///< Only for buttons that can be seen: just the text or image
-    std::string image;         ///< One of the honeycomb's images
-    Rect shows;                ///< Only for mirrors, in the bottom screen's pixels
+    std::string image;          ///< One of the honeycomb's images
+    Rect shows;                 ///< Only for mirrors, in the bottom screen's pixels
     // Only for mirrors
     float softness = 0; ///< How far in the edges fade and how round the corners get: 0 to 1 of
                         ///< half the shorter side
@@ -300,7 +301,7 @@ constexpr std::size_t MaxTrailSteps = 5; ///< Of a place in the memory
 constexpr std::size_t MaxMacroSteps = 200;
 constexpr int MaxNumber = 999999999; ///< For checks
 constexpr float MaxPicturePixels = 4096;
-constexpr std::size_t MaxFileSize = 16 * 1024 * 1024;
+constexpr std::size_t MaxFileSize = 64 * 1024 * 1024; ///< Unpacked
 
 /// How the 3DS's screens are shown
 enum class Arrangement {
@@ -436,6 +437,14 @@ float OpacityOf(const Honeycomb& honeycomb, std::size_t cell);
 
 /// Whether fingers that started in such a cell stay there
 bool IsRegion(const Cell& cell);
+
+constexpr u32 MaxImageSide = 1024; ///< In pixels. Honeybee makes them 384 at most.
+
+/// Why these bytes can't be an image of a honeycomb, or nothing if they're a sound PNG
+std::string ProblemWithImage(std::string_view bytes);
+
+/// Why these bytes can't be a font of a honeycomb, or nothing if they look like a sound one
+std::string ProblemWithFont(std::string_view bytes);
 
 /// Reads a honeycomb file. Returns nothing if that's not possible, and why in `error`.
 std::optional<Honeycomb> ReadHoneycomb(const std::string& text, std::string& error);

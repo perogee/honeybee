@@ -1,5 +1,7 @@
 # The iPhone app. On Windows only the part that runs games is built, as a test program.
 add_library(honeybee_session STATIC
+    archive.cpp
+    archive.h
     cell_input.cpp
     cell_input.h
     editor.cpp
@@ -15,7 +17,7 @@ add_library(honeybee_session STATIC
 )
 target_include_directories(honeybee_session PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(honeybee_session PRIVATE honeybee_common honeybee_core video_core audio_core network)
-target_link_libraries(honeybee_session PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads json-headers)
+target_link_libraries(honeybee_session PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads json-headers lodepng)
 
 if (IOS)
     add_subdirectory(ios)

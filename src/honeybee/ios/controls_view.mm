@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -63,10 +64,33 @@ UIView* MakeCircle(CGFloat white) {
     return circle;
 }
 
+/**
+ * The same picture each time, so it's only decoded once: the controls are made anew after most
+ * changes in the editor, and when the phone turns. iOS decodes a picture when it's first seen,
+ * so the ones of hidden cells wait, and it lets go of them when memory runs low.
+ */
+UIImage* PictureOf(const std::string& base64) {
+    static NSCache<NSString*, UIImage*>* const pictures = [] {
+        NSCache<NSString*, UIImage*>* cache = [[NSCache alloc] init];
+        cache.countLimit = 256;
+        return cache;
+    }();
+    NSString* const key =
+        [NSString stringWithFormat:@"%zx-%zu", std::hash<std::string>{}(base64), base64.size()];
+    if (UIImage* const found = [pictures objectForKey:key]) {
+        return found;
+    }
+    NSData* const data = [[NSData alloc] initWithBase64EncodedString:@(base64.c_str()) ?: @""
+                                                             options:0];
+    UIImage* const picture = data ? [UIImage imageWithData:data] : nil;
+    if (picture) {
+        [pictures setObject:picture forKey:key];
+    }
+    return picture;
+}
+
 UIView* MakeImage(const std::string& base64) {
-    NSData* data = [[NSData alloc] initWithBase64EncodedString:@(base64.c_str()) ?: @"" options:0];
-    UIImageView* view =
-        [[UIImageView alloc] initWithImage:[UIImage imageWithData:data ?: NSData.data]];
+    UIImageView* view = [[UIImageView alloc] initWithImage:PictureOf(base64)];
     view.contentMode = UIViewContentModeScaleAspectFit;
     return view;
 }

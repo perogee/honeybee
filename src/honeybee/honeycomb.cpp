@@ -4,11 +4,15 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 #include <json.hpp>
+#include <lodepng.h>
+#include "honeybee/archive.h"
 #include "honeybee/honeycomb.h"
 
 namespace Honeybee {
@@ -18,6 +22,7 @@ using Json = nlohmann::ordered_json;
 
 constexpr int Format = 4;
 constexpr int FormatWithoutGameThings = 3;
+constexpr const char* ArchiveText = "honeycomb.json"; ///< The rest are its images and fonts
 
 /// The message is for the user.
 using Problem = std::runtime_error;
@@ -777,6 +782,7 @@ constexpr std::string_view Base64Digits =
 
 std::string ToBase64(const std::string& bytes) {
     std::string text;
+    text.reserve((bytes.size() + 2) / 3 * 4);
     for (std::size_t i = 0; i < bytes.size(); i += 3) {
         u32 group = 0;
         for (std::size_t k = 0; k < 3; ++k) {
@@ -798,6 +804,27 @@ std::string FromBase64(const std::string& text) {
         const std::size_t value = Base64Digits.find(digit);
         if (value == std::string_view::npos) {
             throw Problem{"\"pixels\" aren't Base64."};
+        }
+        group = group << 6 | static_cast<u32>(value);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            bytes += static_cast<char>(group >> bits & 255);
+        }
+    }
+    return bytes;
+}
+
+/// Skips what isn't a Base64 digit
+std::string FromLooseBase64(const std::string& text) {
+    std::string bytes;
+    bytes.reserve(text.size() / 4 * 3);
+    u32 group = 0;
+    int bits = 0;
+    for (const char digit : text.substr(0, text.find('='))) {
+        const std::size_t value = Base64Digits.find(digit);
+        if (value == std::string_view::npos) {
+            continue;
         }
         group = group << 6 | static_cast<u32>(value);
         bits += 6;
@@ -1172,11 +1199,38 @@ void ReadLayout(const Json& json, Honeycomb& honeycomb) {
     }
 }
 
-Honeycomb Read(const std::string& text) {
-    if (text.size() > MaxFileSize) {
+Honeycomb Read(const std::string& bytes) {
+    // An archive has its images and fonts as files next to the honeycomb. Old honeycombs are only
+    // its text, with them inside as Base64.
+    std::map<std::string, std::string> files;
+    if (IsArchive(bytes)) {
+        std::string error;
+        auto archive = ReadArchive(bytes, MaxFileSize, error);
+        if (!archive) {
+            throw Problem{error};
+        }
+        for (ArchiveFile& file : *archive) {
+            files[file.name] = std::move(file.data);
+        }
+        if (!files.contains(ArchiveText)) {
+            throw Problem{"This isn't a honeycomb."};
+        }
+    } else if (bytes.size() > MaxFileSize * 3 / 2) {
         throw Problem{"The file is too big."};
     }
-    const Json json = Json::parse(text, nullptr, false);
+    const bool archive = !files.empty();
+    const Json json = Json::parse(archive ? files[ArchiveText] : bytes, nullptr, false);
+    const auto file_data = [&](const Json& value, const char* what) {
+        std::string text = GetText(value, what);
+        if (!archive) {
+            return text;
+        }
+        const auto file = files.find(text);
+        if (file == files.end() || text == ArchiveText) {
+            throw Problem{"\"" + text + "\" is missing from the archive."};
+        }
+        return ToBase64(file->second);
+    };
     if (!json.is_object() || !json.contains("honeycomb")) {
         throw Problem{"This isn't a honeycomb."};
     }
@@ -1204,7 +1258,12 @@ Honeycomb Read(const std::string& text) {
             throw Problem{"\"images\" isn't a list of them."};
         }
         for (const auto& [name, data] : json["images"].items()) {
-            honeycomb.images[name] = GetText(data, "images");
+            honeycomb.images[name] = file_data(data, "images");
+            if (const std::string problem =
+                    ProblemWithImage(FromLooseBase64(honeycomb.images[name]));
+                !problem.empty()) {
+                throw Problem{"The image \"" + name + "\" " + problem};
+            }
         }
     }
     if (json.contains("fonts")) {
@@ -1212,7 +1271,11 @@ Honeycomb Read(const std::string& text) {
             throw Problem{"\"fonts\" isn't a list of them."};
         }
         for (const auto& [name, data] : json["fonts"].items()) {
-            honeycomb.fonts[name] = GetText(data, "fonts");
+            honeycomb.fonts[name] = file_data(data, "fonts");
+            if (const std::string problem = ProblemWithFont(FromLooseBase64(honeycomb.fonts[name]));
+                !problem.empty()) {
+                throw Problem{"The font \"" + name + "\" " + problem};
+            }
         }
     }
     if (json.contains("game things")) {
@@ -1596,6 +1659,125 @@ bool IsRegion(const Cell& cell) {
     }
 }
 
+namespace {
+
+u32 Big32(std::string_view bytes, std::size_t at) {
+    u32 value = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        value = value << 8 | static_cast<unsigned char>(bytes[at + i]);
+    }
+    return value;
+}
+
+u32 Big16(std::string_view bytes, std::size_t at) {
+    return static_cast<u32>(static_cast<unsigned char>(bytes[at]) << 8 |
+                            static_cast<unsigned char>(bytes[at + 1]));
+}
+
+constexpr u32 Tag(const char (&text)[5]) {
+    return static_cast<u32>(static_cast<unsigned char>(text[0])) << 24 |
+           static_cast<u32>(static_cast<unsigned char>(text[1])) << 16 |
+           static_cast<u32>(static_cast<unsigned char>(text[2])) << 8 |
+           static_cast<unsigned char>(text[3]);
+}
+
+/// A TrueType or OpenType font at `at`: its tables have to be inside the file.
+bool IsSoundFont(std::string_view bytes, std::size_t at) {
+    if (at + 12 > bytes.size()) {
+        return false;
+    }
+    const std::size_t tables = Big16(bytes, at + 4);
+    if (tables == 0 || tables > 256 || at + 12 + tables * 16 > bytes.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < tables; ++i) {
+        const std::size_t record = at + 12 + i * 16;
+        const u64 offset = Big32(bytes, record + 8);
+        const u64 length = Big32(bytes, record + 12);
+        if (offset + length > bytes.size()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // Anonymous namespace
+
+std::string ProblemWithImage(std::string_view bytes) {
+    if (bytes.substr(0, 8) != std::string_view{"\x89PNG\r\n\x1a\n", 8}) {
+        return "isn't a PNG.";
+    }
+    // Chunks of a length, a type, the data and a checksum, from the size to the end. Nothing may
+    // come after the end.
+    std::size_t at = 8;
+    bool first = true;
+    bool pixels = false;
+    while (at + 12 <= bytes.size()) {
+        const std::size_t length = Big32(bytes, at);
+        const std::string_view type = bytes.substr(at + 4, 4);
+        if (length > bytes.size() - at - 12 ||
+            !std::ranges::all_of(type, [](char c) { return std::isalpha(c & 0xff) != 0; })) {
+            break;
+        }
+        const std::string_view checked = bytes.substr(at + 4, 4 + length);
+        if (lodepng_crc32(reinterpret_cast<const unsigned char*>(checked.data()), checked.size()) !=
+            Big32(bytes, at + 8 + length)) {
+            break;
+        }
+        if (first) {
+            if (type != "IHDR" || length != 13) {
+                break;
+            }
+            const u32 width = Big32(bytes, at + 8);
+            const u32 height = Big32(bytes, at + 12);
+            if (width == 0 || height == 0) {
+                break;
+            }
+            if (width > MaxImageSide || height > MaxImageSide) {
+                return "is too big.";
+            }
+            first = false;
+        }
+        pixels |= type == "IDAT";
+        at += 12 + length;
+        if (type == "IEND") {
+            if (at == bytes.size() && pixels) {
+                return {};
+            }
+            break;
+        }
+    }
+    return "is broken.";
+}
+
+std::string ProblemWithFont(std::string_view bytes) {
+    if (bytes.size() < 12) {
+        return "isn't a font.";
+    }
+    const u32 tag = Big32(bytes, 0);
+    if (tag == 0x00010000 || tag == Tag("true") || tag == Tag("OTTO")) {
+        return IsSoundFont(bytes, 0) ? std::string{} : "is broken.";
+    }
+    if (tag == Tag("ttcf")) {
+        const std::size_t count = Big32(bytes, 8);
+        if (count == 0 || count > 256 || 12 + count * 4 > bytes.size()) {
+            return "is broken.";
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!IsSoundFont(bytes, Big32(bytes, 12 + i * 4))) {
+                return "is broken.";
+            }
+        }
+        return {};
+    }
+    if (tag == Tag("wOFF") || tag == Tag("wOF2")) {
+        const std::size_t tables = Big16(bytes, 12);
+        return Big32(bytes, 8) == bytes.size() && tables > 0 && tables <= 256 ? std::string{}
+                                                                              : "is broken.";
+    }
+    return "isn't a font.";
+}
+
 std::optional<Honeycomb> ReadHoneycomb(const std::string& text, std::string& error) {
     try {
         return Read(text);
@@ -1698,6 +1880,7 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
         WriteLayout(entry, other);
         json["other set"].push_back(std::move(entry));
     }
+    std::vector<ArchiveFile> files(1);
     for (const auto& [name, data] : honeycomb.images) {
         const auto uses_it = [&name](const std::vector<Cell>& cells) {
             return std::ranges::any_of(cells, [&name](const Cell& cell) {
@@ -1707,7 +1890,10 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
         if (uses_it(honeycomb.cells) ||
             std::ranges::any_of(HiddenLayouts(honeycomb),
                                 [&](const Layout* layout) { return uses_it(layout->cells); })) {
-            json["images"][name] = data;
+            // Only sound PNGs are read, so they're packed already.
+            const std::string path = "images/" + std::to_string(files.size()) + ".png";
+            json["images"][name] = path;
+            files.push_back({path, FromLooseBase64(data), false});
         }
     }
     for (const auto& [name, data] : honeycomb.fonts) {
@@ -1717,7 +1903,9 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
         if (uses_it(honeycomb.cells) ||
             std::ranges::any_of(HiddenLayouts(honeycomb),
                                 [&](const Layout* layout) { return uses_it(layout->cells); })) {
-            json["fonts"][name] = data;
+            const std::string path = "fonts/" + std::to_string(files.size());
+            json["fonts"][name] = path;
+            files.push_back({path, FromLooseBase64(data)});
         }
     }
     for (const GameThing& thing : honeycomb.game_things) {
@@ -1726,7 +1914,9 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
         }
     }
     // Broken characters in a name shouldn't make it impossible to save.
-    return json.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
+    files[0] = {std::string{ArchiveText},
+                json.dump(2, ' ', false, Json::error_handler_t::replace) + "\n"};
+    return WriteArchive(files);
 }
 
 const std::vector<std::pair<std::string, Button>>& GetButtonNames() {

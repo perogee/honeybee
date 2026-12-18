@@ -63,6 +63,11 @@ UIFont* FontOf(const Honeybee::Honeycomb& honeycomb, const std::string& font, CG
 }
 
 std::optional<FontFile> ReadFontFile(NSData* data) {
+    // The same check as when a honeycomb is read, so it can always be read with this font
+    if (!data ||
+        !Honeybee::ProblemWithFont({static_cast<const char*>(data.bytes), data.length}).empty()) {
+        return std::nullopt;
+    }
     const CTFontDescriptorRef descriptor = MakeDescriptor(data);
     if (!descriptor) {
         return std::nullopt;

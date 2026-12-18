@@ -242,7 +242,7 @@ void ShareHoneycomb(const Honeybee::Honeycomb& honeycomb, NSString* local_identi
       request.HTTPMethod = @"POST";
       request.HTTPBody = body;
       [request setValue:key forHTTPHeaderField:@"X-Owner-Key"];
-      [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+      [request setValue:@"application/zip" forHTTPHeaderField:@"Content-Type"];
       Send(request, ^(NSData* data, NSString* error) {
         NSString* const identifier = JsonOf(data)[@"id"];
         if (!error && [identifier isKindOfClass:NSString.class]) {
@@ -260,7 +260,7 @@ void ShareHoneycomb(const Honeybee::Honeycomb& honeycomb, NSString* local_identi
     request.HTTPMethod = @"PUT";
     request.HTTPBody = body;
     [request setValue:key forHTTPHeaderField:@"X-Owner-Key"];
-    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"application/zip" forHTTPHeaderField:@"Content-Type"];
     Send(request, ^(NSData*, NSString* error) {
       if ([error isEqualToString:@"That honeycomb isn't shared anymore."]) {
           share_new(); // It was taken off the list, so it's shared anew.
