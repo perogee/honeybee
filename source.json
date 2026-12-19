@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.18",
-          "buildVersion": "1.0.18",
-          "date": "2026-12-18T13:08:15Z",
-          "localizedDescription": "Save states\n\n- The pause menu has a quick save: create one, or tap its picture to load the latest\n- Save States shows six slots per game, with two rotating quick saves\n- Save states keep a picture of the game, when they were made and the total playtime\n- After a load, the game's code is decoded again behind the loading screen\n- If a save state can't be loaded, the game goes back to where it was\n- Save states keep working after updates",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.18/Honeybee.ipa",
-          "size": 10011298,
+          "version": "1.0.19",
+          "buildVersion": "1.0.19",
+          "date": "2026-12-19T08:09:26Z",
+          "localizedDescription": "Logs for each game, Tap and Hold\n\n- Each game keeps its own logs from its last three runs\n- Send Log is now in a game's Options and sends one zip file\n- A game's logs are deleted with the game\n- Crash reports now say where the crash happened\n- The log now counts how often the game code has to look up where to go next\n- Touch Regions and Trackpad Joysticks can have a tap modifier: Tap and Hold presses buttons while the second touch is held, or toggles them\n- Fixed a crash in Luigi's Mansion: Dark Moon right after it starts\n- Turning on the Circle Pad Pro in a game's settings no longer freezes the game\n- Fixed two game-code bugs that broke Metal Gear Solid: Snake Eater 3D and filled its log",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.19/Honeybee.ipa",
+          "size": 10025270,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.18",
-      "versionDate": "2026-12-18T13:08:15Z",
-      "versionDescription": "Save states\n\n- The pause menu has a quick save: create one, or tap its picture to load the latest\n- Save States shows six slots per game, with two rotating quick saves\n- Save states keep a picture of the game, when they were made and the total playtime\n- After a load, the game's code is decoded again behind the loading screen\n- If a save state can't be loaded, the game goes back to where it was\n- Save states keep working after updates",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.18/Honeybee.ipa",
-      "size": 10011298
+      "version": "1.0.19",
+      "versionDate": "2026-12-19T08:09:26Z",
+      "versionDescription": "Logs for each game, Tap and Hold\n\n- Each game keeps its own logs from its last three runs\n- Send Log is now in a game's Options and sends one zip file\n- A game's logs are deleted with the game\n- Crash reports now say where the crash happened\n- The log now counts how often the game code has to look up where to go next\n- Touch Regions and Trackpad Joysticks can have a tap modifier: Tap and Hold presses buttons while the second touch is held, or toggles them\n- Fixed a crash in Luigi's Mansion: Dark Moon right after it starts\n- Turning on the Circle Pad Pro in a game's settings no longer freezes the game\n- Fixed two game-code bugs that broke Metal Gear Solid: Snake Eater 3D and filled its log",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.19/Honeybee.ipa",
+      "size": 10025270
     }
   ],
   "news": []
