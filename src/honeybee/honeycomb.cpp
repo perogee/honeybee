@@ -170,8 +170,7 @@ bool Fits(CellType type, RootKind root) {
 /// On a touch region only dragging touches the screen, because the 3DS has one touch. A smart
 /// joystick presses buttons while it's touched.
 bool Fits(CellType type, InteractionKind interaction, RootKind root) {
-    if ((!HasTapAndHold(type) && type != CellType::SmartJoystick) ||
-        interaction == InteractionKind::Drag) {
+    if (!KeepsDrag(type) || interaction == InteractionKind::Drag) {
         return Fits(type, root);
     }
     return Fits(CellType::Button, root) &&
@@ -583,9 +582,16 @@ std::vector<Interaction> ReadInteractions(const Json& json, CellType type) {
     if (has(InteractionKind::Press) && has(InteractionKind::Toggle)) {
         throw Problem{"A cell can't have both \"press\" and \"toggle\"."};
     }
-    if (HasTapAndHold(type) || type == CellType::SmartJoystick) {
+    if (KeepsDrag(type)) {
         if (!has(InteractionKind::Drag)) {
-            throw Problem{"A touch region or joystick needs \"drag\"."};
+            // Honeybee 1.0.19 and 1.0.20 lost it when a tap modifier was set, so it comes back.
+            Root root;
+            root.kind = type == CellType::TouchRegion        ? RootKind::Touch
+                        : type == CellType::TrackpadJoystick ? RootKind::CStick
+                                                             : RootKind::CirclePad;
+            root.touch = Rect{0, 0, 320, 240};
+            interactions.push_back({InteractionKind::Drag, {root}});
+            std::ranges::sort(interactions, {}, &Interaction::kind);
         }
         if (has(InteractionKind::Toggle)) { // It has one tap modifier.
             std::erase_if(interactions, [](const Interaction& interaction) {
@@ -1670,6 +1676,10 @@ std::vector<Rect> CutOut(const Rect& rect, const std::vector<Rect>& holes) {
         pieces = std::move(left);
     }
     return pieces;
+}
+
+bool KeepsDrag(CellType type) {
+    return HasTapAndHold(type) || type == CellType::SmartJoystick;
 }
 
 bool IsRegion(const Cell& cell) {

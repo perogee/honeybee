@@ -213,10 +213,13 @@ void SetRoots(Cell& cell, InteractionKind kind, std::vector<Root> roots) {
 
     remove(kind);
     if (!roots.empty()) {
-        if (kind == InteractionKind::Drag) {
-            cell.interactions.clear();
-        } else {
-            remove(InteractionKind::Drag);
+        // A button or mirror either drags or presses. A trackpad and its kind do both.
+        if (!KeepsDrag(cell.type)) {
+            if (kind == InteractionKind::Drag) {
+                cell.interactions.clear();
+            } else {
+                remove(InteractionKind::Drag);
+            }
         }
         if (kind == InteractionKind::Press) {
             remove(InteractionKind::Toggle);

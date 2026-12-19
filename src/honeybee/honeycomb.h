@@ -438,6 +438,9 @@ float OpacityOf(const Honeycomb& honeycomb, std::size_t cell);
 /// Whether fingers that started in such a cell stay there
 bool IsRegion(const Cell& cell);
 
+/// Whether moving the finger in such a cell stays when it presses buttons too
+bool KeepsDrag(CellType type);
+
 constexpr u32 MaxImageSide = 1024; ///< In pixels. Honeybee makes them 384 at most.
 
 /// Why these bytes can't be an image of a honeycomb, or nothing if they're a sound PNG
