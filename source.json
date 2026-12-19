@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.20",
-          "buildVersion": "1.0.20",
-          "date": "2026-12-19T08:15:55Z",
-          "localizedDescription": "Touch Modifier\n\n- Smart Joysticks can have a Touch Modifier: buttons that stay pressed while the joystick is touched",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.20/Honeybee.ipa",
-          "size": 10027016,
+          "version": "1.0.21",
+          "buildVersion": "1.0.21",
+          "date": "2026-12-19T10:41:20Z",
+          "localizedDescription": "Trackpad, touch region and joystick settings fix\n\n- Adding a tap modifier to a trackpad or touch region no longer removes its stick or touch, and changing the stick keeps the modifier\n- The same for a smart joystick's Touch Modifier\n- Honeycombs that lost their stick this way get it back when they load\n- Smoother frame pacing on Windows",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.21/Honeybee.ipa",
+          "size": 10027009,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.20",
-      "versionDate": "2026-12-19T08:15:55Z",
-      "versionDescription": "Touch Modifier\n\n- Smart Joysticks can have a Touch Modifier: buttons that stay pressed while the joystick is touched",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.20/Honeybee.ipa",
-      "size": 10027016
+      "version": "1.0.21",
+      "versionDate": "2026-12-19T10:41:20Z",
+      "versionDescription": "Trackpad, touch region and joystick settings fix\n\n- Adding a tap modifier to a trackpad or touch region no longer removes its stick or touch, and changing the stick keeps the modifier\n- The same for a smart joystick's Touch Modifier\n- Honeycombs that lost their stick this way get it back when they load\n- Smoother frame pacing on Windows",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.21/Honeybee.ipa",
+      "size": 10027009
     }
   ],
   "news": []
