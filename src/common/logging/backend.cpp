@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <chrono>
+#include <mutex>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/regex.hpp>
 
@@ -166,7 +167,17 @@ public:
 
     ~FileBackend() override = default;
 
+    /// Writes to another file from now on, without keeping an old one.
+    void Reopen(const std::string& filename) {
+        std::scoped_lock lock{mutex};
+        file->Close();
+        file = std::make_unique<FileUtil::IOFile>(filename, "w", _SH_DENYWR);
+        bytes_written = 0;
+        enabled = true;
+    }
+
     void Write(const Entry& entry) override {
+        std::scoped_lock lock{mutex};
         if (!enabled) {
             return;
         }
@@ -188,10 +199,12 @@ public:
     }
 
     void Flush() override {
+        std::scoped_lock lock{mutex};
         file->Flush();
     }
 
     void Close() override {
+        std::scoped_lock lock{mutex};
         file->Close();
         enabled = false;
     }
@@ -202,6 +215,7 @@ public:
     }
 
 private:
+    std::mutex mutex; ///< The file can be changed while the log thread writes.
     std::unique_ptr<FileUtil::IOFile> file;
     bool enabled = true;
     std::size_t bytes_written = 0;
@@ -319,6 +333,10 @@ public:
 
     void SetGlobalFilter(const Filter& f) {
         filter = f;
+    }
+
+    void SetLogFile(const std::string& path) {
+        file_backend.Reopen(path);
     }
 
     bool SetRegexFilter(const std::string& regex) {
@@ -585,6 +603,10 @@ void DisableLoggingInTests() {
 
 void SetGlobalFilter(const Filter& filter) {
     Impl::Instance().SetGlobalFilter(filter);
+}
+
+void SetLogFile(const std::string& path) {
+    Impl::Instance().SetLogFile(path);
 }
 
 bool SetRegexFilter(const std::string& regex) {

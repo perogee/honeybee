@@ -43,7 +43,8 @@ public:
     virtual void OnStopped(const std::string& error) = 0;
     virtual void OnKeyboard(const KeyboardRequest& request) = 0;
     /// A save state was made, or loaded if `loaded`. `error` is empty if that worked.
-    virtual void OnStateDone([[maybe_unused]] bool loaded, [[maybe_unused]] const std::string& error) {}
+    virtual void OnStateDone([[maybe_unused]] bool loaded,
+                             [[maybe_unused]] const std::string& error) {}
 };
 
 /// Where the 3DS's screens are on the surface, in pixels.
@@ -65,9 +66,9 @@ struct Screens {
         Box box;
         float part[4]; ///< Left, top, right and bottom, from 0 to 1
         float opacity = 1;
-        bool round = false; ///< An oval in the box
-        float radius = 0;   ///< Of the corners and soft edges, in pixels
-        float fade = 0;     ///< How see-through the soft edges get, 0 to 1
+        bool round = false;     ///< An oval in the box
+        float radius = 0;       ///< Of the corners and soft edges, in pixels
+        float fade = 0;         ///< How see-through the soft edges get, 0 to 1
         std::string mask_image; ///< The honeycomb's image for `mask`
         /// MirrorMaskSize x MirrorMaskSize, row by row from the top left: 255 shows it all.
         std::shared_ptr<const std::vector<u8>> mask;
@@ -92,10 +93,10 @@ constexpr unsigned StateSlots = 6;
 constexpr unsigned QuickSlots = 2;
 
 struct SavedState {
-    unsigned slot{};       ///< 1 to StateSlots
-    s64 saved_at{};        ///< Seconds since 1970
-    u64 play_seconds{};    ///< How long the game had been played when it was saved
-    std::string picture;   ///< PNG of the top screen, cut square. Can be empty.
+    unsigned slot{};     ///< 1 to StateSlots
+    s64 saved_at{};      ///< Seconds since 1970
+    u64 play_seconds{};  ///< How long the game had been played when it was saved
+    std::string picture; ///< PNG of the top screen, cut square. Can be empty.
 };
 
 /// Same order as Settings::NativeButton.
@@ -150,6 +151,13 @@ void Initialize(const std::string& user_dir);
 
 /// Writes a line to the log.
 void Log(const std::string& text);
+
+/// Writes the log and the frame times (frames.csv) to `dir` from now on. Only while no game runs.
+void SetLogFolder(const std::string& dir);
+
+/// For crash reports: the game's registers r0-r15 on the running core. False if no game runs.
+/// Reads them without a lock; the PC can be a little behind.
+bool ReadGameRegisters(std::array<u32, 16>& regs);
 
 /// Starts a game on its own thread. `listener` has to live until OnStopped.
 void Start(const Options& options, Listener& listener);

@@ -46,14 +46,14 @@ handle_VmovSToArm:
 
 handle_VmovArmToD:
     CHECK_COND();
-    state_.vfp_regs[inst->vfp.sd * 2] = state_.regs[inst->vfp.rt];
-    state_.vfp_regs[inst->vfp.sd * 2 + 1] = state_.regs[inst->vfp.rt2];
+    state_.vfp_regs[inst->vfp.sd] = state_.regs[inst->vfp.rt];
+    state_.vfp_regs[inst->vfp.sd + 1] = state_.regs[inst->vfp.rt2];
     ADVANCE_AND_DISPATCH();
 
 handle_VmovDToArm:
     CHECK_COND();
-    state_.regs[inst->vfp.rt] = state_.vfp_regs[inst->vfp.sd * 2];
-    state_.regs[inst->vfp.rt2] = state_.vfp_regs[inst->vfp.sd * 2 + 1];
+    state_.regs[inst->vfp.rt] = state_.vfp_regs[inst->vfp.sd];
+    state_.regs[inst->vfp.rt2] = state_.vfp_regs[inst->vfp.sd + 1];
     ADVANCE_AND_DISPATCH();
 
 handle_Vmrs:

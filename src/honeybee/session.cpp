@@ -14,12 +14,15 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
 #ifdef __APPLE__
 #include <pthread.h>
 #endif
+#include <json.hpp>
+#include <lodepng.h>
 #include "audio_core/dsp_interface.h"
 #include "common/color.h"
 #include "common/file_util.h"
@@ -44,10 +47,9 @@
 #include "core/movie.h"
 #include "core/savestate.h"
 #include "honeybee/session.h"
-#include <json.hpp>
-#include <lodepng.h>
 #include "honeybee/value_finder.h"
 #include "video_core/gpu.h"
+#include "video_core/perf_counters.h"
 #include "video_core/pica/element_finder.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/pixel_watch.h"
@@ -627,7 +629,8 @@ std::string LoadStateNow(unsigned slot, Listener& listener) {
             throw std::runtime_error("The game couldn't go back to where it was.");
         }
     }
-    // Loading made a new CPU and GPU: the code is decoded again, and the elements are watched again.
+    // Loading made a new CPU and GPU: the code is decoded again, and the elements are watched
+    // again.
     system.StartBootCompile();
     system.WaitBootCompile(g_stop, [&listener](std::size_t percent) {
         listener.OnProgress(Stage::DecodingCode, percent, 100);
@@ -661,7 +664,9 @@ std::string Run(const Options& options, Listener& listener) {
     // For tests on a PC: plays recorded input, which also fixes the clock, so runs can be compared.
     const char* movie = std::getenv("HONEYBEE_MOVIE");
     if (movie && *movie) {
-        Settings::values.is_new_3ds = false; // The recordings are made on an old 3DS.
+        // A movie plays on the kind of 3DS it was recorded on: HONEYBEE_MOVIE_NEW3DS=1 for a New 3DS.
+        const char* new_3ds = std::getenv("HONEYBEE_MOVIE_NEW3DS");
+        Settings::values.is_new_3ds = new_3ds && std::string_view{new_3ds} == "1";
         system.Movie().PrepareForPlayback(movie);
     }
     if (const auto status = system.Load(*g_window, options.path);
@@ -712,15 +717,15 @@ std::string Run(const Options& options, Listener& listener) {
             g_pause_changed.notify_all();
             g_pause_changed.wait(lock, [] {
                 return !g_pause_wanted || g_stop || g_look_wanted || g_number_to_search ||
-                       g_state_request ||
-                       NeedsRedraw();
+                       g_state_request || NeedsRedraw();
             });
             g_standing_still = false;
             if (g_pause_wanted && !g_stop && g_state_request) {
                 const StateRequest request = *std::exchange(g_state_request, std::nullopt);
                 lock.unlock();
-                const std::string error = request.load ? LoadStateNow(request.slot, listener)
-                                                       : SaveStateNow(request.slot, request.play_seconds);
+                const std::string error = request.load
+                                              ? LoadStateNow(request.slot, listener)
+                                              : SaveStateNow(request.slot, request.play_seconds);
                 listener.OnStateDone(request.load, error);
                 lock.lock();
                 continue;
@@ -839,6 +844,24 @@ void Initialize(const std::string& user_dir) {
 
 void Log(const std::string& text) {
     LOG_INFO(Frontend, "{}", text);
+}
+
+bool ReadGameRegisters(std::array<u32, 16>& regs) {
+    Core::System& system = Core::System::GetInstance();
+    if (!system.IsPoweredOn()) {
+        return false;
+    }
+    const Core::ARM_Interface& core = system.GetRunningCore();
+    for (int i = 0; i < 15; ++i) {
+        regs[i] = core.GetReg(i);
+    }
+    regs[15] = core.GetPC();
+    return true;
+}
+
+void SetLogFolder(const std::string& dir) {
+    Common::Log::SetLogFile(dir + "honeybee_log.txt");
+    VideoCore::RestartPerfLog(dir + "frames.csv");
 }
 
 void Start(const Options& options, Listener& listener) {

@@ -179,8 +179,8 @@ enum class Opcode : u16 {
     // VFP Register Transfer
     VmovArmToS, // VMOV Sn, Rt (ARM to single)
     VmovSToArm, // VMOV Rt, Sn (single to ARM)
-    VmovArmToD, // VMOV Dn, Rt, Rt2 (ARM to double)
-    VmovDToArm, // VMOV Rt, Rt2, Dn (double to ARM)
+    VmovArmToD, // VMOV Dn, Rt, Rt2 or VMOV Sn, Sn+1, Rt, Rt2 (vfp.sd = first word)
+    VmovDToArm, // VMOV Rt, Rt2, Dn or VMOV Rt, Rt2, Sn, Sn+1
     Vmrs,       // VMRS Rt, FPSCR
     Vmsr,       // VMSR FPSCR, Rt
 

@@ -306,6 +306,12 @@ void CellInput::Remember(std::size_t cell, const Finger& finger) {
     memory[cell].finger_y = std::clamp((finger.y - rect.y) / rect.height, 0.0f, 1.0f);
 }
 
+bool CellInput::TapToggles(std::size_t cell) const {
+    const CellType type = honeycomb.cells[cell].type;
+    return (type == CellType::TouchRegion || type == CellType::TrackpadJoystick) &&
+           Find(cell, InteractionKind::Toggle);
+}
+
 void CellInput::Pulse(std::size_t cell, InteractionKind kind) {
     if (Find(cell, kind)) {
         memory[cell].until[static_cast<std::size_t>(kind)] = time + PulseTime;
@@ -341,10 +347,12 @@ void CellInput::Down(std::uintptr_t id, float x, float y, double now) {
         mine.speed_x = mine.speed_y = 0; // Touching the trackball stops it.
         mine.base_x = x;
         mine.base_y = y;
-        if (Find(cell, InteractionKind::Toggle)) {
+        // A touch region or trackpad switches with a double tap instead: touching it is for moving.
+        const bool tap_toggles = TapToggles(cell);
+        if (Find(cell, InteractionKind::Toggle) && !tap_toggles) {
             mine.on = !mine.on;
         }
-        int most = 0;
+        int most = tap_toggles ? 2 : 0;
         for (std::size_t i = 0; i < TapKinds.size(); ++i) {
             most = Find(cell, TapKinds[i]) ? static_cast<int>(i) + 1 : most;
         }
@@ -362,8 +370,12 @@ void CellInput::Down(std::uintptr_t id, float x, float y, double now) {
             }
         } else if (mine.taps > 1 && mine.taps >= most) {
             // There's nothing to wait for anymore, and it can be held.
-            finger.active = TapKinds[static_cast<std::size_t>(most - 1)];
-            Pulse(cell, *finger.active);
+            if (tap_toggles) {
+                mine.on = !mine.on;
+            } else {
+                finger.active = TapKinds[static_cast<std::size_t>(most - 1)];
+                Pulse(cell, *finger.active);
+            }
             mine.taps = 0;
         }
     }
@@ -427,8 +439,8 @@ void CellInput::Up(std::uintptr_t id, double now, bool cancelled) {
         } else if (!finger.held) {
             mine.decide_at = mine.taps > 0 ? time + NextTapTime : 0;
         } else {
-            const bool more =
-                Find(cell, InteractionKind::DoubleTap) || Find(cell, InteractionKind::TripleTap);
+            const bool more = Find(cell, InteractionKind::DoubleTap) ||
+                              Find(cell, InteractionKind::TripleTap) || TapToggles(cell);
             mine.decide_at = more ? time + NextTapTime : time;
         }
     }
@@ -771,7 +783,7 @@ void CellInput::Send() {
                 add(interaction.roots, i * Kinds + kind, mine.finger_x, mine.finger_y,
                     honeycomb.cells[i].shows);
             }
-            if (state.x != 0 || state.y != 0) {
+            if (interaction.kind == InteractionKind::Drag && (state.x != 0 || state.y != 0)) {
                 auto& stick =
                     interaction.roots[0].kind == RootKind::CirclePad ? circle_pad : c_stick;
                 stick = {state.x, state.y};

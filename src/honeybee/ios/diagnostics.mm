@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <array>
 #include <atomic>
 #include <csignal>
 #include <cstdio>
@@ -10,12 +11,17 @@
 #include <ctime>
 #include <exception>
 #include <initializer_list>
+#include <string>
+#include <vector>
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <sys/ucontext.h>
 #include <unistd.h>
+#include "honeybee/archive.h"
 #import "honeybee/ios/diagnostics.h"
+#include "honeybee/session.h"
 
 namespace {
 
@@ -27,7 +33,21 @@ void Write(int file, const char* text) {
     (void)!write(file, text, std::strlen(text));
 }
 
-void WriteCrash(const char* reason, const void* address) {
+/// Writes "<function>+<offset>" for a code address.
+void WriteWhere(int file, const char* label, const void* address) {
+    char line[512];
+    Dl_info info{};
+    if (dladdr(address, &info) && info.dli_sname) {
+        snprintf(line, sizeof(line), "%s %p %s+%ld\n", label, address, info.dli_sname,
+                 static_cast<long>(static_cast<const char*>(address) -
+                                   static_cast<const char*>(info.dli_saddr)));
+    } else {
+        snprintf(line, sizeof(line), "%s %p\n", label, address);
+    }
+    Write(file, line);
+}
+
+void WriteCrash(const char* reason, const void* address, const void* context = nullptr) {
     const int file = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (file < 0) {
         return;
@@ -38,12 +58,39 @@ void WriteCrash(const char* reason, const void* address) {
     snprintf(line, sizeof(line), "\n%s at %p, time %lld, Honeybee loaded at %p\n", reason, address,
              static_cast<long long>(std::time(nullptr)), own.dli_fbase);
     Write(file, line);
+#if defined(__arm64__)
+    if (context) {
+        const auto& state = static_cast<const ucontext_t*>(context)->uc_mcontext->__ss;
+        WriteWhere(file, "Stopped in",
+                   reinterpret_cast<const void*>(arm_thread_state64_get_pc(state)));
+        WriteWhere(file, "Return to",
+                   reinterpret_cast<const void*>(arm_thread_state64_get_lr(state)));
+        for (int i = 0; i < 29; i += 4) {
+            int used = 0;
+            for (int j = i; j < i + 4 && j < 29; ++j) {
+                used += snprintf(line + used, sizeof(line) - used, "x%-2d %016llx  ", j,
+                                 static_cast<unsigned long long>(state.__x[j]));
+            }
+            snprintf(line + used, sizeof(line) - used, "\n");
+            Write(file, line);
+        }
+    }
+#endif
+    std::array<u32, 16> regs{};
+    if (Honeybee::ReadGameRegisters(regs)) {
+        Write(file, "Game:\n");
+        for (int i = 0; i < 16; i += 4) {
+            snprintf(line, sizeof(line), "r%-2d %08x  r%-2d %08x  r%-2d %08x  r%-2d %08x\n", i,
+                     regs[i], i + 1, regs[i + 1], i + 2, regs[i + 2], i + 3, regs[i + 3]);
+            Write(file, line);
+        }
+    }
     void* frames[64];
     backtrace_symbols_fd(frames, backtrace(frames, 64), file);
     close(file);
 }
 
-void OnSignal(int signal, siginfo_t* info, void*) {
+void OnSignal(int signal, siginfo_t* info, void* context) {
     if (!g_crashing.exchange(true)) {
         const char* name = "Crash";
         switch (signal) {
@@ -68,7 +115,7 @@ void OnSignal(int signal, siginfo_t* info, void*) {
         default:
             break;
         }
-        WriteCrash(name, info ? info->si_addr : nullptr);
+        WriteCrash(name, info ? info->si_addr : nullptr, context);
         usleep(300'000); // The log is written on another thread. Let it finish.
     }
     std::signal(signal, SIG_DFL);
@@ -117,7 +164,13 @@ void StartDiagnostics(NSString* log_dir) {
     // MoltenVK reports problems here.
     std::freopen(Rotate(@"driver.txt").fileSystemRepresentation, "w", stderr);
     std::setvbuf(stderr, nullptr, _IOLBF, 0);
-    setenv("HONEYBEE_PERF_LOG", Rotate(@"frames.csv").fileSystemRepresentation, 1);
+    // Each game writes its own (StartGameLogs).
+    NSFileManager* files = NSFileManager.defaultManager;
+    for (NSString* name in @[ @"frames.csv", @"frames.old.csv" ]) {
+        [files removeItemAtPath:[g_directory stringByAppendingPathComponent:name] error:nil];
+    }
+    setenv("HONEYBEE_PERF_LOG",
+           [g_directory stringByAppendingPathComponent:@"frames.csv"].fileSystemRepresentation, 1);
 
     // A stack of its own, or running out of stack couldn't be reported.
     static char handler_stack[64 * 1024];
@@ -134,23 +187,107 @@ void StartDiagnostics(NSString* log_dir) {
     NSSetUncaughtExceptionHandler(&OnNSException);
 }
 
-void ShareLogs(UIViewController* from, UIView* source) {
-    NSMutableArray<NSURL*>* found = [NSMutableArray array];
-    NSFileManager* files = NSFileManager.defaultManager;
-    for (NSString* name in [files contentsOfDirectoryAtPath:g_directory error:nil]) {
-        NSString* path = [g_directory stringByAppendingPathComponent:name];
-        if ([files attributesOfItemAtPath:path error:nil].fileSize > 0) {
-            [found addObject:[NSURL fileURLWithPath:path]];
+NSString* DescribeApp() {
+    UIDevice* device = UIDevice.currentDevice;
+    return [NSString
+        stringWithFormat:@"Version %@ on %@ %@, %llu MB of memory",
+                         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
+                         device.systemName, device.systemVersion,
+                         NSProcessInfo.processInfo.physicalMemory >> 20];
+}
+
+namespace {
+
+constexpr int GameLogRuns = 3;
+
+NSString* GameLogFolder(NSString* game) {
+    return
+        [[g_directory stringByAppendingPathComponent:@"games"] stringByAppendingPathComponent:game];
+}
+
+/// 1 is the latest.
+NSString* RunFolder(NSString* game, int run) {
+    return [GameLogFolder(game) stringByAppendingPathComponent:@(run).stringValue];
+}
+
+/// The files of a folder that have something in them, read
+void AddLogs(std::vector<Honeybee::ArchiveFile>& files, NSString* folder, NSString* name) {
+    NSFileManager* manager = NSFileManager.defaultManager;
+    for (NSString* file in [manager contentsOfDirectoryAtPath:folder error:nil]) {
+        NSData* data = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:file]];
+        BOOL directory = NO;
+        if (data.length == 0 ||
+            ([manager fileExistsAtPath:[folder stringByAppendingPathComponent:file]
+                           isDirectory:&directory] &&
+             directory)) {
+            continue;
         }
+        files.push_back({[name stringByAppendingPathComponent:file].UTF8String,
+                         std::string(static_cast<const char*>(data.bytes), data.length)});
     }
-    if (found.count == 0) {
-        return;
+}
+
+} // Anonymous namespace
+
+void StartGameLogs(NSString* game) {
+    NSFileManager* files = NSFileManager.defaultManager;
+    [files removeItemAtPath:RunFolder(game, GameLogRuns) error:nil];
+    for (int run = GameLogRuns - 1; run >= 1; --run) {
+        [files moveItemAtPath:RunFolder(game, run) toPath:RunFolder(game, run + 1) error:nil];
     }
-    UIActivityViewController* sheet = [[UIActivityViewController alloc] initWithActivityItems:found
-                                                                        applicationActivities:nil];
-    sheet.popoverPresentationController.sourceView = source;
-    sheet.popoverPresentationController.sourceRect = source.bounds;
-    [from presentViewController:sheet animated:YES completion:nil];
+    NSString* folder = RunFolder(game, 1);
+    [files createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+
+    strlcpy(g_crash_path,
+            [folder stringByAppendingPathComponent:@"crash.txt"].fileSystemRepresentation,
+            sizeof(g_crash_path));
+    std::fflush(stderr);
+    std::freopen([folder stringByAppendingPathComponent:@"driver.txt"].fileSystemRepresentation,
+                 "w", stderr);
+    std::setvbuf(stderr, nullptr, _IOLBF, 0);
+    Honeybee::SetLogFolder([folder stringByAppendingString:@"/"].fileSystemRepresentation);
+    Honeybee::Log(DescribeApp().UTF8String);
+}
+
+bool HasGameLogs(NSString* game) {
+    return [NSFileManager.defaultManager fileExistsAtPath:RunFolder(game, 1)];
+}
+
+void DeleteGameLogs(NSString* game) {
+    [NSFileManager.defaultManager removeItemAtPath:GameLogFolder(game) error:nil];
+}
+
+void ShareGameLogs(UIViewController* from, UIView* source, NSString* game) {
+    NSString* zip = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:[game.stringByDeletingPathExtension
+                                           stringByAppendingString:@" logs.zip"]];
+    __weak UIViewController* weak_from = from;
+    __weak UIView* weak_source = source;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      std::vector<Honeybee::ArchiveFile> files;
+      NSArray<NSString*>* names = @[ @"latest", @"previous", @"earlier" ];
+      for (int run = 1; run <= GameLogRuns; ++run) {
+          AddLogs(files, RunFolder(game, run), names[run - 1]);
+      }
+      AddLogs(files, g_directory, @"app"); // From before any game started
+      const std::string bytes = Honeybee::WriteArchive(files);
+      const bool written = !files.empty() && [[NSData dataWithBytes:bytes.data()
+                                                             length:bytes.size()] writeToFile:zip
+                                                                                   atomically:YES];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController* const strong_from = weak_from;
+        UIView* const strong_source = weak_source;
+        if (!written || !strong_from || !strong_source || strong_from.presentedViewController) {
+            return;
+        }
+        UIActivityViewController* sheet =
+            [[UIActivityViewController alloc] initWithActivityItems:@[ [NSURL fileURLWithPath:zip] ]
+                                              applicationActivities:nil];
+        sheet.popoverPresentationController.sourceView = strong_source;
+        sheet.popoverPresentationController.sourceRect = strong_source.bounds;
+        [strong_from presentViewController:sheet animated:YES completion:nil];
+      });
+    });
 }
 
 unsigned MemoryUsed() {

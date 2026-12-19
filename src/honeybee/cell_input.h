@@ -130,6 +130,8 @@ private:
 
     bool IsIdle(std::size_t cell) const;
     const Interaction* Find(std::size_t cell, InteractionKind kind) const;
+    /// A touch region whose double tap switches something
+    bool TapToggles(std::size_t cell) const;
     bool Hits(std::size_t cell, float x, float y, bool exactly) const;
     bool IsOn(std::size_t cell) const;
     bool IsPressed(Thing thing) const;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -446,6 +447,7 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                                }
                             otherRows:false];
                       }];
+            [self fillTapAndHold];
         }
         return;
     }
@@ -466,6 +468,7 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                                           SetRoots(cell, Kind::Drag, {root});
                                         });
                 }];
+        [self fillTapAndHold];
         return;
     }
 
@@ -526,6 +529,76 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
     } else {
         [self fillPress:type == CellType::Mirror ? nil : @"Behavior"];
     }
+}
+
+/// The one tap modifier of a touch region or trackpad: the second touch of a double tap also
+/// presses buttons while it's held, or switches them.
+- (void)fillTapAndHold {
+    using Kind = InteractionKind;
+    __weak CellSettings* weak_self = self;
+    const std::optional<Kind> tap = FindRoots(_cell, Kind::Toggle)      ? Kind::Toggle
+                                    : FindRoots(_cell, Kind::DoubleTap) ? Kind::DoubleTap
+                                                                        : _newTap;
+    if (!tap) {
+        UITableViewCell* add = [self cellWithText:@"Tap Modifier" detail:nil];
+        add.imageView.image = [UIImage systemImageNamed:@"plus"];
+        [self addRowTo:[self addSection:nil footer:nil]
+                  cell:add
+                tapped:^{
+                  [weak_self showNewTap:Kind::DoubleTap];
+                }];
+        return;
+    }
+    const Kind kind = *tap;
+    RowsSection* section = [self addSection:@"Tap and Hold" footer:nil];
+    [self addChoiceTo:section
+              choices:@[ @"Press", @"Toggle" ]
+               chosen:kind == Kind::Toggle ? 1 : 0
+              changed:^(NSInteger chosen) {
+                [weak_self setTapKind:chosen == 1 ? Kind::Toggle : Kind::DoubleTap from:kind];
+              }];
+    std::vector<Root> buttons;
+    if (const std::vector<Root>* const roots = FindRoots(_cell, kind)) {
+        std::ranges::copy_if(*roots, std::back_inserter(buttons),
+                             [](const Root& root) { return root.kind == RootKind::Button; });
+    }
+    UITableViewCell* row =
+        [self cellWithText:@"Buttons"
+                    detail:buttons.empty() ? nil : @(Honeybee::Describe(buttons).c_str())];
+    row.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    [self addRowTo:section
+              cell:row
+            tapped:^{
+              [weak_self chooseButtons:kind title:@"Tap and Hold"];
+            }];
+    UITableViewCell* remove = [self cellWithText:@"Remove" detail:nil];
+    remove.textLabel.textColor = UIColor.systemRedColor;
+    [self addRowTo:section
+              cell:remove
+            tapped:^{
+              [weak_self removeInteraction:kind];
+            }];
+}
+
+/// Between pressing and switching, keeping what it presses
+- (void)setTapKind:(InteractionKind)kind from:(InteractionKind)old {
+    if (kind == old) {
+        return;
+    }
+    const std::vector<Root>* const roots = FindRoots(_cell, old);
+    if (!roots) { // Nothing chosen yet
+        _newTap = kind;
+        [self rebuild];
+        return;
+    }
+    const std::vector<Root> kept = *roots;
+    _newTap.reset();
+    [self
+           change:^(Cell& cell) {
+             SetRoots(cell, old, {});
+             SetRoots(cell, kind, kept);
+           }
+        otherRows:true];
 }
 
 /// What a button does. It's either pressed or switched on and off.
@@ -950,6 +1023,10 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
 }
 
 - (void)chooseButtons:(InteractionKind)kind {
+    [self chooseButtons:kind title:NameOf(kind)];
+}
+
+- (void)chooseButtons:(InteractionKind)kind title:(NSString*)title {
     std::vector<Honeybee::Button> current;
     if (const std::vector<Root>* const roots = FindRoots(_cell, kind)) {
         for (const Root& root : *roots) {
@@ -958,7 +1035,7 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
             }
         }
     }
-    self.pickButtons(NameOf(kind), current,
+    self.pickButtons(title, current,
                      ^(Cell& cell, const std::vector<Honeybee::Button>& buttons) {
                        std::vector<Root> roots;
                        for (const Honeybee::Button button : buttons) {

@@ -162,7 +162,8 @@ bool ChargesTicks(const DecodedInst& op) {
 /// Execution never reaches the instruction after this one.
 bool NeverFallsThrough(const DecodedInst& op) {
     switch (op.opcode) {
-    case Opcode::Invalid:
+    case Opcode::Invalid: // Unless its condition fails: then the code goes on after it.
+        return op.cond >= Always;
     case Opcode::ThumbB:
     case Opcode::ThumbBx:
     case Opcode::ThumbBlxReg:
@@ -177,6 +178,11 @@ bool NeverFallsThrough(const DecodedInst& op) {
     default:
         return op.cond >= Always && CanExit(op) && !IsFusedBranch(op.opcode);
     }
+}
+
+bool IsSkip(Opcode op) {
+    return op == Opcode::TSkip || op == Opcode::TSkipEq || op == Opcode::TSkipNe ||
+           op == Opcode::TSkipP || (op >= Opcode::TSkipSEq && op <= Opcode::TSkipSLe);
 }
 
 /// The handler decides on op.cond itself instead of being skipped.
@@ -1101,6 +1107,14 @@ void TraceBuilder::Emit(bool count_entries) {
         }
         block_ticks = 0;
         start = {block_continues, position, cond, group_ticks};
+    }
+
+    // A failed skip has to land on something: leave where the code goes on.
+    for (std::size_t i = 0; i < ops.size(); ++i) {
+        if (IsSkip(ops[i].opcode) && i + 1 + ops[i].skip.count == ops.size()) {
+            ops.push_back(MakeOp(Opcode::TEnd, ops[i].skip.next_pc));
+            break;
+        }
     }
 
     link_count = 0;

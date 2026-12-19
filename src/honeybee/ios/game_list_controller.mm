@@ -116,7 +116,7 @@ bool IsGame(NSString* name) {
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView*)tableView {
-    return 2;
+    return 3;
 }
 
 - (NSString*)tableView:(UITableView*)tableView titleForHeaderInSection:(NSInteger)section {
@@ -124,7 +124,7 @@ bool IsGame(NSString* name) {
 }
 
 - (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? NumRows : _picking ? 2 : 1;
+    return section == 0 ? NumRows : section == 2 ? 1 : _picking ? 2 : 1;
 }
 
 - (UITableViewCell*)tableView:(UITableView*)tableView
@@ -142,6 +142,16 @@ bool IsGame(NSString* name) {
         cell.textLabel.textColor = !possible                    ? UIColor.secondaryLabelColor
                                    : indexPath.row == DeleteRow ? UIColor.systemRedColor
                                                                 : self.view.tintColor;
+        cell.selectionStyle =
+            possible ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    if (indexPath.section == 2) {
+        UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                       reuseIdentifier:nil];
+        cell.textLabel.text = @"Send Log";
+        const bool possible = HasGameLogs(_game);
+        cell.textLabel.textColor = possible ? self.view.tintColor : UIColor.secondaryLabelColor;
         cell.selectionStyle =
             possible ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
         return cell;
@@ -216,6 +226,12 @@ bool IsGame(NSString* name) {
             break;
         default:
             break;
+        }
+        return;
+    }
+    if (indexPath.section == 2) {
+        if (HasGameLogs(_game)) {
+            ShareGameLogs(self, [tableView cellForRowAtIndexPath:indexPath] ?: self.view, _game);
         }
         return;
     }
@@ -481,11 +497,6 @@ bool IsGame(NSString* name) {
                                                       action:@selector(pickFiles)],
         settings
     ];
-    self.navigationItem.leftBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"Send Log"
-                                         style:UIBarButtonItemStylePlain
-                                        target:self
-                                        action:@selector(sendLog)];
     self.refreshControl = [[UIRefreshControl alloc] init];
     [self.refreshControl addTarget:self
                             action:@selector(reload)
@@ -522,10 +533,6 @@ bool IsGame(NSString* name) {
     _games = games;
     [self.tableView reloadData];
     [self.refreshControl endRefreshing];
-}
-
-- (void)sendLog {
-    ShareLogs(self, self.view);
 }
 
 - (void)showMessage:(NSString*)message title:(NSString*)title {
@@ -698,6 +705,7 @@ bool IsGame(NSString* name) {
                                           removeItemAtPath:[GamesFolder()
                                                                stringByAppendingPathComponent:name]
                                                      error:nil];
+                                      DeleteGameLogs(name);
                                       [self reload];
                                     }]];
     [self presentViewController:question animated:YES completion:nil];

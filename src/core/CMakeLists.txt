@@ -134,6 +134,8 @@ add_library(honeybee_core STATIC EXCLUDE_FROM_ALL
     hle/applets/applet.h
     hle/applets/erreula.cpp
     hle/applets/erreula.h
+    hle/applets/extrapad.cpp
+    hle/applets/extrapad.h
     hle/applets/mii_selector.cpp
     hle/applets/mii_selector.h
     hle/applets/mint.cpp

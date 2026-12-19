@@ -142,9 +142,44 @@ void Switch(Honeybee::CellInput& input, const Honeybee::Honeycomb& honeycomb, co
     }
 }
 
+/// Prints where a crash happened, as module + offset for each frame, since there's no debugger.
+LONG WINAPI OnCrash(EXCEPTION_POINTERS* info) {
+    CONTEXT context = *info->ContextRecord;
+    std::printf("crash %08lx at %p\n", info->ExceptionRecord->ExceptionCode,
+                info->ExceptionRecord->ExceptionAddress);
+    for (int i = 0; i < 32 && context.Rip != 0; ++i) {
+        HMODULE module = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                   GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCSTR>(context.Rip), &module)) {
+            GetModuleFileNameA(module, name, MAX_PATH);
+        }
+        const char* base = std::strrchr(name, '\\');
+        std::printf("  %016llx %s+%llx\n", static_cast<unsigned long long>(context.Rip),
+                    base ? base + 1 : name,
+                    static_cast<unsigned long long>(context.Rip -
+                                                    reinterpret_cast<DWORD64>(module)));
+        DWORD64 image_base = 0;
+        RUNTIME_FUNCTION* const entry = RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+        if (!entry) { // Generated code or a leaf function
+            context.Rip = *reinterpret_cast<DWORD64*>(context.Rsp);
+            context.Rsp += 8;
+            continue;
+        }
+        void* handler_data = nullptr;
+        DWORD64 frame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, entry, &context,
+                         &handler_data, &frame, nullptr);
+    }
+    std::fflush(stdout);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 } // Anonymous namespace
 
 int main(int argc, char** argv) {
+    SetUnhandledExceptionFilter(&OnCrash);
     if (argc < 3) {
         std::puts("honeybee_test <user folder> <game> [seconds] [jit] [honeycomb]...");
         return 1;
@@ -196,6 +231,10 @@ int main(int argc, char** argv) {
         g_stopped = g_running = false;
         if (!honeycombs.empty()) {
             use_honeycomb(honeycombs.size() - 1);
+        }
+        // Like the app: the log and frames.csv go to a folder of the game's.
+        if (const char* folder = std::getenv("HONEYBEE_LOG_FOLDER")) {
+            Honeybee::SetLogFolder(folder);
         }
         const char* resolution = std::getenv("HONEYBEE_RESOLUTION");
         Honeybee::Start({argv[2], window, screens,

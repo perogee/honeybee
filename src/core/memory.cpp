@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <array>
+#include <atomic>
 #include <csignal>
 #include <cstring>
 #include <boost/serialization/array.hpp>
@@ -570,16 +571,20 @@ void MemorySystem::UnregisterPageTable(std::shared_ptr<PageTable> page_table) {
 
 template <typename T>
 void MemorySystem::UnmappedAccess(const VAddr vaddr, const T value, bool read) {
-    const std::string mode = (read ? "Read" : "Write");
-    const std::string value_str = read ? std::string("") : fmt::format(" 0x{:08X}", value);
-    const std::string message = fmt::format("unmapped {}{}{} @ 0x{:08X} at PC 0x{:08X}", mode,
-                                            sizeof(T) * 8, value_str, vaddr, impl->GetPC());
 #ifdef ENABLE_GDBSTUB
     if (GDBStub::IsConnected()) {
         GDBStub::Break(SIGSEGV);
     }
 #endif
-    LOG_ERROR(HW_Memory, "{}", message);
+    // A game that does this all the time would fill the log and slow down: only the first ones
+    // are written down, and then a count now and then.
+    static std::atomic<u64> count{0};
+    if (const u64 seen = ++count; seen <= 100 || seen % 1'000'000 == 0) {
+        LOG_ERROR(HW_Memory, "unmapped {}{}{} @ 0x{:08X} at PC 0x{:08X} ({} so far)",
+                  read ? "Read" : "Write", sizeof(T) * 8,
+                  read ? std::string{} : fmt::format(" 0x{:08X}", value), vaddr, impl->GetPC(),
+                  seen);
+    }
     if (Settings::values.enable_exception_handler) {
         Core::LogException(impl->system, read ? Core::ExceptionType::UnmappedRead
                                               : Core::ExceptionType::UnmappedWrite);

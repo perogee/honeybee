@@ -566,6 +566,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     [audio setActive:YES error:nil];
 
     GetListener().controller = self;
+    StartGameLogs(self.gameFile);
     Honeybee::Options options{};
     options.path = _path.fileSystemRepresentation;
     options.surface = (__bridge void*)layer;
@@ -2150,8 +2151,8 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
         _pauseMenu.hidden = _statesView != nil;
         _statesView.hidden = NO;
         [self showSavedStates];
-        [self tell:error title:loaded ? @"The save state couldn't be loaded"
-                                      : @"The game couldn't be saved"];
+        [self tell:error
+             title:loaded ? @"The save state couldn't be loaded" : @"The game couldn't be saved"];
         return;
     }
     if (loaded) {

@@ -12,6 +12,7 @@
 #include "core/arm/dynarmic/arm_tick_counts.h"
 #include "core/arm/nectar/nectar.h"
 #include "core/arm/nectar/nectar_fpu.h"
+#include "core/arm/nectar/nectar_pieces.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"
@@ -128,13 +129,14 @@ void VectorOperation(const DecodedInst& inst, u32 fpscr, u32* regs) {
         return (reg & ~(bank_size - 1)) | ((reg + stride) & (bank_size - 1));
     };
 
+    const Opcode opcode = OwnOpcode(inst.opcode); // It can start a piece.
     u32 d = inst.vfp.sd;
     u32 n = inst.vfp.sn;
     u32 m = inst.vfp.sm;
     const bool m_is_scalar = is_scalar(m);
     const u32 length = is_scalar(d) ? 1 : ((fpscr >> 16) & 7) + 1;
     for (u32 i = 0; i < length; ++i) {
-        const T result = VectorElement<T>(inst.opcode, fpscr, read(d), read(n), read(m));
+        const T result = VectorElement<T>(opcode, fpscr, read(d), read(n), read(m));
         std::memcpy(address(d), &result, sizeof(result));
         d = next(d);
         n = next(n);
@@ -147,7 +149,7 @@ void VectorOperation(const DecodedInst& inst, u32 fpscr, u32* regs) {
 } // Anonymous namespace
 
 void ARM_Nectar::ExecuteVectorVfp(const DecodedInst& inst) {
-    switch (inst.opcode) {
+    switch (OwnOpcode(inst.opcode)) {
     case Opcode::VaddD:
     case Opcode::VsubD:
     case Opcode::VmulD:

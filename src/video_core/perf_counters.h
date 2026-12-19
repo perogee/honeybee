@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <string>
 #include "common/common_types.h"
 
 namespace VideoCore {
@@ -149,6 +150,7 @@ struct PerfCounters {
     std::atomic<u64> aot_dropped{0};
     std::atomic<u64> aot_adopt_us{0};
     std::atomic<u64> aot_idle_adopt_us{0}; ///< Adoption in the frame limiter's idle time.
+    std::atomic<u64> nectar_lookups{0};    ///< Exits whose next trace had to be searched for.
     /// Time (us) spent blocked waiting for the Vulkan worker thread or the GPU.
     std::atomic<u64> vk_wait_us{0};
     /**
@@ -241,6 +243,7 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(aot_dropped);
     HONEYBEE_PERF_COUNTER(aot_adopt_us);
     HONEYBEE_PERF_COUNTER(aot_idle_adopt_us);
+    HONEYBEE_PERF_COUNTER(nectar_lookups);
     HONEYBEE_PERF_COUNTER(vk_wait_us);
     HONEYBEE_PERF_COUNTER(gpu_us);
     HONEYBEE_PERF_COUNTER(worker_wait_us);
@@ -258,6 +261,9 @@ void ForEachCounter(Func&& func) {
  * @param work_us Time spent emulating the frame, excluding frame limiting.
  */
 void LogFramePerf(u64 work_us);
+
+/// Starts the frame log over in `path`. Only while no game runs.
+void RestartPerfLog(const std::string& path);
 
 /// True when the per-frame log is enabled (HONEYBEE_PERF_LOG set); gates measurement-only work.
 bool PerfLogEnabled();

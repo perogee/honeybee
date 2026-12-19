@@ -32,6 +32,11 @@ bool IsStickCell(CellType type) {
            type == CellType::TrackpadJoystick;
 }
 
+/// Where the finger moves something, and a double tap that's held presses buttons too
+bool HasTapAndHold(CellType type) {
+    return type == CellType::TouchRegion || type == CellType::TrackpadJoystick;
+}
+
 template <typename T>
 struct Named {
     std::string_view name;
@@ -133,9 +138,11 @@ bool Fits(CellType type, InteractionKind interaction) {
         return interaction >= Kind::Tap && interaction <= Kind::SwipeRight;
     case CellType::Stick:
     case CellType::SmartJoystick:
-    case CellType::TrackpadJoystick:
-    case CellType::TouchRegion:
         return interaction == Kind::Drag;
+    case CellType::TrackpadJoystick:
+    case CellType::TouchRegion: // A double tap that's held, or that switches
+        return interaction == Kind::Drag || interaction == Kind::DoubleTap ||
+               interaction == Kind::Toggle;
     case CellType::Image:
     case CellType::Text:
         return false;
@@ -157,6 +164,15 @@ bool Fits(CellType type, RootKind root) {
         return root != RootKind::DPad && !IsStick(root) &&
                (root != RootKind::Shown || type == CellType::Mirror);
     }
+}
+
+/// On a touch region only dragging touches the screen, because the 3DS has one touch.
+bool Fits(CellType type, InteractionKind interaction, RootKind root) {
+    if (!HasTapAndHold(type) || interaction == InteractionKind::Drag) {
+        return Fits(type, root);
+    }
+    return Fits(CellType::Button, root) &&
+           (type != CellType::TouchRegion || root != RootKind::Touch);
 }
 
 /// These make no sense if they're only there to look at.
@@ -551,7 +567,7 @@ std::vector<Interaction> ReadInteractions(const Json& json, CellType type) {
             }
             interaction.roots = ReadRoots(value, false);
             for (const Root& root : interaction.roots) {
-                if (!Fits(type, root.kind)) {
+                if (!Fits(type, interaction.kind, root.kind)) {
                     throw Problem{"A \"" + std::string{NameOf(Types, type)} +
                                   "\" can't set that off."};
                 }
@@ -564,7 +580,16 @@ std::vector<Interaction> ReadInteractions(const Json& json, CellType type) {
     if (has(InteractionKind::Press) && has(InteractionKind::Toggle)) {
         throw Problem{"A cell can't have both \"press\" and \"toggle\"."};
     }
-    if (has(InteractionKind::Drag) && interactions.size() > 1) {
+    if (HasTapAndHold(type)) {
+        if (!has(InteractionKind::Drag)) {
+            throw Problem{"A touch region or trackpad joystick needs \"drag\"."};
+        }
+        if (has(InteractionKind::Toggle)) { // It has one tap modifier.
+            std::erase_if(interactions, [](const Interaction& interaction) {
+                return interaction.kind == InteractionKind::DoubleTap;
+            });
+        }
+    } else if (has(InteractionKind::Drag) && interactions.size() > 1) {
         throw Problem{"\"drag\" doesn't work together with other interactions."};
     }
     if (interactions.empty() && NeedsInteraction(type)) {

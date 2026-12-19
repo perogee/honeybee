@@ -9,6 +9,7 @@
 #include <vector>
 #include "core/arm/nectar/nectar_pieces.h"
 #include "core/arm/nectar/nectar_pieces_env.h"
+#include "video_core/perf_counters.h"
 
 namespace Core::Nectar {
 
@@ -35,6 +36,7 @@ u64 ARM_Nectar::ExecutePieces(Trace* trace, u64 budget) {
 }
 
 u64 FI_ABI TraceHandlers::Enter(FI_PARAMETERS) {
+    VideoCore::Bump(VideoCore::g_perf_counters.nectar_lookups);
     trace = FindTrace(state_.PC() | static_cast<u32>(state_.thumb_mode));
     if (!trace) {
         return executed;
@@ -126,6 +128,18 @@ u32 SlotsOf(Opcode opcode) {
 }
 
 } // Anonymous namespace
+
+Opcode OwnOpcode(Opcode op) {
+    static constexpr Opcode first_of_piece[] = {
+#define O(name) Opcode::name
+#define PIECE(index, first, ...) first,
+#include "core/arm/nectar/pieces/list.inc"
+#undef PIECE
+#undef O
+    };
+    const u32 index = static_cast<u32>(op) - FirstPiece;
+    return index < std::size(first_of_piece) ? first_of_piece[index] : op;
+}
 
 void UsePieces(std::vector<DecodedInst>& ops) {
     static Matcher matcher;

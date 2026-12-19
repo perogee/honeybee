@@ -19,4 +19,7 @@ namespace Core::Nectar {
  */
 void UsePieces(std::vector<DecodedInst>& ops);
 
+/// What an instruction is, even where UsePieces made it start a piece.
+Opcode OwnOpcode(Opcode op);
+
 } // namespace Core::Nectar

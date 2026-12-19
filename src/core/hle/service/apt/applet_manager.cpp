@@ -9,6 +9,7 @@
 #include "core/frontend/input.h"
 #include "core/hle/applets/applet.h"
 #include "core/hle/applets/erreula.h"
+#include "core/hle/applets/extrapad.h"
 #include "core/hle/applets/mii_selector.h"
 #include "core/hle/applets/mint.h"
 #include "core/hle/applets/swkbd.h"
@@ -579,6 +580,11 @@ Result AppletManager::CreateHLEApplet(AppletId id, AppletId parent, bool preload
     case AppletId::Mint2:
         hle_applets[id] =
             std::make_shared<HLE::Applets::Mint>(system, id, parent, preload, shared_from_this());
+        break;
+    case AppletId::Extrapad:
+    case AppletId::Extrapad2:
+        hle_applets[id] = std::make_shared<HLE::Applets::Extrapad>(system, id, parent, preload,
+                                                                   shared_from_this());
         break;
     default:
         LOG_ERROR(Service_APT, "Could not create applet {}", id);

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <string>
 #include <string_view>
 #include "common/logging/filter.h"
 #ifdef HAVE_LIBRETRO
@@ -26,6 +27,9 @@ void Start();
 void Stop();
 
 void DisableLoggingInTests();
+
+/// Writes the log to `path` from now on, replacing what's there.
+void SetLogFile(const std::string& path);
 
 /**
  * The global filter will prevent any messages from even being processed if they are filtered.

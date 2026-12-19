@@ -2217,15 +2217,21 @@ static void DecodeArmCoprocessor(u32 inst, DecodedInst& out) {
     // mis-decoded as VLDM/VSTM and performs a spurious memory access instead of the transfer.
     if ((inst & 0x0FE00000) == 0x0C400000) {
         const u32 cp = (inst >> 8) & 0xF;
-        if (cp == 0xB) { // cp11: double-precision transfer (the common case)
-            const bool from_coproc = (inst >> 20) & 1; // L bit: 1 = D->ARM, 0 = ARM->D
+        if (cp == 0xA || cp == 0xB) {
+            const bool from_coproc = (inst >> 20) & 1; // L bit: 1 = VFP->ARM, 0 = ARM->VFP
+            const u32 m = (inst >> 5) & 1;
+            const u32 vm = inst & 0xF;
             out.vfp.rt = (inst >> 12) & 0xF;
             out.vfp.rt2 = (inst >> 16) & 0xF;
-            out.vfp.sd = (((inst >> 5) & 1) << 4) | (inst & 0xF); // Dm = M:Vm
+            // The first of the two words: Dm = M:Vm (cp11), or Sm = Vm:M and Sm+1 (cp10).
+            out.vfp.sd = cp == 0xB ? ((m << 4) | vm) * 2 : (vm << 1) | m;
+            if (out.vfp.sd == 31) { // S31 has no next register: unpredictable.
+                out.opcode = Opcode::Invalid;
+                return;
+            }
             out.opcode = from_coproc ? Opcode::VmovDToArm : Opcode::VmovArmToD;
             return;
         }
-        // cp10 (two single-precision registers) is rare on 3DS; fall through unchanged.
     }
 
     // VFP Load/Store: bits[27:25] = 110, coprocessor 10 or 11

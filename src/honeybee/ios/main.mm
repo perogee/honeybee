@@ -39,13 +39,7 @@
     StartDiagnostics([folder stringByAppendingPathComponent:@"log"]);
     Honeybee::Initialize([folder stringByAppendingString:@"/"].fileSystemRepresentation);
 
-    UIDevice* device = UIDevice.currentDevice;
-    NSString* line = [NSString
-        stringWithFormat:@"Version %@ on %@ %@, %llu MB of memory",
-                         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
-                         device.systemName, device.systemVersion,
-                         NSProcessInfo.processInfo.physicalMemory >> 20];
-    Honeybee::Log(line.UTF8String);
+    Honeybee::Log(DescribeApp().UTF8String);
 
     _list = [[GameListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];

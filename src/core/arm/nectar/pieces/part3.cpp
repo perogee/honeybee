@@ -189,7 +189,7 @@ __builtin_unreachable();
 }
 u64 FI_ABI TraceHandlers::H_VmovArmToD(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-do {  } while (0); state_.vfp_regs[inst->vfp.sd * 2] = state_.regs[inst->vfp.rt]; state_.vfp_regs[inst->vfp.sd * 2 + 1] = state_.regs[inst->vfp.rt2]; do {  FI_NEXT(); } while (0);
+do {  } while (0); state_.vfp_regs[inst->vfp.sd] = state_.regs[inst->vfp.rt]; state_.vfp_regs[inst->vfp.sd + 1] = state_.regs[inst->vfp.rt2]; do {  FI_NEXT(); } while (0);
 __builtin_unreachable();
 }
 u64 FI_ABI TraceHandlers::H_VaddS(FI_PARAMETERS) {

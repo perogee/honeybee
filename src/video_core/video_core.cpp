@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 #include "common/logging/log.h"
 #include "common/settings.h"
@@ -37,46 +38,78 @@ bool PerfLogEnabled() {
     return enabled;
 }
 
+namespace {
+
+// The frame log. Only the emulation thread touches it, and RestartPerfLog only while no game runs.
+std::FILE* g_perf_file = nullptr;
+bool g_perf_opened = false;
+std::string g_perf_path;
+u64 g_perf_frame = 0;
+std::chrono::steady_clock::time_point g_perf_last_time;
+std::vector<u64> g_perf_last;
+
+std::FILE* OpenPerfLog() {
+    const char* env = std::getenv("HONEYBEE_PERF_LOG");
+    const std::string path = !g_perf_path.empty() ? g_perf_path : env ? env : "";
+    std::FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "w");
+    if (f) {
+        std::fputs("frame,work_us,wall_us", f);
+        ForEachCounter([f](const char* name, u64) { std::fprintf(f, ",%s", name); });
+        // qpc_us: when the frame ended, on steady_clock (QueryPerformanceCounter on Windows),
+        // so rows can be aligned with recordings and PresentMon captures.
+        std::fputs(",qpc_us\n", f);
+    }
+    return f;
+}
+
+} // Anonymous namespace
+
+void RestartPerfLog(const std::string& path) {
+    if (g_perf_file) {
+        std::fclose(g_perf_file);
+    }
+    g_perf_file = nullptr;
+    g_perf_opened = false;
+    g_perf_path = path;
+    g_perf_frame = 0;
+    g_perf_last.clear();
+}
+
 void LogFramePerf(u64 work_us) {
-    static std::FILE* file = [] {
-        const char* path = std::getenv("HONEYBEE_PERF_LOG");
-        std::FILE* f = path && *path ? std::fopen(path, "w") : nullptr;
-        if (f) {
-            std::fputs("frame,work_us,wall_us", f);
-            ForEachCounter([f](const char* name, u64) { std::fprintf(f, ",%s", name); });
-            // qpc_us: when the frame ended, on steady_clock (QueryPerformanceCounter on Windows),
-            // so rows can be aligned with recordings and PresentMon captures.
-            std::fputs(",qpc_us\n", f);
-        }
-        return f;
-    }();
+    if (!g_perf_opened) {
+        g_perf_opened = true;
+        g_perf_file = OpenPerfLog();
+        g_perf_last_time = std::chrono::steady_clock::now();
+        // Rows show what changed in their frame, from where the counters are now.
+        g_perf_last.clear();
+        ForEachCounter([](const char*, u64 value) { g_perf_last.push_back(value); });
+    }
+    std::FILE* const file = g_perf_file;
     if (!file) {
         return;
     }
 
-    static u64 frame = 0;
-    static auto last_time = std::chrono::steady_clock::now();
-    static std::vector<u64> last;
     std::vector<u64> now_values;
     ForEachCounter([&now_values](const char*, u64 value) { now_values.push_back(value); });
-    last.resize(now_values.size());
+    g_perf_last.resize(now_values.size());
 
     const auto now = std::chrono::steady_clock::now();
     const auto wall_us =
-        std::chrono::duration_cast<std::chrono::microseconds>(now - last_time).count();
-    last_time = now;
+        std::chrono::duration_cast<std::chrono::microseconds>(now - g_perf_last_time).count();
+    g_perf_last_time = now;
 
-    std::fprintf(file, "%llu,%llu,%lld", static_cast<unsigned long long>(frame++),
+    std::fprintf(file, "%llu,%llu,%lld", static_cast<unsigned long long>(g_perf_frame++),
                  static_cast<unsigned long long>(work_us), static_cast<long long>(wall_us));
     for (std::size_t i = 0; i < now_values.size(); ++i) {
-        std::fprintf(file, ",%llu", static_cast<unsigned long long>(now_values[i] - last[i]));
+        std::fprintf(file, ",%llu",
+                     static_cast<unsigned long long>(now_values[i] - g_perf_last[i]));
     }
     std::fprintf(
         file, ",%lld\n",
         static_cast<long long>(
             std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count()));
-    last = std::move(now_values);
-    if (frame % 60 == 0) {
+    g_perf_last = std::move(now_values);
+    if (g_perf_frame % 60 == 0) {
         std::fflush(file);
     }
 }
