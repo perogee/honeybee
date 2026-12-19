@@ -449,6 +449,9 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                       }];
             [self fillTapAndHold];
         }
+        if (type == CellType::SmartJoystick) {
+            [self fillTouchModifier];
+        }
         return;
     }
     if (type == CellType::TouchRegion) {
@@ -577,6 +580,44 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
               cell:remove
             tapped:^{
               [weak_self removeInteraction:kind];
+            }];
+}
+
+/// The buttons a smart joystick presses as well while it's touched
+- (void)fillTouchModifier {
+    using Kind = InteractionKind;
+    __weak CellSettings* weak_self = self;
+    if (!FindRoots(_cell, Kind::Press) && _newTap != Kind::Press) {
+        UITableViewCell* add = [self cellWithText:@"Touch Modifier" detail:nil];
+        add.imageView.image = [UIImage systemImageNamed:@"plus"];
+        [self addRowTo:[self addSection:nil footer:nil]
+                  cell:add
+                tapped:^{
+                  [weak_self showNewTap:Kind::Press];
+                }];
+        return;
+    }
+    RowsSection* section = [self addSection:@"Touch Modifier" footer:nil];
+    std::vector<Root> buttons;
+    if (const std::vector<Root>* const roots = FindRoots(_cell, Kind::Press)) {
+        std::ranges::copy_if(*roots, std::back_inserter(buttons),
+                             [](const Root& root) { return root.kind == RootKind::Button; });
+    }
+    UITableViewCell* row =
+        [self cellWithText:@"Buttons"
+                    detail:buttons.empty() ? nil : @(Honeybee::Describe(buttons).c_str())];
+    row.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    [self addRowTo:section
+              cell:row
+            tapped:^{
+              [weak_self chooseButtons:Kind::Press title:@"Touch Modifier"];
+            }];
+    UITableViewCell* remove = [self cellWithText:@"Remove" detail:nil];
+    remove.textLabel.textColor = UIColor.systemRedColor;
+    [self addRowTo:section
+              cell:remove
+            tapped:^{
+              [weak_self removeInteraction:Kind::Press];
             }];
 }
 

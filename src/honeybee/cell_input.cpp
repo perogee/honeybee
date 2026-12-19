@@ -586,7 +586,12 @@ void CellInput::FindPressed() {
             memory[*finger.cell].active[static_cast<std::size_t>(*finger.active)] = true;
         }
         if (finger.held) {
-            memory[*finger.cell].active[static_cast<std::size_t>(InteractionKind::Drag)] = true;
+            auto& active = memory[*finger.cell].active;
+            active[static_cast<std::size_t>(InteractionKind::Drag)] = true;
+            // A smart joystick presses its buttons too while it's touched.
+            if (honeycomb.cells[*finger.cell].type == CellType::SmartJoystick) {
+                active[static_cast<std::size_t>(InteractionKind::Press)] = true;
+            }
             continue;
         }
         // All that's below the finger, down to the first cell that really covers the place

@@ -137,8 +137,9 @@ bool Fits(CellType type, InteractionKind interaction) {
     case CellType::Gestures:
         return interaction >= Kind::Tap && interaction <= Kind::SwipeRight;
     case CellType::Stick:
-    case CellType::SmartJoystick:
         return interaction == Kind::Drag;
+    case CellType::SmartJoystick: // Pressing while it's touched
+        return interaction == Kind::Drag || interaction == Kind::Press;
     case CellType::TrackpadJoystick:
     case CellType::TouchRegion: // A double tap that's held, or that switches
         return interaction == Kind::Drag || interaction == Kind::DoubleTap ||
@@ -166,9 +167,11 @@ bool Fits(CellType type, RootKind root) {
     }
 }
 
-/// On a touch region only dragging touches the screen, because the 3DS has one touch.
+/// On a touch region only dragging touches the screen, because the 3DS has one touch. A smart
+/// joystick presses buttons while it's touched.
 bool Fits(CellType type, InteractionKind interaction, RootKind root) {
-    if (!HasTapAndHold(type) || interaction == InteractionKind::Drag) {
+    if ((!HasTapAndHold(type) && type != CellType::SmartJoystick) ||
+        interaction == InteractionKind::Drag) {
         return Fits(type, root);
     }
     return Fits(CellType::Button, root) &&
@@ -580,9 +583,9 @@ std::vector<Interaction> ReadInteractions(const Json& json, CellType type) {
     if (has(InteractionKind::Press) && has(InteractionKind::Toggle)) {
         throw Problem{"A cell can't have both \"press\" and \"toggle\"."};
     }
-    if (HasTapAndHold(type)) {
+    if (HasTapAndHold(type) || type == CellType::SmartJoystick) {
         if (!has(InteractionKind::Drag)) {
-            throw Problem{"A touch region or trackpad joystick needs \"drag\"."};
+            throw Problem{"A touch region or joystick needs \"drag\"."};
         }
         if (has(InteractionKind::Toggle)) { // It has one tap modifier.
             std::erase_if(interactions, [](const Interaction& interaction) {
