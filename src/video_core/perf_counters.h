@@ -116,6 +116,9 @@ struct PerfCounters {
     std::atomic<u64> hle_ipc_us{0};
     std::atomic<u64> gsp_gpu_us{0};
     std::atomic<u64> swap_us{0};
+    /// TEMP: what the frame limiter asked to sleep, and how much longer the sleep took (us).
+    std::atomic<u64> limiter_sleep_us{0};
+    std::atomic<u64> limiter_oversleep_us{0};
     /**
      * CPU emulation: time inside the ARM JIT (translation + execution, includes SVC time),
      * JIT cache clears / range invalidations (+ bytes), and time in core timing event handlers.
@@ -227,6 +230,8 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(hle_ipc_us);
     HONEYBEE_PERF_COUNTER(gsp_gpu_us);
     HONEYBEE_PERF_COUNTER(swap_us);
+    HONEYBEE_PERF_COUNTER(limiter_sleep_us);
+    HONEYBEE_PERF_COUNTER(limiter_oversleep_us);
     HONEYBEE_PERF_COUNTER(jit_run_us);
     HONEYBEE_PERF_COUNTER(jit_run_core1_us);
     HONEYBEE_PERF_COUNTER(jit_run_core2_us);

@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstdlib> // TEMP
 #include <chrono>
 #include <iterator>
 #include <mutex>
@@ -51,6 +52,19 @@ void SleepPrecisely(microseconds duration) {
         }
     }
 #endif
+    // TEMP test switch: HONEYBEE_SPIN_SLEEP=1 sleeps to a millisecond before the deadline, then
+    // waits the rest out awake.
+    static const bool spin = std::getenv("HONEYBEE_SPIN_SLEEP") != nullptr;
+    if (spin) {
+        const auto deadline = std::chrono::steady_clock::now() + duration;
+        if (duration > 1500us) {
+            std::this_thread::sleep_for(duration - 1000us);
+        }
+        while (std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+        return;
+    }
     std::this_thread::sleep_for(duration);
 }
 
@@ -302,6 +316,15 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
     if (frame_limiting_delta_err > microseconds::zero()) {
         SleepPrecisely(frame_limiting_delta_err);
         auto now_after_sleep = Clock::now();
+        { // TEMP
+            const auto slept = duration_cast<microseconds>(now_after_sleep - now);
+            VideoCore::Bump(VideoCore::g_perf_counters.limiter_sleep_us,
+                            static_cast<u64>(frame_limiting_delta_err.count()));
+            if (slept > frame_limiting_delta_err) {
+                VideoCore::Bump(VideoCore::g_perf_counters.limiter_oversleep_us,
+                                static_cast<u64>((slept - frame_limiting_delta_err).count()));
+            }
+        }
         frame_limiting_delta_err -= duration_cast<microseconds>(now_after_sleep - now);
         now = now_after_sleep;
     }
