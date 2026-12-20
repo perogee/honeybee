@@ -538,6 +538,9 @@ void ApplySettings(const Options& options) {
     // Phones can't show the 3DS's 3D, so games only draw one picture.
     values.render_3d = Settings::StereoRenderOption::Off;
     values.factor_3d = 0;
+    // Nothing shows the right eye, but some games draw it anyway, which doubles the top screen's
+    // cost. HONEYBEE_RIGHT_EYE=1 draws it again, to compare on a PC.
+    values.disable_right_eye_render = std::getenv("HONEYBEE_RIGHT_EYE") == nullptr;
     values.instant_debug_log = true; // A crash shouldn't take the last lines with it.
 
     auto& input = values.current_input_profile;
