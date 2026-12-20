@@ -509,7 +509,8 @@ bool Instance::CreateDevice() {
     whole_render_areas = (is_moltenvk || emulate_ios) && !split_passes;
 
     // Only for drivers without fast-linked pipelines: it costs framebuffer compression elsewhere.
-    const bool has_rasterization_order_access =
+    // TEMP test switch: HONEYBEE_NO_FETCH=1 turns off framebuffer fetch.
+    const bool has_rasterization_order_access = !std::getenv("HONEYBEE_NO_FETCH") &&
         !emulate_ios && !has_graphics_pipeline_library &&
         add_extension(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME);
 

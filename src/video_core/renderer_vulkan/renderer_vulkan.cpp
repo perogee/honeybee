@@ -1989,6 +1989,7 @@ void RendererVulkan::DrawCursor(const Layout::FramebufferLayout& layout) {
 }
 
 void RendererVulkan::SwapBuffers() {
+    renderpass_cache.PassLogFrameEnd(); // TEMP
     system.perf_stats->StartSwap();
     screenRendered = false;
 #ifndef ANDROID

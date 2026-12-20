@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdlib> // TEMP
 #include "common/alignment.h"
 #include "common/literals.h"
 #include "common/logging/log.h"
@@ -833,6 +834,18 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     MICROPROFILE_SCOPE(Vulkan_Drawing);
     VideoCore::Bump(VideoCore::g_perf_counters.draws);
     SyncDrawState();
+
+    // TEMP test switch: HONEYBEE_SKIP_HAZE=1 drops blended draws with a 64x64 ETC1A4 texture
+    // (MGS3D's cloud sprites), to see what they cost.
+    static const bool skip_haze = std::getenv("HONEYBEE_SKIP_HAZE") != nullptr;
+    if (skip_haze && regs.framebuffer.output_merger.alphablend_enable) {
+        const auto textures = regs.texturing.GetTextures();
+        if (textures[0].enabled && textures[0].config.width == 64 &&
+            textures[0].config.height == 64 &&
+            textures[0].format == Pica::TexturingRegs::TextureFormat::ETC1A4) {
+            return true;
+        }
+    }
 
     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
     const bool has_stencil = regs.framebuffer.HasStencil();

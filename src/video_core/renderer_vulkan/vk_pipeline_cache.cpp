@@ -162,6 +162,9 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .is_vulkan = true,
     };
 
+    LOG_INFO(Render_Vulkan, "TEMP profile: vertex depth range {} fetch {} raster order {}",
+             profile.has_vertex_depth_range, instance.IsAttachmentFetchSupported(),
+             instance.UsesRasterizationOrderAccess());
     const auto& traits = instance.GetAllTraits();
     size_t i = 0;
     for (const auto& it : traits) {
