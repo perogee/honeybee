@@ -137,13 +137,12 @@ bool Fits(CellType type, InteractionKind interaction) {
     case CellType::Gestures:
         return interaction >= Kind::Tap && interaction <= Kind::SwipeRight;
     case CellType::Stick:
-        return interaction == Kind::Drag;
     case CellType::SmartJoystick: // Pressing while it's touched
         return interaction == Kind::Drag || interaction == Kind::Press;
     case CellType::TrackpadJoystick:
-    case CellType::TouchRegion: // A double tap that's held, or that switches
+    case CellType::TouchRegion: // A double tap that's held or that switches, or pressing on touch
         return interaction == Kind::Drag || interaction == Kind::DoubleTap ||
-               interaction == Kind::Toggle;
+               interaction == Kind::Toggle || interaction == Kind::Press;
     case CellType::Image:
     case CellType::Text:
         return false;
@@ -167,8 +166,8 @@ bool Fits(CellType type, RootKind root) {
     }
 }
 
-/// On a touch region only dragging touches the screen, because the 3DS has one touch. A smart
-/// joystick presses buttons while it's touched.
+/// On a touch region only dragging touches the screen, because the 3DS has one touch. A joystick
+/// presses buttons while it's touched.
 bool Fits(CellType type, InteractionKind interaction, RootKind root) {
     if (!KeepsDrag(type) || interaction == InteractionKind::Drag) {
         return Fits(type, root);
@@ -593,7 +592,8 @@ std::vector<Interaction> ReadInteractions(const Json& json, CellType type) {
             interactions.push_back({InteractionKind::Drag, {root}});
             std::ranges::sort(interactions, {}, &Interaction::kind);
         }
-        if (has(InteractionKind::Toggle)) { // It has one tap modifier.
+        if (has(InteractionKind::Toggle) || // It has one tap modifier.
+            (HasTapAndHold(type) && has(InteractionKind::Press))) {
             std::erase_if(interactions, [](const Interaction& interaction) {
                 return interaction.kind == InteractionKind::DoubleTap;
             });
@@ -1679,7 +1679,7 @@ std::vector<Rect> CutOut(const Rect& rect, const std::vector<Rect>& holes) {
 }
 
 bool KeepsDrag(CellType type) {
-    return HasTapAndHold(type) || type == CellType::SmartJoystick;
+    return HasTapAndHold(type) || type == CellType::SmartJoystick || type == CellType::Stick;
 }
 
 bool IsRegion(const Cell& cell) {

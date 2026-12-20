@@ -716,163 +716,25 @@ __builtin_unreachable();
 }
 u64 FI_ABI TraceHandlers::P_4(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u16 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 2); } else { FI_TAIL(TraceHandlers::S_StrHImm); } } while (0); do {  ++inst; } while (0); } } // StrHImm
-{ do { executed += inst->ticks; if (!state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBNe
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { u32 op1 = state_.regs[inst->fused.rn]; u32 op2 = inst->fused.imm; u32 result = op1 & op2; const u32 old_nzcv = state_.lazy_flags.GetPacked(); const u32 c = (inst->fused.rm == 0xFE) ? ((op2 >> 31) & 1) : ((old_nzcv >> 29) & 1); const u32 n = result >> 31; const u32 z = (result == 0) ? 1u : 0u; const u32 nzcv = (n << 31) | (z << 30) | (c << 29) | (old_nzcv & (1u << 28)); state_.lazy_flags.SetPacked(nzcv); executed += inst->ticks; if (CondPassed(inst->fused.branch_cond, nzcv)) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } } // FusedTstBcc
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
 
 __builtin_unreachable();
 }
 u64 FI_ABI TraceHandlers::P_8(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
 
 __builtin_unreachable();
 }
 u64 FI_ABI TraceHandlers::P_12(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
-{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
-{ do { executed += inst->ticks; if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBP
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_16(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_20(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_24(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_28(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNeF
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_32(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
-__builtin_unreachable();
-step_2:;
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_36(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_40(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
-__builtin_unreachable();
-step_2:;
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_44(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_48(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_52(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_56(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_60(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubLsl
-{ { do {  } while (0); u32 op2 = GetOp2Fast(); u32 c = state_.lazy_flags.GetC() ? 1 : 0; state_.regs[inst->rd] = state_.regs[inst->dp.rn] + op2 + c; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_2; }; } while (0); } while(0); } } // Adc
-__builtin_unreachable();
-step_2:;
-{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_3; }; } while (0); } while(0); } } // RsbS
-__builtin_unreachable();
-step_3:;
-{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
-__builtin_unreachable();
-step_4:;
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubLsl
-{ { do {  } while (0); u32 op2 = GetOp2Fast(); u32 c = state_.lazy_flags.GetC() ? 1 : 0; state_.regs[inst->rd] = state_.regs[inst->dp.rn] + op2 + c; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_6; }; } while (0); } while(0); } } // Adc
-__builtin_unreachable();
-step_6:;
-{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_7; }; } while (0); } while(0); } } // RsbS
-__builtin_unreachable();
-step_7:;
-{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_64(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_68(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do { executed += inst->ticks; if (!state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBNe
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_72(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_76(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
@@ -887,193 +749,53 @@ step_6:;
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_80(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_16(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
-__builtin_unreachable();
-step_1:;
 { { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
-__builtin_unreachable();
-step_3:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (true) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TSubSImm
 { { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ do { if (((state_.lazy_flags.operand1) >= (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSCs
+__builtin_unreachable();
+step_4:;
 { { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
-{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_6; }; } while (0); } while(0); } } // MovS
+{ do { if (((state_.lazy_flags.operand1) >= (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSCs
 __builtin_unreachable();
 step_6:;
-{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
-__builtin_unreachable();
-step_7:;
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite32(addr, state_.regs[inst->rd]); do {  FI_NEXT(); } while (0); } } // TStrPost
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_84(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_20(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_88(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_24(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_1; }; } while (0); } // VmulS
-__builtin_unreachable();
-step_1:;
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_2; }; } while (0); } // VmulS
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (true) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TSubSImm
+{ do { if (((state_.lazy_flags.operand1) >= (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSCs
 __builtin_unreachable();
 step_2:;
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VmulS
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_92(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
-__builtin_unreachable();
-step_1:;
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_96(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_100(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_104(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_108(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // RsbS
-__builtin_unreachable();
-step_1:;
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (true) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TSubSImm
 { do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_4; }; } while (0); } while(0); } } // RsbS
-__builtin_unreachable();
-step_4:;
-{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_7; }; } while (0); } while(0); } } // RsbS
-__builtin_unreachable();
-step_7:;
-{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondB
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  FI_NEXT(); } while (0); } while(0); } } // MovS
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_112(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_28(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_116(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
-{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_3; }; } while (0); } while(0); } } // MovS
-__builtin_unreachable();
-step_3:;
-{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
-__builtin_unreachable();
-step_4:;
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite32(addr, state_.regs[inst->rd]); do {  ++inst; } while (0); } } // TStrPost
-{ do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
-__builtin_unreachable();
-step_7:;
-{ { do {  } while (0); u32 target = state_.regs[inst->branch.rm]; state_.thumb_mode = (target & 1) != 0; (local_pc = (target & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } } // Bx
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_120(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); u32 crn = inst->dp.rn; u32 crm = inst->dp.rm; u32 opc1 = inst->dp.shift_imm; u32 opc2 = inst->dp.imm; u32 value = 0; if (crn == 13 && opc1 == 0 && crm == 0) { if (opc2 == 2) value = state_.cp15_thread_uprw; else if (opc2 == 3) value = state_.cp15_thread_uro; } if (inst->rd == 15) { u32 cpsr = state_.GetCPSR(); cpsr = (cpsr & ~0xF0000000u) | (value & 0xF0000000u); state_.SetCPSR(cpsr); } else { state_.regs[inst->rd] = value; } do {  ++inst; } while (0); } } // Mrc
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEqF
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_124(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
-__builtin_unreachable();
-step_1:;
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
-__builtin_unreachable();
-step_3:;
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_128(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_132(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  ++inst; } while (0); } } // LdrHImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u16 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 2); } else { FI_TAIL(TraceHandlers::S_StrHImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrHImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_136(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_140(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_144(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_148(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_32(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
 __builtin_unreachable();
@@ -1094,185 +816,70 @@ step_6:;
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_152(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_4; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_4; }; } while (0); } // VsubS
-__builtin_unreachable();
-step_4:;
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_5; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(std::fabs((std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_5; }; } while (0); } // VabsS
-__builtin_unreachable();
-step_5:;
-{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
-{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
-{ do { executed += inst->ticks; if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondBP
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_156(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_160(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_164(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
-{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
-{ do { if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipP
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_168(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_172(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_176(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
-{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
-{ do { if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipP
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_180(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { u32 add_result = state_.regs[inst->fused.rn] + inst->fused.imm; state_.regs[inst->rd] = add_result; u32 op1 = add_result; u32 op2 = state_.regs[inst->fused.rm]; u32 cmp_result = op1 - op2; if (inst->fused.branch_cond == 0xB) { bool n = (cmp_result >> 31) & 1; bool v = ((op1 ^ op2) & (op1 ^ cmp_result)) >> 31; state_.lazy_flags.op = FlagOp::Cmp; state_.lazy_flags.result = cmp_result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; executed += inst->ticks; if (n != v) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); { ++inst; goto step_2; }; } const u32 n = cmp_result >> 31; const u32 z = (cmp_result == 0) ? 1u : 0u; const u32 c = (op1 >= op2) ? 1u : 0u; const u32 v = ((op1 ^ op2) & (op1 ^ cmp_result)) >> 31; const u32 nzcv = (n << 31) | (z << 30) | (c << 29) | (v << 28); state_.lazy_flags.SetPacked(nzcv); executed += inst->ticks; if (CondPassed(inst->fused.branch_cond, nzcv)) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); { ++inst; goto step_2; }; } } // FusedAddCmpBcc
-__builtin_unreachable();
-step_2:;
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_184(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpReg
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_188(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_2; }; } while (0); } while(0); } } // RsbS
-__builtin_unreachable();
-step_2:;
-{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_5; }; } while (0); } while(0); } } // RsbS
-__builtin_unreachable();
-step_5:;
-{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_192(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_36(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
 { state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_196(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_40(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_44(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_2; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); u32 crn = inst->dp.rn; u32 crm = inst->dp.rm; u32 opc1 = inst->dp.shift_imm; u32 opc2 = inst->dp.imm; u32 value = 0; if (crn == 13 && opc1 == 0 && crm == 0) { if (opc2 == 2) value = state_.cp15_thread_uprw; else if (opc2 == 3) value = state_.cp15_thread_uro; } if (inst->rd == 15) { u32 cpsr = state_.GetCPSR(); cpsr = (cpsr & ~0xF0000000u) | (value & 0xF0000000u); state_.SetCPSR(cpsr); } else { state_.regs[inst->rd] = value; } do {  ++inst; } while (0); } } // Mrc
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdmPc); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); const u32 target = state_.regs[15]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (target == inst->lsm.ret && target != 0) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TLdmPc
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_48(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_1:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_4; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_4:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_7; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_7:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondB
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_52(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
 { { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  FI_NEXT(); } while (0); } } // LdrHImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_200(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { const u32 base = state_.regs[inst->ls.rn]; const u32 first = base + inst[0].ls.offset; const u32 last = base + inst[(2) - 1].ls.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy(&state_.regs[inst[0].rd], (page + ((base + inst[0].ls.offset) & NECTAR_PAGE_MASK)), 4); std::memcpy(&state_.regs[inst[1].rd], (page + ((base + inst[1].ls.offset) & NECTAR_PAGE_MASK)), 4); if constexpr ((2) > 2) { std::memcpy(&state_.regs[inst[2].rd], (page + ((base + inst[2].ls.offset) & NECTAR_PAGE_MASK)), 4); } if constexpr ((2) > 3) { std::memcpy(&state_.regs[inst[3].rd], (page + ((base + inst[3].ls.offset) & NECTAR_PAGE_MASK)), 4); } } else { FI_TAIL(TraceHandlers::S_TLdrRun2); for (int i = 0; i < (2); ++i) { state_.regs[inst[i].rd] = CallRead32(base + inst[i].ls.offset); } }  inst += (2) - 1; do {  FI_NEXT(); } while (0); } } // TLdrRun2
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_204(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_208(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  ++inst; } while (0); } // VstrS
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_212(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_1; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
-__builtin_unreachable();
-step_1:;
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  ++inst; } while (0); } } // LdrHImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  ++inst; } while (0); } } // TAndImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  FI_NEXT(); } while (0); } } // TAndImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_216(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op2 - op1); do {  ++inst; } while (0); } } // TRsbImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  ++inst; } while (0); } } // TAndImm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddReg
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_220(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNeF
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_224(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_56(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
 __builtin_unreachable();
@@ -1284,184 +891,35 @@ step_1:;
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_228(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_60(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  ++inst; } while (0); } } // TOrrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_232(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddReg
-{ do { if (((state_.lazy_flags.operand1) <= (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSLs
-__builtin_unreachable();
-step_3:;
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead8(addr); do {  ++inst; } while (0); } } // TLdrBPost
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite8(addr, static_cast<u8>(state_.regs[inst->rd])); do {  ++inst; } while (0); } } // TStrBPost
-{ do { if (((state_.lazy_flags.operand1) < (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSCc
-__builtin_unreachable();
-step_6:;
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead8(addr); do {  ++inst; } while (0); } } // TLdrBPost
-{ do { if (((state_.lazy_flags.operand1) <= (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSLs
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_236(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_240(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  ++inst; } while (0); } } // LdrHImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u16 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 2); } else { FI_TAIL(TraceHandlers::S_StrHImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrHImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_244(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_248(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_252(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_256(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_260(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_64(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_264(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite8(addr, static_cast<u8>(state_.regs[inst->rd])); do {  ++inst; } while (0); } } // TStrBPost
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
-{ do { if (((state_.lazy_flags.operand1) < (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSCc
-__builtin_unreachable();
-step_3:;
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite8(addr, static_cast<u8>(state_.regs[inst->rd])); do {  ++inst; } while (0); } } // TStrBPost
-{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); u32 op1 = state_.regs[inst->dp.rn]; u32 result = op1 & op2; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::And; state_.lazy_flags.result = result; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_5; }; } while (0); } while(0); } } // AndS
-__builtin_unreachable();
-step_5:;
-{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (true) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) < (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TSubsImmBCc
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_268(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_272(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_68(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VaddS
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_276(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEq
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_280(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_284(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_288(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; u32 value; if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { std::memcpy(&value, &page[addr & NECTAR_PAGE_MASK], sizeof(u32)); } else { value = memory_.Read32(addr); } exclusive_.addr = addr; exclusive_.value = value; exclusive_.size = 32 / 8; exclusive_.valid = true;; state_.regs[inst->rd] = value; do {  ++inst; } while (0); } } // Ldrex
 { { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) <= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBLe
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op2 - op1); do {  ++inst; } while (0); } } // TRsbImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; bool ok = false; if (exclusive_.valid && exclusive_.addr == addr && exclusive_.size == 32 / 8) { const u32 expected = static_cast<u32>(exclusive_.value); if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { ok = Common::AtomicCompareAndSwap( reinterpret_cast<volatile u32*>(&page[addr & NECTAR_PAGE_MASK]), (state_.regs[inst->dp.rm]), expected); } else { ok = memory_.WriteExclusive32(addr, (state_.regs[inst->dp.rm]), expected); } } exclusive_.valid = false; state_.regs[inst->rd] = ok ? 0 : 1;; do {  FI_NEXT(); } while (0); } } // Strex
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_292(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_296(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_300(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_72(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
@@ -1476,40 +934,26 @@ step_7:;
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_304(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_76(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
 { state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
 { { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_308(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
-{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_312(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
-{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
-{ do { executed += inst->ticks; if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBP
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_316(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_80(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
 { { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; u8 imm5 = inst->dp.shift_imm; if (imm5 == 0) imm5 = 32; u32 val = state_.regs[rm]; state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (imm5 == 32) ? ((val >> 31) & 1) : ((val >> (imm5 - 1)) & 1); val = (imm5 == 32) ? 0 : (val >> imm5); state_.regs[rd] = val; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = val; state_.lazy_flags.shifter_carry = carry; do {  FI_NEXT(); } while (0); } } // ThumbLsrImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_320(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_84(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
 { { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
@@ -1519,205 +963,172 @@ u64 FI_ABI TraceHandlers::P_320(FI_PARAMETERS) {
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_324(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_88(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsr
-{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + (state_.regs[inst->ls.rm] << inst->ls.shift_imm); state_.regs[inst->rd] = FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_TLdrLsl), addr); do {  FI_NEXT(); } while (0); } } // TLdrLsl
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_328(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_332(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEq
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_336(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
-{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
-{ do { executed += inst->ticks; if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBP
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_340(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_1; }; } while (0); } // VmlaS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  { ++inst; goto step_1; }; } while (0); } // VmovS
 __builtin_unreachable();
 step_1:;
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
-{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  FI_NEXT(); } while (0); } // VmlaS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_344(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_92(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_348(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_352(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_1; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
-__builtin_unreachable();
-step_1:;
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_356(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_96(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_360(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_100(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); u32 op1 = state_.regs[inst->dp.rn]; u32 result = op1 & op2; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::And; state_.lazy_flags.result = result; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // AndS
+__builtin_unreachable();
+step_1:;
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_4; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubReg
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); u32 op2 = GetOp2Fast(); state_.regs[inst->rd] = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  FI_NEXT(); } while (0); } while(0); } } // Mov
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_104(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
 { state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
 { { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_364(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_108(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
-{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
-{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_368(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_372(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
-__builtin_unreachable();
-step_3:;
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
-{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_376(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
-{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_380(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_384(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_388(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_392(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEqF
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
 { state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
 { { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_396(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_112(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovLsr
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_400(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_116(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_404(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_408(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_120(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_124(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead16(addr); do {  ++inst; } while (0); } } // TLdrHPost
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead8(addr); do {  ++inst; } while (0); } } // TLdrBPost
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite16(addr, static_cast<u16>(state_.regs[inst->rd])); do {  ++inst; } while (0); } } // TStrHPost
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite8(addr, static_cast<u8>(state_.regs[inst->rd])); do {  ++inst; } while (0); } } // TStrBPost
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_128(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 crn = inst->dp.rn; u32 crm = inst->dp.rm; u32 opc1 = inst->dp.shift_imm; u32 opc2 = inst->dp.imm; u32 value = 0; if (crn == 13 && opc1 == 0 && crm == 0) { if (opc2 == 2) value = state_.cp15_thread_uprw; else if (opc2 == 3) value = state_.cp15_thread_uro; } if (inst->rd == 15) { u32 cpsr = state_.GetCPSR(); cpsr = (cpsr & ~0xF0000000u) | (value & 0xF0000000u); state_.SetCPSR(cpsr); } else { state_.regs[inst->rd] = value; } do {  ++inst; } while (0); } } // Mrc
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEqF
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdmPc); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); const u32 target = state_.regs[15]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (target == inst->lsm.ret && target != 0) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TLdmPc
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_412(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_132(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  ++inst; } while (0); } } // LdrHImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u16 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 2); } else { FI_TAIL(TraceHandlers::S_StrHImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrHImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_416(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_136(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_140(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u8 rd = inst->rd; const u32 imm8 = inst->dp.imm; const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); state_.regs[rd] = imm8; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = imm8; state_.lazy_flags.shifter_carry = (old_nzcv >> 29) & 1; do {  ++inst; } while (0); } } // ThumbMovImm8
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_5; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+__builtin_unreachable();
+step_5:;
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_144(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) > (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBHi
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_148(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_152(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
@@ -1726,55 +1137,59 @@ u64 FI_ABI TraceHandlers::P_416(FI_PARAMETERS) {
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_420(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_156(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_424(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_3; }; } while (0); } while(0); } } // MovS
-__builtin_unreachable();
-step_3:;
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
-
-__builtin_unreachable();
-}
-u64 FI_ABI TraceHandlers::P_428(FI_PARAMETERS) {
-[[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdmPc); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); const u32 target = state_.regs[15]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (target == inst->lsm.ret && target != 0) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TLdmPc
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_432(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_160(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
-{ { do {  } while (0); state_.regs[14] = inst->branch.lr; (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // Bl
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_436(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_164(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_168(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_172(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
 { executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_440(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_176(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->rd] = static_cast<u32>(s32{static_cast<s8>(FI_READ_FAST(u8, FI_TAIL(TraceHandlers::S_TLdrSBImm), addr))}); do {  ++inst; } while (0); } } // TLdrSBImm
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_2; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_2:;
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_444(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_180(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
@@ -1787,15 +1202,29 @@ u64 FI_ABI TraceHandlers::P_444(FI_PARAMETERS) {
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_448(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_184(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovLsr
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_452(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_188(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; u32 value; if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { std::memcpy(&value, &page[addr & NECTAR_PAGE_MASK], sizeof(u32)); } else { value = memory_.Read32(addr); } exclusive_.addr = addr; exclusive_.value = value; exclusive_.size = 32 / 8; exclusive_.valid = true;; state_.regs[inst->rd] = value; do {  ++inst; } while (0); } } // Ldrex
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op2 - op1); do {  FI_NEXT(); } while (0); } } // TRsbImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_192(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
 { do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
@@ -1812,14 +1241,782 @@ step_5:;
 
 __builtin_unreachable();
 }
+u64 FI_ABI TraceHandlers::P_196(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { const u8 rn = inst->rd; const u32 imm8 = inst->dp.imm; u32 op1 = state_.regs[rn]; u32 result = op1 - imm8; state_.lazy_flags.op = FlagOp::Cmp; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = imm8; do {  ++inst; } while (0); } } // ThumbCmpImm8
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_200(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (true) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) < (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TSubsImmBCcF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  FI_NEXT(); } while (0); } } // TLdm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_204(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_208(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_212(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_216(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_220(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_224(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  ++inst; } while (0); } } // TOrrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_228(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_232(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_236(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_240(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  FI_NEXT(); } while (0); } } // LdrHImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_244(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_248(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + (state_.regs[inst->ls.rm] << inst->ls.shift_imm); state_.regs[inst->rd] = FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_TLdrLsl), addr); do {  FI_NEXT(); } while (0); } } // TLdrLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_252(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_256(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) <= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBLeF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; u32 value; if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { std::memcpy(&value, &page[addr & NECTAR_PAGE_MASK], sizeof(u32)); } else { value = memory_.Read32(addr); } exclusive_.addr = addr; exclusive_.value = value; exclusive_.size = 32 / 8; exclusive_.valid = true;; state_.regs[inst->rd] = value; do {  ++inst; } while (0); } } // Ldrex
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) <= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBLe
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_260(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_264(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_268(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_272(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; state_.thumb_mode = inst->branch.rm != 0; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBlx
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_276(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_280(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_284(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNeF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_288(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_7:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_292(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_296(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovLsr
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_300(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_304(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_308(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_312(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_316(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_320(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_324(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_328(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; const u8 imm5 = inst->dp.shift_imm; u32 val = state_.regs[rm]; const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry; if (imm5 != 0) { carry = (val >> (32 - imm5)) & 1; val <<= imm5; } else { carry = (old_nzcv >> 29) & 1; } state_.regs[rd] = val; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = val; state_.lazy_flags.shifter_carry = carry; do {  FI_NEXT(); } while (0); } } // ThumbLslImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_332(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_336(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  { ++inst; goto step_1; }; } while (0); } // VmovS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  { ++inst; goto step_2; }; } while (0); } // VmovS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_340(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_344(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_348(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_352(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_356(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  ++inst; } while (0); } // VstrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  ++inst; } while (0); } // VstrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { const u32 base = state_.regs[inst->vfp.rn]; const u32 first = base + inst[0].vfp.offset; const u32 last = base + inst[(2) - 1].vfp.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[0].vfp.sd], 4); std::memcpy((page + ((base + inst[1].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[1].vfp.sd], 4); if constexpr ((2) > 2) { std::memcpy((page + ((base + inst[2].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[2].vfp.sd], 4); } if constexpr ((2) > 3) { std::memcpy((page + ((base + inst[3].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[3].vfp.sd], 4); } } else { FI_TAIL(TraceHandlers::S_TVstrRun2); for (int i = 0; i < (2); ++i) { CallWrite32(base + inst[i].vfp.offset, state_.vfp_regs[inst[i].vfp.sd]); } }  inst += (2) - 1; do {  FI_NEXT(); } while (0); } } // TVstrRun2
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_360(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_364(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (true) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TSubSImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) < (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSCc
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_368(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_372(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondBEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_376(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  ++inst; } while (0); } } // TOrrImm
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  ++inst; } while (0); } } // TOrrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_6; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_6:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_380(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdmPc); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); const u32 target = state_.regs[15]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (target == inst->lsm.ret && target != 0) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TLdmPc
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_384(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_388(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_3; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_3:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_6; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_6:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_392(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_396(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VaddS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_400(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_404(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_7:;
+{ { do {  } while (0); state_.regs[14] = inst->branch.lr; (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // Bl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_408(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNeF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_412(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_416(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_420(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_1:;
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_424(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_428(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VsubS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_432(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_436(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_440(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  FI_NEXT(); } while (0); } } // TOrrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_444(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_448(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNeF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_452(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
 u64 FI_ABI TraceHandlers::P_456(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
-{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; state_.regs[rd] = state_.regs[rm]; if (rd == 15) { u32 new_pc = state_.regs[15]; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } do {  FI_NEXT(); } while (0); } } // ThumbMovHi
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(reg + i, memory + i * 4, 8); } if (i < count) { std::memcpy(reg + i, memory + i * 4, 4); } } else { FI_TAIL(TraceHandlers::S_TVldm); for (u32 i = 0; i < count; ++i) { reg[i] = CallRead32(addr + i * 4); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  FI_NEXT(); } while (0); } } // TVldm
 
 __builtin_unreachable();
 }
 u64 FI_ABI TraceHandlers::P_460(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { executed += inst->ticks; if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBP
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_464(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u16 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 2); } else { FI_TAIL(TraceHandlers::S_StrHImm); } } while (0); do {  ++inst; } while (0); } } // StrHImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u16 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 2); } else { FI_TAIL(TraceHandlers::S_StrHImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrHImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_468(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_472(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 crn = inst->dp.rn; u32 crm = inst->dp.rm; u32 opc1 = inst->dp.shift_imm; u32 opc2 = inst->dp.imm; u32 value = 0; if (crn == 13 && opc1 == 0 && crm == 0) { if (opc2 == 2) value = state_.cp15_thread_uprw; else if (opc2 == 3) value = state_.cp15_thread_uro; } if (inst->rd == 15) { u32 cpsr = state_.GetCPSR(); cpsr = (cpsr & ~0xF0000000u) | (value & 0xF0000000u); state_.SetCPSR(cpsr); } else { state_.regs[inst->rd] = value; } do {  ++inst; } while (0); } } // Mrc
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_476(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_480(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_484(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_488(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_492(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_496(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_500(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_504(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_508(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  ++inst; } while (0); } } // TVstm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_512(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_1; }; } while (0); } // VsubS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_2; }; } while (0); } // VsubS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VsubS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_516(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipP
+__builtin_unreachable();
+step_4:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_520(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_524(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
 { { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) <= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBLeF
@@ -1832,78 +2029,3670 @@ u64 FI_ABI TraceHandlers::P_460(FI_PARAMETERS) {
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_464(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_528(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); state_.regs[14] = inst->branch.lr; (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // Bl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_532(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { const u8 rd = inst->rd; state_.regs[rd] = FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_ThumbLdrPc), inst->dp.imm); do {  FI_NEXT(); } while (0); } } // ThumbLdrPc
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_536(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  ++inst; } while (0); } } // TAndImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  ++inst; } while (0); } } // TOrrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_540(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { executed += inst->ticks; if (!state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_544(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { executed += inst->ticks; if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBP
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_548(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_552(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_556(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_560(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
-{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_468(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_564(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_568(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_572(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_576(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_1:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_7:;
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite32(addr, state_.regs[inst->rd]); do {  FI_NEXT(); } while (0); } } // TStrPost
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_580(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_584(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_5; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_5:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_588(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_592(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_596(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) <= (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBLsF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); u32 op1 = state_.regs[inst->dp.rn]; u32 result = op1 & op2; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::And; state_.lazy_flags.result = result; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_5; }; } while (0); } while(0); } } // AndS
+__builtin_unreachable();
+step_5:;
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead8(addr); do {  FI_NEXT(); } while (0); } } // TLdrBPost
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_600(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 base = state_.regs[inst->ls.rn]; const u32 first = base + inst[0].ls.offset; const u32 last = base + inst[(2) - 1].ls.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy(&state_.regs[inst[0].rd], (page + ((base + inst[0].ls.offset) & NECTAR_PAGE_MASK)), 4); std::memcpy(&state_.regs[inst[1].rd], (page + ((base + inst[1].ls.offset) & NECTAR_PAGE_MASK)), 4); if constexpr ((2) > 2) { std::memcpy(&state_.regs[inst[2].rd], (page + ((base + inst[2].ls.offset) & NECTAR_PAGE_MASK)), 4); } if constexpr ((2) > 3) { std::memcpy(&state_.regs[inst[3].rd], (page + ((base + inst[3].ls.offset) & NECTAR_PAGE_MASK)), 4); } } else { FI_TAIL(TraceHandlers::S_TLdrRun2); for (int i = 0; i < (2); ++i) { state_.regs[inst[i].rd] = CallRead32(base + inst[i].ls.offset); } }  inst += (2) - 1; do {  ++inst; } while (0); } } // TLdrRun2
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 ^ op2); do {  ++inst; } while (0); } } // TEorReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 ^ op2); do {  FI_NEXT(); } while (0); } } // TEorReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_604(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_608(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_612(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_616(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_620(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (~op2); do {  ++inst; } while (0); } } // TMvnImm
+{ do { executed += inst->ticks; if ((static_cast<s32>(state_.lazy_flags.operand1) <= static_cast<s32>(state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSLe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_624(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_628(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { u32 op1 = state_.regs[inst->fused.rn]; u32 op2 = inst->fused.imm; u32 result = op1 ^ op2; const u32 old_nzcv = state_.lazy_flags.GetPacked(); const u32 c = (inst->fused.rm == 0xFE) ? ((op2 >> 31) & 1) : ((old_nzcv >> 29) & 1); const u32 n = result >> 31; const u32 z = (result == 0) ? 1u : 0u; const u32 nzcv = (n << 31) | (z << 30) | (c << 29) | (old_nzcv & (1u << 28)); state_.lazy_flags.SetPacked(nzcv); executed += inst->ticks; if (CondPassed(inst->fused.branch_cond, nzcv)) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } } // FusedTeqBcc
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_632(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + (state_.regs[inst->ls.rm] << inst->ls.shift_imm); state_.regs[inst->rd] = static_cast<u32>(s32{static_cast<s8>(FI_READ_FAST(u8, FI_TAIL(TraceHandlers::S_TLdrSBLsl), addr))}); do {  FI_NEXT(); } while (0); } } // TLdrSBLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_636(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_640(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_644(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_648(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_652(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  FI_NEXT(); } while (0); } } // TVstm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_656(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VsubS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_660(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_664(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_668(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_672(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; state_.thumb_mode = inst->branch.rm != 0; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBlx
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_676(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_680(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 base = state_.regs[inst->ls.rn]; const u32 first = base + inst[0].ls.offset; const u32 last = base + inst[(2) - 1].ls.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[0].rd], 4); std::memcpy((page + ((base + inst[1].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[1].rd], 4); if constexpr ((2) > 2) { std::memcpy((page + ((base + inst[2].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[2].rd], 4); } if constexpr ((2) > 3) { std::memcpy((page + ((base + inst[3].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[3].rd], 4); } } else { FI_TAIL(TraceHandlers::S_TStrRun2); for (int i = 0; i < (2); ++i) { CallWrite32(base + inst[i].ls.offset, state_.regs[inst[i].rd]); } }  inst += (2) - 1; do {  ++inst; } while (0); } } // TStrRun2
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_684(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { executed += inst->ticks; if (!state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondBNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_688(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_692(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  ++inst; } while (0); } } // LdrHImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_696(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_700(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do { if (((state_.lazy_flags.operand1) < (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSCc
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); u32 addr = state_.regs[inst->ls.rn]; s32 offset = inst->ls.offset; if (inst->ls.rm != 0xFF) { offset = static_cast<s32>(ShiftNoCarry(state_.regs[inst->ls.rm], inst->ls.shift_type, inst->ls.shift_imm)); if (!(inst->ls.flags & 0x01)) { offset = -offset; } } u32 effective_addr; switch (inst->ls.mode) { case AddrMode::Offset: effective_addr = addr + offset; break; case AddrMode::PreIndex: effective_addr = addr + offset; state_.regs[inst->ls.rn] = effective_addr; break; case AddrMode::PostIndex: effective_addr = addr; state_.regs[inst->ls.rn] = addr + offset; break; } state_.regs[inst->rd] = CallRead32(effective_addr); executed += inst->ticks; if (inst->rd == 15) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // Ldr
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_704(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_708(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_712(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_716(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_720(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->ls.rn] = addr; CallWrite32(addr, state_.regs[inst->rd]); do {  FI_NEXT(); } while (0); } } // TStrPre
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_724(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_728(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->ls.rn] = addr; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPre
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_5; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_5:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_7:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_732(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_736(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_740(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->rd] = static_cast<u32>(s32{static_cast<s8>(FI_READ_FAST(u8, FI_TAIL(TraceHandlers::S_TLdrSBImm), addr))}); do {  FI_NEXT(); } while (0); } } // TLdrSBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_744(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_1; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+__builtin_unreachable();
+step_1:;
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_748(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_752(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_756(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_760(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  FI_NEXT(); } while (0); } } // TLdm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_764(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_768(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  FI_NEXT(); } while (0); } // VstrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_772(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_776(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_780(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_784(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_788(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->ls.rn] = addr; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPre
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_792(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_796(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  FI_NEXT(); } while (0); } } // TVstm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_800(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_804(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_1; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  FI_NEXT(); } while (0); } // VmlaS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_808(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; state_.regs[rd] = state_.regs[rm]; if (rd == 15) { u32 new_pc = state_.regs[15]; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } do {  ++inst; } while (0); } } // ThumbMovHi
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_812(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); state_.regs[14] = inst->branch.lr; (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // Bl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_816(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_820(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_824(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ do {  } while (0); state_.regs[inst->vfp.rt] = (state_.vfp_regs[(inst->vfp.sd)]); do {  ++inst; } while (0); } // VmovSToArm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsr
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if ((static_cast<s32>(state_.lazy_flags.operand1) >= static_cast<s32>(state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSGe
+__builtin_unreachable();
+step_7:;
+{ { do {  } while (0); u32 target = state_.regs[inst->branch.rm]; state_.thumb_mode = (target & 1) != 0; (local_pc = (target & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } } // Bx
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_828(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipP
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_832(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; state_.thumb_mode = inst->branch.rm != 0; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBlx
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_836(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  { ++inst; goto step_1; }; } while (0); } // VmovS
+__builtin_unreachable();
+step_1:;
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_840(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 ^ op2); do {  ++inst; } while (0); } } // TEorReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 ^ op2); do {  FI_NEXT(); } while (0); } } // TEorReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_844(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_848(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_852(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpRegBEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_856(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_860(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  ++inst; } while (0); } } // TVstm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_864(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); u32 crn = inst->dp.rn; u32 crm = inst->dp.rm; u32 opc1 = inst->dp.shift_imm; u32 opc2 = inst->dp.imm; u32 value = 0; if (crn == 13 && opc1 == 0 && crm == 0) { if (opc2 == 2) value = state_.cp15_thread_uprw; else if (opc2 == 3) value = state_.cp15_thread_uro; } if (inst->rd == 15) { u32 cpsr = state_.GetCPSR(); cpsr = (cpsr & ~0xF0000000u) | (value & 0xF0000000u); state_.SetCPSR(cpsr); } else { state_.regs[inst->rd] = value; } do {  ++inst; } while (0); } } // Mrc
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_868(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_872(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_1; }; } while (0); } // VaddS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  FI_NEXT(); } while (0); } // VstrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_876(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u8 rd = inst->rd; state_.regs[rd] = FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_ThumbLdrPc), inst->dp.imm); do {  FI_NEXT(); } while (0); } } // ThumbLdrPc
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_880(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_884(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { executed += inst->ticks; if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBP
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_888(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_892(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_2; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_3; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_3; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VmulS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_896(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  FI_NEXT(); } while (0); } } // TLdm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_900(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_904(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; state_.regs[rd] = state_.regs[rm]; if (rd == 15) { u32 new_pc = state_.regs[15]; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } do {  ++inst; } while (0); } } // ThumbMovHi
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_908(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_912(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; u32 value; if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { std::memcpy(&value, &page[addr & NECTAR_PAGE_MASK], sizeof(u32)); } else { value = memory_.Read32(addr); } exclusive_.addr = addr; exclusive_.value = value; exclusive_.size = 32 / 8; exclusive_.valid = true;; state_.regs[inst->rd] = value; do {  ++inst; } while (0); } } // Ldrex
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) <= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBLe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op2 - op1); do {  ++inst; } while (0); } } // TRsbImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; bool ok = false; if (exclusive_.valid && exclusive_.addr == addr && exclusive_.size == 32 / 8) { const u32 expected = static_cast<u32>(exclusive_.value); if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { ok = Common::AtomicCompareAndSwap( reinterpret_cast<volatile u32*>(&page[addr & NECTAR_PAGE_MASK]), (state_.regs[inst->dp.rm]), expected); } else { ok = memory_.WriteExclusive32(addr, (state_.regs[inst->dp.rm]), expected); } } exclusive_.valid = false; state_.regs[inst->rd] = ok ? 0 : 1;; do {  ++inst; } while (0); } } // Strex
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBNeF
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_916(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if ((static_cast<s32>(state_.lazy_flags.operand1) > static_cast<s32>(state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSGt
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_920(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_924(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_928(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_1; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_932(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & ~op2); do {  ++inst; } while (0); } } // TBicReg
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); u32 op1 = state_.regs[inst->dp.rn]; u32 result = op1 & op2; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::And; state_.lazy_flags.result = result; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_6; }; } while (0); } while(0); } } // AndS
+__builtin_unreachable();
+step_6:;
+{ do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
+__builtin_unreachable();
+step_7:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_936(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_1:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_6; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  ++inst; } while (0); } } // TOrrImm
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_940(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { executed += inst->ticks; if ((static_cast<s32>(state_.lazy_flags.operand1) <= static_cast<s32>(state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondBSLe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_944(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_6; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_6:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_948(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_1; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_2; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_3; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_3; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_4; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_4; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_4:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_5; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_5; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_5:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_6; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_6; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_6:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_7; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_7; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_7:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  FI_NEXT(); } while (0); } // VmlaS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_952(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsr
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { if (((state_.lazy_flags.operand1) > (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSHi
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_956(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_960(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_472(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_964(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBNeF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_968(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_6; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_6; }; } while (0); } // VaddS
+__builtin_unreachable();
+step_6:;
+{ do { executed += inst->ticks; if ((static_cast<s32>(state_.lazy_flags.operand1) >= static_cast<s32>(state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSGe
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_476(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_972(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondBEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_976(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_980(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_984(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_988(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_992(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { const u32 base = state_.regs[inst->vfp.rn]; const u32 first = base + inst[0].vfp.offset; const u32 last = base + inst[(2) - 1].vfp.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[0].vfp.sd], 4); std::memcpy((page + ((base + inst[1].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[1].vfp.sd], 4); if constexpr ((2) > 2) { std::memcpy((page + ((base + inst[2].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[2].vfp.sd], 4); } if constexpr ((2) > 3) { std::memcpy((page + ((base + inst[3].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[3].vfp.sd], 4); } } else { FI_TAIL(TraceHandlers::S_TVstrRun2); for (int i = 0; i < (2); ++i) { CallWrite32(base + inst[i].vfp.offset, state_.vfp_regs[inst[i].vfp.sd]); } }  inst += (2) - 1; do {  FI_NEXT(); } while (0); } } // TVstrRun2
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_996(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBNeF
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1000(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) <= (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSLs
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1004(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { u32 op1 = state_.regs[inst->fused.rn]; u32 op2 = inst->fused.imm; u32 result = op1 & op2; const u32 old_nzcv = state_.lazy_flags.GetPacked(); const u32 c = (inst->fused.rm == 0xFE) ? ((op2 >> 31) & 1) : ((old_nzcv >> 29) & 1); const u32 n = result >> 31; const u32 z = (result == 0) ? 1u : 0u; const u32 nzcv = (n << 31) | (z << 30) | (c << 29) | (old_nzcv & (1u << 28)); state_.lazy_flags.SetPacked(nzcv); executed += inst->ticks; if (CondPassed(inst->fused.branch_cond, nzcv)) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } } // FusedTstBcc
 { executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_480(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_1008(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1012(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipP
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1016(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  FI_NEXT(); } while (0); } // Vmrs
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1020(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1024(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  FI_NEXT(); } while (0); } } // TVstm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1028(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1032(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VmulS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1036(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1040(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1044(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1048(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1052(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1056(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_1; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  FI_NEXT(); } while (0); } // VstrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1060(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1064(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (!state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBNe
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1068(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_2; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  FI_NEXT(); } while (0); } // VmlaS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1072(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1076(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); u32 op1 = state_.regs[inst->dp.rn]; u32 result = op1 & op2; state_.lazy_flags.op = FlagOp::And; state_.lazy_flags.result = result; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do {  ++inst; } while (0); } } // Tst
+{ do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1080(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1084(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_3; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_3:;
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  FI_NEXT(); } while (0); } } // TLdm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1088(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1092(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1096(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
 { { do {  } while (0); state_.regs[14] = inst->branch.lr; (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // Bl
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_484(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_1100(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_488(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_1104(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddReg
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1108(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; state_.regs[rd] = state_.regs[rm]; if (rd == 15) { u32 new_pc = state_.regs[15]; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } do {  ++inst; } while (0); } } // ThumbMovHi
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; state_.regs[rd] = state_.regs[rm]; if (rd == 15) { u32 new_pc = state_.regs[15]; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } do {  FI_NEXT(); } while (0); } } // ThumbMovHi
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1112(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { const u32 base = state_.regs[inst->ls.rn]; const u32 first = base + inst[0].ls.offset; const u32 last = base + inst[(2) - 1].ls.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[0].rd], 4); std::memcpy((page + ((base + inst[1].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[1].rd], 4); if constexpr ((2) > 2) { std::memcpy((page + ((base + inst[2].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[2].rd], 4); } if constexpr ((2) > 3) { std::memcpy((page + ((base + inst[3].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[3].rd], 4); } } else { FI_TAIL(TraceHandlers::S_TStrRun2); for (int i = 0; i < (2); ++i) { CallWrite32(base + inst[i].ls.offset, state_.regs[inst[i].rd]); } }  inst += (2) - 1; do {  FI_NEXT(); } while (0); } } // TStrRun2
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1116(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1120(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1124(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1128(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_6; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1132(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1136(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 base = state_.regs[inst->vfp.rn]; const u32 first = base + inst[0].vfp.offset; const u32 last = base + inst[(2) - 1].vfp.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy(&state_.vfp_regs[inst[0].vfp.sd], (page + ((base + inst[0].vfp.offset) & NECTAR_PAGE_MASK)), 4); std::memcpy(&state_.vfp_regs[inst[1].vfp.sd], (page + ((base + inst[1].vfp.offset) & NECTAR_PAGE_MASK)), 4); if constexpr ((2) > 2) { std::memcpy(&state_.vfp_regs[inst[2].vfp.sd], (page + ((base + inst[2].vfp.offset) & NECTAR_PAGE_MASK)), 4); } if constexpr ((2) > 3) { std::memcpy(&state_.vfp_regs[inst[3].vfp.sd], (page + ((base + inst[3].vfp.offset) & NECTAR_PAGE_MASK)), 4); } } else { FI_TAIL(TraceHandlers::S_TVldrRun2); for (int i = 0; i < (2); ++i) { state_.vfp_regs[inst[i].vfp.sd] = CallRead32(base + inst[i].vfp.offset); } }  inst += (2) - 1; do {  ++inst; } while (0); } } // TVldrRun2
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_3; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_3; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_5; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_5; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_5:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VmulS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1140(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1144(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  ++inst; } while (0); } } // TVstm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1148(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1152(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  ++inst; } while (0); } } // TAndImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  FI_NEXT(); } while (0); } } // TOrrReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1156(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1160(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (static_cast<u32>(static_cast<s32>(state_.regs[inst->dp.rm]) >> inst->dp.shift_imm)); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovAsr
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1164(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1168(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1172(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1176(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsr
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovLsr
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1180(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1184(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  ++inst; } while (0); } } // TOrrLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  FI_NEXT(); } while (0); } } // TOrrLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1188(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  FI_NEXT(); } while (0); } } // TLdm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1192(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1196(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_1; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_2; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_3; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_3; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_4; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Neg(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))))); do {  { ++inst; goto step_4; }; } while (0); } // VmlsS
+__builtin_unreachable();
+step_4:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_5; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Neg(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))))); do {  { ++inst; goto step_5; }; } while (0); } // VmlsS
+__builtin_unreachable();
+step_5:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Neg(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))))); do {  FI_NEXT(); } while (0); } // VmlsS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1200(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1204(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1208(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
 { { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdmPc); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); const u32 target = state_.regs[15]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (target == inst->lsm.ret && target != 0) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TLdmPc
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_492(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_1212(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_1; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_1:;
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1216(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1220(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_5; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_5:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1224(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1228(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1232(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1236(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_1; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1240(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1244(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1248(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_1; }; } while (0); } // VsubS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); state_.regs[inst->vfp.rt] = (state_.vfp_regs[(inst->vfp.sd)]); do {  ++inst; } while (0); } // VmovSToArm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) >= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBGe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); state_.regs[inst->vfp.rt] = (state_.vfp_regs[(inst->vfp.sd)]); do {  ++inst; } while (0); } // VmovSToArm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) < static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBLt
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1252(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1256(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1260(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1264(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) >= (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBCs
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1268(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (static_cast<u32>(static_cast<s32>(state_.regs[inst->dp.rm]) >> inst->dp.shift_imm)); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovAsr
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1272(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1276(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1280(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1284(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1288(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_3; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_3:;
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  ++inst; } while (0); } } // TOrrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); u32 op1 = state_.regs[inst->dp.rn]; u32 result = op1 & ~op2; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Bic; state_.lazy_flags.result = result; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_7; }; } while (0); } while(0); } } // BicS
+__builtin_unreachable();
+step_7:;
+{ do { if (state_.lazy_flags.IsZero()) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1292(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondBSEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1296(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); state_.regs[inst->vfp.rt] = (state_.vfp_regs[(inst->vfp.sd)]); do {  FI_NEXT(); } while (0); } // VmovSToArm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1300(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1304(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_1; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_2; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_3; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_3; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_4; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_4; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(reg + i, memory + i * 4, 8); } if (i < count) { std::memcpy(reg + i, memory + i * 4, 4); } } else { FI_TAIL(TraceHandlers::S_TVldm); for (u32 i = 0; i < count; ++i) { reg[i] = CallRead32(addr + i * 4); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  ++inst; } while (0); } } // TVldm
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_6; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_6; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_6:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  FI_NEXT(); } while (0); } // VmlaS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1308(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { { ++inst; goto step_1; }; } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1312(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1316(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdmPc); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); const u32 target = state_.regs[15]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (target == inst->lsm.ret && target != 0) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TLdmPc
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1320(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1324(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { const u32 base = state_.regs[inst->ls.rn]; const u32 first = base + inst[0].ls.offset; const u32 last = base + inst[(2) - 1].ls.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[0].rd], 4); std::memcpy((page + ((base + inst[1].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[1].rd], 4); if constexpr ((2) > 2) { std::memcpy((page + ((base + inst[2].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[2].rd], 4); } if constexpr ((2) > 3) { std::memcpy((page + ((base + inst[3].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[3].rd], 4); } } else { FI_TAIL(TraceHandlers::S_TStrRun2); for (int i = 0; i < (2); ++i) { CallWrite32(base + inst[i].ls.offset, state_.regs[inst[i].rd]); } }  inst += (2) - 1; do {  FI_NEXT(); } while (0); } } // TStrRun2
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1328(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1332(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  ++inst; } while (0); } } // LdrHImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpRegBNeF
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1336(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (true) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TSubSImm
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_5; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_5:;
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1340(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1344(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1348(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1352(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1356(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_1; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_2; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_3; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_3; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_5; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_5; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_5:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_6; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_6; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_6:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_7; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_7; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_7:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  FI_NEXT(); } while (0); } // VmlaS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1360(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_4; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1364(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1368(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->ls.rn] = addr; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPre
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1372(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1376(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1380(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; state_.regs[rd] = state_.regs[rm]; if (rd == 15) { u32 new_pc = state_.regs[15]; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } do {  ++inst; } while (0); } } // ThumbMovHi
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1384(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1388(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1392(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1396(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1400(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1404(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddReg
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1408(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1412(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_2; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  FI_NEXT(); } while (0); } // VstrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1416(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1420(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; u32 value; if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { std::memcpy(&value, &page[addr & NECTAR_PAGE_MASK], sizeof(u32)); } else { value = memory_.Read32(addr); } exclusive_.addr = addr; exclusive_.value = value; exclusive_.size = 32 / 8; exclusive_.valid = true;; state_.regs[inst->rd] = value; do {  ++inst; } while (0); } } // Ldrex
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op2 - op1); do {  ++inst; } while (0); } } // TRsbImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; bool ok = false; if (exclusive_.valid && exclusive_.addr == addr && exclusive_.size == 32 / 8) { const u32 expected = static_cast<u32>(exclusive_.value); if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { ok = Common::AtomicCompareAndSwap( reinterpret_cast<volatile u32*>(&page[addr & NECTAR_PAGE_MASK]), (state_.regs[inst->dp.rm]), expected); } else { ok = memory_.WriteExclusive32(addr, (state_.regs[inst->dp.rm]), expected); } } exclusive_.valid = false; state_.regs[inst->rd] = ok ? 0 : 1;; do {  ++inst; } while (0); } } // Strex
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) <= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBLeF
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1424(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1428(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1432(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1436(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPost
+{ { do {  } while (0); u32 rn = state_.regs[inst->dp.rn]; u32 rm = state_.regs[inst->dp.rm]; u32 result = 0; for (int i = 0; i < 4; i++) { u32 a = (rn >> (i * 8)) & 0xFF; u32 b = (rm >> (i * 8)) & 0xFF; u32 diff = a > b ? a - b : 0; result |= (diff << (i * 8)); } state_.regs[inst->rd] = result; do {  ++inst; } while (0); } } // Uqsub8
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_7; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_7:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1440(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1444(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1448(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1452(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1456(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_2; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_4; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  { ++inst; goto step_4; }; } while (0); } // VmlaS
+__builtin_unreachable();
+step_4:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_5; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sqrt(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_5; }; } while (0); } // VsqrtS
+__builtin_unreachable();
+step_5:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1460(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + (state_.regs[inst->ls.rm] << inst->ls.shift_imm); state_.regs[inst->rd] = FI_READ_FAST(u8, FI_TAIL(TraceHandlers::S_TLdrBLsl), addr); do {  FI_NEXT(); } while (0); } } // TLdrBLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1464(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) < (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBCcF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (true) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TSubsImmBNeF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1468(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1472(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op2 - op1); do {  ++inst; } while (0); } } // TRsbLsl
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1476(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1480(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_1; }; } while (0); } // VsubS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  FI_NEXT(); } while (0); } // VstrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1484(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdmPc); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); const u32 target = state_.regs[15]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (target == inst->lsm.ret && target != 0) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TLdmPc
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1488(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1492(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1496(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (~op2); do {  FI_NEXT(); } while (0); } } // TMvnImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1500(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) <= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBLeF
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1504(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1508(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1512(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { const u32 base = state_.regs[inst->ls.rn]; const u32 first = base + inst[0].ls.offset; const u32 last = base + inst[(2) - 1].ls.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[0].rd], 4); std::memcpy((page + ((base + inst[1].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[1].rd], 4); if constexpr ((2) > 2) { std::memcpy((page + ((base + inst[2].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[2].rd], 4); } if constexpr ((2) > 3) { std::memcpy((page + ((base + inst[3].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[3].rd], 4); } } else { FI_TAIL(TraceHandlers::S_TStrRun2); for (int i = 0; i < (2); ++i) { CallWrite32(base + inst[i].ls.offset, state_.regs[inst[i].rd]); } }  inst += (2) - 1; do {  FI_NEXT(); } while (0); } } // TStrRun2
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1516(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1520(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  FI_NEXT(); } while (0); } } // TAndImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1524(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1528(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1532(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  FI_NEXT(); } while (0); } } // LdrHImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1536(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) < static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBLtF
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1540(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); u32 target = state_.regs[inst->branch.rm]; state_.thumb_mode = (target & 1) != 0; (local_pc = (target & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } } // Bx
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1544(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1548(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 target = state_.regs[14]; state_.thumb_mode = (target & 1) != 0; executed += inst->ticks;  if (__builtin_expect(target == inst->branch.target, 1)) { FI_NEXT(); } (local_pc = (target & ~1u)); FI_CHAIN_INDIRECT(); } } // TRet
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1552(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (true) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TSubSImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->ls.rn] = addr; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPre
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->ls.rn] = addr; CallWrite32(addr, state_.regs[inst->rd]); do {  ++inst; } while (0); } } // TStrPre
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } // TCondBSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1556(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsr
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1560(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->ls.rn] = addr; state_.regs[inst->rd] = CallRead32(addr); do {  ++inst; } while (0); } } // TLdrPre
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1564(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_5; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_5:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1568(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpReg
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1572(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1576(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1580(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); state_.regs[inst->vfp.rt] = (state_.vfp_regs[(inst->vfp.sd)]); do {  ++inst; } while (0); } // VmovSToArm
+{ { do {  } while (0); u32 val = state_.regs[inst->dp.rm]; u8 rotation = inst->dp.shift_imm; val = std::rotr(val, rotation); state_.regs[inst->rd] = val & 0xFFFF; do {  ++inst; } while (0); } } // Uxth
+{ do {  } while (0); (state_.vfp_regs[(inst->vfp.sd)] = (state_.regs[inst->vfp.rt])); do {  ++inst; } while (0); } // VmovArmToS
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  ++inst; } while (0); } } // TAndImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { u32 bits = (state_.vfp_regs[(inst->vfp.sm)]); float result; if (inst->vfp.flags & 1) { result = static_cast<float>(bits); } else { result = static_cast<float>(static_cast<s32>(bits)); } (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(result))); } do {  FI_NEXT(); } while (0); } // VcvtIntToS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1584(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) >= (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBCs
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn] + inst->ls.offset; state_.regs[inst->ls.rn] = addr; CallWrite32(addr, state_.regs[inst->rd]); do {  ++inst; } while (0); } } // TStrPre
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1588(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1592(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 base = state_.regs[inst->vfp.rn]; const u32 first = base + inst[0].vfp.offset; const u32 last = base + inst[(2) - 1].vfp.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy(&state_.vfp_regs[inst[0].vfp.sd], (page + ((base + inst[0].vfp.offset) & NECTAR_PAGE_MASK)), 4); std::memcpy(&state_.vfp_regs[inst[1].vfp.sd], (page + ((base + inst[1].vfp.offset) & NECTAR_PAGE_MASK)), 4); if constexpr ((2) > 2) { std::memcpy(&state_.vfp_regs[inst[2].vfp.sd], (page + ((base + inst[2].vfp.offset) & NECTAR_PAGE_MASK)), 4); } if constexpr ((2) > 3) { std::memcpy(&state_.vfp_regs[inst[3].vfp.sd], (page + ((base + inst[3].vfp.offset) & NECTAR_PAGE_MASK)), 4); } } else { FI_TAIL(TraceHandlers::S_TVldrRun2); for (int i = 0; i < (2); ++i) { state_.vfp_regs[inst[i].vfp.sd] = CallRead32(base + inst[i].vfp.offset); } }  inst += (2) - 1; do {  ++inst; } while (0); } } // TVldrRun2
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VsubS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1596(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & ~op2); do {  ++inst; } while (0); } } // TBicImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 | op2); do {  FI_NEXT(); } while (0); } } // TOrrLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1600(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1604(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1608(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1612(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1616(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1620(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1624(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1628(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1632(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_2; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_2:;
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1636(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) > static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpRegBGtF
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1640(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1644(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1648(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1652(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; u32 value; if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { std::memcpy(&value, &page[addr & NECTAR_PAGE_MASK], sizeof(u32)); } else { value = memory_.Read32(addr); } exclusive_.addr = addr; exclusive_.value = value; exclusive_.size = 32 / 8; exclusive_.valid = true;; state_.regs[inst->rd] = value; do {  ++inst; } while (0); } } // Ldrex
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) <= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBLe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op2 - op1); do {  ++inst; } while (0); } } // TRsbImm
+{ { do {  } while (0); const u32 addr = state_.regs[inst->dp.rn]; bool ok = false; if (exclusive_.valid && exclusive_.addr == addr && exclusive_.size == 32 / 8) { const u32 expected = static_cast<u32>(exclusive_.value); if (u8* page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]) { ok = Common::AtomicCompareAndSwap( reinterpret_cast<volatile u32*>(&page[addr & NECTAR_PAGE_MASK]), (state_.regs[inst->dp.rm]), expected); } else { ok = memory_.WriteExclusive32(addr, (state_.regs[inst->dp.rm]), expected); } } exclusive_.valid = false; state_.regs[inst->rd] = ok ? 0 : 1;; do {  ++inst; } while (0); } } // Strex
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNe
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1656(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1660(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1664(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  ++inst; } while (0); } } // TVstm
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  FI_NEXT(); } while (0); } // VmovS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1668(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (true) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) < (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TSubsImmBCcF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  FI_NEXT(); } while (0); } } // TLdm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1672(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1676(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (true) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>((op1) - (op2)) < 0)) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TSubsImmBMi
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1680(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1684(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1688(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ do { executed += inst->ticks; if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1692(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VmulS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1696(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1700(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if ((static_cast<s32>(state_.lazy_flags.operand1) >= static_cast<s32>(state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSGe
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1704(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  { ++inst; goto step_1; }; } while (0); } // VmovS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipP
+__builtin_unreachable();
+step_4:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_5; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = ((state_.vfp_regs[(inst->vfp.sm)]))); do {  { ++inst; goto step_5; }; } while (0); } // VmovS
+__builtin_unreachable();
+step_5:;
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1708(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1712(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) > static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpRegBGt
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1716(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1720(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); state_.regs[inst->vfp.rt] = (state_.vfp_regs[(inst->vfp.sd)]); do {  ++inst; } while (0); } // VmovSToArm
+{ { do {  } while (0); u32 val = state_.regs[inst->dp.rm]; u8 rotation = inst->dp.shift_imm; val = std::rotr(val, rotation); state_.regs[inst->rd] = val & 0xFFFF; do {  ++inst; } while (0); } } // Uxth
+{ do {  } while (0); (state_.vfp_regs[(inst->vfp.sd)] = (state_.regs[inst->vfp.rt])); do {  ++inst; } while (0); } // VmovArmToS
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  ++inst; } while (0); } } // TAndImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ do {  } while (0); { u32 bits = (state_.vfp_regs[(inst->vfp.sm)]); float result; if (inst->vfp.flags & 1) { result = static_cast<float>(bits); } else { result = static_cast<float>(static_cast<s32>(bits)); } (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(result))); } do {  ++inst; } while (0); } // VcvtIntToS
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_7; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_7; }; } while (0); } // VsubS
+__builtin_unreachable();
+step_7:;
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  FI_NEXT(); } while (0); } // Vmrs
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1724(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); state_.regs[14] = inst->branch.lr; state_.thumb_mode = inst->branch.rm != 0; (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // BlxImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1728(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBNeF
+{ executed += inst->ticks; (local_pc = (inst->imm32)); FI_CHAIN(); } // TEnd
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1732(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  ++inst; } while (0); } // VstrS
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  FI_NEXT(); } while (0); } } // TVstm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1736(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1740(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u8 rd = inst->rd; const u32 imm = inst->dp.imm; state_.regs[rd] = state_.regs[13] + imm; do {  ++inst; } while (0); } } // ThumbAddSpImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; state_.regs[rd] = state_.regs[rm]; if (rd == 15) { u32 new_pc = state_.regs[15]; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } do {  FI_NEXT(); } while (0); } } // ThumbMovHi
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1744(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; state_.thumb_mode = inst->branch.rm != 0; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBlx
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1748(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op1 - op2; state_.lazy_flags.op = FlagOp::Cmp; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do {  ++inst; } while (0); } } // Cmp
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1752(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddReg
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubReg
 
 __builtin_unreachable();
 }
-u64 FI_ABI TraceHandlers::P_496(FI_PARAMETERS) {
+u64 FI_ABI TraceHandlers::P_1756(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1760(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1764(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  ++inst; } while (0); } } // StrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { access_page[access_addr & NECTAR_PAGE_MASK] = access_value; } else { FI_TAIL(TraceHandlers::S_StrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1768(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); u32 op1 = state_.regs[inst->dp.rn]; u32 result = op1 & op2; state_.lazy_flags.op = FlagOp::And; state_.lazy_flags.result = result; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do {  FI_NEXT(); } while (0); } } // Tst
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1772(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do { if ((static_cast<s32>(state_.lazy_flags.operand1) >= static_cast<s32>(state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSGe
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do { executed += inst->ticks; if ((static_cast<s32>(state_.lazy_flags.operand1) < static_cast<s32>(state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSLt
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_6; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_6; }; } while (0); } // VsubS
+__builtin_unreachable();
+step_6:;
+{ do {  } while (0); state_.regs[inst->vfp.rt] = (state_.vfp_regs[(inst->vfp.sd)]); do {  ++inst; } while (0); } // VmovSToArm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if ((static_cast<s32>(op1) >= static_cast<s32>(op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpRegBGe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1776(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; { ++inst; goto step_1; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+__builtin_unreachable();
+step_1:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); u32 target = state_.regs[inst->branch.rm]; state_.thumb_mode = (target & 1) != 0; (local_pc = (target & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } } // Bx
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1780(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1784(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u16 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 2); } else { FI_TAIL(TraceHandlers::S_StrHImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrHImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1788(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1792(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_2; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_2:;
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1796(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1800(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1804(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1808(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) == (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSEq
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_6; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_6:;
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1812(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1816(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  FI_NEXT(); } while (0); } } // TSubImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1820(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ do { executed += inst->ticks; if ((static_cast<s32>(state_.lazy_flags.operand1) <= static_cast<s32>(state_.lazy_flags.operand2))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBSLe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1824(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] >> inst->dp.shift_imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovLsr
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1828(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1832(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op1 + op2; state_.lazy_flags.op = FlagOp::Cmn; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do {  ++inst; } while (0); } } // Cmn
+{ do { if (!state_.lazy_flags.IsZero()) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1836(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u8 rd = inst->rd; const u8 rm = inst->dp.rm; const u8 imm5 = inst->dp.shift_imm; u32 val = state_.regs[rm]; const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry; if (imm5 != 0) { carry = (val >> (32 - imm5)) & 1; val <<= imm5; } else { carry = (old_nzcv >> 29) & 1; } state_.regs[rd] = val; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = val; state_.lazy_flags.shifter_carry = carry; do {  ++inst; } while (0); } } // ThumbLslImm
+{ do { executed += inst->ticks; if (!state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBNe
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u8 rd = inst->rd; state_.regs[rd] = FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_ThumbLdrPc), inst->dp.imm); do {  ++inst; } while (0); } } // ThumbLdrPc
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1840(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if ((static_cast<s32>(state_.lazy_flags.operand1) > static_cast<s32>(state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSGt
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1844(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  ++inst; } while (0); } } // TAndImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & op2); do {  FI_NEXT(); } while (0); } } // TAndImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1848(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1852(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) < (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpRegBCcF
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1856(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { const u32 base = state_.regs[inst->ls.rn]; const u32 first = base + inst[0].ls.offset; const u32 last = base + inst[(2) - 1].ls.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy(&state_.regs[inst[0].rd], (page + ((base + inst[0].ls.offset) & NECTAR_PAGE_MASK)), 4); std::memcpy(&state_.regs[inst[1].rd], (page + ((base + inst[1].ls.offset) & NECTAR_PAGE_MASK)), 4); if constexpr ((2) > 2) { std::memcpy(&state_.regs[inst[2].rd], (page + ((base + inst[2].ls.offset) & NECTAR_PAGE_MASK)), 4); } if constexpr ((2) > 3) { std::memcpy(&state_.regs[inst[3].rd], (page + ((base + inst[3].ls.offset) & NECTAR_PAGE_MASK)), 4); } } else { FI_TAIL(TraceHandlers::S_TLdrRun2); for (int i = 0; i < (2); ++i) { state_.regs[inst[i].rd] = CallRead32(base + inst[i].ls.offset); } }  inst += (2) - 1; do {  ++inst; } while (0); } } // TLdrRun2
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1860(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_1; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_1; }; } while (0); } // VsubS
+__builtin_unreachable();
+step_1:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Sub(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_2; }; } while (0); } // VsubS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_3; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_3; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Add(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])), Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)]))))))); do {  FI_NEXT(); } while (0); } // VmlaS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1864(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u32 base = state_.regs[inst->vfp.rn]; const u32 first = base + inst[0].vfp.offset; const u32 last = base + inst[(4) - 1].vfp.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[0].vfp.sd], 4); std::memcpy((page + ((base + inst[1].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[1].vfp.sd], 4); if constexpr ((4) > 2) { std::memcpy((page + ((base + inst[2].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[2].vfp.sd], 4); } if constexpr ((4) > 3) { std::memcpy((page + ((base + inst[3].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[3].vfp.sd], 4); } } else { FI_TAIL(TraceHandlers::S_TVstrRun4); for (int i = 0; i < (4); ++i) { CallWrite32(base + inst[i].vfp.offset, state_.vfp_regs[inst[i].vfp.sd]); } }  inst += (4) - 1; do {  ++inst; } while (0); } } // TVstrRun4
+{ { const u32 base = state_.regs[inst->vfp.rn]; const u32 first = base + inst[0].vfp.offset; const u32 last = base + inst[(2) - 1].vfp.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[0].vfp.sd], 4); std::memcpy((page + ((base + inst[1].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[1].vfp.sd], 4); if constexpr ((2) > 2) { std::memcpy((page + ((base + inst[2].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[2].vfp.sd], 4); } if constexpr ((2) > 3) { std::memcpy((page + ((base + inst[3].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[3].vfp.sd], 4); } } else { FI_TAIL(TraceHandlers::S_TVstrRun2); for (int i = 0; i < (2); ++i) { CallWrite32(base + inst[i].vfp.offset, state_.vfp_regs[inst[i].vfp.sd]); } }  inst += (2) - 1; do {  FI_NEXT(); } while (0); } } // TVstrRun2
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1868(FI_PARAMETERS) {
 [[maybe_unused]] u32 local_pc = state_.regs[15];
 { { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); u32 result = state_.regs[inst->mul.rm] * state_.regs[inst->mul.rs]; state_.regs[inst->rd] = result; do {  ++inst; } while (0); } } // Mul
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1872(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_1:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_5; }; } while (0); } while(0); } } // RsbS
+__builtin_unreachable();
+step_5:;
+{ do { executed += inst->ticks; if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondB
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u32 op1 = state_.regs[inst->dp.rn]; u32 op2 = GetOp2Fast(); u32 result = op2 - op1; state_.regs[inst->rd] = result; state_.lazy_flags.op = FlagOp::Rsb; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  FI_NEXT(); } while (0); } while(0); } } // RsbS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1876(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { const u32 base = state_.regs[inst->ls.rn]; const u32 first = base + inst[0].ls.offset; const u32 last = base + inst[(2) - 1].ls.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[0].rd], 4); std::memcpy((page + ((base + inst[1].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[1].rd], 4); if constexpr ((2) > 2) { std::memcpy((page + ((base + inst[2].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[2].rd], 4); } if constexpr ((2) > 3) { std::memcpy((page + ((base + inst[3].ls.offset) & NECTAR_PAGE_MASK)), &state_.regs[inst[3].rd], 4); } } else { FI_TAIL(TraceHandlers::S_TStrRun2); for (int i = 0; i < (2); ++i) { CallWrite32(base + inst[i].ls.offset, state_.regs[inst[i].rd]); } }  inst += (2) - 1; do {  FI_NEXT(); } while (0); } } // TStrRun2
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1880(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ state_.regs[14] = inst->branch.lr; state_.thumb_mode = inst->branch.rm != 0; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBlx
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { const u32 imm = inst->dp.imm; state_.regs[13] = state_.regs[13] - imm; do {  FI_NEXT(); } while (0); } } // ThumbSubSpImm7
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1884(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeamBl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1888(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ state_.regs[15] = inst->imm32; FI_NEXT(); } // PcSetup
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1892(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
 { { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
-{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
-{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddReg
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); FI_NEXT(); } } // LdrLit
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1896(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) > (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_2; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSHi
+__builtin_unreachable();
+step_2:;
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ do { if (((state_.lazy_flags.operand1) <= (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSLs
+__builtin_unreachable();
+step_4:;
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1900(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1904(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
 { { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
-{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // StrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1908(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ do { if (((state_.lazy_flags.operand1) != (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSNe
+__builtin_unreachable();
+step_3:;
+{ { do {  } while (0); u32 target = state_.regs[inst->branch.rm]; state_.thumb_mode = (target & 1) != 0; (local_pc = (target & ~1u)); executed += inst->ticks; FI_CHAIN_INDIRECT(); } } // Bx
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1912(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  ++inst; } while (0); } // VstrS
+{ state_.regs[15] = inst->imm32; ++inst; } // PcSetup
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ { const u32 base = state_.regs[inst->vfp.rn]; const u32 first = base + inst[0].vfp.offset; const u32 last = base + inst[(4) - 1].vfp.offset; u8* const page = local_page_ptrs[first >> NECTAR_PAGE_BITS]; if (__builtin_expect(page != nullptr && ((first ^ last) >> NECTAR_PAGE_BITS) == 0, 1)) { std::memcpy((page + ((base + inst[0].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[0].vfp.sd], 4); std::memcpy((page + ((base + inst[1].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[1].vfp.sd], 4); if constexpr ((4) > 2) { std::memcpy((page + ((base + inst[2].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[2].vfp.sd], 4); } if constexpr ((4) > 3) { std::memcpy((page + ((base + inst[3].vfp.offset) & NECTAR_PAGE_MASK)), &state_.vfp_regs[inst[3].vfp.sd], 4); } } else { FI_TAIL(TraceHandlers::S_TVstrRun4); for (int i = 0; i < (4); ++i) { CallWrite32(base + inst[i].vfp.offset, state_.vfp_regs[inst[i].vfp.sd]); } }  inst += (4) - 1; do {  FI_NEXT(); } while (0); } } // TVstrRun4
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1916(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddLsl
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm] << inst->dp.shift_imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddLsl
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1920(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1924(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { executed += inst->ticks; { ++inst; goto step_4; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipP
+__builtin_unreachable();
+step_4:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; FI_WRITE_FAST(u32, FI_TAIL(TraceHandlers::S_VstrS), addr, (state_.vfp_regs[(inst->vfp.sd)])); } do {  ++inst; } while (0); } // VstrS
+{ { do {  } while (0); (local_pc = (inst->branch.target)); executed += inst->ticks; FI_CHAIN(); } } // B
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1928(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  ++inst; } while (0); } } // LdrHImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  FI_NEXT(); } while (0); } } // TCmpImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1932(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; const u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { const u8* from = page + offset; do { std::memcpy(&state_.regs[__builtin_ctz(list)], from, 4); from += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TLdm); do { state_.regs[__builtin_ctz(list)] = CallRead32(current); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } } while (0); do {  ++inst; } while (0); } } // TLdm
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  FI_NEXT(); } while (0); } } // TStm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1936(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(reg + i, memory + i * 4, 8); } if (i < count) { std::memcpy(reg + i, memory + i * 4, 4); } } else { FI_TAIL(TraceHandlers::S_TVldm); for (u32 i = 0; i < count; ++i) { reg[i] = CallRead32(addr + i * 4); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  ++inst; } while (0); } } // TVldm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { do {  } while (0); do { const u32 count = inst->vfp.sn; const u32 base = state_.regs[inst->vfp.rn]; const bool decrement = (inst->vfp.flags & 2) != 0; const u32 addr = decrement ? base - count * 4 : base; u32* const reg = &state_.vfp_regs[inst->vfp.sd]; u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS]; const u32 offset = addr & NECTAR_PAGE_MASK; if (__builtin_expect(page != nullptr && offset + count * 4 <= NECTAR_PAGE_MASK + 1, 1)) { u8* const memory = page + offset; u32 i = 0; for (; i + 2 <= count; i += 2) { std::memcpy(memory + i * 4, reg + i, 8); } if (i < count) { std::memcpy(memory + i * 4, reg + i, 4); } } else { FI_TAIL(TraceHandlers::S_TVstm); for (u32 i = 0; i < count; ++i) { CallWrite32(addr + i * 4, reg[i]); } } if (inst->vfp.flags & 1) { state_.regs[inst->vfp.rn] = decrement ? base - count * 4 : base + count * 4; } } while (0); do {  FI_NEXT(); } while (0); } } // TVstm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1940(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { executed += inst->ticks; { ++inst; goto step_3; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipP
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1944(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); u32 value; do { const u32 access_addr = (static_cast<u32>(inst->ls.offset)); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(value), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrLit); } } while (0); state_.regs[inst->rd] = value; executed += inst->ticks; if (inst->rd == 15) { state_.thumb_mode = value & 1; (local_pc = (value & ~1u)); FI_CHAIN_INDIRECT(); } do {  } while (0); ++inst; } } // LdrLit
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1948(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u32 access_value = (state_.regs[inst->rd]); u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&access_page[access_addr & NECTAR_PAGE_MASK], &access_value, 4); } else { FI_TAIL(TraceHandlers::S_StrImm); } } while (0); do {  ++inst; } while (0); } } // StrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); u16 val; do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(val), &access_page[access_addr & NECTAR_PAGE_MASK], 2); } else { FI_TAIL(TraceHandlers::S_LdrHImm); } } while (0); state_.regs[inst->rd] = val; do {  FI_NEXT(); } while (0); } } // LdrHImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1952(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (true) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpImmBEqF
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1956(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_2; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Div(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_2; }; } while (0); } // VdivS
+__builtin_unreachable();
+step_2:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_3; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_3; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_3:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  { ++inst; goto step_4; }; } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  { ++inst; goto step_4; }; } while (0); } // VmulS
+__builtin_unreachable();
+step_4:;
+{ do {  } while (0); if (__builtin_expect((state_.fpscr & Fpu::FPSCR_VECTOR) != 0, 0)) { ExecuteVectorVfp(*inst); do {  FI_NEXT(); } while (0); }; (state_.vfp_regs[(inst->vfp.sd)] = std::bit_cast<u32>(static_cast<float>(Fpu::Mul(state_.fpscr, (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sn)])), (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])))))); do {  FI_NEXT(); } while (0); } // VmulS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1960(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddReg
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 & ~op2); do {  ++inst; } while (0); } } // TBicReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1964(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  FI_NEXT(); } while (0); } } // TAddImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1968(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { const u8 rd = inst->rd; const u8 rn = inst->dp.rn; const u32 imm3 = inst->dp.imm; u32 op1 = state_.regs[rn]; u32 result = op1 + imm3; state_.regs[rd] = result; state_.lazy_flags.op = FlagOp::Add; state_.lazy_flags.result = result; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = imm3; do {  ++inst; } while (0); } } // ThumbAddImm3
+{ do { executed += inst->ticks; if (state_.lazy_flags.IsZero()) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1972(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovImm
+{ state_.regs[14] = inst->branch.lr; executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->branch.target)); FI_DONE(); } ++inst; } while (0); } // TSeamBl
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 - op2); do {  ++inst; } while (0); } } // TSubImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  FI_NEXT(); } while (0); } } // TMovReg
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1976(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 old_nzcv = state_.lazy_flags.GetKept((inst->dp.flags & DP_KEPT_FLAGS_DEAD) != 0); bool carry = (old_nzcv >> 29) & 1; u32 op2 = GetOp2(carry); state_.regs[inst->rd] = op2; state_.lazy_flags.op = FlagOp::Mov; state_.lazy_flags.result = op2; state_.lazy_flags.shifter_carry = carry ? 1 : 0; do { if (__builtin_expect(inst->rd == 15, 0)) { u32 new_pc = state_.regs[15]; state_.thumb_mode = new_pc & 1; (local_pc = (new_pc & ~1u)); executed += inst->ticks; FI_CHAIN(); } do {  { ++inst; goto step_1; }; } while (0); } while(0); } } // MovS
+__builtin_unreachable();
+step_1:;
+{ do { if ((state_.lazy_flags.op == FlagOp::None ? CondPassed(inst->cond, state_.lazy_flags.nzcv) : CheckCondition(inst->cond))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkip
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1980(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = state_.regs[inst->fused.rm]; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) == (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } } // TCmpRegBEq
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } FI_NEXT(); } while (0); } // TSeam
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1984(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { std::memcpy(&(state_.regs[inst->rd]), &access_page[access_addr & NECTAR_PAGE_MASK], 4); } else { FI_TAIL(TraceHandlers::S_LdrImm); } } while (0); do {  ++inst; } while (0); } } // LdrImm
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  ++inst; } while (0); } } // LdrBImm
+{ { const u32 op1 = state_.regs[inst->fused.rn]; const u32 op2 = inst->fused.imm; if constexpr (false) { state_.regs[inst->rd] = op1 - op2; } if constexpr (false) { state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = op1 - op2; state_.lazy_flags.operand1 = op1; state_.lazy_flags.operand2 = op2; } do { executed += inst->ticks; if (((op1) != (op2))) { (local_pc = (inst->fused.branch_target)); FI_CHAIN(); } do {  } while (0); FI_NEXT(); } while (0); } } // TCmpImmBNe
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1988(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { float a = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sd)])); float b = (std::bit_cast<float>(state_.vfp_regs[(inst->vfp.sm)])); u32 flags = 0; if (std::isnan(a) || std::isnan(b)) { flags = 0x30000000; } else if (a == b) { flags = 0x60000000; } else if (a < b) { flags = 0x80000000; } else { flags = 0x20000000; } state_.fpscr = (state_.fpscr & 0x0FFFFFFF) | flags; } do {  ++inst; } while (0); } // VcmpS
+{ do {  } while (0); if (inst->vfp.rt == 15) { state_.lazy_flags.SetPacked(state_.fpscr); } else { state_.regs[inst->vfp.rt] = state_.fpscr; } do {  ++inst; } while (0); } // Vmrs
+{ do { executed += inst->ticks; if (CondPassed(inst->cond, state_.lazy_flags.nzcv)) { (local_pc = (inst->branch.target)); FI_CHAIN(); } do {  } while (0); ++inst; } while (0); } // TCondBP
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  ++inst; } while (0); } // VldrS
+{ do {  } while (0); { u32 addr = state_.regs[inst->vfp.rn] + inst->vfp.offset; (state_.vfp_regs[(inst->vfp.sd)] = (FI_READ_FAST(u32, FI_TAIL(TraceHandlers::S_VldrS), addr))); } do {  FI_NEXT(); } while (0); } // VldrS
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1992(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ { do {  } while (0); const u32 base = state_.regs[inst->lsm.rn]; u32 current = base + inst->lsm.base_off; u32 list = inst->lsm.reg_list; u8* const page = local_page_ptrs[current >> NECTAR_PAGE_BITS]; const u32 offset = current & NECTAR_PAGE_MASK; if (__builtin_expect( page != nullptr && offset + inst->lsm.count * 4u <= NECTAR_PAGE_MASK + 1, 1)) { u8* to = page + offset; do { std::memcpy(to, &state_.regs[__builtin_ctz(list)], 4); to += 4; list &= list - 1; } while (list != 0); } else { FI_TAIL(TraceHandlers::S_TStm); do { CallWrite32(current, state_.regs[__builtin_ctz(list)]); current += 4; list &= list - 1; } while (list != 0); } if (inst->lsm.flags & 1) { state_.regs[inst->lsm.rn] = base + inst->lsm.wb_delta; } do {  ++inst; } while (0); } } // TStm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); state_.regs[inst->rd] = (op2); do {  ++inst; } while (0); } } // TMovReg
+{ { do {  } while (0); do { const u32 access_addr = (state_.regs[inst->ls.rn] + inst->ls.offset); const u8* access_page = local_page_ptrs[access_addr >> NECTAR_PAGE_BITS]; if (__builtin_expect(access_page != nullptr, 1)) { (state_.regs[inst->rd]) = access_page[access_addr & NECTAR_PAGE_MASK]; } else { FI_TAIL(TraceHandlers::S_LdrBImm); } } while (0); do {  FI_NEXT(); } while (0); } } // LdrBImm
+
+__builtin_unreachable();
+}
+u64 FI_ABI TraceHandlers::P_1996(FI_PARAMETERS) {
+[[maybe_unused]] u32 local_pc = state_.regs[15];
+{ executed += inst->ticks; do {  if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->imm32)); FI_DONE(); } ++inst; } while (0); } // TSeam
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead8(addr); do {  ++inst; } while (0); } } // TLdrBPost
+{ { do {  } while (0); const u32 op2 = (inst->dp.imm); const u32 op1 = state_.regs[inst->dp.rn]; u32 result; do { (result) = ((op1) - (op2)); state_.lazy_flags.op = FlagOp::Sub; state_.lazy_flags.result = (result); state_.lazy_flags.operand1 = (op1); state_.lazy_flags.operand2 = (op2); } while (0); if constexpr (false) { state_.regs[inst->rd] = result; } do {  ++inst; } while (0); } } // TCmpImm
+{ { do {  } while (0); const u32 op2 = (state_.regs[inst->dp.rm]); const u32 op1 = state_.regs[inst->dp.rn]; state_.regs[inst->rd] = (op1 + op2); do {  ++inst; } while (0); } } // TAddReg
+{ do { if (((state_.lazy_flags.operand1) <= (state_.lazy_flags.operand2))) { executed += inst->ticks; { ++inst; goto step_5; }; } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSLs
+__builtin_unreachable();
+step_5:;
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; state_.regs[inst->rd] = CallRead8(addr); do {  ++inst; } while (0); } } // TLdrBPost
+{ { do {  } while (0); const u32 addr = state_.regs[inst->ls.rn]; state_.regs[inst->ls.rn] = addr + inst->ls.offset; CallWrite8(addr, static_cast<u8>(state_.regs[inst->rd])); do {  ++inst; } while (0); } } // TStrBPost
+{ do { if (((state_.lazy_flags.operand1) < (state_.lazy_flags.operand2))) { executed += inst->ticks; FI_NEXT(); } executed += inst->skip.fail_ticks; if (__builtin_expect(executed >= budget, 0)) { (local_pc = (inst->skip.next_pc)); FI_DONE(); } inst += inst->skip.count; do { ++inst; FI_DISPATCH(); } while (0); } while (0); } // TSkipSCc
 
 __builtin_unreachable();
 }

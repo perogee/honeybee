@@ -580,6 +580,11 @@ void CellInput::FindPressed() {
             mine.active[kind] =
                 interaction.kind == InteractionKind::Toggle ? mine.on : mine.until[kind] > time;
         }
+        // A trackpad's on-touch lasts until the ball stops.
+        if (honeycomb.cells[i].type == CellType::TrackpadJoystick &&
+            (mine.speed_x != 0 || mine.speed_y != 0) && Find(i, InteractionKind::Press)) {
+            mine.active[static_cast<std::size_t>(InteractionKind::Press)] = true;
+        }
     }
     for (const auto& [id, finger] : fingers) {
         if (finger.cell && finger.active) {
@@ -588,8 +593,9 @@ void CellInput::FindPressed() {
         if (finger.held) {
             auto& active = memory[*finger.cell].active;
             active[static_cast<std::size_t>(InteractionKind::Drag)] = true;
-            // A smart joystick presses its buttons too while it's touched.
-            if (honeycomb.cells[*finger.cell].type == CellType::SmartJoystick) {
+            // A smart joystick, touch region or trackpad presses its buttons too while it's
+            // touched.
+            if (Find(*finger.cell, InteractionKind::Press)) {
                 active[static_cast<std::size_t>(InteractionKind::Press)] = true;
             }
             continue;

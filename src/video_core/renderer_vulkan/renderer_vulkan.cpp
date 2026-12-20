@@ -2042,7 +2042,9 @@ void RendererVulkan::SwapBuffers() {
     }
 #endif
     if (!screenRendered) {
-        scheduler.Finish();
+        // Hands the work to the GPU like a shown frame does. Waiting for it here held the game
+        // back on every frame it repeated, a few milliseconds each.
+        scheduler.Flush();
     }
 
     system.perf_stats->EndSwap();

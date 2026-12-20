@@ -47,8 +47,20 @@ s64 Timing::GenerateBaseTicks() {
 }
 
 void Timing::UpdateClockSpeed(u32 cpu_clock_percentage) {
+    clock_percentage = cpu_clock_percentage;
+    ApplyClockSpeed();
+}
+
+void Timing::SetNew3dsFastMode(bool enable) {
+    new3ds_fast_mode = enable;
+    ApplyClockSpeed();
+}
+
+void Timing::ApplyClockSpeed() {
+    const u64 percentage = u64{clock_percentage} * (new3ds_fast_mode ? 3 : 1);
     for (auto& timer : timers) {
-        timer->cpu_clock_scale = 100.0 / cpu_clock_percentage;
+        timer->cpu_clock_percentage = percentage;
+        timer->tick_remainder = 0;
     }
 }
 
@@ -179,7 +191,11 @@ u64 Timing::Timer::GetTicks() const {
 }
 
 void Timing::Timer::AddTicks(u64 ticks) {
-    downcount -= static_cast<u64>(ticks * cpu_clock_scale);
+    // Exact however the cycles are split: the JIT and Nectar count them in different pieces, and
+    // rounding each piece made their time drift apart whenever the clock wasn't 100%.
+    const u64 hundredths = ticks * 100 + tick_remainder;
+    downcount -= static_cast<s64>(hundredths / cpu_clock_percentage);
+    tick_remainder = hundredths % cpu_clock_percentage;
 }
 
 u64 Timing::Timer::GetIdleTicks() const {
@@ -268,7 +284,10 @@ s64 Timing::Timer::GetDowncount() const {
 }
 
 u64 Timing::Timer::GetTicksLeftInSlice() const {
-    return static_cast<u64>(std::ceil(std::max<s64>(downcount, 0) / cpu_clock_scale));
+    // The fewest cycles that use up the slice
+    const s64 left = std::max<s64>(downcount, 0);
+    return left == 0 ? 0
+                     : (static_cast<u64>(left) * cpu_clock_percentage - tick_remainder + 99) / 100;
 }
 
 } // namespace Core

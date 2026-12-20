@@ -121,6 +121,8 @@ struct PerfCounters {
      * JIT cache clears / range invalidations (+ bytes), and time in core timing event handlers.
      */
     std::atomic<u64> jit_run_us{0};
+    std::atomic<u64> jit_run_core1_us{0}; ///< The part of jit_run_us on the second core
+    std::atomic<u64> jit_run_core2_us{0}; ///< And on the New 3DS's third core
     std::atomic<u64> jit_cache_clears{0};
     std::atomic<u64> jit_invalidations{0};
     std::atomic<u64> jit_invalidated_bytes{0};
@@ -151,6 +153,8 @@ struct PerfCounters {
     std::atomic<u64> aot_adopt_us{0};
     std::atomic<u64> aot_idle_adopt_us{0}; ///< Adoption in the frame limiter's idle time.
     std::atomic<u64> nectar_lookups{0};    ///< Exits whose next trace had to be searched for.
+    std::atomic<u64> nectar_builds{0};     ///< Traces built while the game runs (not at boot)
+    std::atomic<u64> nectar_build_ns{0};   ///< Time for those, in nanoseconds
     /// Time (us) spent blocked waiting for the Vulkan worker thread or the GPU.
     std::atomic<u64> vk_wait_us{0};
     /**
@@ -224,6 +228,8 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(gsp_gpu_us);
     HONEYBEE_PERF_COUNTER(swap_us);
     HONEYBEE_PERF_COUNTER(jit_run_us);
+    HONEYBEE_PERF_COUNTER(jit_run_core1_us);
+    HONEYBEE_PERF_COUNTER(jit_run_core2_us);
     HONEYBEE_PERF_COUNTER(jit_cache_clears);
     HONEYBEE_PERF_COUNTER(jit_invalidations);
     HONEYBEE_PERF_COUNTER(jit_invalidated_bytes);
@@ -244,6 +250,8 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(aot_adopt_us);
     HONEYBEE_PERF_COUNTER(aot_idle_adopt_us);
     HONEYBEE_PERF_COUNTER(nectar_lookups);
+    HONEYBEE_PERF_COUNTER(nectar_builds);
+    HONEYBEE_PERF_COUNTER(nectar_build_ns);
     HONEYBEE_PERF_COUNTER(vk_wait_us);
     HONEYBEE_PERF_COUNTER(gpu_us);
     HONEYBEE_PERF_COUNTER(worker_wait_us);

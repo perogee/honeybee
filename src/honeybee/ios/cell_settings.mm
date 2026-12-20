@@ -449,8 +449,8 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                       }];
             [self fillTapAndHold];
         }
-        if (type == CellType::SmartJoystick) {
-            [self fillTouchModifier];
+        if (type != CellType::TrackpadJoystick) {
+            [self fillOnTouch];
         }
         return;
     }
@@ -535,24 +535,34 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
 }
 
 /// The one tap modifier of a touch region or trackpad: the second touch of a double tap also
-/// presses buttons while it's held, or switches them.
+/// presses buttons while it's held or switches them, or touching it presses them (on-touch).
 - (void)fillTapAndHold {
     using Kind = InteractionKind;
     __weak CellSettings* weak_self = self;
-    const std::optional<Kind> tap = FindRoots(_cell, Kind::Toggle)      ? Kind::Toggle
+    const std::optional<Kind> tap = FindRoots(_cell, Kind::Press)       ? Kind::Press
+                                    : FindRoots(_cell, Kind::Toggle)    ? Kind::Toggle
                                     : FindRoots(_cell, Kind::DoubleTap) ? Kind::DoubleTap
                                                                         : _newTap;
     if (!tap) {
         UITableViewCell* add = [self cellWithText:@"Tap Modifier" detail:nil];
         add.imageView.image = [UIImage systemImageNamed:@"plus"];
+        __weak UITableViewCell* weak_add = add;
         [self addRowTo:[self addSection:nil footer:nil]
                   cell:add
                 tapped:^{
-                  [weak_self showNewTap:Kind::DoubleTap];
+                  [weak_self ask:@[ @"Tap and Hold", @"On-Touch" ]
+                            from:weak_add
+                            then:^(NSUInteger chosen) {
+                              [weak_self showNewTap:chosen == 1 ? Kind::Press : Kind::DoubleTap];
+                            }];
                 }];
         return;
     }
     const Kind kind = *tap;
+    if (kind == Kind::Press) {
+        [self addOnTouch];
+        return;
+    }
     RowsSection* section = [self addSection:@"Tap and Hold" footer:nil];
     [self addChoiceTo:section
               choices:@[ @"Press", @"Toggle" ]
@@ -583,12 +593,12 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
             }];
 }
 
-/// The buttons a smart joystick presses as well while it's touched
-- (void)fillTouchModifier {
+/// A smart or static joystick's one tap modifier: on-touch
+- (void)fillOnTouch {
     using Kind = InteractionKind;
     __weak CellSettings* weak_self = self;
     if (!FindRoots(_cell, Kind::Press) && _newTap != Kind::Press) {
-        UITableViewCell* add = [self cellWithText:@"Touch Modifier" detail:nil];
+        UITableViewCell* add = [self cellWithText:@"Tap Modifier" detail:nil];
         add.imageView.image = [UIImage systemImageNamed:@"plus"];
         [self addRowTo:[self addSection:nil footer:nil]
                   cell:add
@@ -597,21 +607,15 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                 }];
         return;
     }
-    RowsSection* section = [self addSection:@"Touch Modifier" footer:nil];
-    std::vector<Root> buttons;
-    if (const std::vector<Root>* const roots = FindRoots(_cell, Kind::Press)) {
-        std::ranges::copy_if(*roots, std::back_inserter(buttons),
-                             [](const Root& root) { return root.kind == RootKind::Button; });
-    }
-    UITableViewCell* row =
-        [self cellWithText:@"Buttons"
-                    detail:buttons.empty() ? nil : @(Honeybee::Describe(buttons).c_str())];
-    row.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    [self addRowTo:section
-              cell:row
-            tapped:^{
-              [weak_self chooseButtons:Kind::Press title:@"Touch Modifier"];
-            }];
+    [self addOnTouch];
+}
+
+/// Buttons or a macro that go off the moment the cell is touched
+- (void)addOnTouch {
+    using Kind = InteractionKind;
+    __weak CellSettings* weak_self = self;
+    RowsSection* section = [self addSection:@"On-Touch" footer:nil];
+    [self addInputsTo:section kind:Kind::Press];
     UITableViewCell* remove = [self cellWithText:@"Remove" detail:nil];
     remove.textLabel.textColor = UIColor.systemRedColor;
     [self addRowTo:section
@@ -696,11 +700,17 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
     const bool macro = HasMacro(roots);
     const bool buttons = !macro && HasButtons(roots);
     const bool touch = !macro && !buttons && HasTouch(roots);
-    const bool main = kind == InteractionKind::Press || kind == InteractionKind::Toggle;
+    // A joystick, touch region or trackpad that presses on touch is already being touched.
+    const bool on_touch = kind == InteractionKind::Press && Honeybee::KeepsDrag(_cell.type);
+    NSString* const title = on_touch ? @"On-Touch" : NameOf(kind);
+    const bool main =
+        !on_touch && (kind == InteractionKind::Press || kind == InteractionKind::Toggle);
     const bool none = std::ranges::find(roots, RootKind::Itself, &Root::kind) != roots.end();
     // A toggle can't play a macro, because it doesn't end.
-    NSMutableArray<NSString*>* choices =
-        [NSMutableArray arrayWithObjects:@"Touchscreen", @"Controller", nil];
+    NSMutableArray<NSString*>* choices = on_touch
+                                             ? [NSMutableArray arrayWithObject:@"Controller"]
+                                             : [NSMutableArray arrayWithObjects:@"Touchscreen",
+                                                                                @"Controller", nil];
     if (kind != InteractionKind::Toggle) {
         [choices addObject:@"Macro"];
     }
@@ -712,16 +722,17 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                              : macro        ? @"Macro"
                              : main && none ? @"None"
                                             : nil;
+    const NSUInteger place = chosen ? [choices indexOfObject:chosen] : NSNotFound;
     [self addChoiceTo:section
               choices:choices
-               chosen:chosen ? static_cast<NSInteger>([choices indexOfObject:chosen])
-                             : UISegmentedControlNoSegment
+               chosen:place != NSNotFound ? static_cast<NSInteger>(place)
+                                          : UISegmentedControlNoSegment
               changed:^(NSInteger index) {
                 NSString* const choice = choices[static_cast<NSUInteger>(index)];
                 if ([choice isEqualToString:@"Touchscreen"]) {
                     [weak_self chooseSpot:kind];
                 } else if ([choice isEqualToString:@"Controller"]) {
-                    [weak_self chooseButtons:kind];
+                    [weak_self chooseButtons:kind title:title];
                 } else {
                     const bool is_macro = [choice isEqualToString:@"Macro"];
                     [weak_self
@@ -752,7 +763,7 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
               if (touch) {
                   [weak_self chooseSpot:kind];
               } else {
-                  [weak_self chooseButtons:kind];
+                  [weak_self chooseButtons:kind title:title];
               }
             }];
 }

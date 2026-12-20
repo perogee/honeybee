@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 #include "common/atomic_ops.h"
 #include "common/logging/log.h"
@@ -173,6 +174,12 @@ void ARM_Nectar::ExecuteVectorVfp(const DecodedInst& inst) {
 
 void ARM_Nectar::Run() {
     VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.jit_run_us};
+    std::optional<VideoCore::ScopedPerfTimer> core_timer;
+    if (GetID() == 1) {
+        core_timer.emplace(VideoCore::g_perf_counters.jit_run_core1_us);
+    } else if (GetID() == 2) {
+        core_timer.emplace(VideoCore::g_perf_counters.jit_run_core2_us);
+    }
     halted_ = false;
     host_fp_mode_ = Fpu::HostMode();
     Fpu::SetHostMode(Fpu::GuestMode(state_.fpscr));
@@ -198,7 +205,7 @@ void ARM_Nectar::Run() {
                 LOG_ERROR(Core_ARM11, "PC {:08X} in unmapped memory (thumb={}, lr={:08X})", pc,
                           state_.thumb_mode, state_.regs[14]);
             }
-            timer->AddTicks(static_cast<u64>(std::max<s64>(timer->GetDowncount(), 0)));
+            timer->AddTicks(timer->GetTicksLeftInSlice());
             break;
         }
 

@@ -230,6 +230,13 @@ void SetRoots(Cell& cell, InteractionKind kind, std::vector<Root> roots) {
         } else if (kind == InteractionKind::DoubleTap || kind == InteractionKind::TripleTap) {
             remove(InteractionKind::Toggle);
         }
+        // A touch region or trackpad has one tap modifier: tap and hold, or on-touch.
+        if ((cell.type == CellType::TouchRegion || cell.type == CellType::TrackpadJoystick) &&
+            kind != InteractionKind::Drag) {
+            remove(InteractionKind::Press);
+            remove(InteractionKind::DoubleTap);
+            remove(InteractionKind::Toggle);
+        }
         cell.interactions.push_back({kind, std::move(roots)});
         std::ranges::sort(cell.interactions, {}, &Interaction::kind);
     } else if (cell.interactions.empty() && cell.type != CellType::Button &&

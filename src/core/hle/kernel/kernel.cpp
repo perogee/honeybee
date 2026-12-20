@@ -171,12 +171,15 @@ void KernelSystem::ResetThreadIDs() {
     next_thread_id = 0;
 }
 
+void KernelSystem::SetRunning804MHz(bool enable) {
+    running_804MHz = enable;
+    // Without it, a game made for the New 3DS has a third of the time it expects. It shows fewer
+    // pictures whenever it has more to do, like when something new appears.
+    timing.SetNew3dsFastMode(enable);
+}
+
 void KernelSystem::UpdateCPUAndMemoryState(u64 title_id, MemoryMode memory_mode,
                                            New3dsHwCapabilities n3ds_hw_cap) {
-    if (Settings::values.is_new_3ds) {
-        SetRunning804MHz(n3ds_hw_cap.enable_804MHz_cpu);
-    }
-
     u32 tid_high = static_cast<u32>(title_id >> 32);
 
     constexpr u32 TID_HIGH_APPLET = 0x00040030;
@@ -185,6 +188,10 @@ void KernelSystem::UpdateCPUAndMemoryState(u64 title_id, MemoryMode memory_mode,
     // PM only updates the reported memory for normal applications.
     // TODO(PabloMK7): Using the title ID is not correct, but close enough.
     if (tid_high != TID_HIGH_APPLET && tid_high != TID_HIGH_SYSMODULE) {
+        // An applet that opens over the game doesn't change the game's clock.
+        if (Settings::values.is_new_3ds) {
+            SetRunning804MHz(n3ds_hw_cap.enable_804MHz_cpu);
+        }
         UpdateReportedMemory(memory_mode, n3ds_hw_cap.memory_mode);
     }
 }
@@ -232,6 +239,9 @@ void KernelSystem::serialize(Archive& ar, const unsigned int) {
     ar & next_thread_id;
     ar & memory_mode;
     ar & running_804MHz;
+    if (Archive::is_loading::value) {
+        timing.SetNew3dsFastMode(running_804MHz);
+    }
     ar & main_thread_extended_sleep;
     // Deliberately don't include debugger info to allow debugging through loads
 

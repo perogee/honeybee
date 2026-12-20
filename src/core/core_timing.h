@@ -235,9 +235,11 @@ public:
         s64 executed_ticks = 0;
         u64 idled_cycles = 0;
 
-        // Stores a scaling for the internal clockspeed. Changing this number results in
-        // under/overclocking the guest cpu
-        double cpu_clock_scale = 1.0;
+        // The guest CPU's speed in percent: 100 is the original 3DS, more or less under- or
+        // overclocks it.
+        u64 cpu_clock_percentage = 100;
+        // What AddTicks couldn't count yet: a share of a tick, in hundredths of a CPU cycle.
+        u64 tick_remainder = 0;
 
         template <class Archive>
         void serialize(Archive& ar, const unsigned int) {
@@ -284,6 +286,9 @@ public:
      */
     void UpdateClockSpeed(u32 cpu_clock_percentage);
 
+    /// A game made for the New 3DS can ask for its 804 MHz, three times the usual clock.
+    void SetNew3dsFastMode(bool enable);
+
     std::chrono::microseconds GetGlobalTimeUs() const;
 
     std::shared_ptr<Timer> GetTimer(std::size_t cpu_id);
@@ -308,6 +313,10 @@ private:
     // destructor side effects.
     bool event_queue_locked = false;
 
+    u32 clock_percentage = 100;  ///< The user's setting
+    bool new3ds_fast_mode = false;
+    void ApplyClockSpeed();
+
     template <class Archive>
     void serialize(Archive& ar, const unsigned int file_version) {
         // event_types set during initialization of other things
@@ -315,6 +324,7 @@ private:
         ar & current_timer;
         if (Archive::is_loading::value) {
             event_queue_locked = true;
+            ApplyClockSpeed(); // The kernel sets the fast mode again when it loads.
         }
     }
     friend class boost::serialization::access;

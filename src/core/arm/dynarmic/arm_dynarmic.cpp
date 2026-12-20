@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -179,8 +180,8 @@ public:
         parent.GetTimer().AddTicks(ticks);
     }
     std::uint64_t GetTicksRemaining() override {
-        s64 ticks = parent.GetTimer().GetDowncount();
-        return static_cast<u64>(ticks <= 0 ? 0 : ticks);
+        // In CPU cycles, like Nectar's budget, so both stop in the same places at any clock.
+        return parent.GetTimer().GetTicksLeftInSlice();
     }
     std::uint64_t GetTicksForCode(bool is_thumb, VAddr, std::uint32_t instruction) override {
         return Core::TicksForInstruction(is_thumb, instruction);
@@ -354,6 +355,12 @@ void ARM_Dynarmic::Run() {
 
     {
         VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.jit_run_us};
+        std::optional<VideoCore::ScopedPerfTimer> core_timer;
+        if (GetID() == 1) {
+            core_timer.emplace(VideoCore::g_perf_counters.jit_run_core1_us);
+        } else if (GetID() == 2) {
+            core_timer.emplace(VideoCore::g_perf_counters.jit_run_core2_us);
+        }
         jit->Run();
     }
     PublishCompileStats();

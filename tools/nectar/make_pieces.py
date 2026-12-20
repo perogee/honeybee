@@ -85,8 +85,8 @@ def to_function_body(name, body, fast, after):
     """Replaces what differs between the dispatch loop and functions."""
     slow = f"FI_TAIL(TraceHandlers::S_{name})"
     if fast and name in ONE_ACCESS:
-        body = re.sub(r"\([^;]*\) = memory_\.Read\d+\(_addr\);", slow + ";", body)
-        body = re.sub(r"memory_\.Write\d+\(_addr, _val\);", slow + ";", body)
+        body = re.sub(r"\([^;]*\) = memory_\.Read\d+\((?:access)?_addr\);", slow + ";", body)
+        body = re.sub(r"memory_\.Write\d+\((?:access)?_addr, (?:_val|access_value)\);", slow + ";", body)
         body = re.sub(r"\bMem(Read|Write)(\d+)\(",
                       lambda m: f"FI_{m[1].upper()}_FAST(u{m[2]}, {slow}, ", body)
     else:
