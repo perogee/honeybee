@@ -127,6 +127,9 @@ void RenderManager::BeginRendering(const RenderPass& new_pass) {
              query});
         log_draws = 1;
         if (query >= 0) {
+            // Each logged pass gets a command buffer of its own: Apple GPUs only take timestamps
+            // where a command buffer starts and ends, so ones around a pass inside it read 0.
+            scheduler.Flush();
             scheduler.Record([pool = *log_pool, query](vk::CommandBuffer cmdbuf) {
                 cmdbuf.resetQueryPool(pool, query, 2);
                 cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, pool, query);
@@ -223,6 +226,12 @@ void RenderManager::EndRendering() {
     images = {};
     aspects = {};
     shadow_rendering = false;
+
+    if (log_query >= 0) { // TEMP: ends the logged pass's own command buffer
+        scheduler.Flush();
+        num_draws = 0;
+        return;
+    }
 
     // The Mali guide recommends flushing at the end of each major renderpass
     // Testing has shown this has a significant effect on rendering performance
