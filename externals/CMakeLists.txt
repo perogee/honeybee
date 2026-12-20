@@ -113,6 +113,11 @@ if ("arm64" IN_LIST ARCHITECTURE AND ENABLE_JIT)
     endif()
 endif()
 
+# robin-map (comes with dynarmic, but video_core needs it without the JITs too)
+if (NOT ENABLE_JIT AND NOT TARGET tsl::robin_map)
+    add_subdirectory(dynarmic/externals/robin-map EXCLUDE_FROM_ALL)
+endif()
+
 # Dynarmic
 if (("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE) AND ENABLE_JIT)
     if(USE_SYSTEM_DYNARMIC)
