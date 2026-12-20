@@ -46,15 +46,18 @@ bool RightEyeDisabler::ShouldAllowCmdQueueTrigger(PAddr addr, u32 size) {
     cmd_trigger_blocked = false;
     return true;
 }
-bool RightEyeDisabler::ShouldAllowDisplayTransfer(PAddr src_address, size_t size) {
+bool RightEyeDisabler::ShouldAllowDisplayTransfer(PAddr src_address, size_t size,
+                                                  u32 output_size) {
     if (!enabled || !enable_for_frame)
         return true;
 
     if (size >= 400 && !top_screen_blocked) {
         if (top_screen_transfered && src_address == top_screen_buf) {
             // The picture's buffer again: the right eye, or something else that's drawn there.
+            // The right eye is copied like the left one; a copy of another size (FE Warriors
+            // draws the lower screen in the same buffer, at the same viewport) isn't it.
             const bool was_blocking = right_eye_follows;
-            right_eye_follows = !other_drawing;
+            right_eye_follows = !other_drawing && output_size == top_screen_output;
             top_screen_blocked = true; // Whatever comes next stays.
             if (was_blocking && right_eye_follows) {
                 return false;
@@ -63,6 +66,7 @@ bool RightEyeDisabler::ShouldAllowDisplayTransfer(PAddr src_address, size_t size
                    std::find(top_screen_bufs.begin(), top_screen_bufs.end(), src_address) !=
                        top_screen_bufs.end()) {
             top_screen_buf = src_address;
+            top_screen_output = output_size;
             top_screen_transfered = true;
         }
     }
