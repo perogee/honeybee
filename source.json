@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.21",
-          "buildVersion": "1.0.21",
-          "date": "2026-12-19T10:41:20Z",
-          "localizedDescription": "Trackpad, touch region and joystick settings fix\n\n- Adding a tap modifier to a trackpad or touch region no longer removes its stick or touch, and changing the stick keeps the modifier\n- The same for a smart joystick's Touch Modifier\n- Honeycombs that lost their stick this way get it back when they load\n- Smoother frame pacing on Windows",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.21/Honeybee.ipa",
-          "size": 10027009,
+          "version": "1.0.22",
+          "buildVersion": "1.0.22",
+          "date": "2026-12-20T03:39:37Z",
+          "localizedDescription": "New 3DS speed, faster game code, On-Touch\n\n- Games made for the New 3DS now run at the faster speed they ask for, so Xenoblade Chronicles 3D and others stutter much less when something new appears\n- Game code runs faster: 2,000 prebuilt pieces instead of 500\n- Frames the game repeats no longer hold it back\n- Joysticks, touch regions and trackpads have a new tap modifier, On-Touch: buttons or a macro go off the moment you touch them, and on a trackpad they stay pressed until it stops rolling",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.22/Honeybee.ipa",
+          "size": 10256496,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.21",
-      "versionDate": "2026-12-19T10:41:20Z",
-      "versionDescription": "Trackpad, touch region and joystick settings fix\n\n- Adding a tap modifier to a trackpad or touch region no longer removes its stick or touch, and changing the stick keeps the modifier\n- The same for a smart joystick's Touch Modifier\n- Honeycombs that lost their stick this way get it back when they load\n- Smoother frame pacing on Windows",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.21/Honeybee.ipa",
-      "size": 10027009
+      "version": "1.0.22",
+      "versionDate": "2026-12-20T03:39:37Z",
+      "versionDescription": "New 3DS speed, faster game code, On-Touch\n\n- Games made for the New 3DS now run at the faster speed they ask for, so Xenoblade Chronicles 3D and others stutter much less when something new appears\n- Game code runs faster: 2,000 prebuilt pieces instead of 500\n- Frames the game repeats no longer hold it back\n- Joysticks, touch regions and trackpads have a new tap modifier, On-Touch: buttons or a macro go off the moment you touch them, and on a trackpad they stay pressed until it stops rolling",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.22/Honeybee.ipa",
+      "size": 10256496
     }
   ],
   "news": []
