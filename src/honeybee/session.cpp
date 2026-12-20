@@ -534,6 +534,11 @@ void ApplySettings(const Options& options) {
     values.use_cpu_jit = options.use_jit;
     values.use_shader_jit = options.use_jit;
     values.graphics_api = Settings::GraphicsAPI::Vulkan;
+    // TEMP test switch: HONEYBEE_FRAME_LIMIT=<percent> sets the speed target, e.g. a little above
+    // the screen's 60 Hz so the display's refresh paces the frames.
+    if (const char* limit = std::getenv("HONEYBEE_FRAME_LIMIT"); limit && *limit) {
+        values.frame_limit = std::strtod(limit, nullptr);
+    }
     values.resolution_factor = options.resolution;
     // Phones can't show the 3DS's 3D, so games only draw one picture.
     values.render_3d = Settings::StereoRenderOption::Off;
