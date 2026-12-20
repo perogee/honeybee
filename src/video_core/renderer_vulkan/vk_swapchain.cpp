@@ -3,6 +3,8 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstdio>  // TEMP
+#include <cstdlib> // TEMP
 #include <limits>
 #include "common/logging/log.h"
 #include "common/microprofile.h"
@@ -119,7 +121,11 @@ bool Swapchain::AcquireNextImage() {
 }
 
 void Swapchain::Present() {
+    // TEMP shown log (HONEYBEE_SHOWN_LOG=<file>): when each picture was actually shown.
+    const vk::PresentTimeGOOGLE present_time = {.presentID = ++present_id, .desiredPresentTime = 0};
+    const vk::PresentTimesInfoGOOGLE present_times = {.swapchainCount = 1, .pTimes = &present_time};
     const vk::PresentInfoKHR present_info = {
+        .pNext = instance.HasDisplayTiming() ? &present_times : nullptr,
         .waitSemaphoreCount = 1,
         .pWaitSemaphores = &present_ready[image_index],
         .swapchainCount = 1,
@@ -142,6 +148,37 @@ void Swapchain::Present() {
     }
 
     frame_index = (frame_index + 1) % image_count;
+
+    if (instance.HasDisplayTiming()) { // TEMP
+        if (!present_log) {
+            present_log = std::fopen(std::getenv("HONEYBEE_SHOWN_LOG"), "w");
+            if (present_log) {
+                u64 refresh = 0;
+                try {
+                    refresh = instance.GetDevice()
+                                  .getRefreshCycleDurationGOOGLE(swapchain)
+                                  .refreshDuration;
+                } catch (const vk::SystemError&) {
+                }
+                std::fprintf(present_log, "# refresh_ns %llu\nid,desired,actual,earliest,margin\n",
+                             static_cast<unsigned long long>(refresh));
+            }
+        }
+        if (present_log) {
+            try {
+                for (const auto& t :
+                     instance.GetDevice().getPastPresentationTimingGOOGLE(swapchain)) {
+                    std::fprintf(present_log, "%u,%llu,%llu,%llu,%llu\n", t.presentID,
+                                 static_cast<unsigned long long>(t.desiredPresentTime),
+                                 static_cast<unsigned long long>(t.actualPresentTime),
+                                 static_cast<unsigned long long>(t.earliestPresentTime),
+                                 static_cast<unsigned long long>(t.presentMargin));
+                }
+                std::fflush(present_log);
+            } catch (const vk::SystemError&) {
+            }
+        }
+    }
 }
 
 void Swapchain::FindPresentFormat() {

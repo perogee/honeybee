@@ -467,6 +467,9 @@ bool Instance::CreateDevice() {
     image_format_list = add_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
     shader_stencil_export = add_extension(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
     external_memory_host = add_extension(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+    // TEMP: only for the present log, so normal runs keep the same extensions.
+    display_timing = std::getenv("HONEYBEE_SHOWN_LOG") != nullptr &&
+                     add_extension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
     tooling_info = add_extension(VK_EXT_TOOLING_INFO_EXTENSION_NAME, is_moltenvk,
                                  "function pointer is not exposed by MoltenVK");
     const bool has_timeline_semaphores =

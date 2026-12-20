@@ -66,6 +66,8 @@
     </array>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.games</string>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
     <key>GCSupportsGameMode</key>
     <true/>
     <key>LSSupportsGameMode</key>

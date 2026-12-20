@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdio> // TEMP
 #include <mutex>
 #include <vector>
 #include "common/common_types.h"
@@ -107,6 +108,8 @@ private:
     u32 frame_index = 0;
     bool needs_recreation = true;
     bool low_refresh_rate;
+    u32 present_id = 0; ///< TEMP: for the present log
+    std::FILE* present_log = nullptr;
 };
 
 } // namespace Vulkan
