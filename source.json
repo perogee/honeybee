@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.22",
-          "buildVersion": "1.0.22",
-          "date": "2026-12-20T03:39:37Z",
-          "localizedDescription": "New 3DS speed, faster game code, On-Touch\n\n- Games made for the New 3DS now run at the faster speed they ask for, so Xenoblade Chronicles 3D and others stutter much less when something new appears\n- Game code runs faster: 2,000 prebuilt pieces instead of 500\n- Frames the game repeats no longer hold it back\n- Joysticks, touch regions and trackpads have a new tap modifier, On-Touch: buttons or a macro go off the moment you touch them, and on a trackpad they stay pressed until it stops rolling",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.22/Honeybee.ipa",
-          "size": 10256496,
+          "version": "1.0.23",
+          "buildVersion": "1.0.23",
+          "date": "2026-12-20T17:11:31Z",
+          "localizedDescription": "Lighter top screen, Fire Emblem Warriors outlines, cheats from other emulators\n\n- Games that draw the hidden right eye no longer spend time on it, and still run with the same timing as on a 3DS\n- Fire Emblem Warriors draws the outlines around its characters, without stray lines through them and without the outlines trailing behind\n- Cheats switched on in Citra or Azahar cheat files load as switched on\n- Smaller app: the iPhone build leaves out the JIT compilers, which iOS doesn't let it use\n- The app tells iOS it is a game",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.23/Honeybee.ipa",
+          "size": 9620780,
           "minOSVersion": "14.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.22",
-      "versionDate": "2026-12-20T03:39:37Z",
-      "versionDescription": "New 3DS speed, faster game code, On-Touch\n\n- Games made for the New 3DS now run at the faster speed they ask for, so Xenoblade Chronicles 3D and others stutter much less when something new appears\n- Game code runs faster: 2,000 prebuilt pieces instead of 500\n- Frames the game repeats no longer hold it back\n- Joysticks, touch regions and trackpads have a new tap modifier, On-Touch: buttons or a macro go off the moment you touch them, and on a trackpad they stay pressed until it stops rolling",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.22/Honeybee.ipa",
-      "size": 10256496
+      "version": "1.0.23",
+      "versionDate": "2026-12-20T17:11:31Z",
+      "versionDescription": "Lighter top screen, Fire Emblem Warriors outlines, cheats from other emulators\n\n- Games that draw the hidden right eye no longer spend time on it, and still run with the same timing as on a 3DS\n- Fire Emblem Warriors draws the outlines around its characters, without stray lines through them and without the outlines trailing behind\n- Cheats switched on in Citra or Azahar cheat files load as switched on\n- Smaller app: the iPhone build leaves out the JIT compilers, which iOS doesn't let it use\n- The app tells iOS it is a game",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.23/Honeybee.ipa",
+      "size": 9620780
     }
   ],
   "news": []
