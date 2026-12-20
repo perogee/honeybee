@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
@@ -479,6 +480,7 @@ bool IsGame(NSString* name) {
 @implementation GameListController {
     NSArray<NSString*>* _games;
     bool _askedOnline; ///< This time the app runs
+    bool _autoplayed;
 }
 
 - (void)viewDidLoad {
@@ -510,6 +512,16 @@ bool IsGame(NSString* name) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    // For tests over the cable: HONEYBEE_AUTOPLAY names a game in Games, which starts right away,
+    // without the question about going online.
+    const char* autoplay = getenv("HONEYBEE_AUTOPLAY");
+    if (autoplay && *autoplay) {
+        if (!_autoplayed && !self.presentedViewController) {
+            _autoplayed = true;
+            [self play:@(autoplay) edit:false];
+        }
+        return;
+    }
     if (!OnlineAsked() && !_askedOnline && !self.presentedViewController) {
         _askedOnline = true;
         AskAboutOnline(self, ^(bool){
