@@ -259,7 +259,8 @@ void RenderManager::PassLogFrameEnd() {
             std::array<u64, 2> times{};
             const vk::Result result = instance.GetDevice().getQueryPoolResults(
                 *log_pool, query, 2, sizeof(times), times.data(), sizeof(u64),
-                vk::QueryResultFlagBits::e64);
+                // MoltenVK fills timestamps in after the GPU work is done: wait for them.
+                vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait);
             std::fprintf(file, "%s gpu_us %.1f\n", text.c_str(),
                          result == vk::Result::eSuccess ? (times[1] - times[0]) * period_us : -1.0);
         } else {

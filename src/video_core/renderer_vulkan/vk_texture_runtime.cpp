@@ -1234,6 +1234,9 @@ vk::ImageView Surface::CopyImageView() noexcept {
     }
 
     runtime.renderpass_cache.EndRendering();
+    PassLogNote(fmt::format("  feedback copy {} {}x{}", // TEMP
+                            VideoCore::PixelFormatAsString(pixel_format), GetScaledWidth(),
+                            GetScaledHeight()));
 
     const RecordParams params = {
         .aspect = Aspect(),
