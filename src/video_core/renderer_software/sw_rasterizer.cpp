@@ -872,12 +872,14 @@ bool RasterizerSoftware::DoDepthStencilTest(u16 x, u16 y, float depth) const {
         }
     };
 
+    // Like the depth test, a disabled stencil test still runs its operations as if it always passed.
     const bool stencil_action_enable =
-        regs.framebuffer.output_merger.stencil_test.enable &&
         regs.framebuffer.framebuffer.depth_format == FramebufferRegs::DepthFormat::D24S8;
 
     if (stencil_action_enable) {
         old_stencil = fb.GetStencil(x >> 4, y >> 4);
+    }
+    if (stencil_action_enable && stencil_test.enable) {
         const u8 dest = old_stencil & stencil_test.input_mask;
         const u8 ref = stencil_test.reference_value & stencil_test.input_mask;
         bool pass = false;

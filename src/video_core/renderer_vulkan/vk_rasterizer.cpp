@@ -287,14 +287,24 @@ void RasterizerVulkan::SyncDrawState() {
 
     // SyncStencilTest();
     const auto& stencil_test = regs.framebuffer.output_merger.stencil_test;
-    const bool test_enable = stencil_test.enable && regs.framebuffer.framebuffer.depth_format ==
-                                                        Pica::FramebufferRegs::DepthFormat::D24S8;
+    // Like the depth test, a disabled stencil test still runs its operations as if it always
+    // passed (Fire Emblem Warriors stamps its characters' outline IDs that way).
+    using StencilAction = Pica::FramebufferRegs::StencilAction;
+    const bool has_stencil_buffer =
+        regs.framebuffer.framebuffer.depth_format == Pica::FramebufferRegs::DepthFormat::D24S8;
+    const bool changes_stencil =
+        regs.framebuffer.framebuffer.allow_depth_stencil_write != 0 && stencil_test.write_mask != 0 &&
+        (stencil_test.action_stencil_fail != StencilAction::Keep ||
+         stencil_test.action_depth_fail != StencilAction::Keep ||
+         stencil_test.action_depth_pass != StencilAction::Keep);
+    const bool test_enable = has_stencil_buffer && (stencil_test.enable || changes_stencil);
 
     pipeline_info.state.depth_stencil.stencil_test_enable.Assign(test_enable);
     pipeline_info.state.depth_stencil.stencil_fail_op.Assign(stencil_test.action_stencil_fail);
     pipeline_info.state.depth_stencil.stencil_pass_op.Assign(stencil_test.action_depth_pass);
     pipeline_info.state.depth_stencil.stencil_depth_fail_op.Assign(stencil_test.action_depth_fail);
-    pipeline_info.state.depth_stencil.stencil_compare_op.Assign(stencil_test.func);
+    pipeline_info.state.depth_stencil.stencil_compare_op.Assign(
+        stencil_test.enable ? stencil_test.func.Value() : Pica::FramebufferRegs::CompareFunc::Always);
     pipeline_info.dynamic_info.stencil_reference = stencil_test.reference_value;
     pipeline_info.dynamic_info.stencil_compare_mask = stencil_test.input_mask;
     // SyncStencilWriteMask();
