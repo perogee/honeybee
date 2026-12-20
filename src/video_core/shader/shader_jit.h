@@ -5,7 +5,7 @@
 #pragma once
 
 #include "common/arch.h"
-#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#if HONEYBEE_HAS_JIT
 
 #include <memory>
 #include <unordered_map>
@@ -30,4 +30,4 @@ private:
 
 } // namespace Pica::Shader
 
-#endif // HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#endif // HONEYBEE_HAS_JIT

@@ -5,7 +5,7 @@
 #pragma once
 
 #include "common/arch.h"
-#if HONEYBEE_ARCH(arm64)
+#if HONEYBEE_ARCH(arm64) && HONEYBEE_HAS_JIT
 
 #include <array>
 #include <bitset>

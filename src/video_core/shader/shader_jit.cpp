@@ -3,7 +3,7 @@
 // Refer to the license.txt file included.
 
 #include "common/arch.h"
-#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#if HONEYBEE_HAS_JIT
 
 #include "common/assert.h"
 #include "common/hash.h"
@@ -55,4 +55,4 @@ void JitEngine::Run(const ShaderSetup& setup, ShaderUnit& state) const {
 
 } // namespace Pica::Shader
 
-#endif // HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#endif // HONEYBEE_HAS_JIT

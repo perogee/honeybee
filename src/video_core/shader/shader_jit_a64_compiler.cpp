@@ -3,7 +3,7 @@
 // Refer to the license.txt file included.
 
 #include "common/arch.h"
-#if HONEYBEE_ARCH(arm64)
+#if HONEYBEE_ARCH(arm64) && HONEYBEE_HAS_JIT
 
 #include <algorithm>
 #include <bit>

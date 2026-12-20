@@ -547,18 +547,21 @@ if (ENABLE_GDBSTUB)
     )
 endif()
 
-if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
+# Nectar uses the seed finder and the cycle counts too, so those are always built.
+target_sources(honeybee_core PRIVATE
+    arm/dynarmic/arm_aot.cpp
+    arm/dynarmic/arm_aot.h
+    arm/dynarmic/arm_tick_counts.cpp
+    arm/dynarmic/arm_tick_counts.h
+)
+if (("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE) AND ENABLE_JIT)
     target_sources(honeybee_core PRIVATE
-        arm/dynarmic/arm_aot.cpp
-        arm/dynarmic/arm_aot.h
         arm/dynarmic/arm_dynarmic.cpp
         arm/dynarmic/arm_dynarmic.h
         arm/dynarmic/arm_dynarmic_cp15.cpp
         arm/dynarmic/arm_dynarmic_cp15.h
         arm/dynarmic/arm_exclusive_monitor.cpp
         arm/dynarmic/arm_exclusive_monitor.h
-        arm/dynarmic/arm_tick_counts.cpp
-        arm/dynarmic/arm_tick_counts.h
     )
     target_link_libraries(honeybee_core PRIVATE dynarmic)
 endif()

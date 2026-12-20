@@ -126,6 +126,11 @@ option(ENABLE_QT_TRANSLATION "Enable translations for the Qt frontend" ON)
 option(ENABLE_QT_UPDATE_CHECKER "Enable built-in update checker for the Qt frontend" OFF)
 
 CMAKE_DEPENDENT_OPTION(ENABLE_TESTS "Enable generating tests executable" ON "NOT IOS" OFF)
+# Apps on iPhones can't make machine code while they run, so the iPhone app is built without JITs.
+CMAKE_DEPENDENT_OPTION(ENABLE_JIT "Build the CPU and shader JITs" ON "NOT IOS" OFF)
+if (NOT ENABLE_JIT)
+    add_compile_definitions(HONEYBEE_NO_JIT)
+endif()
 CMAKE_DEPENDENT_OPTION(ENABLE_ROOM "Enable dedicated room functionality" ON "NOT ANDROID AND NOT IOS" OFF)
 CMAKE_DEPENDENT_OPTION(ENABLE_ROOM_STANDALONE "Enable generating a standalone dedicated room executable" ON "ENABLE_ROOM" OFF)
 

@@ -6,8 +6,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include "common/arch.h"
+#if HONEYBEE_HAS_JIT
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/compile_stats.h>
+#endif
 #include "common/logging/log.h"
 #include "common/thread.h"
 #include "core/arm/dynarmic/arm_aot.h"
@@ -226,6 +229,8 @@ u32 PredictFpscr(const ProcessSnapshot& snapshot, u32 initial) {
     }
     return best;
 }
+
+#if HONEYBEE_HAS_JIT // The rest compiles ahead with the JIT; the seeds above are also Nectar's.
 
 /// Instruction reads (and cycle counts) for translating from a snapshot, safe on any thread.
 class Compiler::Code final : public Dynarmic::A32::TranslateCallbacks {
@@ -512,5 +517,7 @@ void Compiler::Work(std::size_t index) {
         }
     }
 }
+
+#endif // HONEYBEE_HAS_JIT
 
 } // namespace Core::Aot

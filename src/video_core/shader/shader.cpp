@@ -4,7 +4,7 @@
 
 #include "common/arch.h"
 #include "video_core/shader/shader_interpreter.h"
-#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#if HONEYBEE_HAS_JIT
 #include "video_core/shader/shader_jit.h"
 #endif
 #include "video_core/shader/shader.h"
@@ -12,7 +12,7 @@
 namespace Pica {
 
 std::unique_ptr<ShaderEngine> CreateEngine(bool use_jit) {
-#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#if HONEYBEE_HAS_JIT
     if (use_jit) {
         return std::make_unique<Shader::JitEngine>();
     }
