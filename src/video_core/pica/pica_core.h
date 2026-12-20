@@ -379,6 +379,9 @@ public:
     ImmediateModeState immediate{};
 
     DelayGenerator delay_generator{};
+    /// Set while a list for the hidden right eye runs: its commands still change the state and
+    /// timing the game sees, only the drawing is left out.
+    bool dry_run{};
     ElementFinder element_finder;
 
 private:

@@ -291,14 +291,19 @@ static constexpr std::array<u32, 16> ExpandBitsToBytes = {
  * that would make debugging more complicated.
  */
 void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
-    if (ignore_list) {
-        signal_interrupt(Service::GSP::InterruptId::P3D, delay_generator.CalculateAndResetDelay());
-        return;
-    }
+    // A list for the hidden right eye runs without drawing, so the game still sees the GPU take
+    // as long as it would (the delay comes from its commands and vertices) and the same registers.
+    dry_run = ignore_list;
+    struct EndDryRun {
+        bool& dry_run;
+        ~EndDryRun() {
+            dry_run = false;
+        }
+    } end_dry_run{dry_run};
 
     const u8* head = memory.GetPhysicalPointer(list);
     cmd_list.Reset(list, head, size);
-    if (head && VideoCore::PerfLogEnabled()) {
+    if (head && !dry_run && VideoCore::PerfLogEnabled()) {
         VideoCore::Bump(VideoCore::g_perf_counters.cmdlist_hash, Common::ComputeHash64(head, size));
         DumpCmdList(list, head, size);
     }
@@ -1047,6 +1052,10 @@ void PicaCore::SubmitImmediate(u32 value) {
 }
 
 void PicaCore::DrawImmediate() {
+    if (dry_run) {
+        immediate.current_attribute = 0;
+        return;
+    }
     VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
     // Compile the vertex shader.
     shader_engine->SetupBatch(vs_setup, regs.internal.vs.main_offset);
@@ -1086,6 +1095,14 @@ void PicaCore::DrawImmediate() {
 }
 
 void PicaCore::DrawArrays(bool is_indexed) {
+    if (dry_run) {
+        delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
+                                    regs.internal.pipeline.triangle_topology);
+        if (regs.internal.pipeline.use_gs == PipelineRegs::UseGS::Yes) {
+            gs_setup.uniforms.b[15] = true; // Like after every run, see below.
+        }
+        return;
+    }
     MICROPROFILE_SCOPE(GPU_Drawing);
     VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
 
