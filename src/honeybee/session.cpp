@@ -534,6 +534,14 @@ void ApplySettings(const Options& options) {
     values.use_cpu_jit = options.use_jit;
     values.use_shader_jit = options.use_jit;
     values.graphics_api = Settings::GraphicsAPI::Vulkan;
+#ifdef __APPLE__
+    // Run at the screen's 60 Hz rather than the 3DS's 59.83 Hz, 0.3% faster, which audio stretching
+    // absorbs. At two slightly different rates, one picture every ~6 s stayed up for two refreshes.
+    // A hair above 60 Hz, so that the screen holds the game back rather than the game falling behind.
+    constexpr double screen_hz = 60.005;
+    values.frame_limit = 100.0 * screen_hz * static_cast<double>(VideoCore::FRAME_TICKS) /
+                         static_cast<double>(BASE_CLOCK_RATE_ARM11);
+#endif
     // TEMP test switch: HONEYBEE_FRAME_LIMIT=<percent> sets the speed target, e.g. a little above
     // the screen's 60 Hz so the display's refresh paces the frames.
     if (const char* limit = std::getenv("HONEYBEE_FRAME_LIMIT"); limit && *limit) {
