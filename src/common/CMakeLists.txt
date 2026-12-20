@@ -158,11 +158,11 @@ create_target_directory_groups(honeybee_common)
 target_link_libraries(honeybee_common PUBLIC fmt library-headers microprofile Boost::boost Boost::serialization Boost::iostreams)
 target_link_libraries(honeybee_common PRIVATE cryptopp zstd)
 
-if ("x86_64" IN_LIST ARCHITECTURE)
+if ("x86_64" IN_LIST ARCHITECTURE AND ENABLE_JIT)
     target_link_libraries(honeybee_common PRIVATE xbyak)
 endif()
 
-if ("arm64" IN_LIST ARCHITECTURE)
+if ("arm64" IN_LIST ARCHITECTURE AND ENABLE_JIT)
     target_link_libraries(honeybee_common PRIVATE oaknut)
 endif()
 

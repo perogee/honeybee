@@ -466,8 +466,10 @@ std::string GatewayCheat::GetCode() const {
     return result;
 }
 
-/// A special marker used to keep track of enabled cheats
-static constexpr char EnabledText[] = "*honeybee_enabled";
+/// A special marker used to keep track of enabled cheats. It's the one Citra and Azahar write, so
+/// cheat files work in all of them; Honeybee 1.0.x wrote its own name, which still reads as enabled.
+static constexpr char EnabledText[] = "*citra_enabled";
+static constexpr char OldHoneybeeEnabledText[] = "*honeybee_enabled";
 
 std::string GatewayCheat::ToString() const {
     std::string result;
@@ -519,7 +521,7 @@ std::vector<std::shared_ptr<CheatBase>> GatewayCheat::LoadFile(const std::string
             cheat_lines.clear();
             comments.erase();
         } else if (!line.empty() && line.front() == '*') {
-            if (line == EnabledText) {
+            if (line == EnabledText || line == OldHoneybeeEnabledText) {
                 enabled = true;
             } else {
                 comments += line.substr(1, line.length() - 1) + '\n';

@@ -409,11 +409,22 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
     update_queue.AddStorageImage(descriptor_set, 2, dest.ImageView());
 
     renderpass_cache.EndRendering();
+    // The source may come from drawing or from a copy, and the result is usually sampled next, so
+    // wait for and hand over to every use the surfaces have. Metal runs these steps overlapped and
+    // otherwise reads the previous frame's stencil (Fire Emblem Warriors' outlines trailed behind).
+    const vk::PipelineStageFlags src_stages = source.PipelineStageFlags() |
+                                              vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                                              vk::PipelineStageFlagBits::eLateFragmentTests;
+    const vk::AccessFlags src_access = source.AccessFlags() |
+                                       vk::AccessFlagBits::eDepthStencilAttachmentWrite;
+    const vk::PipelineStageFlags dst_stages = dest.PipelineStageFlags();
+    const vk::AccessFlags dst_access = dest.AccessFlags();
     scheduler.Record([this, descriptor_set, copy, src_image = source.Image(),
-                      dst_image = dest.Image()](vk::CommandBuffer cmdbuf) {
+                      dst_image = dest.Image(), src_stages, src_access, dst_stages,
+                      dst_access](vk::CommandBuffer cmdbuf) {
         const std::array pre_barriers = {
             vk::ImageMemoryBarrier{
-                .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+                .srcAccessMask = src_access,
                 .dstAccessMask = vk::AccessFlagBits::eShaderRead,
                 .oldLayout = vk::ImageLayout::eGeneral,
                 .newLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
@@ -430,7 +441,7 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
                 },
             },
             vk::ImageMemoryBarrier{
-                .srcAccessMask = vk::AccessFlagBits::eNone,
+                .srcAccessMask = dst_access,
                 .dstAccessMask = vk::AccessFlagBits::eShaderWrite,
                 .oldLayout = vk::ImageLayout::eUndefined,
                 .newLayout = vk::ImageLayout::eGeneral,
@@ -449,8 +460,7 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
         const std::array post_barriers = {
             vk::ImageMemoryBarrier{
                 .srcAccessMask = vk::AccessFlagBits::eShaderRead,
-                .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite |
-                                 vk::AccessFlagBits::eDepthStencilAttachmentRead,
+                .dstAccessMask = src_access,
                 .oldLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
                 .newLayout = vk::ImageLayout::eGeneral,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -467,7 +477,7 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
             },
             vk::ImageMemoryBarrier{
                 .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
-                .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+                .dstAccessMask = dst_access,
                 .oldLayout = vk::ImageLayout::eGeneral,
                 .newLayout = vk::ImageLayout::eGeneral,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -481,9 +491,7 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
                     .layerCount = VK_REMAINING_ARRAY_LAYERS,
                 },
             }};
-        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eEarlyFragmentTests |
-                                   vk::PipelineStageFlagBits::eLateFragmentTests,
-                               vk::PipelineStageFlagBits::eComputeShader,
+        cmdbuf.pipelineBarrier(src_stages | dst_stages, vk::PipelineStageFlagBits::eComputeShader,
                                vk::DependencyFlagBits::eByRegion, {}, {}, pre_barriers);
 
         cmdbuf.bindDescriptorSets(vk::PipelineBindPoint::eCompute, compute_pipeline_layout, 0,
@@ -501,10 +509,7 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
 
         cmdbuf.dispatch(copy.extent.width / 8, copy.extent.height / 8, 1);
 
-        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
-                               vk::PipelineStageFlagBits::eEarlyFragmentTests |
-                                   vk::PipelineStageFlagBits::eLateFragmentTests |
-                                   vk::PipelineStageFlagBits::eTransfer,
+        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, src_stages | dst_stages,
                                vk::DependencyFlagBits::eByRegion, {}, {}, post_barriers);
     });
     return true;

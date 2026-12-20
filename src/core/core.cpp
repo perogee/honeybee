@@ -20,7 +20,7 @@
 #include "core/hle/service/cam/cam.h"
 #include "core/hle/service/hid/hid.h"
 #include "core/hle/service/ir/ir_user.h"
-#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#if HONEYBEE_HAS_JIT
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #endif
 #include "core/arm/dyncom/arm_dyncom.h"
@@ -622,7 +622,7 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
     exclusive_monitor = MakeExclusiveMonitor(*memory, num_cores);
     cpu_cores.reserve(num_cores);
     if (Settings::values.use_cpu_jit) {
-#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#if HONEYBEE_HAS_JIT
         for (u32 i = 0; i < num_cores; ++i) {
             cpu_cores.push_back(std::make_shared<ARM_Dynarmic>(
                 *this, *memory, i, timing->GetTimer(i), *exclusive_monitor));
@@ -801,7 +801,7 @@ void System::RegisterImageInterface(std::shared_ptr<Frontend::ImageInterface> im
 void System::Shutdown(bool is_deserializing) {
     if (!is_deserializing) {
         SamplingProfiler::StopAndWrite();
-#if HONEYBEE_ARCH(x86_64) || HONEYBEE_ARCH(arm64)
+#if HONEYBEE_HAS_JIT
         WriteAotStudy();
 #endif
     }

@@ -247,6 +247,9 @@ int main(int argc, char** argv) {
         ULONGLONG start = 0;
         int last = -1;
         bool was_pressed = false;
+        // A movie brings its own input; pressing A on top would act after it ends.
+        const char* movie = std::getenv("HONEYBEE_MOVIE");
+        const bool playing_movie = movie && *movie;
         while (!g_stopped) {
             MSG message;
             while (PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -260,7 +263,7 @@ int main(int argc, char** argv) {
                 start = GetTickCount64();
             }
             const int elapsed = static_cast<int>((GetTickCount64() - start) / 100);
-            if (const bool press = elapsed % 30 < 2; honeycombs.empty()) {
+            if (const bool press = !playing_movie && elapsed % 30 < 2; honeycombs.empty()) {
                 Honeybee::SetButton(Honeybee::Button::A, press);
             } else {
                 const double now = static_cast<double>(GetTickCount64()) / 1000;

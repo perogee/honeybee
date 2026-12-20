@@ -232,11 +232,11 @@ create_target_directory_groups(video_core)
 target_link_libraries(video_core PUBLIC honeybee_common honeybee_core)
 target_link_libraries(video_core PRIVATE Boost::serialization dds-ktx json-headers nihstro-headers tsl::robin_map)
 
-if ("x86_64" IN_LIST ARCHITECTURE)
+if ("x86_64" IN_LIST ARCHITECTURE AND ENABLE_JIT)
     target_link_libraries(video_core PUBLIC xbyak)
 endif()
 
-if ("arm64" IN_LIST ARCHITECTURE)
+if ("arm64" IN_LIST ARCHITECTURE AND ENABLE_JIT)
     target_link_libraries(video_core PUBLIC oaknut)
 endif()
 

@@ -92,7 +92,7 @@ endif()
 
 
 # Xbyak
-if ("x86_64" IN_LIST ARCHITECTURE)
+if ("x86_64" IN_LIST ARCHITECTURE AND ENABLE_JIT)
     if(USE_SYSTEM_XBYAK)
         find_package(xbyak REQUIRED)
         add_library(xbyak INTERFACE)
@@ -103,7 +103,7 @@ if ("x86_64" IN_LIST ARCHITECTURE)
 endif()
 
 # Oaknut
-if ("arm64" IN_LIST ARCHITECTURE)
+if ("arm64" IN_LIST ARCHITECTURE AND ENABLE_JIT)
     if(USE_SYSTEM_OAKNUT)
         find_package(oaknut REQUIRED)
         add_library(oaknut INTERFACE)
@@ -113,8 +113,13 @@ if ("arm64" IN_LIST ARCHITECTURE)
     endif()
 endif()
 
+# robin-map (comes with dynarmic, but video_core needs it without the JITs too)
+if (NOT ENABLE_JIT AND NOT TARGET tsl::robin_map)
+    add_subdirectory(dynarmic/externals/robin-map EXCLUDE_FROM_ALL)
+endif()
+
 # Dynarmic
-if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
+if (("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE) AND ENABLE_JIT)
     if(USE_SYSTEM_DYNARMIC)
         find_package(dynarmic REQUIRED)
         add_library(dynarmic INTERFACE)

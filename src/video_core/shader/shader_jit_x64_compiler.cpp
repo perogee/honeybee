@@ -3,7 +3,7 @@
 // Refer to the license.txt file included.
 
 #include "common/arch.h"
-#if HONEYBEE_ARCH(x86_64)
+#if HONEYBEE_ARCH(x86_64) && HONEYBEE_HAS_JIT
 
 #include <bit>
 #include <nihstro/shader_bytecode.h>
