@@ -107,6 +107,7 @@ void RenderManager::BeginRendering(const RenderPass& new_pass) {
 
     EndRendering();
     // TEMP
+    LogNoteEnd(); // A timed note ends where the next pass begins.
     int query = -1;
     if (PassLogOn()) {
         if (!log_pool) {
@@ -242,6 +243,35 @@ void RenderManager::EndRendering() {
 }
 
 // TEMP
+void RenderManager::log_lines_note(const std::string& text) {
+    EndRendering();
+    LogNoteEnd();
+    if (!log_pool || log_queries + 2 > 2048) {
+        log_lines.push_back({text, -1});
+        return;
+    }
+    const int query = static_cast<int>(log_queries);
+    log_queries += 2;
+    log_lines.push_back({text, query});
+    scheduler.Flush();
+    scheduler.Record([pool = *log_pool, query](vk::CommandBuffer cmdbuf) {
+        cmdbuf.resetQueryPool(pool, query, 2);
+        cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, pool, query);
+    });
+    log_note_query = query;
+}
+
+void RenderManager::LogNoteEnd() {
+    if (log_note_query < 0) {
+        return;
+    }
+    scheduler.Record([pool = *log_pool, query = log_note_query](vk::CommandBuffer cmdbuf) {
+        cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, pool, query + 1);
+    });
+    log_note_query = -1;
+    scheduler.Flush();
+}
+
 void RenderManager::PassLogFrameEnd() {
     static std::FILE* file = [] {
         const char* path = std::getenv("HONEYBEE_PASS_LOG");
@@ -251,6 +281,7 @@ void RenderManager::PassLogFrameEnd() {
         return;
     }
     EndRendering();
+    LogNoteEnd();
     scheduler.Finish();
     const double period_us =
         instance.GetPhysicalDevice().getProperties().limits.timestampPeriod / 1000.0;

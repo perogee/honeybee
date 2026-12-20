@@ -66,9 +66,10 @@ public:
 
     // TEMP pass log (HONEYBEE_PASS_LOG=<file>, HONEYBEE_PASS_FRAMES=<first>-<last>)
     void PassLogFrameEnd();
-    void log_lines_note(const std::string& text) {
-        log_lines.push_back({text, -1});
-    }
+    /// Notes a copy, clear, blit... and times it in a command buffer of its own, up to the next
+    /// note, pass or frame end.
+    void log_lines_note(const std::string& text);
+    void LogNoteEnd();
 
     /// Returns the renderpass associated with the color-depth format pair
     vk::RenderPass GetRenderpass(VideoCore::PixelFormat color, VideoCore::PixelFormat depth,
@@ -94,6 +95,7 @@ private:
     vk::Extent2D log_extent{}; // TEMP
     vk::UniqueQueryPool log_pool; // TEMP
     u32 log_queries{};            // TEMP
+    int log_note_query = -1;      // TEMP: the note being timed
     std::vector<std::pair<std::string, int>> log_lines; // TEMP: text, query or -1
 };
 
