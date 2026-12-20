@@ -111,9 +111,9 @@ void RenderManager::BeginRendering(const RenderPass& new_pass) {
     if (PassLogOn()) {
         if (!log_pool) {
             log_pool = instance.GetDevice().createQueryPoolUnique(
-                {.queryType = vk::QueryType::eTimestamp, .queryCount = 8192});
+                {.queryType = vk::QueryType::eTimestamp, .queryCount = 2048}); // Metal caps counter buffers
         }
-        if (log_queries + 2 <= 8192) {
+        if (log_queries + 2 <= 2048) {
             query = static_cast<int>(log_queries);
             log_queries += 2;
         }
