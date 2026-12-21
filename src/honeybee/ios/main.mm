@@ -8,7 +8,7 @@
 #import "honeybee/ios/game_view_controller.h"
 #include "honeybee/session.h"
 
-std::string RunMetalProbe();
+std::string RunMetalProbe(const std::string& folder);
 
 // Only games can be turned. This has to say the same as them while one is there, because the
 // keyboard is in a window of its own, which is turned the way this says.
@@ -43,7 +43,7 @@ std::string RunMetalProbe();
 
     Honeybee::Log(DescribeApp().UTF8String);
     if (getenv("HONEYBEE_METAL_PROBE")) {
-        const std::string report = RunMetalProbe();
+        const std::string report = RunMetalProbe(folder.fileSystemRepresentation);
         [@(report.c_str()) writeToFile:[folder stringByAppendingPathComponent:@"metal_probe.txt"]
                             atomically:YES
                               encoding:NSUTF8StringEncoding

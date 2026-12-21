@@ -3,7 +3,7 @@
 // Refer to the license.txt file included.
 
 // Test only: what Metal offers for a native renderer with stitched shaders (HONEYBEE_METAL_PROBE=1
-// writes metal_probe.txt next to the logs). Built standalone with -DMETAL_PROBE_MAIN for macOS.
+// writes metal_probe.txt next to the logs; a second start also tries the saved Metal 4 archive). Built standalone with -DMETAL_PROBE_MAIN for macOS.
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -121,9 +121,277 @@ void ReadPixel(id<MTLDevice> device, id<MTLRenderPipelineState> pipeline, NSStri
                                    commands.error ? commands.error.localizedDescription : @"ok"]);
 }
 
+
+// A fragment shader shaped like a lit 3DS draw: 8 lights with table lookups and 6 combiner
+// stages, so compile times mean something.
+NSString* const kHeavy = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct VOut { float4 pos [[position]]; float4 color; };
+struct Light { float3 dir; float3 diffuse; float3 specular; };
+struct Params { Light lights[8]; float4 consts[6]; uint ops[6]; };
+float lut(texture2d<float> t, sampler s, float x, uint row) {
+    return t.sample(s, float2(x, (row + 0.5) / 8.0)).r;
+}
+float4 combine(uint op, float4 a, float4 b, float4 c) {
+    switch (op) {
+    case 0: return a;
+    case 1: return a * b;
+    case 2: return min(a + b, 1.0);
+    case 3: return clamp(a + b - 0.5, 0.0, 1.0);
+    case 4: return mix(b, a, c);
+    case 5: return max(a - b, 0.0);
+    case 6: return float4(float3(saturate(4.0 * dot(a.rgb - 0.5, b.rgb - 0.5))), a.a);
+    default: return min(a * b + c, 1.0);
+    }
+}
+fragment float4 fs_heavy(VOut in [[stage_in]], constant Params& p [[buffer(0)]],
+                         texture2d<float> luts [[texture(0)]], texture2d<float> tex [[texture(1)]],
+                         sampler s [[sampler(0)]]) {
+    const float3 n = normalize(in.color.xyz * 2.0 - 1.0);
+    float3 diffuse = 0.0, specular = 0.0;
+    for (uint i = 0; i < 8; ++i) {
+        const float3 l = normalize(p.lights[i].dir);
+        const float3 h = normalize(l + float3(0, 0, 1));
+        const float d0 = lut(luts, s, dot(n, h) * 0.5 + 0.5, 0);
+        const float rr = lut(luts, s, dot(n, l) * 0.5 + 0.5, 3);
+        const float rg = lut(luts, s, dot(n, l) * 0.5 + 0.5, 4);
+        const float rb = lut(luts, s, dot(n, l) * 0.5 + 0.5, 5);
+        const float fr = lut(luts, s, dot(l, h) * 0.5 + 0.5, 2);
+        diffuse += p.lights[i].diffuse * max(dot(n, l), 0.0);
+        specular += p.lights[i].specular * d0 * float3(rr, rg, rb) * fr;
+    }
+    const float4 t0 = tex.sample(s, in.pos.xy / 256.0);
+    float4 prev = in.color;
+    const float4 sources[3] = {float4(diffuse, 1.0), float4(specular, 1.0), t0};
+    for (uint i = 0; i < 6; ++i) {
+        prev = combine(p.ops[i], prev, sources[i % 3], p.consts[i]);
+    }
+    return prev;
+}
+)";
+
+MTL4LibraryFunctionDescriptor* Function(id<MTLLibrary> library, NSString* name) {
+    auto* descriptor = [[MTL4LibraryFunctionDescriptor alloc] init];
+    descriptor.name = name;
+    descriptor.library = library;
+    return descriptor;
+}
+
+MTLFunctionStitchingGraph* Graph(NSString* name, NSString* first, NSString* second) {
+    auto* in0 = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:0];
+    auto* in1 = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:1];
+    auto* in2 = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:2];
+    auto* a = [[MTLFunctionStitchingFunctionNode alloc] initWithName:first
+                                                           arguments:@[ in0, in1 ]
+                                                 controlDependencies:@[]];
+    auto* b = [[MTLFunctionStitchingFunctionNode alloc] initWithName:second
+                                                           arguments:@[ a, in2 ]
+                                                 controlDependencies:@[]];
+    return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:name
+                                                             nodes:@[ a ]
+                                                        outputNode:b
+                                                        attributes:@[]];
+}
+
+void ProbeMetal4(id<MTLDevice> device, NSString* folder) {
+    Out([NSString stringWithFormat:@"Metal 4 family: %d",
+                                   [device supportsFamily:MTLGPUFamilyMetal4]]);
+    if (![device supportsFamily:MTLGPUFamilyMetal4]) {
+        return;
+    }
+    NSError* error = nil;
+    NSURL* archive_url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:
+                                                            @"metal_probe.mtl4archive"]];
+
+    // Saved GPU code from an earlier start, as the app would ship it.
+    auto* heavy_desc = [[MTL4RenderPipelineDescriptor alloc] init];
+    auto start = Clock::now();
+    id<MTL4Archive> old_archive = [device newArchiveWithURL:archive_url error:&error];
+    Out([NSString stringWithFormat:@"archive from an earlier start: %@ (%.1f ms)",
+                                   old_archive ? @"found" : @"none", Ms(start)]);
+
+    auto* serializer_desc = [[MTL4PipelineDataSetSerializerDescriptor alloc] init];
+    serializer_desc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors |
+                                    MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+    id<MTL4PipelineDataSetSerializer> serializer =
+        [device newPipelineDataSetSerializerWithDescriptor:serializer_desc];
+    auto* compiler_desc = [[MTL4CompilerDescriptor alloc] init];
+    compiler_desc.pipelineDataSetSerializer = serializer;
+    id<MTL4Compiler> compiler = [device newCompilerWithDescriptor:compiler_desc error:&error];
+    if (!compiler) {
+        Out([NSString stringWithFormat:@"Metal 4 compiler: %@", error.localizedDescription]);
+        return;
+    }
+
+    auto* options = [[MTLCompileOptions alloc] init];
+    auto library = [&](NSString* source, bool undefined) -> id<MTLLibrary> {
+        auto* desc = [[MTLLibraryDescriptor alloc] init];
+        desc.source = source;
+        options.allowReferencingUndefinedSymbols = undefined;
+        desc.options = options;
+        const auto t = Clock::now();
+        NSError* e = nil;
+        id<MTLLibrary> result = [compiler newLibraryWithDescriptor:desc error:&e];
+        Out([NSString stringWithFormat:@"  library: %.1f ms %@", Ms(t),
+                                       result ? @"ok" : e.localizedDescription]);
+        return result;
+    };
+    id<MTLLibrary> pieces = library(kPieces, false);
+    id<MTLLibrary> render = library(kRender, false);
+    id<MTLLibrary> linked = library(kLinked, true);
+    id<MTLLibrary> heavy = library(kHeavy, false);
+    if (!pieces || !render || !linked || !heavy) {
+        return;
+    }
+
+    heavy_desc.vertexFunctionDescriptor = Function(render, @"vs");
+    heavy_desc.fragmentFunctionDescriptor = Function(heavy, @"fs_heavy");
+    heavy_desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    if (old_archive) {
+        start = Clock::now();
+        id<MTLRenderPipelineState> from_archive =
+            [old_archive newRenderPipelineStateWithDescriptor:heavy_desc error:&error];
+        Out([NSString stringWithFormat:@"heavy pipeline from the archive: %.1f ms %@", Ms(start),
+                                       from_archive ? @"ok" : error.localizedDescription]);
+    }
+    start = Clock::now();
+    id<MTLRenderPipelineState> heavy_pipeline =
+        [compiler newRenderPipelineStateWithDescriptor:heavy_desc
+                                   compilerTaskOptions:nil
+                                                 error:&error];
+    Out([NSString stringWithFormat:@"heavy pipeline compiled: %.1f ms %@", Ms(start),
+                                   heavy_pipeline ? @"ok" : error.localizedDescription]);
+
+    // Plain pipeline through the Metal 4 compiler, drawn with the older command path.
+    auto* plain = [[MTL4RenderPipelineDescriptor alloc] init];
+    plain.vertexFunctionDescriptor = Function(render, @"vs");
+    plain.fragmentFunctionDescriptor = Function(render, @"fs_direct");
+    plain.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    start = Clock::now();
+    id<MTLRenderPipelineState> plain_pipeline =
+        [compiler newRenderPipelineStateWithDescriptor:plain compilerTaskOptions:nil error:&error];
+    Out([NSString stringWithFormat:@"plain pipeline: %.1f ms %@", Ms(start),
+                                   plain_pipeline ? @"ok" : error.localizedDescription]);
+    if (plain_pipeline) {
+        ReadPixel(device, plain_pipeline, @"Metal 4 plain");
+    }
+
+    // Flexible: compile once with the output left open, then make blend and format variants.
+    heavy_desc.colorAttachments[0].pixelFormat = MTLPixelFormatUnspecialized;
+    heavy_desc.colorAttachments[0].writeMask = MTLColorWriteMaskUnspecialized;
+    heavy_desc.colorAttachments[0].blendingState = MTL4BlendStateUnspecialized;
+    start = Clock::now();
+    id<MTLRenderPipelineState> flexible =
+        [compiler newRenderPipelineStateWithDescriptor:heavy_desc
+                                   compilerTaskOptions:nil
+                                                 error:&error];
+    Out([NSString stringWithFormat:@"heavy flexible pipeline: %.1f ms %@", Ms(start),
+                                   flexible ? @"ok" : error.localizedDescription]);
+    if (flexible) {
+        const MTLBlendFactor factors[] = {MTLBlendFactorOne, MTLBlendFactorSourceAlpha,
+                                          MTLBlendFactorOneMinusSourceAlpha, MTLBlendFactorZero,
+                                          MTLBlendFactorDestinationColor};
+        const MTLPixelFormat formats[] = {MTLPixelFormatRGBA8Unorm, MTLPixelFormatBGRA8Unorm,
+                                          MTLPixelFormatRGB10A2Unorm, MTLPixelFormatRGBA16Float};
+        double total = 0, first = 0;
+        int made = 0;
+        for (int i = 0; i < 40; ++i) {
+            auto* color = heavy_desc.colorAttachments[0];
+            color.pixelFormat = formats[i % 4];
+            color.writeMask = (i & 4) ? MTLColorWriteMaskAll : MTLColorWriteMaskRed |
+                                                                 MTLColorWriteMaskGreen |
+                                                                 MTLColorWriteMaskBlue;
+            color.blendingState = (i % 5) ? MTL4BlendStateEnabled : MTL4BlendStateDisabled;
+            color.sourceRGBBlendFactor = factors[i % 5];
+            color.destinationRGBBlendFactor = factors[(i / 5) % 5];
+            start = Clock::now();
+            id<MTLRenderPipelineState> variant =
+                [compiler newRenderPipelineStateBySpecializationWithDescriptor:heavy_desc
+                                                                      pipeline:flexible
+                                                                         error:&error];
+            const double ms = Ms(start);
+            if (!variant) {
+                Out([NSString stringWithFormat:@"specialization failed: %@",
+                                               error.localizedDescription]);
+                break;
+            }
+            total += ms;
+            first = made == 0 ? ms : first;
+            ++made;
+        }
+        if (made) {
+            Out([NSString stringWithFormat:@"%d specialized variants: first %.2f ms, average "
+                                           @"%.2f ms",
+                                           made, first, total / made]);
+        }
+    }
+
+    // Stitched through the Metal 4 compiler.
+    NSArray<NSArray<NSString*>*>* orders = @[
+        @[ @"tev_modulate", @"tev_add_clamp" ], @[ @"tev_add_clamp", @"tev_subtract" ],
+        @[ @"tev_subtract", @"tev_modulate" ], @[ @"tev_modulate", @"tev_subtract" ]
+    ];
+    NSArray* piece_functions = @[
+        Function(pieces, @"tev_modulate"), Function(pieces, @"tev_add_clamp"),
+        Function(pieces, @"tev_subtract")
+    ];
+    double stitched_total = 0, stitched_first = 0;
+    int stitched = 0;
+    for (int i = 0; i < 4; ++i) {
+        auto* stitched_function = [[MTL4StitchedFunctionDescriptor alloc] init];
+        stitched_function.functionGraph = Graph(@"_Z7combineDv4_fS_S_", orders[i][0], orders[i][1]);
+        stitched_function.functionDescriptors = piece_functions;
+        auto* linking = [[MTL4StaticLinkingDescriptor alloc] init];
+        linking.privateFunctionDescriptors = @[ stitched_function ];
+        auto* desc = [[MTL4RenderPipelineDescriptor alloc] init];
+        desc.vertexFunctionDescriptor = Function(render, @"vs");
+        desc.fragmentFunctionDescriptor = Function(linked, @"fs_linked");
+        desc.fragmentStaticLinkingDescriptor = linking;
+        desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        start = Clock::now();
+        id<MTLRenderPipelineState> pipeline =
+            [compiler newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:nil
+                                                     error:&error];
+        const double ms = Ms(start);
+        if (!pipeline) {
+            Out([NSString stringWithFormat:@"Metal 4 stitched pipeline failed: %@",
+                                           error.localizedDescription]);
+            break;
+        }
+        if (i == 0) {
+            stitched_first = ms;
+            ReadPixel(device, pipeline, @"Metal 4 stitched");
+        }
+        stitched_total += ms;
+        ++stitched;
+    }
+    if (stitched) {
+        Out([NSString stringWithFormat:@"%d Metal 4 stitched pipelines (all different): first "
+                                       @"%.2f ms, average %.2f ms",
+                                       stitched, stitched_first, stitched_total / stitched]);
+    }
+
+    // Save what was compiled: the archive for the next start, and the script an offline
+    // compile (metal-tt) would take.
+    start = Clock::now();
+    const bool saved = [serializer serializeAsArchiveAndFlushToURL:archive_url error:&error];
+    Out([NSString stringWithFormat:@"archive saved: %@ (%.1f ms)",
+                                   saved ? @"ok" : error.localizedDescription, Ms(start)]);
+    NSData* script = [serializer serializeAsPipelinesScriptWithError:&error];
+    if (script) {
+        [script writeToFile:[folder stringByAppendingPathComponent:@"metal_probe_pipelines.json"]
+                 atomically:YES];
+    }
+    Out([NSString stringWithFormat:@"pipelines script: %@",
+                                   script ? [NSString stringWithFormat:@"%lu bytes",
+                                                                       script.length]
+                                          : error.localizedDescription]);
+}
+
 } // namespace
 
-std::string RunMetalProbe() {
+std::string RunMetalProbe(const std::string& folder) {
     g_out.clear();
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device) {
@@ -268,13 +536,14 @@ std::string RunMetalProbe() {
                                            archive ? @"ok" : error.localizedDescription]);
         }
     }
+    ProbeMetal4(device, @(folder.c_str()));
     return g_out;
 }
 
 #ifdef METAL_PROBE_MAIN
 int main() {
     @autoreleasepool {
-        std::fputs(RunMetalProbe().c_str(), stdout);
+        std::fputs(RunMetalProbe(NSTemporaryDirectory().fileSystemRepresentation).c_str(), stdout);
     }
     return 0;
 }
