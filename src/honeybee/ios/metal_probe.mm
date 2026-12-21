@@ -34,6 +34,16 @@ using namespace metal;
 [[stitchable]] float4 tev_lerp(float4 a, float4 b, float4 t) { return mix(b, a, t); }
 )";
 
+NSString* const kLinked = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct VOut { float4 pos [[position]]; float4 color; };
+extern float4 combine(float4 a, float4 b, float4 c);
+fragment float4 fs_linked(VOut in [[stage_in]]) {
+    return combine(in.color, float4(0.5), float4(0.1, 0.2, 0.3, 0.0));
+}
+)";
+
 NSString* const kRender = @R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -41,10 +51,6 @@ struct VOut { float4 pos [[position]]; float4 color; };
 vertex VOut vs(uint id [[vertex_id]]) {
     const float2 p = float2((id << 1) & 2, id & 2);
     return VOut{float4(p * 2.0 - 1.0, 0.0, 1.0), float4(0.5, 0.25, 1.0, 1.0)};
-}
-extern float4 combine(float4 a, float4 b, float4 c);
-fragment float4 fs_linked(VOut in [[stage_in]]) {
-    return combine(in.color, float4(0.5), float4(0.1, 0.2, 0.3, 0.0));
 }
 fragment float4 fs_direct(VOut in [[stage_in]]) {
     return min(in.color * float4(0.5) + float4(0.1, 0.2, 0.3, 0.0), float4(1.0));
@@ -127,7 +133,7 @@ std::string RunMetalProbe() {
     NSMutableString* families = [NSMutableString string];
     for (int f = MTLGPUFamilyApple1; f <= MTLGPUFamilyApple1 + 8; ++f) {
         if ([device supportsFamily:static_cast<MTLGPUFamily>(f)]) {
-            [families appendFormat:@" Apple%d", f - MTLGPUFamilyApple1 + 1];
+            [families appendFormat:@" Apple%d", static_cast<int>(f - MTLGPUFamilyApple1 + 1)];
         }
     }
     Out([NSString stringWithFormat:@"families:%@", families]);
@@ -161,6 +167,19 @@ std::string RunMetalProbe() {
         if (!pieces || !render) {
             return g_out;
         }
+        id<MTLLibrary> linked_library = nil;
+        if (@available(iOS 16.0, macOS 13.0, *)) {
+            auto* linked_options = [[MTLCompileOptions alloc] init];
+            linked_options.languageVersion = MTLLanguageVersion2_4;
+            linked_options.allowReferencingUndefinedSymbols = YES;
+            start = Clock::now();
+            linked_library = [device newLibraryWithSource:kLinked options:linked_options
+                                                     error:&error];
+            Out([NSString stringWithFormat:@"linked library: %.1f ms %@", Ms(start),
+                                           linked_library ? @"ok" : error.localizedDescription]);
+        } else {
+            Out(@"linked library from source needs iOS 16");
+        }
         NSArray<id<MTLFunction>>* functions = @[
             [pieces newFunctionWithName:@"tev_modulate"],
             [pieces newFunctionWithName:@"tev_add_clamp"],
@@ -189,7 +208,11 @@ std::string RunMetalProbe() {
         ];
         double stitch_ms = 0, pipeline_ms = 0;
         int made = 0;
-        for (int i = 0; i < 20; ++i) {
+        const bool can_link = linked_library && device.supportsFunctionPointersFromRender;
+        if (!can_link) {
+            Out(@"stitched pipelines skipped");
+        }
+        for (int i = 0; can_link && i < 20; ++i) {
             NSArray<NSString*>* order = orders[i % 4];
             start = Clock::now();
             id<MTLFunction> combine = Stitch(device, functions, order[0], order[1], &error);
@@ -200,7 +223,7 @@ std::string RunMetalProbe() {
             }
             auto* desc = [[MTLRenderPipelineDescriptor alloc] init];
             desc.vertexFunction = vs;
-            desc.fragmentFunction = [render newFunctionWithName:@"fs_linked"];
+            desc.fragmentFunction = [linked_library newFunctionWithName:@"fs_linked"];
             desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
             auto* linked = [[MTLLinkedFunctions alloc] init];
             linked.privateFunctions = @[ combine ];

@@ -43,6 +43,7 @@ jobs:
           clang++ -std=c++20 -fobjc-arc -DMETAL_PROBE_MAIN -framework Foundation -framework Metal \
             src/honeybee/ios/metal_probe.mm -o "$RUNNER_TEMP/metal_probe"
           "$RUNNER_TEMP/metal_probe"
+          xcrun -sdk iphoneos metal --version
 
       # Only built again when a patch or the version changes. Both caches are saved right away, so
       # a later error doesn't throw the work away.
