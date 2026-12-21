@@ -4,6 +4,11 @@
 
 #pragma once
 
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "common/common_types.h"
 #include "core/hle/service/gsp/gsp_interrupt.h"
 #include "video_core/pica/dirty_regs.h"
@@ -24,6 +29,7 @@ class MemorySystem;
 
 namespace VideoCore {
 class RasterizerInterface;
+class RightEyeDisabler;
 }
 
 namespace Pica {
@@ -113,9 +119,20 @@ private:
     }
 };
 
+/// What GPU work that was sent but hasn't run yet does with a piece of memory
+enum class RegionUse : u32 {
+    RenderTarget, ///< Color or depth buffer a draw writes
+    Texture,      ///< Read by a draw
+    VertexData,   ///< Vertex or index data a draw reads
+    CopySource,   ///< Read by a display transfer or texture copy
+    Output,       ///< Written by a fill or a copy
+};
+
 class PicaCore {
 public:
-    explicit PicaCore(Memory::MemorySystem& memory, std::shared_ptr<DebugContext> debug_context_);
+    /// parse_only: a copy that only follows the registers and never draws.
+    explicit PicaCore(Memory::MemorySystem& memory, std::shared_ptr<DebugContext> debug_context_,
+                      bool parse_only = false);
     ~PicaCore();
 
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
@@ -123,6 +140,11 @@ public:
     void SetInterruptHandler(Service::GSP::InterruptHandler& signal_interrupt);
 
     void ProcessCmdList(PAddr list, u32 size, bool ignore_list);
+    const u8* ListPointer(PAddr addr, u32 size);
+
+    /// The registers and the rest of the GPU state, to bring another copy up to the same state
+    std::string SaveState();
+    void LoadState(const std::string& state);
 
 private:
     void InitializeRegs();
@@ -142,6 +164,7 @@ private:
     void SubmitImmediate(u32 data);
 
     void DrawImmediate();
+    void ReportTextures();
 
     void DrawArrays(bool is_indexed);
 
@@ -382,6 +405,27 @@ public:
     /// Set while a list for the hidden right eye runs: its commands still change the state and
     /// timing the game sees, only the drawing is left out.
     bool dry_run{};
+    bool parse_only{};
+
+    /// When set, gets every piece of memory the next draw reads or writes, so the draw can run
+    /// later without the game changing them first.
+    std::function<void(PAddr, u32, RegionUse)> region_sink;
+    /// Tells the right-eye skip which textures the draws read (on the copy that sends them).
+    bool reports_textures{};
+    void PredictDrawRegions(bool arrays, bool is_indexed);
+    /// Told which textures draws read, to know which pictures are used
+    VideoCore::RightEyeDisabler* eye_watch{};
+    /// Lists as they were when they ran, to run them again later (the game rewrites them)
+    using ListCopies = std::vector<std::pair<PAddr, std::vector<u8>>>;
+    ListCopies* list_capture{};
+    const ListCopies* list_source{};
+    /// Each draw's vertex and index data, copied by the front copy (draw_copies) and read by the
+    /// PICA copy (draw_copies_in, in the same order) instead of game memory.
+    std::vector<ListCopies>* draw_copies{};
+    /// Called before copying: GPU-written data there has to reach memory first.
+    std::function<void(PAddr, u32)> before_copy;
+    const std::vector<ListCopies>* draw_copies_in{};
+    std::size_t draw_copy_next{};
     ElementFinder element_finder;
 
 private:

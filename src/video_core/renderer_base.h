@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <vector>
 #include "common/common_types.h"
@@ -75,6 +76,17 @@ public:
     /// Ends the current frame
     void EndFrame();
 
+    /**
+     * The end of a frame on the emulation thread: the window's frame end, speed limit, stats. Runs
+     * at the end of EndFrame, or, when the frame is presented on another thread, from the GPU.
+     */
+    void FinishFrame();
+
+    /// Whether the GPU calls FinishFrame (the PICA thread presents the frames).
+    void SetFrameEndElsewhere(bool elsewhere) {
+        frame_end_elsewhere = elsewhere;
+    }
+
     f32 GetCurrentFPS() const {
         return current_fps;
     }
@@ -124,7 +136,9 @@ protected:
     f32 current_fps = 0.0f; /// Current framerate, should be set by the renderer
     u64 current_frame = 0;  /// Current frame, should be set by the renderer
     /// Start of the current frame's emulation work, for the per-frame perf log
-    std::chrono::steady_clock::time_point frame_work_start = std::chrono::steady_clock::now();
+    std::atomic<std::chrono::steady_clock::rep> frame_work_start{
+        std::chrono::steady_clock::now().time_since_epoch().count()};
+    std::atomic<bool> frame_end_elsewhere{};
 
 private:
     std::vector<u8> frame_screenshot;

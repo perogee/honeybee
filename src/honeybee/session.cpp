@@ -159,7 +159,7 @@ public:
         MoveScreens(screens);
     }
 
-    /// Only on the emulation thread: it reads the layout while it draws.
+    /// Only where the frames are drawn (the PICA thread, when it's on): it reads the layout then.
     void MoveScreens(const Screens& screens) {
         Layout::FramebufferLayout layout{};
         layout.width = std::max(screens.width, 1U);
@@ -192,6 +192,7 @@ public:
     }
 
     void PollEvents() override;
+    void OnFrameEnd() override;
 
     std::unique_ptr<Frontend::GraphicsContext> CreateSharedContext() const override {
         return std::make_unique<Frontend::GraphicsContext>();
@@ -362,13 +363,18 @@ void ForgetNumbers() {
 
 // ---------------------------------------------------------------------------------------------
 
-/// Called once per frame.
+/// Called once per frame, where it's presented: the screens move between pictures.
 void Window::PollEvents() {
     std::scoped_lock lock{g_objects_mutex};
     if (g_new_screens) {
         MoveScreens(*g_new_screens);
         g_new_screens.reset();
     }
+}
+
+/// Called once per frame on the emulation thread, which the numbers are read on.
+void Window::OnFrameEnd() {
+    std::scoped_lock lock{g_objects_mutex};
     UpdateNumbers();
 }
 
@@ -440,6 +446,7 @@ GameScreens GetScreensWithElements() {
 std::string ReadScreen(std::size_t index) {
     using Format = Pica::PixelFormat;
     auto& gpu = Core::System::GetInstance().GPU();
+    gpu.WaitForPicaThread(); // the shown buffer as the work sent so far leaves it
     const auto& config = gpu.PicaCore().regs.framebuffer_config[index];
     const PAddr address = config.second_fb_active ? config.address_left2 : config.address_left1;
     // The screens are on their side.
@@ -788,8 +795,9 @@ std::string Run(const Options& options, Listener& listener) {
             }
             if (g_pause_wanted && !g_stop) {
                 lock.unlock();
+                auto& renderer = system.GPU().Renderer(); // waits for the frame being shown
                 g_window->PollEvents();
-                system.GPU().Renderer().SwapBuffers();
+                renderer.SwapBuffers();
             }
             continue;
         }

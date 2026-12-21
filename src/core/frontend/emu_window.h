@@ -165,8 +165,11 @@ public:
         float render_surface_scale = 1.0f;
     };
 
-    /// Polls window events
+    /// Polls window events. Called where the frames are presented.
     virtual void PollEvents() = 0;
+
+    /// Called on the emulation thread at the end of each frame, once it's sent to be shown.
+    virtual void OnFrameEnd() {}
 
     /**
      * Returns a GraphicsContext that the frontend provides that is shared with the emu window. This

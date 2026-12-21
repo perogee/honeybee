@@ -5,7 +5,10 @@
 #include <array>
 #include <atomic>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <thread>
 #include <boost/serialization/array.hpp>
 #include <boost/serialization/binary_object.hpp>
 #include "audio_core/dsp_interface.h"
@@ -44,6 +47,9 @@ constexpr u32 SIGSEGV = 11;
 #endif
 
 namespace Memory {
+
+thread_local const MemorySystem::GpuReadOverlay* t_gpu_read_overlay = nullptr;
+thread_local bool t_in_gpu_work = false;
 
 void PageTable::Clear() {
     pointers.raw.fill(nullptr);
@@ -112,6 +118,102 @@ public:
     std::shared_ptr<PageTable> current_page_table = nullptr;
     RasterizerCacheMarker cache_marker;
     std::vector<std::shared_ptr<PageTable>> page_table_list;
+
+    // Physical pages that GPU work not yet run may read or write. While held they're marked like
+    // rasterizer-cached pages, so every access to them goes through RasterizerFlushVirtualRegion.
+    std::vector<u8> gpu_held = std::vector<u8>(FCRAM_N3DS_PADDR_END >> HONEYBEE_PAGE_BITS);
+    std::vector<u32> gpu_held_pages;
+
+    // The rasterizer cache's page marks made on the PICA thread wait here until the emulation
+    // thread applies them, so only that thread ever edits the page tables.
+    std::thread::id gpu_thread;
+    std::mutex deferred_mutex;
+    struct DeferredMark {
+        PAddr start;
+        u32 size;
+        bool cached;
+    };
+    std::vector<DeferredMark> deferred_marks;
+
+    bool IsGpuHeld(PAddr paddr) const {
+        const u32 page = paddr >> HONEYBEE_PAGE_BITS;
+        return page < gpu_held.size() && gpu_held[page];
+    }
+
+    /// Switches one virtual page between ordinary and rasterizer-cached in every page table.
+    void SetPageCached(VAddr vaddr, bool cached) {
+        for (auto& page_table : page_table_list) {
+            PageType& page_type = page_table->attributes[vaddr >> HONEYBEE_PAGE_BITS];
+            if (cached) {
+                switch (page_type) {
+                case PageType::Unmapped:
+                    // A process need not have this region mapped, e.g. a system module and VRAM.
+                case PageType::RasterizerCachedMemory:
+                case PageType::RasterizerCachedMemoryWatchpoint:
+                    break;
+                case PageType::Memory:
+                case PageType::MemoryWatchpoint:
+                    page_type = (page_type == PageType::Memory)
+                                    ? PageType::RasterizerCachedMemory
+                                    : PageType::RasterizerCachedMemoryWatchpoint;
+                    page_table->pointers[vaddr >> HONEYBEE_PAGE_BITS] = nullptr;
+                    break;
+                default:
+                    UNREACHABLE();
+                }
+            } else {
+                switch (page_type) {
+                case PageType::Unmapped:
+                case PageType::Memory:
+                case PageType::MemoryWatchpoint:
+                    break;
+                case PageType::RasterizerCachedMemory:
+                case PageType::RasterizerCachedMemoryWatchpoint:
+                    page_type = (page_type == PageType::RasterizerCachedMemory)
+                                    ? PageType::Memory
+                                    : PageType::MemoryWatchpoint;
+                    if (page_type == PageType::Memory) {
+                        page_table->pointers[vaddr >> HONEYBEE_PAGE_BITS] =
+                            GetPointerForRasterizerCache(vaddr & ~HONEYBEE_PAGE_MASK);
+                    }
+                    break;
+                default:
+                    UNREACHABLE();
+                }
+            }
+        }
+    }
+
+    /// A service takes a raw pointer to a page that GPU work not yet run may read or write: the
+    /// work runs first, so the memory is as it would be without the PICA thread.
+    void WaitIfGpuHeld(VAddr vaddr) const {
+        if (gpu_held_pages.empty()) {
+            return;
+        }
+        for (VAddr region : {LINEAR_HEAP_VADDR, NEW_LINEAR_HEAP_VADDR, VRAM_VADDR}) {
+            const VAddr end = region == VRAM_VADDR          ? VRAM_VADDR_END
+                              : region == LINEAR_HEAP_VADDR ? LINEAR_HEAP_VADDR_END
+                                                            : NEW_LINEAR_HEAP_VADDR_END;
+            if (vaddr >= region && vaddr < end) {
+                const PAddr paddr =
+                    vaddr - region + (region == VRAM_VADDR ? VRAM_PADDR : FCRAM_PADDR);
+                if (IsGpuHeld(paddr)) {
+                    system.GPU().WaitForPicaThread();
+                }
+                return;
+            }
+        }
+    }
+
+    /// An access to a page whose type says rasterizer-cached. When only a GPU hold made it so, the
+    /// cache has nothing there: GPU::CpuAccess only checks the pending work.
+    void CachedPageAccess(VAddr vaddr, u32 size, FlushMode mode) {
+        if (!gpu_held_pages.empty() && !cache_marker.IsCached(vaddr & ~HONEYBEE_PAGE_MASK)) {
+            RasterizerFlushVirtualRegion(vaddr, size, mode, true);
+            return;
+        }
+        RasterizerFlushVirtualRegion(vaddr, size, mode);
+    }
 
     std::shared_ptr<BackingMem> fcram_mem;
     std::shared_ptr<BackingMem> vram_mem;
@@ -215,8 +317,8 @@ public:
             case PageType::RasterizerCachedMemory:
             case PageType::RasterizerCachedMemoryWatchpoint: {
                 if constexpr (!UNSAFE) {
-                    RasterizerFlushVirtualRegion(current_vaddr, static_cast<u32>(copy_amount),
-                                                 FlushMode::Flush);
+                    CachedPageAccess(current_vaddr, static_cast<u32>(copy_amount),
+                                     FlushMode::Flush);
                 }
                 std::memcpy(dest_buffer, GetPointerForRasterizerCache(current_vaddr), copy_amount);
                 break;
@@ -274,8 +376,8 @@ public:
             case PageType::RasterizerCachedMemory:
             case PageType::RasterizerCachedMemoryWatchpoint: {
                 if constexpr (!UNSAFE) {
-                    RasterizerFlushVirtualRegion(current_vaddr, static_cast<u32>(copy_amount),
-                                                 FlushMode::Invalidate);
+                    CachedPageAccess(current_vaddr, static_cast<u32>(copy_amount),
+                                     FlushMode::Invalidate);
                 }
                 std::memcpy(GetPointerForRasterizerCache(current_vaddr), src_buffer, copy_amount);
                 break;
@@ -309,7 +411,8 @@ public:
         return MemoryRef{};
     }
 
-    void RasterizerFlushVirtualRegion(VAddr start, u32 size, FlushMode mode) {
+    void RasterizerFlushVirtualRegion(VAddr start, u32 size, FlushMode mode,
+                                      bool hold_only = false) {
         const VAddr end = start + size;
 
         auto CheckRegion = [&](VAddr region_start, VAddr region_end, PAddr paddr_region_start) {
@@ -318,24 +421,13 @@ public:
                 return;
             }
 
-            auto& renderer = system.GPU().Renderer();
             VAddr overlap_start = std::max(start, region_start);
             VAddr overlap_end = std::min(end, region_end);
             PAddr physical_start = paddr_region_start + (overlap_start - region_start);
             u32 overlap_size = overlap_end - overlap_start;
 
-            auto* rasterizer = renderer.Rasterizer();
-            switch (mode) {
-            case FlushMode::Flush:
-                rasterizer->FlushRegion(physical_start, overlap_size);
-                break;
-            case FlushMode::Invalidate:
-                rasterizer->InvalidateRegion(physical_start, overlap_size);
-                break;
-            case FlushMode::FlushAndInvalidate:
-                rasterizer->FlushAndInvalidateRegion(physical_start, overlap_size);
-                break;
-            }
+            // The GPU decides whether its work has to finish first and what the cache does.
+            system.GPU().CpuAccess(physical_start, overlap_size, mode, hold_only);
         };
 
         CheckRegion(LINEAR_HEAP_VADDR, LINEAR_HEAP_VADDR_END, FCRAM_PADDR);
@@ -659,14 +751,14 @@ T MemorySystem::Read(const std::shared_ptr<PageTable>& page_table, const VAddr v
         return value;
     }
     [[likely]] case PageType::RasterizerCachedMemory: {
-        RasterizerFlushVirtualRegion(vaddr, read_size, FlushMode::Flush);
+        impl->CachedPageAccess(vaddr, read_size, FlushMode::Flush);
 
         ReadType value;
         std::memcpy(&value, GetPointerForRasterizerCache(vaddr), read_size);
         return value;
     }
     case PageType::RasterizerCachedMemoryWatchpoint: {
-        RasterizerFlushVirtualRegion(vaddr, read_size, FlushMode::Flush);
+        impl->CachedPageAccess(vaddr, read_size, FlushMode::Flush);
 
         ReadType value;
         std::memcpy(&value, GetPointerForRasterizerCache(vaddr), read_size);
@@ -747,12 +839,12 @@ void MemorySystem::Write(const std::shared_ptr<PageTable>& page_table, const VAd
         break;
     }
     [[likely]] case PageType::RasterizerCachedMemory: {
-        RasterizerFlushVirtualRegion(vaddr, sizeof(T), FlushMode::Invalidate);
+        impl->CachedPageAccess(vaddr, sizeof(T), FlushMode::Invalidate);
         std::memcpy(GetPointerForRasterizerCache(vaddr), &data, sizeof(T));
         break;
     }
     case PageType::RasterizerCachedMemoryWatchpoint: {
-        RasterizerFlushVirtualRegion(vaddr, sizeof(T), FlushMode::Invalidate);
+        impl->CachedPageAccess(vaddr, sizeof(T), FlushMode::Invalidate);
         std::memcpy(GetPointerForRasterizerCache(vaddr), &data, sizeof(T));
 
 #ifdef ENABLE_GDBSTUB
@@ -805,13 +897,13 @@ bool MemorySystem::WriteExclusive(const VAddr vaddr, const T data, const T expec
         return ret;
     }
     [[likely]] case PageType::RasterizerCachedMemory: {
-        RasterizerFlushVirtualRegion(vaddr, sizeof(T), FlushMode::Invalidate);
+        impl->CachedPageAccess(vaddr, sizeof(T), FlushMode::Invalidate);
         const auto volatile_pointer =
             reinterpret_cast<volatile T*>(GetPointerForRasterizerCache(vaddr).GetPtr());
         return Common::AtomicCompareAndSwap(volatile_pointer, data, expected);
     }
     case PageType::RasterizerCachedMemoryWatchpoint: {
-        RasterizerFlushVirtualRegion(vaddr, sizeof(T), FlushMode::Invalidate);
+        impl->CachedPageAccess(vaddr, sizeof(T), FlushMode::Invalidate);
         const auto volatile_pointer =
             reinterpret_cast<volatile T*>(GetPointerForRasterizerCache(vaddr).GetPtr());
 
@@ -858,6 +950,7 @@ u8* MemorySystem::GetPointer(const VAddr vaddr) {
             PageType::RasterizerCachedMemory ||
         impl->current_page_table->attributes[vaddr >> HONEYBEE_PAGE_BITS] ==
             PageType::RasterizerCachedMemoryWatchpoint) {
+        impl->WaitIfGpuHeld(vaddr);
         return GetPointerForRasterizerCache(vaddr);
     }
 
@@ -875,6 +968,7 @@ const u8* MemorySystem::GetPointer(const VAddr vaddr) const {
             PageType::RasterizerCachedMemory ||
         impl->current_page_table->attributes[vaddr >> HONEYBEE_PAGE_BITS] ==
             PageType::RasterizerCachedMemoryWatchpoint) {
+        impl->WaitIfGpuHeld(vaddr);
         return GetPointerForRasterizerCache(vaddr);
     }
 
@@ -936,6 +1030,14 @@ MemorySystem::PhysMemRegionInfo MemorySystem::GetPhysMemRegionInfo(PAddr address
 }
 
 u8* MemorySystem::GetPhysicalPointer(PAddr address) {
+    if (t_gpu_read_overlay) [[unlikely]] {
+        // A draw on the PICA thread reads the copy of its vertex data made when it was sent.
+        for (const auto& [start, bytes] : *t_gpu_read_overlay) {
+            if (address - start < bytes.size()) {
+                return const_cast<u8*>(bytes.data()) + (address - start);
+            }
+        }
+    }
     auto target_mem = GetPhysMemRegionInfo(address);
 
     if (!target_mem.valid()) [[unlikely]] {
@@ -982,63 +1084,120 @@ std::vector<VAddr> MemorySystem::PhysicalToVirtualAddressForRasterizer(PAddr add
     return {};
 }
 
+void MemorySystem::SetGpuReadOverlay(const GpuReadOverlay* overlay) {
+    t_gpu_read_overlay = overlay;
+}
+
+void MemorySystem::SetInGpuWork(bool in_work) {
+    t_in_gpu_work = in_work;
+}
+
+void MemorySystem::SetGpuThread(std::thread::id id) {
+    impl->gpu_thread = id;
+}
+
+void MemorySystem::ApplyDeferredMarks() {
+    std::vector<Impl::DeferredMark> marks;
+    {
+        std::scoped_lock lock{impl->deferred_mutex};
+        marks.swap(impl->deferred_marks);
+    }
+    for (const auto& mark : marks) {
+        RasterizerMarkRegionCached(mark.start, mark.size, mark.cached);
+    }
+}
+
+bool MemorySystem::IsGpuHeld(PAddr paddr) const {
+    return impl->IsGpuHeld(paddr);
+}
+
+bool MemorySystem::IsCachedForRasterizer(PAddr paddr) {
+    for (VAddr vaddr : PhysicalToVirtualAddressForRasterizer(paddr)) {
+        if (impl->cache_marker.IsCached(vaddr)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Memory the GPU can read or write (and that pages can be held in).
+static bool GpuHoldable(PAddr paddr) {
+    return (paddr >= VRAM_PADDR && paddr < VRAM_PADDR_END) ||
+           (paddr >= FCRAM_PADDR && paddr < FCRAM_N3DS_PADDR_END);
+}
+
 void MemorySystem::RasterizerMarkRegionCached(PAddr start, u32 size, bool cached) {
     if (start == 0) {
         return;
+    }
+    if (impl->gpu_thread != std::thread::id{} && std::this_thread::get_id() == impl->gpu_thread) {
+        std::scoped_lock lock{impl->deferred_mutex};
+        impl->deferred_marks.push_back({start, size, cached});
+        return;
+    }
+    if (cached && t_in_gpu_work && GpuHoldable(start) && !impl->IsGpuHeld(start)) [[unlikely]] {
+        // The emulation thread didn't see this coming: with the PICA thread on, the game could
+        // touch the region before the mark is applied. HONEYBEE_PICA_CHECK logs these. It sees
+        // them with the thread off: with it on, the marks are applied later, outside GPU work.
+        static const bool check = std::getenv("HONEYBEE_PICA_CHECK") != nullptr;
+        static u32 logged = 0;
+        if (check && logged++ < 200) {
+            LOG_WARNING(HW_Memory, "PICA check: unpredicted cache region {:08X} size {:X}", start,
+                        size);
+        }
     }
 
     u32 num_pages = ((start + size - 1) >> HONEYBEE_PAGE_BITS) - (start >> HONEYBEE_PAGE_BITS) + 1;
     PAddr paddr = start;
 
     for (unsigned i = 0; i < num_pages; ++i, paddr += HONEYBEE_PAGE_SIZE) {
+        // A GPU hold keeps the page marked: it already is, and stays so when the cache lets go.
+        const bool held = impl->IsGpuHeld(paddr);
         for (VAddr vaddr : PhysicalToVirtualAddressForRasterizer(paddr)) {
             impl->cache_marker.Mark(vaddr, cached);
-            for (auto& page_table : impl->page_table_list) {
-                PageType& page_type = page_table->attributes[vaddr >> HONEYBEE_PAGE_BITS];
-
-                if (cached) {
-                    // Switch page type to cached if now cached
-                    switch (page_type) {
-                    case PageType::Unmapped:
-                        // It is not necessary for a process to have this region mapped into its
-                        // address space, for example, a system module need not have a VRAM mapping.
-                        break;
-                    case PageType::Memory:
-                    case PageType::MemoryWatchpoint:
-                        page_type = (page_type == PageType::Memory)
-                                        ? PageType::RasterizerCachedMemory
-                                        : PageType::RasterizerCachedMemoryWatchpoint;
-                        page_table->pointers[vaddr >> HONEYBEE_PAGE_BITS] = nullptr;
-                        break;
-                    default:
-                        UNREACHABLE();
-                    }
-                } else {
-                    // Switch page type to uncached if now uncached
-                    switch (page_type) {
-                    case PageType::Unmapped:
-                        // It is not necessary for a process to have this region mapped into its
-                        // address space, for example, a system module need not have a VRAM mapping.
-                        break;
-                    case PageType::RasterizerCachedMemory:
-                    case PageType::RasterizerCachedMemoryWatchpoint: {
-                        page_type = (page_type == PageType::RasterizerCachedMemory)
-                                        ? PageType::Memory
-                                        : PageType::MemoryWatchpoint;
-
-                        if (page_type == PageType::Memory) {
-                            page_table->pointers[vaddr >> HONEYBEE_PAGE_BITS] =
-                                GetPointerForRasterizerCache(vaddr & ~HONEYBEE_PAGE_MASK);
-                        }
-                        break;
-                    }
-                    default:
-                        UNREACHABLE();
-                    }
-                }
+            if (!held) {
+                impl->SetPageCached(vaddr, cached);
             }
         }
     }
+}
+
+void MemorySystem::HoldForGpu(PAddr start, u32 size) {
+    if (start == 0 || size == 0) {
+        return;
+    }
+    const u32 first = start >> HONEYBEE_PAGE_BITS;
+    const u32 last = (start + size - 1) >> HONEYBEE_PAGE_BITS;
+    for (u32 page = first; page <= last && page < impl->gpu_held.size(); ++page) {
+        const PAddr paddr = page << HONEYBEE_PAGE_BITS;
+        if (impl->gpu_held[page] || !GpuHoldable(paddr)) {
+            continue;
+        }
+        impl->gpu_held[page] = 1;
+        impl->gpu_held_pages.push_back(page);
+        for (VAddr vaddr : PhysicalToVirtualAddressForRasterizer(paddr)) {
+            if (!impl->cache_marker.IsCached(vaddr)) {
+                impl->SetPageCached(vaddr, true);
+            }
+        }
+    }
+}
+
+void MemorySystem::ReleaseGpuHolds() {
+    for (const u32 page : impl->gpu_held_pages) {
+        const PAddr paddr = page << HONEYBEE_PAGE_BITS;
+        impl->gpu_held[page] = 0;
+        for (VAddr vaddr : PhysicalToVirtualAddressForRasterizer(paddr)) {
+            if (!impl->cache_marker.IsCached(vaddr)) {
+                impl->SetPageCached(vaddr, false);
+            }
+        }
+    }
+    impl->gpu_held_pages.clear();
+}
+
+bool MemorySystem::HasGpuHolds() const {
+    return !impl->gpu_held_pages.empty();
 }
 
 u8 MemorySystem::Read8(const VAddr addr) {
@@ -1188,8 +1347,8 @@ void MemorySystem::ZeroBlock(const Kernel::Process& process, const VAddr dest_ad
         }
         case PageType::RasterizerCachedMemory:
         case PageType::RasterizerCachedMemoryWatchpoint: {
-            RasterizerFlushVirtualRegion(current_vaddr, static_cast<u32>(copy_amount),
-                                         FlushMode::Invalidate);
+            impl->CachedPageAccess(current_vaddr, static_cast<u32>(copy_amount),
+                                   FlushMode::Invalidate);
             std::memset(GetPointerForRasterizerCache(current_vaddr), 0, copy_amount);
             break;
         }
@@ -1247,8 +1406,7 @@ void MemorySystem::CopyBlock(const Kernel::Process& dest_process,
         }
         case PageType::RasterizerCachedMemory:
         case PageType::RasterizerCachedMemoryWatchpoint: {
-            RasterizerFlushVirtualRegion(current_vaddr, static_cast<u32>(copy_amount),
-                                         FlushMode::Flush);
+            impl->CachedPageAccess(current_vaddr, static_cast<u32>(copy_amount), FlushMode::Flush);
             WriteBlock(dest_process, dest_addr, GetPointerForRasterizerCache(current_vaddr),
                        copy_amount);
             break;

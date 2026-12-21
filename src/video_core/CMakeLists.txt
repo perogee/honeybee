@@ -13,6 +13,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     gpu.h
     gpu_debugger.h
     gpu_impl.h
+    pica_thread.cpp
+    pica_thread.h
     pica_types.h
     precompiled_headers.h
     rasterizer_accelerated.cpp

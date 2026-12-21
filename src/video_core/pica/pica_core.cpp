@@ -5,10 +5,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
+#include <sstream>
 #include <thread>
 #include "common/arch.h"
 #include "common/archives.h"
 #include "common/hash.h"
+#include "common/math_util.h"
 #include "common/microprofile.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -19,6 +21,7 @@
 #include "video_core/pica/pica_core.h"
 #include "video_core/pica/vertex_loader.h"
 #include "video_core/rasterizer_interface.h"
+#include "video_core/right_eye_disabler.h"
 #include "video_core/shader/shader.h"
 
 namespace Pica {
@@ -89,9 +92,10 @@ static void DumpCmdList(PAddr list, const u8* head, u32 size) {
     std::fwrite(head, 1, size, file);
 }
 
-PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> debug_context_)
-    : element_finder{*this, memory_}, memory{memory_}, debug_context{std::move(debug_context_)},
-      geometry_pipeline{regs.internal, gs_unit, gs_setup},
+PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> debug_context_,
+                   bool parse_only_)
+    : parse_only{parse_only_}, element_finder{*this, memory_}, memory{memory_},
+      debug_context{std::move(debug_context_)}, geometry_pipeline{regs.internal, gs_unit, gs_setup},
       shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())} {
     InitializeRegs();
     dirty_regs.SetAllDirty();
@@ -117,7 +121,7 @@ PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> 
         return value && *value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : fallback;
     };
     const u32 default_workers = std::max(std::thread::hardware_concurrency(), 2U) / 2 - 1;
-    const u32 num_workers = env_u32("HONEYBEE_SW_VS_THREADS", default_workers);
+    const u32 num_workers = parse_only ? 0 : env_u32("HONEYBEE_SW_VS_THREADS", default_workers);
     vs_parallel_min_vertices = env_u32("HONEYBEE_SW_VS_MIN", 128);
     if (num_workers > 0) {
         vs_workers = std::make_unique<ParallelWorkers>(num_workers);
@@ -126,6 +130,43 @@ PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> 
 }
 
 PicaCore::~PicaCore() = default;
+
+const u8* PicaCore::ListPointer(PAddr addr, u32 size) {
+    if (list_source) {
+        for (const auto& [start, bytes] : *list_source) {
+            if (start == addr && bytes.size() >= size) {
+                return bytes.data();
+            }
+        }
+    }
+    const u8* head = memory.GetPhysicalPointer(addr);
+    if (list_capture && head && size != 0 && size <= 0x100000 &&
+        memory.GetPhysicalPointer(addr + size - 1) == head + size - 1) {
+        list_capture->emplace_back(addr, std::vector<u8>(head, head + size));
+    }
+    return head;
+}
+
+std::string PicaCore::SaveState() {
+    std::ostringstream stream{std::ios_base::binary};
+    {
+        oarchive archive{stream, boost::archive::no_header};
+        serialize(archive, 0);
+    }
+    return std::move(stream).str();
+}
+
+void PicaCore::LoadState(const std::string& state) {
+    std::istringstream stream{state, std::ios_base::binary};
+    {
+        iarchive archive{stream, boost::archive::no_header};
+        serialize(archive, 0);
+    }
+    vs_setup.uniforms_dirty = true;
+    vs_setup.cached_shader = nullptr;
+    gs_setup.uniforms_dirty = true;
+    gs_setup.cached_shader = nullptr;
+}
 
 void PicaCore::InitializeRegs() {
     // Values initialized by GSP
@@ -293,7 +334,7 @@ static constexpr std::array<u32, 16> ExpandBitsToBytes = {
 void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
     // A list for the hidden right eye runs without drawing, so the game still sees the GPU take
     // as long as it would (the delay comes from its commands and vertices) and the same registers.
-    dry_run = ignore_list;
+    dry_run = ignore_list || parse_only;
     struct EndDryRun {
         bool& dry_run;
         ~EndDryRun() {
@@ -301,7 +342,7 @@ void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
         }
     } end_dry_run{dry_run};
 
-    const u8* head = memory.GetPhysicalPointer(list);
+    const u8* head = ListPointer(list, size);
     cmd_list.Reset(list, head, size);
     if (head && !dry_run && VideoCore::PerfLogEnabled()) {
         VideoCore::Bump(VideoCore::g_perf_counters.cmdlist_hash, Common::ComputeHash64(head, size));
@@ -626,8 +667,8 @@ void PicaCore::HandleSpecialReg(u32 id, u32 value, bool& stop_requested) {
         // TODO(PabloMK7): This logic is not fully accurate, but close enough:
         // https://problemkaputt.de/gbatek-3ds-gpu-internal-registers-finalize-interrupt-registers.htm
         if (any_byte_match(regs.internal.reg_array[id], regs.internal.irq_compare)) [[likely]] {
-            signal_interrupt(Service::GSP::InterruptId::P3D,
-                             delay_generator.CalculateAndResetDelay());
+            const u64 delay = delay_generator.CalculateAndResetDelay();
+            signal_interrupt(Service::GSP::InterruptId::P3D, delay);
             if (regs.internal.irq_autostop) [[likely]] {
                 stop_requested = true;
             }
@@ -662,7 +703,7 @@ void PicaCore::HandleSpecialReg(u32 id, u32 value, bool& stop_requested) {
         const u32 index = static_cast<u32>(id - PICA_REG_INDEX(pipeline.command_buffer.trigger[0]));
         const PAddr addr = regs.internal.pipeline.command_buffer.GetPhysicalAddress(index);
         const u32 size = regs.internal.pipeline.command_buffer.GetSize(index);
-        const u8* head = memory.GetPhysicalPointer(addr);
+        const u8* head = ListPointer(addr, size);
         cmd_list.Reset(addr, head, size);
         break;
     }
@@ -1051,12 +1092,137 @@ void PicaCore::SubmitImmediate(u32 value) {
     DrawImmediate();
 }
 
+void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
+    const auto& fb = regs.internal.framebuffer.framebuffer;
+    const u32 pixels = fb.GetWidth() * fb.GetHeight();
+    // Unknown formats count as the largest, 4 bytes a pixel.
+    const u32 color_format = static_cast<u32>(fb.color_format.Value());
+    const u32 depth_format = static_cast<u32>(fb.depth_format.Value());
+    region_sink(fb.GetColorBufferPhysicalAddress(),
+                pixels * (color_format <= 4
+                              ? FramebufferRegs::BytesPerColorPixel(fb.color_format.Value())
+                              : 4),
+                RegionUse::RenderTarget);
+    region_sink(fb.GetDepthBufferPhysicalAddress(),
+                pixels * (depth_format == 0 || depth_format >= 2
+                              ? FramebufferRegs::BytesPerDepthPixel(fb.depth_format.Value())
+                              : 4),
+                RegionUse::RenderTarget);
+
+    const auto& texturing = regs.internal.texturing;
+    const auto textures = texturing.GetTextures();
+    for (std::size_t i = 0; i < textures.size(); ++i) {
+        if (!textures[i].enabled) {
+            continue;
+        }
+        const auto& config = textures[i].config;
+        // Compressed formats aren't in NibblesPerPixel: ETC1 is 4 bits a pixel, ETC1A4 8.
+        // Anything unknown counts as the largest, 32 bits.
+        const auto format = textures[i].format;
+        const u32 nibbles = format == TexturingRegs::TextureFormat::ETC1     ? 1
+                            : format == TexturingRegs::TextureFormat::ETC1A4 ? 2
+                            : static_cast<u32>(format) <= 0xB
+                                ? TexturingRegs::NibblesPerPixel(format)
+                                : 8;
+        u32 size = config.width * config.height * nibbles / 2;
+        if (config.lod.max_level > 0) {
+            size = size / 3 * 4 + 64; // the mip chain
+        }
+        const auto type = config.type.Value();
+        if (i == 0 && (type == TexturingRegs::TextureConfig::TextureCube ||
+                       type == TexturingRegs::TextureConfig::ShadowCube)) {
+            for (u32 face = 0; face < 6; ++face) {
+                region_sink(
+                    texturing.GetCubePhysicalAddress(static_cast<TexturingRegs::CubeFace>(face)),
+                    size, RegionUse::Texture);
+            }
+        } else {
+            region_sink(config.GetPhysicalAddress(), size, RegionUse::Texture);
+        }
+    }
+
+    if (!arrays) {
+        return;
+    }
+    // Each draw gets its copies, maybe none, so the PICA copy can match them to its draws.
+    ListCopies* copies = nullptr;
+    if (draw_copies) {
+        copies = &draw_copies->emplace_back();
+    }
+    const auto copy = [&](PAddr start, u32 size) {
+        if (copies && before_copy) {
+            before_copy(start, size);
+        }
+        const u8* data = memory.GetPhysicalPointer(start);
+        if (copies && data && size != 0 && size <= 0x1000000 &&
+            memory.GetPhysicalPointer(start + size - 1) == data + size - 1) {
+            copies->emplace_back(start, std::vector<u8>(data, data + size));
+        }
+    };
+    const auto& pipeline = regs.internal.pipeline;
+    const auto& attributes = pipeline.vertex_attributes;
+    const PAddr base = attributes.GetPhysicalBaseAddress();
+    const u32 count = pipeline.num_vertices;
+    if (count == 0) {
+        return;
+    }
+    u32 vertex_min = pipeline.vertex_offset;
+    u32 vertex_max = pipeline.vertex_offset + count - 1;
+    if (is_indexed) {
+        const auto& index_info = pipeline.index_array;
+        const PAddr address = base + index_info.offset;
+        const u8* indices = memory.GetPhysicalPointer(address);
+        if (!indices) {
+            return;
+        }
+        const bool u16_indices = index_info.format != 0;
+        if (u16_indices) {
+            const auto res = Common::FindMinMax(
+                {reinterpret_cast<const u16*>(indices), static_cast<size_t>(count)});
+            vertex_min = res.first;
+            vertex_max = res.second;
+        } else {
+            const auto res = Common::FindMinMax({indices, static_cast<size_t>(count)});
+            vertex_min = res.first;
+            vertex_max = res.second;
+        }
+        copy(address, count * (u16_indices ? 2 : 1));
+    }
+    for (const auto& loader : attributes.attribute_loaders) {
+        if (loader.component_count != 0 && loader.byte_count != 0) {
+            copy(base + loader.data_offset + vertex_min * loader.byte_count,
+                 (vertex_max - vertex_min + 1) * loader.byte_count);
+        }
+    }
+}
+
+void PicaCore::ReportTextures() {
+    if (!eye_watch || !eye_watch->Watching()) {
+        return;
+    }
+    std::array<PAddr, 3> addresses{};
+    const auto textures = regs.internal.texturing.GetTextures();
+    for (std::size_t i = 0; i < textures.size(); ++i) {
+        if (textures[i].enabled) {
+            addresses[i] = textures[i].config.GetPhysicalAddress();
+        }
+    }
+    eye_watch->OnDraw(addresses);
+}
+
 void PicaCore::DrawImmediate() {
     if (dry_run) {
+        if (region_sink) {
+            PredictDrawRegions(false, false);
+        }
+        if (reports_textures) {
+            ReportTextures();
+        }
         immediate.current_attribute = 0;
         return;
     }
     VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
+    ReportTextures();
     // Compile the vertex shader.
     shader_engine->SetupBatch(vs_setup, regs.internal.vs.main_offset);
 
@@ -1095,7 +1261,16 @@ void PicaCore::DrawImmediate() {
 }
 
 void PicaCore::DrawArrays(bool is_indexed) {
+    if (eye_watch) {
+        eye_watch->CountDraw();
+    }
     if (dry_run) {
+        if (region_sink) {
+            PredictDrawRegions(true, is_indexed);
+        }
+        if (reports_textures) {
+            ReportTextures();
+        }
         delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
                                     regs.internal.pipeline.triangle_topology);
         if (regs.internal.pipeline.use_gs == PipelineRegs::UseGS::Yes) {
@@ -1103,8 +1278,14 @@ void PicaCore::DrawArrays(bool is_indexed) {
         }
         return;
     }
+    // The vertex and index data this draw reads, as it was when the draw was sent.
+    if (draw_copies_in && draw_copy_next < draw_copies_in->size()) {
+        Memory::MemorySystem::SetGpuReadOverlay(&(*draw_copies_in)[draw_copy_next++]);
+    }
+    SCOPE_EXIT({ Memory::MemorySystem::SetGpuReadOverlay(nullptr); });
     MICROPROFILE_SCOPE(GPU_Drawing);
     VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
+    ReportTextures();
 
     std::optional<VideoCore::ScopedPerfTimer> gs_timer;
     if (regs.internal.pipeline.use_gs == PipelineRegs::UseGS::Yes) {

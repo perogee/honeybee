@@ -14,6 +14,7 @@
 #include "core/memory.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
+#include "video_core/pica_thread.h"
 #include "video_core/renderer_vulkan/pica_to_vk.h"
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -400,7 +401,9 @@ void RasterizerVulkan::SetupVertexArray() {
                       data_size, src_ref.GetSize(), data_addr);
         }
 
-        const u8* src_ptr = src_ref.GetPtr();
+        // Through GetPhysicalPointer: on the PICA thread it gives the copy made when the draw was
+        // sent.
+        const u8* src_ptr = memory.GetPhysicalPointer(data_addr);
         u8* dst_ptr = array_ptr + buffer_offset;
 
         // Align stride up if required by Vulkan implementation.
@@ -521,6 +524,7 @@ bool RasterizerVulkan::SetupGeometryShader() {
 }
 
 bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
+    VideoCore::CheckGpuOwner("AccelerateDrawBatch");
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
             return false;
@@ -622,6 +626,7 @@ const Pica::GeometryAnalysis& RasterizerVulkan::AnalyzeGeometryProgram() {
 }
 
 bool RasterizerVulkan::AccelerateGeometryDraw(bool is_indexed) {
+    VideoCore::CheckGpuOwner("AccelerateGeometryDraw");
     using PipelineRegs = Pica::PipelineRegs;
     if (!pipeline_cache.UsesGeometryInterpreter() ||
         regs.pipeline.gs_config.mode != PipelineRegs::GSMode::Point ||
@@ -827,6 +832,7 @@ void RasterizerVulkan::SetupIndexArray() {
 }
 
 void RasterizerVulkan::DrawTriangles() {
+    VideoCore::CheckGpuOwner("DrawTriangles");
     if (vertex_batch.empty()) {
         return;
     }
@@ -1180,31 +1186,38 @@ void RasterizerVulkan::FlushAll() {
 }
 
 void RasterizerVulkan::FlushRegion(PAddr addr, u32 size) {
+    VideoCore::CheckGpuOwner("FlushRegion");
     res_cache.FlushRegion(addr, size);
 }
 
 void RasterizerVulkan::InvalidateRegion(PAddr addr, u32 size) {
+    VideoCore::CheckGpuOwner("InvalidateRegion");
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerVulkan::FlushAndInvalidateRegion(PAddr addr, u32 size) {
+    VideoCore::CheckGpuOwner("FlushAndInvalidateRegion");
     res_cache.FlushRegion(addr, size);
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerVulkan::ClearAll(bool flush) {
+    VideoCore::CheckGpuOwner("ClearAll");
     res_cache.ClearAll(flush);
 }
 
 bool RasterizerVulkan::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
+    VideoCore::CheckGpuOwner("AccelerateDisplayTransfer");
     return res_cache.AccelerateDisplayTransfer(config);
 }
 
 bool RasterizerVulkan::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
+    VideoCore::CheckGpuOwner("AccelerateTextureCopy");
     return res_cache.AccelerateTextureCopy(config);
 }
 
 bool RasterizerVulkan::AccelerateFill(const Pica::MemoryFillConfig& config) {
+    VideoCore::CheckGpuOwner("AccelerateFill");
     return res_cache.AccelerateFill(config);
 }
 

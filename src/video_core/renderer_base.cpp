@@ -113,17 +113,30 @@ void RendererBase::EndFrame() {
     current_frame++;
     VideoCore::Bump(VideoCore::g_perf_counters.frames_presented);
 
-    system.perf_stats->EndSystemFrame();
+    const bool elsewhere = frame_end_elsewhere.load(std::memory_order_relaxed);
+    if (!elsewhere) {
+        system.perf_stats->EndSystemFrame();
+    }
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
     VideoCore::LogFramePerf(
         static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
-                             std::chrono::steady_clock::now() - frame_work_start)
+                             std::chrono::steady_clock::duration{now - frame_work_start.load()})
                              .count()));
-
     render_window.PollEvents();
+    if (!elsewhere) {
+        FinishFrame();
+    }
+}
+
+void RendererBase::FinishFrame() {
+    if (frame_end_elsewhere.load(std::memory_order_relaxed)) {
+        system.perf_stats->EndSystemFrame();
+    }
+    render_window.OnFrameEnd();
 
     system.frame_limiter.DoFrameLimiting(system.CoreTiming().GetGlobalTimeUs());
     system.perf_stats->BeginSystemFrame();
-    frame_work_start = std::chrono::steady_clock::now();
+    frame_work_start = std::chrono::steady_clock::now().time_since_epoch().count();
 }
 
 bool RendererBase::IsScreenshotPending() const {
