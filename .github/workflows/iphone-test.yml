@@ -50,7 +50,6 @@ jobs:
           cd "$RUNNER_TEMP/mvk"
           git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/framebuffer-fetch.patch"
           git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/parallel-compile.patch"
-          git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/compile-size.patch"
           ./fetchDependencies --ios
           make ios
           mkdir -p "$GITHUB_WORKSPACE/moltenvk"

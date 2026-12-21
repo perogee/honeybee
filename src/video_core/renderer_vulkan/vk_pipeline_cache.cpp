@@ -117,14 +117,17 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                              RenderManager& renderpass_cache_, DescriptorUpdateQueue& update_queue_)
     : instance{instance_}, scheduler{scheduler_}, renderpass_cache{renderpass_cache_},
       update_queue{update_queue_},
-      num_worker_threads{std::max(std::thread::hardware_concurrency(), 2U) / 2},
+      num_worker_threads{
+          std::max(1U, EnvU32("HONEYBEE_PIPELINE_THREADS",
+                              std::max(std::thread::hardware_concurrency(), 2U) / 2))},
       pipeline_workers{num_worker_threads, "Pipeline workers"},
       shader_workers{num_worker_threads, "Shader workers", {}, Common::ThreadPriority::Low},
       uber_workers{2, "Uber pipeline workers"}, refine_workers{2, "Refine pipeline workers"},
       // All but two hardware threads: nothing else runs while the prewarm blocks startup.
       prewarm_threads{std::max(1U, EnvU32("HONEYBEE_PREWARM_THREADS",
                                           std::max(std::thread::hardware_concurrency(), 4U) - 2))},
-      prewarm_workers{prewarm_threads, "Uber prewarm"},
+      // The game waits for the prewarm, so it doesn't run as low as the other compiles.
+      prewarm_workers{prewarm_threads, "Uber prewarm", Common::ThreadPriority::Normal},
       descriptor_heaps{
           DescriptorHeap{instance, scheduler.GetMasterSemaphore(), BUFFER_BINDINGS, 32},
           DescriptorHeap{instance, scheduler.GetMasterSemaphore(), TEXTURE_BINDINGS<1>},

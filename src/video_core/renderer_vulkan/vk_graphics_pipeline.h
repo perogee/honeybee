@@ -348,7 +348,8 @@ class GraphicsPipeline;
 /// Builds pipelines on worker threads, the ones that the game is drawing with the most first.
 class PipelineQueue {
 public:
-    explicit PipelineQueue(std::size_t num_workers, std::string_view name);
+    explicit PipelineQueue(std::size_t num_workers, std::string_view name,
+                           Common::ThreadPriority priority = Common::ThreadPriority::Low);
 
     void Push(GraphicsPipeline* pipeline);
 
