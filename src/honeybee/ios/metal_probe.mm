@@ -58,8 +58,8 @@ fragment float4 fs_direct(VOut in [[stage_in]]) {
 )";
 
 API_AVAILABLE(ios(15.0), macos(12.0))
-id<MTLFunction> Stitch(id<MTLDevice> device, NSArray<id<MTLFunction>>* pieces, NSString* first,
-                       NSString* second, NSError** error) {
+id<MTLFunction> Stitch(id<MTLDevice> device, NSArray<id<MTLFunction>>* pieces, NSString* name,
+                       NSString* first, NSString* second, NSError** error) {
     auto* in0 = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:0];
     auto* in1 = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:1];
     auto* in2 = [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:2];
@@ -69,7 +69,7 @@ id<MTLFunction> Stitch(id<MTLDevice> device, NSArray<id<MTLFunction>>* pieces, N
     auto* b = [[MTLFunctionStitchingFunctionNode alloc] initWithName:second
                                                            arguments:@[ a, in2 ]
                                                  controlDependencies:@[]];
-    auto* graph = [[MTLFunctionStitchingGraph alloc] initWithFunctionName:@"combine"
+    auto* graph = [[MTLFunctionStitchingGraph alloc] initWithFunctionName:name
                                                                     nodes:@[ a ]
                                                                outputNode:b
                                                                attributes:@[]];
@@ -77,7 +77,7 @@ id<MTLFunction> Stitch(id<MTLDevice> device, NSArray<id<MTLFunction>>* pieces, N
     descriptor.functionGraphs = @[ graph ];
     descriptor.functions = pieces;
     id<MTLLibrary> library = [device newLibraryWithStitchedDescriptor:descriptor error:error];
-    return library ? [library newFunctionWithName:@"combine"] : nil;
+    return library ? [library newFunctionWithName:name] : nil;
 }
 
 void ReadPixel(id<MTLDevice> device, id<MTLRenderPipelineState> pipeline, NSString* what) {
@@ -212,10 +212,12 @@ std::string RunMetalProbe() {
         if (!can_link) {
             Out(@"stitched pipelines skipped");
         }
+        // The fragment shader refers to the C++ name; try the plain one and the mangled one.
+        NSString* name = @"combine";
         for (int i = 0; can_link && i < 20; ++i) {
             NSArray<NSString*>* order = orders[i % 4];
             start = Clock::now();
-            id<MTLFunction> combine = Stitch(device, functions, order[0], order[1], &error);
+            id<MTLFunction> combine = Stitch(device, functions, name, order[0], order[1], &error);
             stitch_ms += Ms(start);
             if (!combine) {
                 Out([NSString stringWithFormat:@"stitching failed: %@", error.localizedDescription]);
@@ -235,14 +237,22 @@ std::string RunMetalProbe() {
             id<MTLRenderPipelineState> pipeline =
                 [device newRenderPipelineStateWithDescriptor:desc error:&error];
             pipeline_ms += Ms(start);
+            if (!pipeline && i == 0 && [name isEqualToString:@"combine"]) {
+                Out([NSString stringWithFormat:@"linked pipeline as %@ failed: %@", name,
+                                               error.localizedDescription]);
+                name = @"_Z7combineDv4_fS_S_";
+                stitch_ms = pipeline_ms = 0;
+                i = -1;
+                continue;
+            }
             if (!pipeline) {
-                Out([NSString stringWithFormat:@"linked pipeline failed: %@",
+                Out([NSString stringWithFormat:@"linked pipeline as %@ failed: %@", name,
                                                error.localizedDescription]);
                 break;
             }
             ++made;
             if (i == 0) {
-                ReadPixel(device, pipeline, @"stitched");
+                ReadPixel(device, pipeline, [@"stitched as " stringByAppendingString:name]);
             }
         }
         if (made) {
