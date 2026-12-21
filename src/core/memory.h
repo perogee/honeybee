@@ -678,7 +678,12 @@ public:
 
     /// Copies of game memory a draw reads instead of the memory itself (vertex and index data
     /// copied when the draw was sent), for the calling thread; nullptr to read memory again.
-    using GpuReadOverlay = std::vector<std::pair<PAddr, std::vector<u8>>>;
+    struct GpuReadCopy {
+        PAddr start;
+        u32 size;
+        const u8* data;
+    };
+    using GpuReadOverlay = std::vector<GpuReadCopy>;
     static void SetGpuReadOverlay(const GpuReadOverlay* overlay);
     /// Marks the calling thread as running GPU work (for HONEYBEE_PICA_CHECK).
     static void SetInGpuWork(bool in_work);

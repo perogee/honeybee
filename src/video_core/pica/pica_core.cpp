@@ -344,6 +344,7 @@ void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
 
     const u8* head = ListPointer(list, size);
     cmd_list.Reset(list, head, size);
+    list_copies.clear();
     if (head && !dry_run && VideoCore::PerfLogEnabled()) {
         VideoCore::Bump(VideoCore::g_perf_counters.cmdlist_hash, Common::ComputeHash64(head, size));
         DumpCmdList(list, head, size);
@@ -1145,18 +1146,29 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
         return;
     }
     // Each draw gets its copies, maybe none, so the PICA copy can match them to its draws.
-    ListCopies* copies = nullptr;
-    if (draw_copies) {
+    DrawCopies* copies = nullptr;
+    if (draw_copies && copy_storage) {
         copies = &draw_copies->emplace_back();
     }
     const auto copy = [&](PAddr start, u32 size) {
-        if (copies && before_copy) {
+        if (!copies || size == 0 || size > 0x1000000) {
+            return;
+        }
+        // An earlier draw of this list may have copied it already.
+        for (const auto& made : list_copies) {
+            if (start - made.start < made.size && size <= made.size - (start - made.start)) {
+                copies->push_back({start, size, made.data + (start - made.start)});
+                return;
+            }
+        }
+        if (before_copy) {
             before_copy(start, size);
         }
         const u8* data = memory.GetPhysicalPointer(start);
-        if (copies && data && size != 0 && size <= 0x1000000 &&
-            memory.GetPhysicalPointer(start + size - 1) == data + size - 1) {
-            copies->emplace_back(start, std::vector<u8>(data, data + size));
+        if (data && memory.GetPhysicalPointer(start + size - 1) == data + size - 1) {
+            const auto& bytes = copy_storage->emplace_back(data, data + size);
+            copies->push_back({start, size, bytes.data()});
+            list_copies.push_back(copies->back());
         }
     };
     const auto& pipeline = regs.internal.pipeline;

@@ -151,9 +151,9 @@ void GPU::Hold(PAddr addr, u32 size, Pica::RegionUse use) {
     impl->memory.HoldForGpu(addr, size);
     for (u32 page = addr >> PAGE_BITS; page <= (addr + size - 1) >> PAGE_BITS; ++page) {
         impl->held_kinds[page] |= UseBit(use);
-        if (UseBit(use) & HELD_OUTPUTS) {
-            impl->dirty_pages.insert(page);
-        }
+    }
+    if (UseBit(use) & HELD_OUTPUTS) {
+        impl->gpu_written.add(GPU::Impl::Interval{addr, addr + size});
     }
 }
 
@@ -173,25 +173,24 @@ void GPU::CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only
     const u32 first = addr >> PAGE_BITS;
     const u32 last = (addr + std::max(size, 1u) - 1) >> PAGE_BITS;
     u8 kinds = 0;
-    bool dirty = false;
     for (u32 page = first; page <= last; ++page) {
         if (const auto it = impl->held_kinds.find(page); it != impl->held_kinds.end()) {
             kinds |= it->second;
         }
-        if (impl->dirty_pages.contains(page)) {
-            // Still the GPU's while the cache (or pending work) holds the page.
-            if (impl->memory.IsGpuHeld(page << PAGE_BITS) ||
-                impl->memory.IsCachedForRasterizer(page << PAGE_BITS)) {
-                dirty = true;
-            } else {
-                impl->dirty_pages.erase(page);
-            }
+        // What the GPU wrote stays its own while the cache (or pending work) holds the page.
+        const GPU::Impl::Interval page_range{page << PAGE_BITS, (page + 1) << PAGE_BITS};
+        if (boost::icl::intersects(impl->gpu_written, page_range) &&
+            !impl->memory.IsGpuHeld(page << PAGE_BITS) &&
+            !impl->memory.IsCachedForRasterizer(page << PAGE_BITS)) {
+            impl->gpu_written.subtract(page_range);
         }
     }
+    const bool dirty = boost::icl::intersects(impl->gpu_written,
+                                              GPU::Impl::Interval{addr, addr + std::max(size, 1u)});
     auto* const rasterizer = impl->rasterizer;
     switch (mode) {
     case Memory::FlushMode::Flush:
-        if (!dirty && !(kinds & HELD_OUTPUTS)) {
+        if (!dirty) {
             // Nothing the GPU wrote is there, so memory is up to date: no need to wait for the
             // PICA thread or flush anything.
             if (impl->pica_check && !impl->pica_thread->IsOn() && !hold_only) {
@@ -222,6 +221,10 @@ void GPU::CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only
         break;
     }
     WaitForPicaThread();
+    if (mode != Memory::FlushMode::Flush) {
+        // The CPU writes it now: the memory is its own again, as the cache will see it.
+        impl->gpu_written.subtract(GPU::Impl::Interval{addr, addr + std::max(size, 1u)});
+    }
     if (hold_only && !impl->memory.IsCachedForRasterizer(addr)) {
         return;
     }
@@ -283,7 +286,7 @@ void GPU::InvalidateRegion(PAddr addr, u32 size) {
 void GPU::ClearAll(bool flush) {
     WaitForPicaThread();
     impl->rasterizer->ClearAll(flush);
-    impl->dirty_pages.clear();
+    impl->gpu_written.clear();
 }
 
 void GPU::Execute(const Service::GSP::Command& command) {
@@ -586,7 +589,8 @@ void GPU::SubmitCmdList(u32 index) {
     right_eye_disabler->OnList();
     struct ListWork {
         Pica::PicaCore::ListCopies lists;
-        std::vector<Pica::PicaCore::ListCopies> draws;
+        std::vector<Pica::PicaCore::DrawCopies> draws;
+        std::deque<std::vector<u8>> copy_storage;
     };
     auto work = std::make_shared<ListWork>();
     auto& front = impl->front;
@@ -596,17 +600,22 @@ void GPU::SubmitCmdList(u32 index) {
             Hold(region, region_size, use);
         };
         front.draw_copies = &work->draws;
+        front.copy_storage = &work->copy_storage;
         front.before_copy = [this](PAddr region, u32 region_size) {
             // Vertices the GPU drew earlier (render to vertex buffer): like the draw's own flush.
-            for (u32 page = region >> PAGE_BITS; page <= (region + region_size - 1) >> PAGE_BITS;
-                 ++page) {
-                if (impl->dirty_pages.contains(page)) {
-                    // Only the work already pushed has to finish. The holds stay: this list's
-                    // own draws, predicted so far, haven't been pushed yet.
-                    impl->pica_thread->WaitIdle();
-                    impl->memory.ApplyDeferredMarks();
-                    impl->rasterizer->FlushRegion(region, region_size);
-                    return;
+            if (boost::icl::intersects(impl->gpu_written,
+                                       Impl::Interval{region, region + region_size})) {
+                // Only the work already pushed has to finish. The holds stay: this list's own
+                // draws, predicted so far, haven't been pushed yet.
+                impl->pica_thread->WaitIdle();
+                impl->memory.ApplyDeferredMarks();
+                impl->rasterizer->FlushRegion(region, region_size);
+            } else if (impl->pica_check && !impl->pica_thread->IsOn()) {
+                const u64 before = VideoCore::g_perf_counters.surface_downloads.load();
+                impl->rasterizer->FlushRegion(region, region_size);
+                if (VideoCore::g_perf_counters.surface_downloads.load() != before) {
+                    LOG_WARNING(HW_GPU, "PICA check: vertex data the GPU wrote {:08X} size {:X}",
+                                region, region_size);
                 }
             }
         };
@@ -616,6 +625,7 @@ void GPU::SubmitCmdList(u32 index) {
     front.list_capture = nullptr;
     front.region_sink = nullptr;
     front.draw_copies = nullptr;
+    front.copy_storage = nullptr;
     front.before_copy = nullptr;
     front.reports_textures = false;
     {
@@ -872,7 +882,7 @@ void GPU::serialize(Archive& ar, const u32 file_version) {
     ar & impl->pica;
     if (Archive::is_loading::value) {
         impl->front.LoadState(impl->pica.SaveState());
-        impl->dirty_pages.clear();
+        impl->gpu_written.clear();
     }
 }
 

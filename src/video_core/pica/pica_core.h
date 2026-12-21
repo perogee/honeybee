@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <deque>
 #include <functional>
 #include <string>
 #include <utility>
@@ -11,6 +12,7 @@
 
 #include "common/common_types.h"
 #include "core/hle/service/gsp/gsp_interrupt.h"
+#include "core/memory.h"
 #include "video_core/pica/dirty_regs.h"
 #include "video_core/pica/element_finder.h"
 #include "video_core/pica/geometry_pipeline.h"
@@ -420,11 +422,15 @@ public:
     ListCopies* list_capture{};
     const ListCopies* list_source{};
     /// Each draw's vertex and index data, copied by the front copy (draw_copies) and read by the
-    /// PICA copy (draw_copies_in, in the same order) instead of game memory.
-    std::vector<ListCopies>* draw_copies{};
+    /// PICA copy (draw_copies_in, in the same order) instead of game memory. The bytes are in
+    /// copy_storage, each range once a list: memory doesn't change while the front reads one.
+    using DrawCopies = Memory::MemorySystem::GpuReadOverlay;
+    std::vector<DrawCopies>* draw_copies{};
+    std::deque<std::vector<u8>>* copy_storage{};
+    DrawCopies list_copies; ///< What this list copied so far
     /// Called before copying: GPU-written data there has to reach memory first.
     std::function<void(PAddr, u32)> before_copy;
-    const std::vector<ListCopies>* draw_copies_in{};
+    const std::vector<DrawCopies>* draw_copies_in{};
     std::size_t draw_copy_next{};
     ElementFinder element_finder;
 

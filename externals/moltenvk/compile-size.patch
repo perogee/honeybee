@@ -1,0 +1,28 @@
+Compile shaders optimized for size
+
+Metal compiles a library optimized for size much faster than with its default optimization, and
+a game draws with the slow ubershader until its own shaders are compiled.
+HONEYBEE_METAL_OPT=default asks for the default optimization.
+
+For MoltenVK 1.4.1. Apply after parallel-compile.patch with: git apply <this file>
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+index e1f3c04..4851da0 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+@@ -4894,7 +4894,14 @@ MTLCompileOptions* MVKDevice::getMTLCompileOptions(uint32_t fpFastMathFlags,
+ 	}
+ 
+ 	if ([mtlCompOpt respondsToSelector: @selector(optimizationLevel)]) {
+-		mtlCompOpt.optimizationLevel = MTLLibraryOptimizationLevelDefault;
++		// Optimizing for size compiles much faster, and a game waits for its shaders while they
++		// compile. HONEYBEE_METAL_OPT=default asks for Metal's default optimization instead.
++		static const bool optimizeDefault = [] {
++			const char* opt = getenv("HONEYBEE_METAL_OPT");
++			return opt && strcmp(opt, "default") == 0;
++		}();
++		mtlCompOpt.optimizationLevel = optimizeDefault ? MTLLibraryOptimizationLevelDefault
++		                                               : MTLLibraryOptimizationLevelSize;
+ 	}
+ 
+ 	mtlCompOpt.preserveInvariance = preserveInvariance;

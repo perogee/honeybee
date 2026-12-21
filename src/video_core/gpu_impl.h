@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
+#include <boost/icl/interval_set.hpp>
 #include "common/archives.h"
 #include "common/microprofile.h"
 #include "core/core.h"
@@ -62,7 +63,10 @@ struct GPU::Impl {
     };
     std::unordered_map<u32, u8> held_kinds;
     std::unordered_set<HeldRange, HeldRangeHash> held_ranges;
-    std::unordered_set<u32> dirty_pages;
+    /// What the GPU wrote or will write (render targets, fill and copy outputs), to the byte. A
+    /// page leaves when the CPU touches it while neither pending work nor the cache holds it.
+    using Interval = boost::icl::right_open_interval<PAddr>;
+    boost::icl::interval_set<PAddr, std::less, Interval> gpu_written;
     const bool pica_check = std::getenv("HONEYBEE_PICA_CHECK") != nullptr;
     /// HONEYBEE_THREAD_LOG=<file>: a CSV row per frame with the CPU time the emulation thread and
     /// the PICA thread used (microseconds), the pages held at the swap, jobs pushed and waits.
