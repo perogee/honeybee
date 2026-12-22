@@ -1,0 +1,101 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#include "video_core/rasterizer_accelerated.h"
+#include "video_core/renderer_metal/mtl_pipeline_cache.h"
+#include "video_core/renderer_metal/mtl_texture_runtime.h"
+
+namespace VideoCore {
+class CustomTexManager;
+class RendererBase;
+} // namespace VideoCore
+
+namespace Pica {
+struct DisplayTransferConfig;
+struct MemoryFillConfig;
+struct FramebufferConfig;
+} // namespace Pica
+
+namespace Metal {
+
+/// A screen's picture for the renderer to show.
+struct ScreenTexture {
+    id<MTLTexture> texture;
+    /// The part of it, as Vulkan's ScreenInfo::texcoords (the texture is on its side).
+    Common::Rectangle<f32> texcoords;
+    Common::Rectangle<u32> rect;
+    u32 res_scale = 1;
+};
+
+class RasterizerMetal : public VideoCore::RasterizerAccelerated {
+public:
+    RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& pica,
+                    VideoCore::CustomTexManager& custom_tex_manager,
+                    VideoCore::RendererBase& renderer, Device& device, Scheduler& scheduler,
+                    RenderManager& render_manager);
+    ~RasterizerMetal() override;
+
+    void TickFrame();
+
+    void DrawTriangles() override;
+    void FlushAll() override;
+    void FlushRegion(PAddr addr, u32 size) override;
+    void InvalidateRegion(PAddr addr, u32 size) override;
+    void FlushAndInvalidateRegion(PAddr addr, u32 size) override;
+    void ClearAll(bool flush) override;
+    bool AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) override;
+    bool AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) override;
+    bool AccelerateFill(const Pica::MemoryFillConfig& config) override;
+
+    /// The cached picture of a screen's framebuffer, if there is one (or can be made).
+    bool AccelerateDisplay(const Pica::FramebufferConfig& config, PAddr framebuffer_addr,
+                           u32 pixel_stride, ScreenTexture& screen);
+
+    PipelineCache& GetPipelineCache() {
+        return pipeline_cache;
+    }
+
+private:
+    /// The PICA's state for drawing, in Metal's terms.
+    struct DrawState {
+        PipelineKey pipeline{};
+        DepthStencilKey depth_stencil{};
+        Pica::RasterizerRegs::CullMode cull_mode{};
+        bool flip_viewport = false;
+        u32 blend_color = 0;
+        u8 stencil_reference = 0;
+    };
+
+    void SyncDrawState();
+    void SyncTextureUnits(const Framebuffer* framebuffer);
+    void SyncAndUploadLUTs();
+    void SyncAndUploadLUTsLF();
+    bool Draw();
+
+    Device& device;
+    Scheduler& scheduler;
+    RenderManager& render_manager;
+    PipelineCache pipeline_cache;
+    TextureRuntime runtime;
+    RasterizerCache res_cache;
+
+    StreamBuffer vertex_buffer;
+    StreamBuffer texture_buffer;    ///< Proctex tables
+    StreamBuffer texture_lf_buffer; ///< Lighting and fog tables
+
+    DrawState state{};
+
+    /// What a draw binds to the fragment stage (see MSL::Binding).
+    std::array<id<MTLTexture>, 12> textures{};
+    std::array<id<MTLSamplerState>, 3> samplers{};
+
+    /// What is bound to the render encoder, so a new one gets everything bound again.
+    u64 bound_pass = ~0ULL;
+    id<MTLRenderPipelineState> bound_pipeline;
+    id<MTLDepthStencilState> bound_depth_stencil;
+};
+
+} // namespace Metal

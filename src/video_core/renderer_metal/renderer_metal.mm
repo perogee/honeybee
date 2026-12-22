@@ -6,6 +6,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <cstring>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "core/frontend/emu_window.h"
 #include "core/memory.h"
 #include "video_core/pica/pica_core.h"
+#include "video_core/renderer_metal/mtl_rasterizer.h"
 #include "video_core/renderer_metal/renderer_metal.h"
 
 namespace Metal {
@@ -34,7 +36,7 @@ using namespace metal;
 
 struct Quad {
     float4 place; // left, top, right, bottom in clip space
-    float4 part;  // the same in texture coordinates
+    float2 uv[4]; // at the top left, top right, bottom left and bottom right corners
 };
 
 struct Out {
@@ -46,7 +48,7 @@ vertex Out screen_vertex(uint id [[vertex_id]], constant Quad& quad [[buffer(0)]
     const float2 corner = float2(float(id & 1), float(id >> 1));
     Out out;
     out.position = float4(mix(quad.place.xy, quad.place.zw, corner), 0.0, 1.0);
-    out.uv = mix(quad.part.xy, quad.part.zw, corner);
+    out.uv = quad.uv[id];
     return out;
 }
 
@@ -58,22 +60,34 @@ fragment float4 screen_fragment(Out in [[stage_in]], texture2d<float> picture [[
 
 struct Quad {
     float place[4];
-    float part[4];
+    float uv[4][2];
+};
+
+/// What to show for a screen.
+struct Screen {
+    id<MTLTexture> texture;
+    std::array<std::array<float, 2>, 4> uv; ///< As in Quad
 };
 
 } // namespace
 
 struct RendererMetal::State {
-    id<MTLDevice> device;
-    id<MTLCommandQueue> queue;
+    State(Core::System& system, Pica::PicaCore& pica, VideoCore::RendererBase& renderer)
+        : scheduler{device}, render_manager{scheduler},
+          rasterizer{system.Memory(), pica, system.CustomTexManager(), renderer,
+                     device,          scheduler, render_manager} {}
+
+    Device device;
+    Scheduler scheduler;
+    RenderManager render_manager;
+    RasterizerMetal rasterizer;
     CAMetalLayer* layer;
     id<MTLRenderPipelineState> pipeline;
     id<MTLSamplerState> linear;
     id<MTLSamplerState> nearest;
-    /// The two screens' pictures, one pair per frame the GPU may still be reading
+    /// Pictures made on the CPU (a color fill), one pair per frame the GPU may still be reading
     std::array<std::array<id<MTLTexture>, 2>, FramesInFlight> screens;
-    std::array<bool, 2> shown{}; ///< Whether the game has set up that screen yet
-    dispatch_semaphore_t free_frames;
+    std::array<u64, FramesInFlight> frame_ticks{}; ///< The GPU work of each frame in flight
     std::size_t frame = 0;
     std::vector<u8> pixels; ///< One screen, RGBA, rows from the top
 };
@@ -81,20 +95,19 @@ struct RendererMetal::State {
 RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
                              Frontend::EmuWindow& window)
     : VideoCore::RendererBase{system_, window, nullptr}, memory{system_.Memory()}, pica{pica_},
-      rasterizer{memory, pica_}, state{std::make_unique<State>()} {
+      state{std::make_unique<State>(system_, pica_, *this)} {
     @autoreleasepool {
         State& s = *state;
-        s.device = MTLCreateSystemDefaultDevice();
-        s.queue = [s.device newCommandQueue];
+        id<MTLDevice> device = s.device.Get();
         s.layer = (__bridge CAMetalLayer*)window.GetWindowInfo().render_surface;
-        s.layer.device = s.device;
+        s.layer.device = device;
         s.layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         s.layer.framebufferOnly = YES;
 
         NSError* error = nil;
-        id<MTLLibrary> library = [s.device newLibraryWithSource:@(ShaderSource)
-                                                        options:nil
-                                                          error:&error];
+        id<MTLLibrary> library = [device newLibraryWithSource:@(ShaderSource)
+                                                     options:nil
+                                                       error:&error];
         if (!library) {
             LOG_CRITICAL(Render, "Metal: the screen shader didn't compile: {}",
                          error.localizedDescription.UTF8String);
@@ -103,7 +116,7 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
         pipeline.vertexFunction = [library newFunctionWithName:@"screen_vertex"];
         pipeline.fragmentFunction = [library newFunctionWithName:@"screen_fragment"];
         pipeline.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-        s.pipeline = [s.device newRenderPipelineStateWithDescriptor:pipeline error:&error];
+        s.pipeline = [device newRenderPipelineStateWithDescriptor:pipeline error:&error];
         if (!s.pipeline) {
             LOG_CRITICAL(Render, "Metal: the screen pipeline failed: {}",
                          error.localizedDescription.UTF8String);
@@ -114,10 +127,10 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
         sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
         sampler.minFilter = MTLSamplerMinMagFilterLinear;
         sampler.magFilter = MTLSamplerMinMagFilterLinear;
-        s.linear = [s.device newSamplerStateWithDescriptor:sampler];
+        s.linear = [device newSamplerStateWithDescriptor:sampler];
         sampler.minFilter = MTLSamplerMinMagFilterNearest;
         sampler.magFilter = MTLSamplerMinMagFilterNearest;
-        s.nearest = [s.device newSamplerStateWithDescriptor:sampler];
+        s.nearest = [device newSamplerStateWithDescriptor:sampler];
 
         for (auto& pair : s.screens) {
             for (std::size_t i = 0; i < pair.size(); ++i) {
@@ -128,23 +141,26 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
                                              mipmapped:NO];
                 texture.usage = MTLTextureUsageShaderRead;
                 texture.storageMode = MTLStorageModeShared;
-                pair[i] = [s.device newTextureWithDescriptor:texture];
+                pair[i] = [device newTextureWithDescriptor:texture];
             }
         }
-        s.free_frames = dispatch_semaphore_create(FramesInFlight);
         s.pixels.resize(ScreenWidths[0] * ScreenHeight * 4);
-        LOG_INFO(Render, "Metal renderer on {}", s.device.name.UTF8String);
+        LOG_INFO(Render, "Metal renderer on {}", device.name.UTF8String);
+    }
+    if (std::getenv("HONEYBEE_MSL_SELFTEST")) {
+        state->rasterizer.GetPipelineCache().SelfTest(
+            static_cast<u32>(std::max(1, std::atoi(std::getenv("HONEYBEE_MSL_SELFTEST")))));
     }
 }
 
 RendererMetal::~RendererMetal() {
     // Lets the GPU finish what reads the textures.
-    for (std::size_t i = 0; i < FramesInFlight; ++i) {
-        dispatch_semaphore_wait(state->free_frames, DISPATCH_TIME_FOREVER);
-    }
-    for (std::size_t i = 0; i < FramesInFlight; ++i) {
-        dispatch_semaphore_signal(state->free_frames);
-    }
+    state->render_manager.EndRendering();
+    state->scheduler.Finish();
+}
+
+VideoCore::RasterizerInterface* RendererMetal::Rasterizer() {
+    return &state->rasterizer;
 }
 
 namespace {
@@ -209,14 +225,15 @@ bool LoadScreen(const Pica::PicaCore& pica, Memory::MemorySystem& memory, std::s
 
 /// Draws the screens where `layout` places them, on a target of `width` x `height` pixels.
 void EncodeScreens(id<MTLRenderCommandEncoder> encoder, const Layout::FramebufferLayout& layout,
-                   u32 width, u32 height, const std::array<id<MTLTexture>, 2>& screens,
-                   const std::array<bool, 2>& shown, id<MTLSamplerState> sampler) {
+                   u32 width, u32 height, const std::array<Screen, 2>& screens,
+                   id<MTLSamplerState> sampler) {
     // The layout is in the layout's pixels; the target may differ while the app resizes it.
     const float scale_x = static_cast<float>(width) / static_cast<float>(std::max(layout.width, 1U));
     const float scale_y =
         static_cast<float>(height) / static_cast<float>(std::max(layout.height, 1U));
     const auto draw = [&](const Common::Rectangle<u32>& place, std::size_t index) {
-        if (!shown[index]) {
+        const Screen& screen = screens[index];
+        if (!screen.texture) {
             return;
         }
         const float left = static_cast<float>(place.left) * scale_x;
@@ -226,9 +243,13 @@ void EncodeScreens(id<MTLRenderCommandEncoder> encoder, const Layout::Framebuffe
         Quad quad{{left / static_cast<float>(width) * 2 - 1, 1 - top / static_cast<float>(height) * 2,
                    right / static_cast<float>(width) * 2 - 1,
                    1 - bottom / static_cast<float>(height) * 2},
-                  {0, 0, 1, 1}};
+                  {}};
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            quad.uv[corner][0] = screen.uv[corner][0];
+            quad.uv[corner][1] = screen.uv[corner][1];
+        }
         [encoder setVertexBytes:&quad length:sizeof(quad) atIndex:0];
-        [encoder setFragmentTexture:screens[index] atIndex:0];
+        [encoder setFragmentTexture:screen.texture atIndex:0];
         [encoder setFragmentSamplerState:sampler atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     };
@@ -249,31 +270,51 @@ MTLRenderPassDescriptor* ClearingPass(id<MTLTexture> target) {
     return pass;
 }
 
+/// Where the corners of a screen are in its framebuffer's texture (see Vulkan's DrawSingleScreen).
+std::array<std::array<float, 2>, 4> ScreenCorners(const Common::Rectangle<f32>& t, bool rotated) {
+    if (rotated) {
+        return {{{t.bottom, t.left}, {t.bottom, t.right}, {t.top, t.left}, {t.top, t.right}}};
+    }
+    return {{{t.bottom, t.right}, {t.top, t.right}, {t.bottom, t.left}, {t.top, t.left}}};
+}
+
 } // namespace
 
 void RendererMetal::SwapBuffers() {
     system.perf_stats->StartSwap();
     State& s = *state;
     @autoreleasepool {
-        dispatch_semaphore_wait(s.free_frames, DISPATCH_TIME_FOREVER);
+        // At most FramesInFlight frames ahead of the GPU.
         s.frame = (s.frame + 1) % FramesInFlight;
-        const auto& screens = s.screens[s.frame];
+        s.scheduler.Wait(s.frame_ticks[s.frame]);
+
+        const Layout::FramebufferLayout& window_layout = render_window.GetFramebufferLayout();
+        std::array<Screen, 2> screens{};
         for (std::size_t i = 0; i < screens.size(); ++i) {
-            s.shown[i] = LoadScreen(pica, memory, i, s.pixels);
-            if (s.shown[i]) {
-                [screens[i] replaceRegion:MTLRegionMake2D(0, 0, ScreenWidths[i], ScreenHeight)
-                              mipmapLevel:0
-                                withBytes:s.pixels.data()
-                              bytesPerRow:ScreenWidths[i] * 4];
+            const auto& config = pica.regs.framebuffer_config[i];
+            const auto& fill = i == 0 ? pica.regs_lcd.color_fill_top : pica.regs_lcd.color_fill_bottom;
+            const PAddr address = config.active_fb == 0 ? config.address_left1 : config.address_left2;
+            const u32 bpp =
+                Pica::BytesPerPixel(static_cast<Pica::PixelFormat>(config.color_format.Value()));
+            ScreenTexture cached{};
+            if (!fill.is_enabled && bpp != 0 &&
+                s.rasterizer.AccelerateDisplay(config, address, config.stride / bpp, cached)) {
+                screens[i] = {cached.texture,
+                              ScreenCorners(cached.texcoords, window_layout.is_rotated)};
+                continue;
+            }
+            // A color fill, or a picture the GPU hasn't seen: made on the CPU.
+            if (LoadScreen(pica, memory, i, s.pixels)) {
+                id<MTLTexture> texture = s.screens[s.frame][i];
+                [texture replaceRegion:MTLRegionMake2D(0, 0, ScreenWidths[i], ScreenHeight)
+                           mipmapLevel:0
+                             withBytes:s.pixels.data()
+                           bytesPerRow:ScreenWidths[i] * 4];
+                screens[i] = {texture, {{{0, 0}, {1, 0}, {0, 1}, {1, 1}}}};
             }
         }
         id<MTLSamplerState> sampler = Settings::values.filter_mode.GetValue() ? s.linear : s.nearest;
-
-        id<MTLCommandBuffer> commands = [s.queue commandBuffer];
-        dispatch_semaphore_t free_frames = s.free_frames;
-        [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
-          dispatch_semaphore_signal(free_frames);
-        }];
+        s.render_manager.EndRendering();
 
         RequestFrameScreenshot();
         id<MTLTexture> screenshot = nil;
@@ -286,37 +327,36 @@ void RendererMetal::SwapBuffers() {
                                                                mipmapped:NO];
             texture.usage = MTLTextureUsageRenderTarget;
             texture.storageMode = MTLStorageModeShared;
-            screenshot = [s.device newTextureWithDescriptor:texture];
-            id<MTLRenderCommandEncoder> encoder =
-                [commands renderCommandEncoderWithDescriptor:ClearingPass(screenshot)];
+            screenshot = [s.device.Get() newTextureWithDescriptor:texture];
+            id<MTLRenderCommandEncoder> encoder = s.scheduler.BeginRender(ClearingPass(screenshot));
             [encoder setRenderPipelineState:s.pipeline];
-            EncodeScreens(encoder, layout, layout.width, layout.height, screens, s.shown, sampler);
-            [encoder endEncoding];
+            EncodeScreens(encoder, layout, layout.width, layout.height, screens, sampler);
+            s.scheduler.EndEncoding();
         }
 
         id<CAMetalDrawable> drawable = [s.layer nextDrawable];
         if (drawable) {
             id<MTLTexture> target = drawable.texture;
-            id<MTLRenderCommandEncoder> encoder =
-                [commands renderCommandEncoderWithDescriptor:ClearingPass(target)];
+            id<MTLRenderCommandEncoder> encoder = s.scheduler.BeginRender(ClearingPass(target));
             [encoder setRenderPipelineState:s.pipeline];
-            EncodeScreens(encoder, render_window.GetFramebufferLayout(),
-                          static_cast<u32>(target.width), static_cast<u32>(target.height),
-                          screens, s.shown, sampler);
-            [encoder endEncoding];
-            [commands presentDrawable:drawable];
+            EncodeScreens(encoder, window_layout, static_cast<u32>(target.width),
+                          static_cast<u32>(target.height), screens, sampler);
+            s.scheduler.EndEncoding();
+            [s.scheduler.CommandBuffer() presentDrawable:drawable];
         }
-        [commands commit];
-
+        s.frame_ticks[s.frame] = s.scheduler.CurrentTick();
         if (screenshot) {
-            [commands waitUntilCompleted];
+            s.scheduler.Finish();
             [screenshot getBytes:settings.screenshot_bits
                      bytesPerRow:screenshot.width * 4
                       fromRegion:MTLRegionMake2D(0, 0, screenshot.width, screenshot.height)
                      mipmapLevel:0];
             settings.screenshot_complete_callback(false);
+        } else {
+            s.scheduler.Flush();
         }
     }
+    s.rasterizer.TickFrame();
     system.perf_stats->EndSwap();
     EndFrame();
 }

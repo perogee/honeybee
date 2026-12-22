@@ -1,0 +1,312 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#include <unordered_map>
+#include <fmt/format.h>
+#include "video_core/rasterizer_cache/framebuffer_base.h"
+#include "video_core/rasterizer_cache/rasterizer_cache_base.h"
+#include "video_core/rasterizer_cache/surface_base.h"
+#include "video_core/renderer_metal/mtl_common.h"
+
+namespace VideoCore {
+struct Material;
+}
+
+namespace Metal {
+
+class Surface;
+class Framebuffer;
+
+/**
+ * Keeps the render encoder of the framebuffer being drawn to open until something else needs the
+ * GPU (a copy, another framebuffer, the end of the frame).
+ */
+class RenderManager {
+public:
+    explicit RenderManager(Scheduler& scheduler);
+
+    /// Opens a render encoder for the framebuffer, or keeps the one that's open for it.
+    void BeginRendering(const Framebuffer* framebuffer);
+
+    /// Ends the render encoder if one is open.
+    void EndRendering();
+
+    /// Counts render encoders, so the pipeline cache knows when to bind everything again.
+    u64 PassNumber() const {
+        return pass_number;
+    }
+
+    id<MTLRenderCommandEncoder> Encoder() const {
+        return scheduler.RenderEncoder();
+    }
+
+private:
+    struct Targets {
+        void* color = nullptr; ///< The textures, as keys
+        void* depth = nullptr;
+        u32 color_level = 0;
+        u32 depth_level = 0;
+        bool shadow = false;
+        bool operator==(const Targets&) const = default;
+    };
+
+    Scheduler& scheduler;
+    Targets current{};
+    bool open = false;
+    u64 pass_number = 0;
+};
+
+/// Draws and computes for the texture runtime: scaled copies, clears, format conversions.
+class BlitHelper {
+public:
+    BlitHelper(Device& device, Scheduler& scheduler, RenderManager& render_manager);
+    ~BlitHelper();
+
+    /// Copies a rectangle of one texture to a rectangle of another of any size, filtered.
+    void Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
+              const Common::Rectangle<u32>& src_rect, id<MTLTexture> dest, u32 dst_level,
+              u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear);
+
+    /// Fills a rectangle of a texture with a color, or a depth and stencil value.
+    void Clear(id<MTLTexture> texture, u32 level, u32 slice, const Common::Rectangle<u32>& rect,
+               const VideoCore::ClearValue& value, bool is_depth, bool has_stencil);
+
+    /// Packs depth and stencil into RGBA8, as the 3DS sees that memory as color.
+    void ConvertD24S8ToRGBA8(id<MTLTexture> depth_stencil, id<MTLTexture> stencil_view,
+                             id<MTLTexture> color, const VideoCore::TextureCopy& copy);
+
+private:
+    id<MTLRenderPipelineState> ColorBlitPipeline(MTLPixelFormat format);
+    id<MTLRenderPipelineState> DepthBlitPipeline(MTLPixelFormat format);
+    id<MTLRenderPipelineState> ClearPipeline(MTLPixelFormat format, bool is_depth);
+
+    Device& device;
+    Scheduler& scheduler;
+    RenderManager& render_manager;
+    id<MTLLibrary> library;
+    id<MTLSamplerState> linear_sampler;
+    id<MTLSamplerState> nearest_sampler;
+    id<MTLDepthStencilState> write_depth_stencil;
+    id<MTLDepthStencilState> no_depth;
+    id<MTLComputePipelineState> d24s8_to_rgba8;
+    std::unordered_map<u64, id<MTLRenderPipelineState>> pipelines;
+};
+
+/**
+ * Provides texture manipulation functions to the rasterizer cache.
+ */
+class TextureRuntime {
+    friend class Surface;
+
+public:
+    TextureRuntime(Device& device, Scheduler& scheduler, RenderManager& render_manager);
+    ~TextureRuntime();
+
+    Device& GetDevice() const {
+        return device;
+    }
+
+    Scheduler& GetScheduler() const {
+        return scheduler;
+    }
+
+    RenderManager& GetRenderManager() const {
+        return render_manager;
+    }
+
+    BlitHelper& GetBlitHelper() {
+        return blit_helper;
+    }
+
+    u64 GetResourceTick();
+    u64 GetResourceFreeTick();
+    void Finish();
+
+    VideoCore::StagingData FindStaging(u32 size, bool upload);
+
+    bool Reinterpret(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
+    bool ClearTexture(Surface& surface, const VideoCore::TextureClear& clear);
+    bool CopyTextures(Surface& source, Surface& dest,
+                      std::span<const VideoCore::TextureCopy> copies);
+    bool CopyTextures(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy) {
+        return CopyTextures(source, dest, std::array{copy});
+    }
+    bool BlitTextures(Surface& source, Surface& dest, const VideoCore::TextureBlit& blit);
+    void GenerateMipmaps(Surface& surface);
+    bool NeedsConversion(const Surface& surface) const;
+
+private:
+    Device& device;
+    Scheduler& scheduler;
+    RenderManager& render_manager;
+    BlitHelper blit_helper;
+    StreamBuffer upload_buffer;
+    StreamBuffer download_buffer;
+};
+
+enum class TextureKind : u32 {
+    Base = 0,
+    Scaled,
+    Custom,
+    Copy,
+    Num,
+};
+
+class Surface : public VideoCore::SurfaceBase {
+    friend class TextureRuntime;
+
+public:
+    Surface(TextureRuntime& runtime, const VideoCore::SurfaceParams& params,
+            const VideoCore::SurfaceFlagBits& initial_flag_bits = {});
+    Surface(TextureRuntime& runtime, const VideoCore::SurfaceBase& surface,
+            const VideoCore::Material* material);
+    ~Surface();
+
+    Surface(const Surface&) = delete;
+    Surface& operator=(const Surface&) = delete;
+    Surface(Surface&& o) noexcept = default;
+    Surface& operator=(Surface&& o) noexcept = default;
+
+    /// The texture drawing uses (scaled if the surface is).
+    id<MTLTexture> Texture() const {
+        return textures[static_cast<u32>(current)];
+    }
+
+    id<MTLTexture> Texture(TextureKind kind) const {
+        return textures[static_cast<u32>(kind)];
+    }
+
+    /// The texture viewed as 32-bit integers, for shadow maps.
+    id<MTLTexture> StorageView();
+
+    /// The stencil of a depth-stencil texture, for reading.
+    id<MTLTexture> StencilView();
+
+    /// A copy of the texture as it is now, to sample while drawing to it.
+    id<MTLTexture> CopyTexture();
+
+    const FormatTraits& Traits() const {
+        return traits;
+    }
+
+    u32 GetResScale() const noexcept {
+        return res_scale;
+    }
+
+    void Upload(const VideoCore::BufferTextureCopy& upload, const VideoCore::StagingData& staging);
+    void UploadCustom(const VideoCore::Material* material, u32 level);
+    void Download(const VideoCore::BufferTextureCopy& download,
+                  const VideoCore::StagingData& staging);
+    void ScaleUp(u32 new_scale);
+    u32 GetInternalBytesPerPixel() const;
+
+private:
+    id<MTLTexture> MakeTexture(u32 width, u32 height, MTLPixelFormat format,
+                               const char* name) const;
+    void BlitScale(const VideoCore::TextureBlit& blit, bool up_scale);
+
+    TextureRuntime* runtime;
+    FormatTraits traits;
+    std::array<id<MTLTexture>, static_cast<u32>(TextureKind::Num)> textures{};
+    id<MTLTexture> storage_view;
+    id<MTLTexture> stencil_view;
+    TextureKind current = TextureKind::Base;
+};
+
+class Framebuffer : public VideoCore::FramebufferParams {
+public:
+    Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferParams& params,
+                Surface* color, Surface* depth_stencil);
+    ~Framebuffer();
+
+    Framebuffer(const Framebuffer&) = delete;
+    Framebuffer& operator=(const Framebuffer&) = delete;
+    Framebuffer(Framebuffer&&) noexcept = default;
+    Framebuffer& operator=(Framebuffer&&) noexcept = default;
+
+    VideoCore::PixelFormat Format(VideoCore::SurfaceType type) const noexcept {
+        return formats[Index(type)];
+    }
+
+    id<MTLTexture> Attachment(VideoCore::SurfaceType type) const noexcept {
+        return attachments[Index(type)];
+    }
+
+    /// For shadow rendering: the color surface as 32-bit integers.
+    id<MTLTexture> ShadowTexture() const noexcept {
+        return shadow_texture;
+    }
+
+    bool HasStencil() const noexcept {
+        return has_stencil;
+    }
+
+    u32 Scale() const noexcept {
+        return res_scale;
+    }
+
+    u32 Width() const noexcept {
+        return width;
+    }
+
+    u32 Height() const noexcept {
+        return height;
+    }
+
+    /// Whether there's anything to draw to.
+    bool IsValid() const noexcept {
+        return attachments[0] || attachments[1] || shadow_texture;
+    }
+
+private:
+    std::array<id<MTLTexture>, 2> attachments{};
+    std::array<VideoCore::PixelFormat, 2> formats{VideoCore::PixelFormat::Invalid,
+                                                  VideoCore::PixelFormat::Invalid};
+    id<MTLTexture> shadow_texture;
+    bool has_stencil = false;
+    u32 width = 0;
+    u32 height = 0;
+    u32 res_scale = 1;
+};
+
+class Sampler {
+public:
+    Sampler(TextureRuntime& runtime, const VideoCore::SamplerParams& params);
+    ~Sampler();
+
+    Sampler(const Sampler&) = delete;
+    Sampler& operator=(const Sampler&) = delete;
+    Sampler(Sampler&&) noexcept = default;
+    Sampler& operator=(Sampler&&) noexcept = default;
+
+    id<MTLSamplerState> Handle() const noexcept {
+        return sampler;
+    }
+
+private:
+    id<MTLSamplerState> sampler;
+};
+
+class DebugScope {
+public:
+    template <typename... T>
+    explicit DebugScope(TextureRuntime& runtime, Common::Vec4f color,
+                        fmt::format_string<T...> format, T... args)
+        : DebugScope{runtime, color, fmt::format(format, std::forward<T>(args)...)} {}
+    explicit DebugScope(TextureRuntime&, Common::Vec4f, std::string_view) {}
+};
+
+struct Traits {
+    using Runtime = Metal::TextureRuntime;
+    using Surface = Metal::Surface;
+    using Sampler = Metal::Sampler;
+    using Framebuffer = Metal::Framebuffer;
+    using DebugScope = Metal::DebugScope;
+};
+
+using RasterizerCache = VideoCore::RasterizerCache<Traits>;
+
+} // namespace Metal

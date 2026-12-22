@@ -1,0 +1,1005 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#include <algorithm>
+#include <cstring>
+#include "common/alignment.h"
+#include "common/assert.h"
+#include "common/literals.h"
+#include "video_core/custom_textures/material.h"
+#include "video_core/perf_counters.h"
+#include "video_core/rasterizer_cache/utils.h"
+#include "video_core/renderer_metal/mtl_texture_runtime.h"
+
+namespace Metal {
+
+namespace {
+
+using VideoCore::PixelFormat;
+using VideoCore::SurfaceType;
+using VideoCore::TextureType;
+using namespace Common::Literals;
+
+constexpr u32 UploadBufferSize = 64_MiB;
+constexpr u32 DownloadBufferSize = 16_MiB;
+
+constexpr const char* HelperSource = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct BlitOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+// rects[0]: where to draw, in clip space (left, top, right, bottom); rects[1]: what to read (u, v).
+vertex BlitOut blit_vertex(uint id [[vertex_id]], constant float4* rects [[buffer(0)]]) {
+    const float2 corner = float2(float(id & 1), float(id >> 1));
+    BlitOut out;
+    out.position = float4(mix(rects[0].xy, rects[0].zw, corner), 0.0, 1.0);
+    out.uv = mix(rects[1].xy, rects[1].zw, corner);
+    return out;
+}
+
+fragment float4 blit_color(BlitOut in [[stage_in]], texture2d<float> source [[texture(0)]],
+                           sampler sample [[sampler(0)]]) {
+    return source.sample(sample, in.uv);
+}
+
+struct DepthStencilOut {
+    float depth [[depth(any)]];
+    uint stencil [[stencil]];
+};
+
+fragment DepthStencilOut blit_depth_stencil(BlitOut in [[stage_in]],
+                                            texture2d<float> depth [[texture(0)]],
+                                            texture2d<uint> stencil [[texture(1)]]) {
+    const uint2 at = uint2(in.uv * float2(depth.get_width(), depth.get_height()));
+    DepthStencilOut out;
+    out.depth = depth.read(at).x;
+    out.stencil = stencil.read(at).x;
+    return out;
+}
+
+struct DepthOut {
+    float depth [[depth(any)]];
+};
+
+fragment DepthOut blit_depth(BlitOut in [[stage_in]], texture2d<float> depth [[texture(0)]]) {
+    const uint2 at = uint2(in.uv * float2(depth.get_width(), depth.get_height()));
+    DepthOut out;
+    out.depth = depth.read(at).x;
+    return out;
+}
+
+fragment float4 clear_color(BlitOut in [[stage_in]], constant float4& value [[buffer(0)]]) {
+    return value;
+}
+
+fragment DepthOut clear_depth(BlitOut in [[stage_in]], constant float4& value [[buffer(0)]]) {
+    DepthOut out;
+    out.depth = value.x;
+    return out;
+}
+
+// See Vulkan's vulkan_d24s8_to_rgba8.comp. info[0]: source and destination offsets, info[1]: size.
+kernel void d24s8_to_rgba8(uint2 id [[thread_position_in_grid]],
+                           texture2d<float> depth [[texture(0)]],
+                           texture2d<uint> stencil [[texture(1)]],
+                           texture2d<float, access::write> color [[texture(2)]],
+                           constant int4* info [[buffer(0)]]) {
+    if (any(int2(id) >= info[1].xy)) {
+        return;
+    }
+    const int2 src = info[0].xy + int2(id);
+    const int2 dst = info[0].zw + int2(id);
+    const uint depth_value = uint(depth.read(uint2(src)).x * 4294967295.0);
+    const uint stencil_value = stencil.read(uint2(src)).x;
+    const uint4 components =
+        uint4(stencil_value, (uint3(depth_value) >> uint3(24u, 16u, 8u)) & 0xFFu);
+    color.write(float4(components) / 255.0, uint2(dst));
+}
+)";
+
+/// A 2D view of one level and slice of a texture.
+id<MTLTexture> LevelView(id<MTLTexture> texture, u32 level, u32 slice, MTLPixelFormat format) {
+    if (texture.mipmapLevelCount == 1 && texture.textureType == MTLTextureType2D &&
+        format == texture.pixelFormat) {
+        return texture;
+    }
+    return [texture newTextureViewWithPixelFormat:format
+                                      textureType:MTLTextureType2D
+                                           levels:NSMakeRange(level, 1)
+                                           slices:NSMakeRange(slice, 1)];
+}
+
+/// The clip-space rectangle of a texture rectangle (rows counted from the top of the texture).
+std::array<float, 4> ClipRect(const Common::Rectangle<u32>& rect, u32 width, u32 height) {
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
+    return {static_cast<float>(rect.left) / w * 2.0f - 1.0f,
+            1.0f - static_cast<float>(rect.bottom) / h * 2.0f,
+            static_cast<float>(rect.right) / w * 2.0f - 1.0f,
+            1.0f - static_cast<float>(rect.top) / h * 2.0f};
+}
+
+MTLTextureUsage UsageFor(const FormatTraits& traits, PixelFormat format) {
+    MTLTextureUsage usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+    if (traits.native == MTLPixelFormatRGBA8Unorm) {
+        // Shadow maps read and write it as 32-bit integers; D24S8 is converted into it.
+        usage |= MTLTextureUsagePixelFormatView | MTLTextureUsageShaderWrite;
+    }
+    if (format == PixelFormat::D24S8) {
+        usage |= MTLTextureUsagePixelFormatView; // For the stencil view
+    }
+    return usage;
+}
+
+} // Anonymous namespace
+
+// RenderManager ------------------------------------------------------------------------------
+
+RenderManager::RenderManager(Scheduler& scheduler_) : scheduler{scheduler_} {
+    scheduler.SetOnEndRender([this] { open = false; });
+}
+
+void RenderManager::BeginRendering(const Framebuffer* framebuffer) {
+    using VideoCore::SurfaceType;
+    const Targets targets{
+        .color = (__bridge void*)framebuffer->Attachment(SurfaceType::Color),
+        .depth = (__bridge void*)framebuffer->Attachment(SurfaceType::DepthStencil),
+        .color_level = framebuffer->color_level,
+        .depth_level = framebuffer->depth_level,
+        .shadow = framebuffer->shadow_rendering,
+    };
+    if (open && scheduler.RenderEncoder() && targets == current) {
+        return;
+    }
+    @autoreleasepool {
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        if (id<MTLTexture> color = framebuffer->Attachment(SurfaceType::Color)) {
+            pass.colorAttachments[0].texture = color;
+            pass.colorAttachments[0].level = framebuffer->color_level;
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        }
+        if (id<MTLTexture> depth = framebuffer->Attachment(SurfaceType::DepthStencil)) {
+            pass.depthAttachment.texture = depth;
+            pass.depthAttachment.level = framebuffer->depth_level;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            if (framebuffer->HasStencil()) {
+                pass.stencilAttachment.texture = depth;
+                pass.stencilAttachment.level = framebuffer->depth_level;
+                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            }
+        }
+        // The smallest of the attachments, as a Vulkan framebuffer.
+        pass.renderTargetWidth = framebuffer->Width();
+        pass.renderTargetHeight = framebuffer->Height();
+        if (framebuffer->shadow_rendering) {
+            pass.defaultRasterSampleCount = 1;
+        }
+        scheduler.BeginRender(pass);
+    }
+    current = targets;
+    open = true;
+    ++pass_number;
+}
+
+void RenderManager::EndRendering() {
+    if (open && scheduler.RenderEncoder()) {
+        scheduler.EndEncoding();
+    }
+    open = false;
+}
+
+// BlitHelper ---------------------------------------------------------------------------------
+
+BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& render_manager_)
+    : device{device_}, scheduler{scheduler_}, render_manager{render_manager_} {
+    @autoreleasepool {
+        NSError* error = nil;
+        library = [device.Get() newLibraryWithSource:@(HelperSource) options:nil error:&error];
+        if (!library) {
+            LOG_CRITICAL(Render, "Metal: helper shaders didn't compile: {}",
+                         error.localizedDescription.UTF8String);
+            return;
+        }
+        MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
+        sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
+        sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
+        sampler.minFilter = MTLSamplerMinMagFilterLinear;
+        sampler.magFilter = MTLSamplerMinMagFilterLinear;
+        linear_sampler = [device.Get() newSamplerStateWithDescriptor:sampler];
+        sampler.minFilter = MTLSamplerMinMagFilterNearest;
+        sampler.magFilter = MTLSamplerMinMagFilterNearest;
+        nearest_sampler = [device.Get() newSamplerStateWithDescriptor:sampler];
+
+        MTLDepthStencilDescriptor* depth = [MTLDepthStencilDescriptor new];
+        depth.depthCompareFunction = MTLCompareFunctionAlways;
+        depth.depthWriteEnabled = YES;
+        MTLStencilDescriptor* stencil = [MTLStencilDescriptor new];
+        stencil.stencilCompareFunction = MTLCompareFunctionAlways;
+        stencil.depthStencilPassOperation = MTLStencilOperationReplace;
+        stencil.readMask = 0xFF;
+        stencil.writeMask = 0xFF;
+        depth.frontFaceStencil = stencil;
+        depth.backFaceStencil = stencil;
+        write_depth_stencil = [device.Get() newDepthStencilStateWithDescriptor:depth];
+        no_depth = [device.Get() newDepthStencilStateWithDescriptor:[MTLDepthStencilDescriptor new]];
+
+        id<MTLFunction> kernel = [library newFunctionWithName:@"d24s8_to_rgba8"];
+        d24s8_to_rgba8 = [device.Get() newComputePipelineStateWithFunction:kernel error:&error];
+    }
+}
+
+BlitHelper::~BlitHelper() = default;
+
+id<MTLRenderPipelineState> BlitHelper::ColorBlitPipeline(MTLPixelFormat format) {
+    const u64 key = (u64{1} << 40) | format;
+    if (auto it = pipelines.find(key); it != pipelines.end()) {
+        return it->second;
+    }
+    @autoreleasepool {
+        MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+        desc.vertexFunction = [library newFunctionWithName:@"blit_vertex"];
+        desc.fragmentFunction = [library newFunctionWithName:@"blit_color"];
+        desc.colorAttachments[0].pixelFormat = format;
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (!state) {
+            LOG_ERROR(Render, "Metal: blit pipeline failed: {}",
+                      error.localizedDescription.UTF8String);
+        }
+        return pipelines[key] = state;
+    }
+}
+
+id<MTLRenderPipelineState> BlitHelper::DepthBlitPipeline(MTLPixelFormat format) {
+    const u64 key = (u64{2} << 40) | format;
+    if (auto it = pipelines.find(key); it != pipelines.end()) {
+        return it->second;
+    }
+    @autoreleasepool {
+        const bool stencil = format == MTLPixelFormatDepth32Float_Stencil8;
+        MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+        desc.vertexFunction = [library newFunctionWithName:@"blit_vertex"];
+        desc.fragmentFunction =
+            [library newFunctionWithName:stencil ? @"blit_depth_stencil" : @"blit_depth"];
+        desc.depthAttachmentPixelFormat = format;
+        if (stencil) {
+            desc.stencilAttachmentPixelFormat = format;
+        }
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (!state) {
+            LOG_ERROR(Render, "Metal: depth blit pipeline failed: {}",
+                      error.localizedDescription.UTF8String);
+        }
+        return pipelines[key] = state;
+    }
+}
+
+id<MTLRenderPipelineState> BlitHelper::ClearPipeline(MTLPixelFormat format, bool is_depth) {
+    const u64 key = (u64{is_depth ? 4u : 3u} << 40) | format;
+    if (auto it = pipelines.find(key); it != pipelines.end()) {
+        return it->second;
+    }
+    @autoreleasepool {
+        MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+        desc.vertexFunction = [library newFunctionWithName:@"blit_vertex"];
+        desc.fragmentFunction =
+            [library newFunctionWithName:is_depth ? @"clear_depth" : @"clear_color"];
+        if (is_depth) {
+            desc.depthAttachmentPixelFormat = format;
+            if (format == MTLPixelFormatDepth32Float_Stencil8) {
+                desc.stencilAttachmentPixelFormat = format;
+            }
+        } else {
+            desc.colorAttachments[0].pixelFormat = format;
+        }
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (!state) {
+            LOG_ERROR(Render, "Metal: clear pipeline failed: {}",
+                      error.localizedDescription.UTF8String);
+        }
+        return pipelines[key] = state;
+    }
+}
+
+void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
+                      const Common::Rectangle<u32>& src_rect, id<MTLTexture> dest, u32 dst_level,
+                      u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear) {
+    render_manager.EndRendering();
+    @autoreleasepool {
+        const MTLPixelFormat format = dest.pixelFormat;
+        const bool is_depth = format == MTLPixelFormatDepth32Float ||
+                              format == MTLPixelFormatDepth16Unorm ||
+                              format == MTLPixelFormatDepth32Float_Stencil8;
+        const bool has_stencil = format == MTLPixelFormatDepth32Float_Stencil8;
+        const u32 dst_width = std::max<u32>(static_cast<u32>(dest.width) >> dst_level, 1);
+        const u32 dst_height = std::max<u32>(static_cast<u32>(dest.height) >> dst_level, 1);
+        const u32 src_width = std::max<u32>(static_cast<u32>(source.width) >> src_level, 1);
+        const u32 src_height = std::max<u32>(static_cast<u32>(source.height) >> src_level, 1);
+
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        if (is_depth) {
+            pass.depthAttachment.texture = dest;
+            pass.depthAttachment.level = dst_level;
+            pass.depthAttachment.slice = dst_slice;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            if (has_stencil) {
+                pass.stencilAttachment.texture = dest;
+                pass.stencilAttachment.level = dst_level;
+                pass.stencilAttachment.slice = dst_slice;
+                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            }
+        } else {
+            pass.colorAttachments[0].texture = dest;
+            pass.colorAttachments[0].level = dst_level;
+            pass.colorAttachments[0].slice = dst_slice;
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        }
+        id<MTLRenderCommandEncoder> encoder = scheduler.BeginRender(pass);
+        const auto place = ClipRect(dst_rect, dst_width, dst_height);
+        const std::array<float, 8> rects = {
+            place[0],
+            place[1],
+            place[2],
+            place[3],
+            static_cast<float>(src_rect.left) / static_cast<float>(src_width),
+            static_cast<float>(src_rect.bottom) / static_cast<float>(src_height),
+            static_cast<float>(src_rect.right) / static_cast<float>(src_width),
+            static_cast<float>(src_rect.top) / static_cast<float>(src_height),
+        };
+        [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
+        if (is_depth) {
+            [encoder setRenderPipelineState:DepthBlitPipeline(format)];
+            [encoder setDepthStencilState:write_depth_stencil];
+            [encoder setFragmentTexture:LevelView(source, src_level, src_slice,
+                                                  has_stencil ? MTLPixelFormatDepth32Float_Stencil8
+                                                              : source.pixelFormat)
+                                atIndex:0];
+            if (has_stencil) {
+                [encoder setFragmentTexture:LevelView(source, src_level, src_slice,
+                                                      MTLPixelFormatX32_Stencil8)
+                                    atIndex:1];
+            }
+        } else {
+            [encoder setRenderPipelineState:ColorBlitPipeline(format)];
+            [encoder setDepthStencilState:no_depth];
+            [encoder setFragmentTexture:LevelView(source, src_level, src_slice, source.pixelFormat)
+                                atIndex:0];
+            [encoder setFragmentSamplerState:linear ? linear_sampler : nearest_sampler atIndex:0];
+        }
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        scheduler.EndEncoding();
+    }
+}
+
+void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
+                       const Common::Rectangle<u32>& rect, const VideoCore::ClearValue& value,
+                       bool is_depth, bool has_stencil) {
+    render_manager.EndRendering();
+    @autoreleasepool {
+        const u32 width = std::max<u32>(static_cast<u32>(texture.width) >> level, 1);
+        const u32 height = std::max<u32>(static_cast<u32>(texture.height) >> level, 1);
+        const bool whole = rect.left == 0 && std::min(rect.bottom, rect.top) == 0 &&
+                           rect.GetWidth() == width && rect.GetHeight() == height;
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        const MTLLoadAction load = whole ? MTLLoadActionClear : MTLLoadActionLoad;
+        if (is_depth) {
+            pass.depthAttachment.texture = texture;
+            pass.depthAttachment.level = level;
+            pass.depthAttachment.slice = slice;
+            pass.depthAttachment.loadAction = load;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            pass.depthAttachment.clearDepth = value.depth;
+            if (has_stencil) {
+                pass.stencilAttachment.texture = texture;
+                pass.stencilAttachment.level = level;
+                pass.stencilAttachment.slice = slice;
+                pass.stencilAttachment.loadAction = load;
+                pass.stencilAttachment.storeAction = MTLStoreActionStore;
+                pass.stencilAttachment.clearStencil = value.stencil;
+            }
+        } else {
+            pass.colorAttachments[0].texture = texture;
+            pass.colorAttachments[0].level = level;
+            pass.colorAttachments[0].slice = slice;
+            pass.colorAttachments[0].loadAction = load;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(
+                value.color[0], value.color[1], value.color[2], value.color[3]);
+        }
+        id<MTLRenderCommandEncoder> encoder = scheduler.BeginRender(pass);
+        if (!whole) {
+            const auto place = ClipRect(rect, width, height);
+            const std::array<float, 8> rects = {place[0], place[1], place[2], place[3],
+                                                0.0f,     0.0f,     1.0f,     1.0f};
+            const std::array<float, 4> clear = is_depth
+                                                   ? std::array<float, 4>{value.depth, 0, 0, 0}
+                                                   : std::array<float, 4>{
+                                                         value.color[0], value.color[1],
+                                                         value.color[2], value.color[3]};
+            [encoder setRenderPipelineState:ClearPipeline(texture.pixelFormat, is_depth)];
+            [encoder setDepthStencilState:is_depth ? write_depth_stencil : no_depth];
+            if (is_depth && has_stencil) {
+                [encoder setStencilReferenceValue:value.stencil];
+            }
+            [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
+            [encoder setFragmentBytes:clear.data() length:sizeof(clear) atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        }
+        scheduler.EndEncoding();
+    }
+}
+
+void BlitHelper::ConvertD24S8ToRGBA8(id<MTLTexture> depth_stencil, id<MTLTexture> stencil_view,
+                                     id<MTLTexture> color, const VideoCore::TextureCopy& copy) {
+    render_manager.EndRendering();
+    @autoreleasepool {
+        id<MTLComputeCommandEncoder> encoder = scheduler.ComputeEncoder();
+        const std::array<s32, 8> info = {
+            static_cast<s32>(copy.src_offset.x), static_cast<s32>(copy.src_offset.y),
+            static_cast<s32>(copy.dst_offset.x), static_cast<s32>(copy.dst_offset.y),
+            static_cast<s32>(copy.extent.width), static_cast<s32>(copy.extent.height),
+            0,                                   0,
+        };
+        [encoder setComputePipelineState:d24s8_to_rgba8];
+        [encoder setTexture:LevelView(depth_stencil, copy.src_level, 0,
+                                      MTLPixelFormatDepth32Float_Stencil8)
+                    atIndex:0];
+        [encoder setTexture:LevelView(stencil_view, copy.src_level, 0, MTLPixelFormatX32_Stencil8)
+                    atIndex:1];
+        [encoder setTexture:LevelView(color, copy.dst_level, 0, MTLPixelFormatRGBA8Unorm)
+                    atIndex:2];
+        [encoder setBytes:info.data() length:sizeof(info) atIndex:0];
+        [encoder dispatchThreadgroups:MTLSizeMake((copy.extent.width + 7) / 8,
+                                                  (copy.extent.height + 7) / 8, 1)
+                threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        scheduler.EndEncoding();
+    }
+}
+
+// TextureRuntime -----------------------------------------------------------------------------
+
+TextureRuntime::TextureRuntime(Device& device_, Scheduler& scheduler_,
+                               RenderManager& render_manager_)
+    : device{device_}, scheduler{scheduler_}, render_manager{render_manager_},
+      blit_helper{device_, scheduler_, render_manager_},
+      upload_buffer{device_, scheduler_, UploadBufferSize, "Uploads"},
+      download_buffer{device_, scheduler_, DownloadBufferSize, "Downloads"} {}
+
+TextureRuntime::~TextureRuntime() = default;
+
+u64 TextureRuntime::GetResourceTick() {
+    return scheduler.CurrentTick();
+}
+
+u64 TextureRuntime::GetResourceFreeTick() {
+    return scheduler.GpuTick();
+}
+
+void TextureRuntime::Finish() {
+    render_manager.EndRendering();
+    scheduler.Finish();
+}
+
+VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
+    StreamBuffer& buffer = upload ? upload_buffer : download_buffer;
+    const auto mapping = buffer.Map(size, 16);
+    return VideoCore::StagingData{
+        .size = size,
+        .offset = mapping.offset,
+        .mapped = std::span{mapping.data, size},
+    };
+}
+
+bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
+                                 const VideoCore::TextureCopy& copy) {
+    const PixelFormat src_format = source.pixel_format;
+    const PixelFormat dst_format = dest.pixel_format;
+    ASSERT_MSG(src_format != dst_format, "Reinterpretation with the same format is invalid");
+
+    if (src_format == PixelFormat::D24S8 && dst_format == PixelFormat::RGBA8) {
+        blit_helper.ConvertD24S8ToRGBA8(source.Texture(), source.StencilView(), dest.Texture(),
+                                        copy);
+        return true;
+    }
+    const FormatTraits& src_traits = source.Traits();
+    const FormatTraits& dst_traits = dest.Traits();
+    if (!src_traits.needs_conversion && !dst_traits.needs_conversion &&
+        source.type == dest.type && src_traits.bytes_per_pixel == dst_traits.bytes_per_pixel) {
+        // The same bits in another format: through a buffer, as Metal copies keep the format.
+        render_manager.EndRendering();
+        @autoreleasepool {
+            const u32 bpp = src_traits.bytes_per_pixel;
+            const u32 row = copy.extent.width * bpp;
+            const u32 size = row * copy.extent.height;
+            auto mapping = download_buffer.Map(size, 16);
+            id<MTLBlitCommandEncoder> blit = scheduler.BlitEncoder();
+            [blit copyFromTexture:source.Texture()
+                             sourceSlice:copy.src_layer
+                             sourceLevel:copy.src_level
+                            sourceOrigin:MTLOriginMake(copy.src_offset.x, copy.src_offset.y, 0)
+                              sourceSize:MTLSizeMake(copy.extent.width, copy.extent.height, 1)
+                                toBuffer:download_buffer.Handle()
+                       destinationOffset:mapping.offset
+                  destinationBytesPerRow:row
+                destinationBytesPerImage:size];
+            [blit copyFromBuffer:download_buffer.Handle()
+                       sourceOffset:mapping.offset
+                  sourceBytesPerRow:row
+                sourceBytesPerImage:size
+                         sourceSize:MTLSizeMake(copy.extent.width, copy.extent.height, 1)
+                          toTexture:dest.Texture()
+                   destinationSlice:copy.dst_layer
+                   destinationLevel:copy.dst_level
+                  destinationOrigin:MTLOriginMake(copy.dst_offset.x, copy.dst_offset.y, 0)];
+            download_buffer.Commit(size);
+        }
+        return true;
+    }
+    LOG_WARNING(Render, "Metal: unimplemented reinterpretation {} -> {}",
+                VideoCore::PixelFormatAsString(src_format),
+                VideoCore::PixelFormatAsString(dst_format));
+    return false;
+}
+
+bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClear& clear) {
+    const bool is_depth = surface.type == SurfaceType::Depth ||
+                          surface.type == SurfaceType::DepthStencil;
+    blit_helper.Clear(surface.Texture(), clear.texture_level, clear.texture_layer,
+                      clear.texture_rect, clear.value, is_depth, surface.Traits().has_stencil);
+    return true;
+}
+
+bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+                                  std::span<const VideoCore::TextureCopy> copies) {
+    render_manager.EndRendering();
+    @autoreleasepool {
+        id<MTLBlitCommandEncoder> blit = scheduler.BlitEncoder();
+        for (const auto& copy : copies) {
+            [blit copyFromTexture:source.Texture()
+                      sourceSlice:copy.src_layer
+                      sourceLevel:copy.src_level
+                     sourceOrigin:MTLOriginMake(copy.src_offset.x, copy.src_offset.y, 0)
+                       sourceSize:MTLSizeMake(copy.extent.width, copy.extent.height, 1)
+                        toTexture:dest.Texture()
+                 destinationSlice:copy.dst_layer
+                 destinationLevel:copy.dst_level
+                destinationOrigin:MTLOriginMake(copy.dst_offset.x, copy.dst_offset.y, 0)];
+        }
+    }
+    return true;
+}
+
+bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
+                                  const VideoCore::TextureBlit& blit) {
+    const bool is_depth = source.Traits().is_depth;
+    blit_helper.Blit(source.Texture(), blit.src_level, blit.src_layer, blit.src_rect,
+                     dest.Texture(), blit.dst_level, blit.dst_layer, blit.dst_rect, !is_depth);
+    return true;
+}
+
+void TextureRuntime::GenerateMipmaps(Surface& surface) {
+    if (VideoCore::IsCustomFormatCompressed(surface.custom_format)) {
+        LOG_ERROR(Render, "Generating mipmaps for compressed formats unsupported!");
+        return;
+    }
+    render_manager.EndRendering();
+    @autoreleasepool {
+        [scheduler.BlitEncoder() generateMipmapsForTexture:surface.Texture()];
+    }
+}
+
+bool TextureRuntime::NeedsConversion(const Surface& surface) const {
+    const FormatTraits& traits = surface.Traits();
+    // Depth-stencil is (de)interleaved by the surface itself.
+    return traits.needs_conversion && !traits.has_stencil;
+}
+
+// Surface ------------------------------------------------------------------------------------
+
+id<MTLTexture> Surface::MakeTexture(u32 tex_width, u32 tex_height, MTLPixelFormat format,
+                                    const char* name) const {
+    @autoreleasepool {
+        MTLTextureDescriptor* desc = [MTLTextureDescriptor new];
+        desc.textureType =
+            texture_type == TextureType::CubeMap ? MTLTextureTypeCube : MTLTextureType2D;
+        desc.pixelFormat = format;
+        desc.width = tex_width;
+        desc.height = tex_height;
+        desc.mipmapLevelCount = std::max<u32>(levels, 1);
+        desc.storageMode = MTLStorageModePrivate;
+        desc.usage = UsageFor(traits, pixel_format);
+        id<MTLTexture> texture = [runtime->GetDevice().Get() newTextureWithDescriptor:desc];
+        texture.label = [NSString stringWithUTF8String:name];
+        return texture;
+    }
+}
+
+Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& params,
+                 const VideoCore::SurfaceFlagBits& initial_flag_bits)
+    : SurfaceBase{params, initial_flag_bits}, runtime{&runtime_},
+      traits{runtime_.GetDevice().GetTraits(pixel_format)} {
+    if (pixel_format == PixelFormat::Invalid || traits.native == MTLPixelFormatInvalid) {
+        return;
+    }
+    textures[static_cast<u32>(TextureKind::Base)] =
+        MakeTexture(width, height, traits.native, DebugName(false).c_str());
+    if (res_scale != 1) {
+        textures[static_cast<u32>(TextureKind::Scaled)] = MakeTexture(
+            GetScaledWidth(), GetScaledHeight(), traits.native, DebugName(true).c_str());
+    }
+    current = res_scale != 1 ? TextureKind::Scaled : TextureKind::Base;
+}
+
+Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface,
+                 const VideoCore::Material* mat)
+    : SurfaceBase{surface}, runtime{&runtime_},
+      traits{runtime_.GetDevice().GetTraits(mat->format)} {
+    if (traits.native == MTLPixelFormatInvalid) {
+        return;
+    }
+    const std::string name = DebugName(false, true);
+    textures[static_cast<u32>(TextureKind::Base)] =
+        MakeTexture(mat->width, mat->height, traits.native, name.c_str());
+    if (res_scale != 1) {
+        textures[static_cast<u32>(TextureKind::Scaled)] =
+            MakeTexture(mat->width, mat->height, MTLPixelFormatRGBA8Unorm, name.c_str());
+    }
+    if (mat->Map(VideoCore::MapType::Normal)) {
+        textures[static_cast<u32>(TextureKind::Custom)] =
+            MakeTexture(mat->width, mat->height, traits.native, name.c_str());
+    }
+    current = res_scale != 1 ? TextureKind::Scaled : TextureKind::Base;
+    custom_format = mat->format;
+    material = mat;
+}
+
+Surface::~Surface() = default;
+
+id<MTLTexture> Surface::StorageView() {
+    if (!storage_view) {
+        @autoreleasepool {
+            storage_view = [Texture() newTextureViewWithPixelFormat:MTLPixelFormatR32Uint
+                                                        textureType:MTLTextureType2D
+                                                             levels:NSMakeRange(0, 1)
+                                                             slices:NSMakeRange(0, 1)];
+        }
+    }
+    return storage_view;
+}
+
+id<MTLTexture> Surface::StencilView() {
+    if (!stencil_view) {
+        @autoreleasepool {
+            stencil_view = [Texture() newTextureViewWithPixelFormat:MTLPixelFormatX32_Stencil8];
+        }
+    }
+    return stencil_view;
+}
+
+id<MTLTexture> Surface::CopyTexture() {
+    auto& copy = textures[static_cast<u32>(TextureKind::Copy)];
+    id<MTLTexture> texture = Texture();
+    if (!copy) {
+        copy = MakeTexture(static_cast<u32>(texture.width), static_cast<u32>(texture.height),
+                           traits.native, "feedback copy");
+    }
+    runtime->render_manager.EndRendering();
+    @autoreleasepool {
+        [runtime->scheduler.BlitEncoder() copyFromTexture:texture toTexture:copy];
+    }
+    return copy;
+}
+
+void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
+                     const VideoCore::StagingData& staging) {
+    runtime->render_manager.EndRendering();
+    const auto rect = upload.texture_rect;
+    const u32 rect_width = rect.GetWidth();
+    const u32 rect_height = rect.GetHeight();
+    id<MTLBuffer> buffer = runtime->upload_buffer.Handle();
+    @autoreleasepool {
+        id<MTLBlitCommandEncoder> blit = runtime->scheduler.BlitEncoder();
+        const MTLOrigin origin = MTLOriginMake(rect.left, std::min(rect.bottom, rect.top), 0);
+        const MTLSize size = MTLSizeMake(rect_width, rect_height, 1);
+        id<MTLTexture> base = Texture(TextureKind::Base);
+        if (traits.has_stencil) {
+            // Interleaved D24S8 to float depth, then the stencil bytes after it.
+            const u32 pixels = rect_width * rect_height;
+            u8* const data = staging.mapped.data();
+            const u32 stencil_offset = pixels * 4;
+            for (u32 i = 0; i < pixels; ++i) {
+                u32 d24s8;
+                std::memcpy(&d24s8, data + i * 4, 4);
+                const float depth = static_cast<float>(d24s8 >> 8) / 16777215.f;
+                std::memcpy(data + i * 4, &depth, 4);
+                data[stencil_offset + i] = static_cast<u8>(d24s8 & 0xFF);
+            }
+            [blit copyFromBuffer:buffer
+                       sourceOffset:upload.buffer_offset
+                  sourceBytesPerRow:rect_width * 4
+                sourceBytesPerImage:pixels * 4
+                         sourceSize:size
+                          toTexture:base
+                   destinationSlice:0
+                   destinationLevel:upload.texture_level
+                  destinationOrigin:origin
+                            options:MTLBlitOptionDepthFromDepthStencil];
+            [blit copyFromBuffer:buffer
+                       sourceOffset:upload.buffer_offset + stencil_offset
+                  sourceBytesPerRow:rect_width
+                sourceBytesPerImage:pixels
+                         sourceSize:size
+                          toTexture:base
+                   destinationSlice:0
+                   destinationLevel:upload.texture_level
+                  destinationOrigin:origin
+                            options:MTLBlitOptionStencilFromDepthStencil];
+        } else {
+            const u32 row = rect_width * traits.bytes_per_pixel;
+            [blit copyFromBuffer:buffer
+                       sourceOffset:upload.buffer_offset
+                  sourceBytesPerRow:row
+                sourceBytesPerImage:row * rect_height
+                         sourceSize:size
+                          toTexture:base
+                   destinationSlice:0
+                   destinationLevel:upload.texture_level
+                  destinationOrigin:origin];
+        }
+    }
+    runtime->upload_buffer.Commit(staging.size);
+
+    if (res_scale != 1) {
+        const VideoCore::TextureBlit blit = {
+            .src_level = upload.texture_level,
+            .dst_level = upload.texture_level,
+            .src_rect = upload.texture_rect,
+            .dst_rect = upload.texture_rect * res_scale,
+        };
+        BlitScale(blit, true);
+    }
+}
+
+void Surface::UploadCustom(const VideoCore::Material* mat, u32 level) {
+    const u32 mat_width = mat->width;
+    const u32 mat_height = mat->height;
+    const auto upload = [&](TextureKind kind, VideoCore::CustomTexture* texture) {
+        if (!texture || !Texture(kind)) {
+            return;
+        }
+        const u32 size = static_cast<u32>(texture->data.size());
+        auto mapping = runtime->upload_buffer.Map(size, 16);
+        std::memcpy(mapping.data, texture->data.data(), size);
+        runtime->upload_buffer.Commit(size);
+        runtime->render_manager.EndRendering();
+        @autoreleasepool {
+            const bool compressed = VideoCore::IsCustomFormatCompressed(custom_format);
+            // Compressed rows count blocks of 4 pixels.
+            const u32 row = compressed ? size / std::max<u32>((mat_height + 3) / 4, 1)
+                                       : mat_width * 4;
+            [runtime->scheduler.BlitEncoder() copyFromBuffer:runtime->upload_buffer.Handle()
+                                                 sourceOffset:mapping.offset
+                                            sourceBytesPerRow:row
+                                          sourceBytesPerImage:size
+                                                   sourceSize:MTLSizeMake(mat_width, mat_height, 1)
+                                                    toTexture:Texture(kind)
+                                             destinationSlice:0
+                                             destinationLevel:level
+                                            destinationOrigin:MTLOriginMake(0, 0, 0)];
+        }
+    };
+    upload(TextureKind::Base, mat->textures[0]);
+    upload(TextureKind::Custom, mat->textures[static_cast<u32>(VideoCore::MapType::Normal)]);
+}
+
+void Surface::Download(const VideoCore::BufferTextureCopy& download,
+                       const VideoCore::StagingData& staging) {
+    VideoCore::Bump(VideoCore::g_perf_counters.surface_downloads);
+    runtime->render_manager.EndRendering();
+    if (res_scale != 1) {
+        const VideoCore::TextureBlit blit = {
+            .src_level = download.texture_level,
+            .dst_level = download.texture_level,
+            .src_rect = download.texture_rect * res_scale,
+            .dst_rect = download.texture_rect,
+        };
+        BlitScale(blit, false);
+    }
+    const auto rect = download.texture_rect;
+    const u32 rect_width = rect.GetWidth();
+    const u32 rect_height = rect.GetHeight();
+    const u32 pixels = rect_width * rect_height;
+    id<MTLBuffer> buffer = runtime->download_buffer.Handle();
+    @autoreleasepool {
+        id<MTLBlitCommandEncoder> blit = runtime->scheduler.BlitEncoder();
+        const MTLOrigin origin = MTLOriginMake(rect.left, std::min(rect.bottom, rect.top), 0);
+        const MTLSize size = MTLSizeMake(rect_width, rect_height, 1);
+        id<MTLTexture> base = Texture(TextureKind::Base);
+        if (traits.has_stencil) {
+            [blit copyFromTexture:base
+                             sourceSlice:0
+                             sourceLevel:download.texture_level
+                            sourceOrigin:origin
+                              sourceSize:size
+                                toBuffer:buffer
+                       destinationOffset:download.buffer_offset
+                  destinationBytesPerRow:rect_width * 4
+                destinationBytesPerImage:pixels * 4
+                                 options:MTLBlitOptionDepthFromDepthStencil];
+            [blit copyFromTexture:base
+                             sourceSlice:0
+                             sourceLevel:download.texture_level
+                            sourceOrigin:origin
+                              sourceSize:size
+                                toBuffer:buffer
+                       destinationOffset:download.buffer_offset + pixels * 4
+                  destinationBytesPerRow:rect_width
+                destinationBytesPerImage:pixels
+                                 options:MTLBlitOptionStencilFromDepthStencil];
+        } else {
+            const u32 row = rect_width * traits.bytes_per_pixel;
+            [blit copyFromTexture:base
+                             sourceSlice:0
+                             sourceLevel:download.texture_level
+                            sourceOrigin:origin
+                              sourceSize:size
+                                toBuffer:buffer
+                       destinationOffset:download.buffer_offset
+                  destinationBytesPerRow:row
+                destinationBytesPerImage:row * rect_height];
+        }
+    }
+    runtime->scheduler.Finish();
+    if (traits.has_stencil) {
+        // Back to interleaved D24S8, as Vulkan's depth_to_buffer shader writes it.
+        u8* const data = staging.mapped.data();
+        for (u32 i = 0; i < pixels; ++i) {
+            float depth;
+            std::memcpy(&depth, data + i * 4, 4);
+            const u32 d24 = static_cast<u32>(depth * 16777215.0f);
+            const u32 value = data[pixels * 4 + i] | (d24 << 8);
+            std::memcpy(data + i * 4, &value, 4);
+        }
+    }
+    runtime->download_buffer.Commit(staging.size);
+}
+
+void Surface::ScaleUp(u32 new_scale) {
+    if (res_scale == new_scale || new_scale == 1) {
+        return;
+    }
+    res_scale = new_scale;
+    textures[static_cast<u32>(TextureKind::Scaled)] =
+        MakeTexture(GetScaledWidth(), GetScaledHeight(), traits.native, DebugName(true).c_str());
+    current = TextureKind::Scaled;
+    textures[static_cast<u32>(TextureKind::Copy)] = nil;
+    storage_view = nil;
+    stencil_view = nil;
+    for (u32 level = 0; level < levels; level++) {
+        const VideoCore::TextureBlit blit = {
+            .src_level = level,
+            .dst_level = level,
+            .src_rect = GetRect(level),
+            .dst_rect = GetScaledRect(level),
+        };
+        BlitScale(blit, true);
+    }
+}
+
+u32 Surface::GetInternalBytesPerPixel() const {
+    // 5 for depth-stencil: the stencil bytes go after the depth when (de)interleaving.
+    return traits.has_stencil ? 5 : traits.bytes_per_pixel;
+}
+
+void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
+    id<MTLTexture> source = Texture(up_scale ? TextureKind::Base : TextureKind::Scaled);
+    id<MTLTexture> dest = Texture(up_scale ? TextureKind::Scaled : TextureKind::Base);
+    if (!source || !dest) {
+        return;
+    }
+    runtime->blit_helper.Blit(source, blit.src_level, blit.src_layer, blit.src_rect, dest,
+                              blit.dst_level, blit.dst_layer, blit.dst_rect, !traits.is_depth);
+}
+
+// Framebuffer --------------------------------------------------------------------------------
+
+Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferParams& params,
+                         Surface* color, Surface* depth)
+    : VideoCore::FramebufferParams{params},
+      res_scale{color ? color->GetResScale() : (depth ? depth->GetResScale() : 1u)} {
+    if (shadow_rendering) {
+        if (color) {
+            shadow_texture = color->StorageView();
+            const auto extent = color->RealExtent();
+            width = extent.width;
+            height = extent.height;
+        }
+        return;
+    }
+    width = height = std::numeric_limits<u32>::max();
+    const auto prepare = [&](u32 index, Surface* surface, u32 level) {
+        const auto extent = surface->RealExtent();
+        width = std::min(width, std::max(extent.width >> level, 1u));
+        height = std::min(height, std::max(extent.height >> level, 1u));
+        formats[index] = surface->pixel_format;
+        attachments[index] = surface->Texture();
+    };
+    if (color) {
+        prepare(0, color, color_level);
+    }
+    if (depth) {
+        prepare(1, depth, depth_level);
+        has_stencil = depth->Traits().has_stencil;
+    }
+    if (!color && !depth) {
+        width = height = 0;
+    }
+}
+
+Framebuffer::~Framebuffer() = default;
+
+// Sampler ------------------------------------------------------------------------------------
+
+Sampler::Sampler(TextureRuntime& runtime, const VideoCore::SamplerParams& params) {
+    using TextureConfig = VideoCore::SamplerParams::TextureConfig;
+    const auto filter = [](TextureConfig::TextureFilter mode) {
+        return mode == TextureConfig::TextureFilter::Linear ? MTLSamplerMinMagFilterLinear
+                                                            : MTLSamplerMinMagFilterNearest;
+    };
+    const auto wrap = [](TextureConfig::WrapMode mode) {
+        switch (mode) {
+        case TextureConfig::WrapMode::ClampToEdge:
+        case TextureConfig::WrapMode::ClampToEdge2:
+            return MTLSamplerAddressModeClampToEdge;
+        case TextureConfig::WrapMode::ClampToBorder:
+        case TextureConfig::WrapMode::ClampToBorder2:
+            return MTLSamplerAddressModeClampToBorderColor;
+        case TextureConfig::WrapMode::Repeat:
+        case TextureConfig::WrapMode::Repeat2:
+        case TextureConfig::WrapMode::Repeat3:
+            return MTLSamplerAddressModeRepeat;
+        case TextureConfig::WrapMode::MirroredRepeat:
+            return MTLSamplerAddressModeMirrorRepeat;
+        default:
+            return MTLSamplerAddressModeClampToEdge;
+        }
+    };
+    @autoreleasepool {
+        MTLSamplerDescriptor* desc = [MTLSamplerDescriptor new];
+        desc.magFilter = filter(params.mag_filter);
+        desc.minFilter = filter(params.min_filter);
+        desc.mipFilter = params.mip_filter == TextureConfig::TextureFilter::Linear
+                             ? MTLSamplerMipFilterLinear
+                             : MTLSamplerMipFilterNearest;
+        desc.sAddressMode = wrap(params.wrap_s);
+        desc.tAddressMode = wrap(params.wrap_t);
+        desc.rAddressMode = desc.sAddressMode;
+        desc.borderColor = MTLSamplerBorderColorOpaqueBlack;
+        desc.lodMinClamp = static_cast<float>(params.lod_min);
+        desc.lodMaxClamp = static_cast<float>(params.lod_max);
+        const bool anisotropy = desc.magFilter == MTLSamplerMinMagFilterLinear &&
+                                desc.minFilter == MTLSamplerMinMagFilterLinear;
+        desc.maxAnisotropy = anisotropy ? runtime.GetDevice().MaxAnisotropy() : 1;
+        sampler = [runtime.GetDevice().Get() newSamplerStateWithDescriptor:desc];
+    }
+}
+
+Sampler::~Sampler() = default;
+
+} // namespace Metal

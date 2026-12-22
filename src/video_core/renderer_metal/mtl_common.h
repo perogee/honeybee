@@ -1,0 +1,183 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+// The Metal backend's own headers are only for Objective-C++ (.mm) files.
+#ifndef __OBJC__
+#error "Metal backend headers need Objective-C++"
+#endif
+
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+
+#include <array>
+#include <atomic>
+#include <functional>
+#include <span>
+#include <string>
+#include <vector>
+#include "common/common_types.h"
+#include "common/logging/log.h"
+#include "video_core/custom_textures/custom_format.h"
+#include "video_core/rasterizer_cache/pixel_format.h"
+
+namespace Metal {
+
+/// How a 3DS pixel format is kept in a Metal texture.
+struct FormatTraits {
+    MTLPixelFormat native = MTLPixelFormatInvalid;
+    bool needs_conversion = false; ///< The texture codec converts it (see Vulkan's traits).
+    bool is_depth = false;
+    bool has_stencil = false;
+    u32 bytes_per_pixel = 0; ///< In the texture (staging data for depth-stencil uses 5).
+};
+
+/// The Metal device and its queue, and how the 3DS's formats map to Metal's.
+class Device {
+public:
+    Device();
+    ~Device();
+
+    id<MTLDevice> Get() const {
+        return device;
+    }
+
+    id<MTLCommandQueue> Queue() const {
+        return queue;
+    }
+
+    const FormatTraits& GetTraits(VideoCore::PixelFormat format) const;
+    const FormatTraits& GetTraits(VideoCore::CustomPixelFormat format) const;
+
+    /// Most anisotropy the samplers use (what MoltenVK reported to the Vulkan backend).
+    u32 MaxAnisotropy() const {
+        return 16;
+    }
+
+private:
+    id<MTLDevice> device;
+    id<MTLCommandQueue> queue;
+    std::array<FormatTraits, VideoCore::PIXEL_FORMAT_COUNT> format_table{};
+    std::array<FormatTraits, 10> custom_table{};
+    FormatTraits null_traits{};
+};
+
+/**
+ * Hands work to the GPU: one command buffer at a time, with one encoder open in it. Each command
+ * buffer gets a tick when it starts; the GPU's tick says which of them it has finished.
+ */
+class Scheduler {
+public:
+    explicit Scheduler(Device& device);
+    ~Scheduler();
+
+    /// The command buffer being recorded, started if there's none.
+    id<MTLCommandBuffer> CommandBuffer();
+
+    /// A blit encoder in the current command buffer (ends a render or compute encoder).
+    id<MTLBlitCommandEncoder> BlitEncoder();
+
+    /// A compute encoder in the current command buffer.
+    id<MTLComputeCommandEncoder> ComputeEncoder();
+
+    /// Starts a render encoder (ending whatever encoder was open).
+    id<MTLRenderCommandEncoder> BeginRender(MTLRenderPassDescriptor* pass);
+
+    /// The render encoder that is open, if one is.
+    id<MTLRenderCommandEncoder> RenderEncoder() const {
+        return render_encoder;
+    }
+
+    /// Ends whichever encoder is open. Called before every encoder change.
+    void EndEncoding();
+
+    /// Called right before a render encoder ends (the render manager forgets its pass).
+    void SetOnEndRender(std::function<void()> callback) {
+        on_end_render = std::move(callback);
+    }
+
+    /// Hands the current command buffer to the GPU.
+    void Flush();
+
+    /// Hands it over and waits until the GPU has done everything so far.
+    void Finish();
+
+    /// Waits until the GPU is past a tick (handing it over first if it's the current one).
+    void Wait(u64 tick);
+
+    /// The tick of the command buffer being recorded.
+    u64 CurrentTick() const {
+        return current_tick;
+    }
+
+    /// The newest tick the GPU has finished.
+    u64 GpuTick() const {
+        return gpu_tick.load(std::memory_order_acquire);
+    }
+
+    bool IsFree(u64 tick) const {
+        return GpuTick() >= tick;
+    }
+
+    /// Runs right before a command buffer is committed (e.g. to present).
+    void AddOnSubmit(std::function<void(id<MTLCommandBuffer>)> callback) {
+        on_submit.push_back(std::move(callback));
+    }
+
+private:
+    Device& device;
+    id<MTLCommandBuffer> command_buffer;
+    id<MTLCommandBuffer> last_committed;
+    id<MTLRenderCommandEncoder> render_encoder;
+    id<MTLBlitCommandEncoder> blit_encoder;
+    id<MTLComputeCommandEncoder> compute_encoder;
+    std::function<void()> on_end_render;
+    std::vector<std::function<void(id<MTLCommandBuffer>)>> on_submit;
+    u64 current_tick = 1;
+    std::atomic<u64> gpu_tick{0};
+};
+
+/**
+ * A ring of GPU-visible memory for data the CPU writes once per use (vertices, tables, uploads),
+ * or for the GPU to write into (downloads). Waits for the GPU before reusing a part.
+ */
+class StreamBuffer {
+public:
+    struct Mapping {
+        u8* data;
+        u32 offset;
+        bool invalidate; ///< It started over from the beginning.
+    };
+
+    StreamBuffer(Device& device, Scheduler& scheduler, u32 size, std::string_view label);
+    ~StreamBuffer();
+
+    Mapping Map(u32 size, u32 alignment);
+    void Commit(u32 size);
+
+    id<MTLBuffer> Handle() const {
+        return buffer;
+    }
+
+    u8* Data() const {
+        return data;
+    }
+
+private:
+    static constexpr u32 NumRegions = 64;
+
+    Scheduler& scheduler;
+    id<MTLBuffer> buffer;
+    u8* data{};
+    u32 total_size{};
+    u32 region_size{};
+    u32 cursor{};
+    u32 mapped_offset{};
+    std::array<u64, NumRegions> region_ticks{};
+    std::array<u64, NumRegions> region_laps{};
+    u64 lap = 1;
+};
+
+} // namespace Metal
