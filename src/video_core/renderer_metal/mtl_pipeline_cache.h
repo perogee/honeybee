@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <memory>
@@ -137,8 +138,27 @@ public:
     id<MTLRenderPipelineState> GetPipeline(PipelineKey key);
 
     /// For HONEYBEE_METAL_DRAW_TIMING: the ubershader's index, 100 for a shader compiled from its
-    /// own source, 101 for one specialized from Bloom's library, plus 10 if it's lit.
+    /// own source, 101 for one specialized from Bloom's library, plus 10 if it's lit. With
+    /// HONEYBEE_METAL_DRAW_TIMING=2, a lit draw's tag is its lighting setup instead:
+    /// 10000 + kind (0 own, 1 Bloom, 2 ubershader) * 1000 + lights * 100 + tables * 10
+    /// + 1 if a light has distance attenuation + 2 if one has a spotlight.
     u32 DrawTag() const {
+        if (current && timing_setups && current->config.lighting.enable) {
+            const auto& lighting = current->config.lighting;
+            const u32 kind = using_ubershader ? 2 : current->bloom ? 1 : 0;
+            const u32 lights = std::min<u32>(lighting.src_num.Value(), 8);
+            u32 tables = 0;
+            for (const auto* lut : {&lighting.lut_d0, &lighting.lut_d1, &lighting.lut_fr,
+                                    &lighting.lut_rr, &lighting.lut_rg, &lighting.lut_rb}) {
+                tables += lut->enable ? 1 : 0;
+            }
+            u32 atten = 0;
+            for (u32 i = 0; i < lights; ++i) {
+                atten |= lighting.lights[i].dist_atten_enable ? 1 : 0;
+                atten |= lighting.lights[i].spot_atten_enable && lighting.lut_sp.enable ? 2 : 0;
+            }
+            return 10000 + kind * 1000 + lights * 100 + tables * 10 + atten;
+        }
         if (using_ubershader) {
             return last_uber_index;
         }
@@ -267,6 +287,7 @@ private:
     bool force_ubershaders = false; ///< HONEYBEE_FORCE_UBERSHADER=1: for every draw it can do
     bool uber_general = false; ///< HONEYBEE_METAL_UBER_GENERAL=1: the General variant when it can
     bool uber_log = false;     ///< HONEYBEE_METAL_UBER_LOG=1: logs each new ubershader draw setup
+    bool timing_setups = false; ///< HONEYBEE_METAL_DRAW_TIMING=2: lit draws tagged by setup
     std::unordered_set<u64> uber_logged;
     bool using_ubershader = false;
     u32 last_uber_index = 0;

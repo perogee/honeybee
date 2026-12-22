@@ -29,10 +29,11 @@ public:
     explicit RenderManager(Scheduler& scheduler);
 
     /// Opens a render encoder for the framebuffer, or keeps the one that's open for it.
-    void BeginRendering(const Framebuffer* framebuffer);
+    void BeginRendering(const Framebuffer* framebuffer,
+                        Scheduler::Where where = Scheduler::Where::current());
 
     /// Ends the render encoder if one is open.
-    void EndRendering();
+    void EndRendering(Scheduler::Where where = Scheduler::Where::current());
 
     /// Counts render encoders, so the pipeline cache knows when to bind everything again.
     u64 PassNumber() const {

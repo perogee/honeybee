@@ -146,7 +146,7 @@ RenderManager::RenderManager(Scheduler& scheduler_) : scheduler{scheduler_} {
     scheduler.SetOnEndRender([this] { open = false; });
 }
 
-void RenderManager::BeginRendering(const Framebuffer* framebuffer) {
+void RenderManager::BeginRendering(const Framebuffer* framebuffer, Scheduler::Where where) {
     using VideoCore::SurfaceType;
     const Targets targets{
         .color = (__bridge void*)framebuffer->Attachment(SurfaceType::Color),
@@ -184,16 +184,16 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer) {
         if (framebuffer->shadow_rendering) {
             pass.defaultRasterSampleCount = 1;
         }
-        scheduler.BeginRender(pass);
+        scheduler.BeginRender(pass, where);
     }
     current = targets;
     open = true;
     ++pass_number;
 }
 
-void RenderManager::EndRendering() {
+void RenderManager::EndRendering(Scheduler::Where where) {
     if (open && scheduler.RenderEncoder()) {
-        scheduler.EndEncoding();
+        scheduler.EndEncoding(where);
     }
     open = false;
 }

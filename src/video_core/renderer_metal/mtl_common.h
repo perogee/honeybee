@@ -16,6 +16,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <source_location>
 #include <span>
 #include <string>
 #include <vector>
@@ -77,14 +78,18 @@ public:
     /// The command buffer being recorded, started if there's none.
     id<MTLCommandBuffer> CommandBuffer();
 
+    /// Where a call came from: with HONEYBEE_METAL_PASS_LOG=1, what ended each render pass.
+    using Where = std::source_location;
+
     /// A blit encoder in the current command buffer (ends a render or compute encoder).
-    id<MTLBlitCommandEncoder> BlitEncoder();
+    id<MTLBlitCommandEncoder> BlitEncoder(Where where = Where::current());
 
     /// A compute encoder in the current command buffer.
-    id<MTLComputeCommandEncoder> ComputeEncoder();
+    id<MTLComputeCommandEncoder> ComputeEncoder(Where where = Where::current());
 
     /// Starts a render encoder (ending whatever encoder was open).
-    id<MTLRenderCommandEncoder> BeginRender(MTLRenderPassDescriptor* pass);
+    id<MTLRenderCommandEncoder> BeginRender(MTLRenderPassDescriptor* pass,
+                                            Where where = Where::current());
 
     /// The render encoder that is open, if one is.
     id<MTLRenderCommandEncoder> RenderEncoder() const {
@@ -92,7 +97,7 @@ public:
     }
 
     /// Ends whichever encoder is open. Called before every encoder change.
-    void EndEncoding();
+    void EndEncoding(Where where = Where::current());
 
     /// Called right before a render encoder ends (the render manager forgets its pass).
     void SetOnEndRender(std::function<void()> callback) {
@@ -100,13 +105,17 @@ public:
     }
 
     /// Hands the current command buffer to the GPU.
-    void Flush();
+    void Flush(Where where = Where::current());
 
     /// Hands it over and waits until the GPU has done everything so far.
-    void Finish();
+    void Finish(Where where = Where::current());
 
     /// Waits until the GPU is past a tick (handing it over first if it's the current one).
-    void Wait(u64 tick);
+    void Wait(u64 tick, Where where = Where::current());
+
+    /// Once per frame shown: HONEYBEE_METAL_PASS_LOG=1 logs the render passes per frame and what
+    /// ended them, every few hundred frames.
+    void FrameDone();
 
     /// The tick of the command buffer being recorded.
     u64 CurrentTick() const {
@@ -166,6 +175,12 @@ private:
 
     /// Encodes the pending clears, but for the textures a pass is about to clear itself.
     void EncodePendingClears(MTLRenderPassDescriptor* except = nil);
+
+    /// Ends whichever encoder is open, noting why a render pass ended.
+    void End(const char* why, const Where& where);
+
+    struct PassLog;
+    std::unique_ptr<PassLog> pass_log;
 
     struct PassTimer;
     std::shared_ptr<PassTimer> timer;

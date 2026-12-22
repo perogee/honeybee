@@ -1114,6 +1114,7 @@ void ReadPixels(RendererMetal::State& s, const std::array<Screen, 2>& screens) {
 void RendererMetal::SwapBuffers() {
     system.perf_stats->StartSwap();
     State& s = *state;
+    s.scheduler.FrameDone();
     @autoreleasepool {
         // At most FramesInFlight frames ahead of the GPU.
         s.frame = (s.frame + 1) % FramesInFlight;

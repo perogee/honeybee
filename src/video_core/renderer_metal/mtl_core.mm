@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "video_core/perf_counters.h"
@@ -125,6 +126,15 @@ struct Scheduler::PassTimer {
         return buffer;
     }
 
+    /// A lighting setup's tag (PipelineCache::DrawTag) as "bloom 5L 3T dist spot".
+    static std::string SetupName(u32 tag) {
+        static constexpr std::array<const char*, 3> kinds{"own", "bloom", "uber"};
+        tag -= 10000;
+        const u32 atten = tag % 10;
+        return fmt::format("{} {}L {}T{}{}", kinds[std::min<u32>(tag / 1000, 2)], tag / 100 % 10,
+                           tag / 10 % 10, atten & 1 ? " dist" : "", atten & 2 ? " spot" : "");
+    }
+
     void Done(id<MTLCounterSampleBuffer> buffer, const std::vector<u32>& tags) {
         NSData* data = [buffer resolveCounterRange:NSMakeRange(0, tags.size() * 4)];
         const auto* results = static_cast<const MTLCounterResultTimestamp*>(data.bytes);
@@ -154,7 +164,8 @@ struct Scheduler::PassTimer {
                               .count();
         const double ns_per_tick = gpu_now > gpu_start ? ns / (gpu_now - gpu_start) : 1.0;
         for (const auto& [tag, total] : totals) {
-            const std::string name = tag == 100   ? std::string{"own"}
+            const std::string name = tag >= 10000 ? SetupName(tag)
+                                     : tag == 100 ? std::string{"own"}
                                      : tag == 101 ? std::string{"bloom"}
                                      : tag == 110 ? std::string{"own lit"}
                                      : tag == 111 ? std::string{"bloom lit"}
@@ -172,10 +183,50 @@ struct Scheduler::PassTimer {
     }
 };
 
+struct Scheduler::PassLog {
+    static constexpr u32 Frames = 600;
+    std::unordered_map<std::string, u64> ends; ///< "why: function:line" -> render passes
+    u64 passes = 0;
+    u64 clear_passes = 0; ///< Passes of their own for a clear (not in passes)
+    u32 frames = 0;
+
+    static std::string Name(const char* why, const Where& where) {
+        // "void Metal::TextureRuntime::ClearTexture(Surface &, ...)" -> "TextureRuntime::ClearTexture"
+        std::string_view name = where.function_name();
+        name = name.substr(0, name.find('('));
+        if (const auto space = name.rfind(' '); space != std::string_view::npos) {
+            name.remove_prefix(space + 1);
+        }
+        if (name.starts_with("Metal::")) {
+            name.remove_prefix(7);
+        }
+        return fmt::format("{}: {}:{}", why, name, where.line());
+    }
+
+    void Log() {
+        std::vector<std::pair<std::string, u64>> sorted(ends.begin(), ends.end());
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const auto& a, const auto& b) { return a.second > b.second; });
+        LOG_INFO(Render, "Metal passes: {:.1f} per frame, and {:.1f} for clears alone; ended by:",
+                 double(passes) / frames, double(clear_passes) / frames);
+        for (std::size_t i = 0; i < std::min<std::size_t>(sorted.size(), 15); ++i) {
+            LOG_INFO(Render, "Metal passes: {:6.2f} per frame  {}", double(sorted[i].second) / frames,
+                     sorted[i].first);
+        }
+        ends.clear();
+        passes = clear_passes = 0;
+        frames = 0;
+    }
+};
+
 Scheduler::Scheduler(Device& device_) : device{device_} {
+    if (const char* log = std::getenv("HONEYBEE_METAL_PASS_LOG"); log && *log == '1') {
+        pass_log = std::make_unique<PassLog>();
+        LOG_INFO(Render, "Metal: logging what ends render passes");
+    }
     const char* timing = std::getenv("HONEYBEE_METAL_DRAW_TIMING");
     id<MTLDevice> dev = device.Get();
-    if (!timing || *timing != '1' ||
+    if (!timing || (*timing != '1' && *timing != '2') ||
         ![dev supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) {
         return;
     }
@@ -226,8 +277,21 @@ id<MTLCommandBuffer> Scheduler::CommandBuffer() {
     return command_buffer;
 }
 
-void Scheduler::EndEncoding() {
+void Scheduler::FrameDone() {
+    if (pass_log && ++pass_log->frames >= PassLog::Frames) {
+        pass_log->Log();
+    }
+}
+
+void Scheduler::EndEncoding(Where where) {
+    End("ended", where);
+}
+
+void Scheduler::End(const char* why, const Where& where) {
     if (render_encoder) {
+        if (pass_log) {
+            ++pass_log->ends[PassLog::Name(why, where)];
+        }
         if (on_end_render) {
             on_end_render();
         }
@@ -304,13 +368,16 @@ void Scheduler::EncodePendingClears(MTLRenderPassDescriptor* except) {
                 pass.colorAttachments[0].clearColor = clear.color;
             }
             [[CommandBuffer() renderCommandEncoderWithDescriptor:pass] endEncoding];
+            if (pass_log) {
+                ++pass_log->clear_passes;
+            }
         }
     }
 }
 
-id<MTLBlitCommandEncoder> Scheduler::BlitEncoder() {
+id<MTLBlitCommandEncoder> Scheduler::BlitEncoder(Where where) {
     if (!blit_encoder) {
-        EndEncoding();
+        End("blit", where);
         EncodePendingClears();
         @autoreleasepool {
             blit_encoder = [CommandBuffer() blitCommandEncoder];
@@ -319,9 +386,9 @@ id<MTLBlitCommandEncoder> Scheduler::BlitEncoder() {
     return blit_encoder;
 }
 
-id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder() {
+id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder(Where where) {
     if (!compute_encoder) {
-        EndEncoding();
+        End("compute", where);
         EncodePendingClears();
         @autoreleasepool {
             compute_encoder = [CommandBuffer() computeCommandEncoder];
@@ -330,9 +397,12 @@ id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder() {
     return compute_encoder;
 }
 
-id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass) {
+id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass, Where where) {
     VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
-    EndEncoding();
+    End("new targets", where);
+    if (pass_log) {
+        ++pass_log->passes;
+    }
     EncodePendingClears(pass);
     if (timer) {
         if (!samples) {
@@ -357,8 +427,8 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
     return render_encoder;
 }
 
-void Scheduler::Flush() {
-    EndEncoding();
+void Scheduler::Flush(Where where) {
+    End("submit", where);
     EncodePendingClears();
     if (!command_buffer) {
         // Nothing recorded: the tick is done as soon as everything before it is.
@@ -385,20 +455,20 @@ void Scheduler::Flush() {
     ++current_tick;
 }
 
-void Scheduler::Finish() {
-    Flush();
+void Scheduler::Finish(Where where) {
+    Flush(where);
     VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
     @autoreleasepool {
         [last_committed waitUntilCompleted];
     }
 }
 
-void Scheduler::Wait(u64 tick) {
+void Scheduler::Wait(u64 tick, Where where) {
     if (IsFree(tick)) {
         return;
     }
     if (tick >= current_tick) {
-        Flush();
+        Flush(where);
     }
     VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
     // Ends with the last buffer handed over, which is at least this one.
