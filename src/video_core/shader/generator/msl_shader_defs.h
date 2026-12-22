@@ -97,9 +97,9 @@ struct UberCfg {
 struct Ctx {
     constant FSData* fs;
     constant UberCfg* u; // Ubershader only
-    constant float2* lut_lf;
-    constant float2* lut_rg;
-    constant float4* lut_rgba;
+    const device float2* lut_lf;
+    const device float2* lut_rg;
+    const device float4* lut_rgba;
     float4 m_frag_coord;
     float4 m_primary_color;
     float2 m_texcoord0;
@@ -155,10 +155,10 @@ struct Ctx {
 #define texture_buffer_lut_rgba (c.lut_rgba)
 
 // Texel buffers of two and four floats, read like GLSL's texelFetch.
-float4 texelFetch(constant float2* buffer, int index) {
+float4 texelFetch(const device float2* buffer, int index) {
     return float4(buffer[index], 0.0, 1.0);
 }
-float4 texelFetch(constant float4* buffer, int index) {
+float4 texelFetch(const device float4* buffer, int index) {
     return buffer[index];
 }
 )";

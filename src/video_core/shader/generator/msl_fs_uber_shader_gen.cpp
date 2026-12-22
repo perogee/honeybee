@@ -902,9 +902,9 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , float3 bary [[barycentric_coord]]
 #endif
     , constant FSData& fs_data [[buffer(BINDING_FS_UNIFORMS)]]
-    , constant float2* lut_lf [[buffer(BINDING_LUT_LF)]]
-    , constant float2* lut_rg [[buffer(BINDING_LUT_RG)]]
-    , constant float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
+    , const device float2* lut_lf [[buffer(BINDING_LUT_LF)]]
+    , const device float2* lut_rg [[buffer(BINDING_LUT_RG)]]
+    , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
 #ifndef USE_CONSTANTS
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
 #endif
