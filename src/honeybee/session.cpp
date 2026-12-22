@@ -541,6 +541,13 @@ void ApplySettings(const Options& options) {
     values.use_cpu_jit = options.use_jit;
     values.use_shader_jit = options.use_jit;
     values.graphics_api = Settings::GraphicsAPI::Vulkan;
+#ifdef ENABLE_METAL
+    // TEMP test switch while the Metal renderer is being built: HONEYBEE_RENDERER=metal
+    if (const char* renderer = std::getenv("HONEYBEE_RENDERER");
+        renderer && std::string_view{renderer} == "metal") {
+        values.graphics_api = Settings::GraphicsAPI::Metal;
+    }
+#endif
 #ifdef __APPLE__
     // Run at the screen's 60 Hz rather than the 3DS's 59.83 Hz, 0.3% faster, which audio stretching
     // absorbs. At two slightly different rates, one picture every ~6 s stayed up for two refreshes.

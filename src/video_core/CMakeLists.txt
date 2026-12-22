@@ -130,6 +130,14 @@ if (ENABLE_SOFTWARE_RENDERER)
         renderer_software/sw_rasterizer.h
     )
 endif()
+if (ENABLE_METAL)
+    target_sources(video_core PRIVATE
+        renderer_metal/renderer_metal.h
+        renderer_metal/renderer_metal.mm
+    )
+    set_source_files_properties(renderer_metal/renderer_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(video_core PRIVATE "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+endif()
 if (ENABLE_OPENGL)
     target_sources(video_core PRIVATE
         renderer_opengl/frame_dumper_opengl.cpp
