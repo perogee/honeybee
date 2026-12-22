@@ -561,6 +561,7 @@ bool RasterizerMetal::AccelerateDisplay(const Pica::FramebufferConfig& config,
     screen.texture = src_surface.Texture();
     screen.rect = src_rect;
     screen.res_scale = src_surface.GetResScale();
+    screen.format = src_surface.pixel_format;
     return screen.texture != nil;
 }
 

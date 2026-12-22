@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #include <chrono>
 #include <random>
 #include "common/hash.h"
@@ -276,10 +277,13 @@ id<MTLDepthStencilState> PipelineCache::GetDepthStencil(const DepthStencilKey& k
 
 void PipelineCache::SelfTest(u32 count) {
     // Random register values, then the configurations they make: that covers the generator's
-    // branches far better than games do in a few minutes.
+    // branches far better than games do in a few minutes. Also times the compiles: the shader
+    // (front end) and its pipeline (the GPU's own code) separately.
     std::mt19937 random{12345};
     u32 failed = 0;
-    const auto start = std::chrono::steady_clock::now();
+    double shader_ms = 0;
+    double pipeline_ms = 0;
+    double slowest_ms = 0;
     for (u32 i = 0; i < count; ++i) {
         Pica::RegsInternal regs{};
         for (u32 j = 0; j < Pica::RegsInternal::NUM_REGS; ++j) {
@@ -288,16 +292,38 @@ void PipelineCache::SelfTest(u32 count) {
         const Pica::Shader::FSConfig config{regs};
         const std::string source =
             Pica::Shader::Generator::MSL::GenerateFragmentShader(config, profile);
-        if (!Compile(source, "fs_main")) {
+        const auto start = std::chrono::steady_clock::now();
+        id<MTLFunction> function = Compile(source, "fs_main");
+        const auto compiled = std::chrono::steady_clock::now();
+        if (!function) {
             ++failed;
             if (failed <= 3) {
                 LOG_ERROR(Render, "Metal self-test: failing shader:\n{}", source);
             }
+            continue;
         }
+        current_storage.emplace(FragmentShader{config, function, false});
+        current = &*current_storage;
+        current_hash = config.Hash() ^ i;
+        PipelineKey key{};
+        key.color = VideoCore::PixelFormat::RGBA8;
+        key.depth = VideoCore::PixelFormat::D24S8;
+        key.write_mask = 0xF;
+        key.shadow = config.framebuffer.shadow_rendering;
+        GetPipeline(key);
+        const auto done = std::chrono::steady_clock::now();
+        const double one = std::chrono::duration<double, std::milli>(done - start).count();
+        shader_ms += std::chrono::duration<double, std::milli>(compiled - start).count();
+        pipeline_ms += std::chrono::duration<double, std::milli>(done - compiled).count();
+        slowest_ms = std::max(slowest_ms, one);
     }
-    const auto took = std::chrono::steady_clock::now() - start;
-    LOG_INFO(Render, "Metal self-test: {} of {} shaders compiled, {} ms", count - failed, count,
-             std::chrono::duration_cast<std::chrono::milliseconds>(took).count());
+    current = nullptr;
+    pipelines.clear();
+    const u32 compiled = std::max(count - failed, 1U);
+    LOG_INFO(Render,
+             "Metal self-test: {} of {} shaders compiled; per shader {:.1f} ms + pipeline "
+             "{:.1f} ms, slowest {:.1f} ms",
+             count - failed, count, shader_ms / compiled, pipeline_ms / compiled, slowest_ms);
 }
 
 } // namespace Metal

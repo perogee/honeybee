@@ -31,11 +31,12 @@ public:
     void SwapBuffers() override;
     void TryPresent(int timeout_ms, bool is_secondary) override {}
 
+    struct State; ///< The Objective-C side
+
 private:
     Memory::MemorySystem& memory;
     Pica::PicaCore& pica;
 
-    struct State; ///< The Objective-C side
     std::unique_ptr<State> state;
 };
 

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include <unordered_map>
 #include "video_core/pica/regs_framebuffer.h"
 #include "video_core/pica/regs_rasterizer.h"
@@ -96,6 +97,7 @@ private:
     std::unordered_map<u64, id<MTLRenderPipelineState>> pipelines;
     std::unordered_map<u64, id<MTLDepthStencilState>> depth_stencil_states;
     const FragmentShader* current = nullptr;
+    std::optional<FragmentShader> current_storage; ///< For SelfTest
     u64 current_hash = 0;
     bool current_reads_destination = false;
 };

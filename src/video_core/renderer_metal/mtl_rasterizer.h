@@ -26,8 +26,9 @@ struct ScreenTexture {
     id<MTLTexture> texture;
     /// The part of it, as Vulkan's ScreenInfo::texcoords (the texture is on its side).
     Common::Rectangle<f32> texcoords;
-    Common::Rectangle<u32> rect;
+    Common::Rectangle<u32> rect; ///< In the texture, scaled
     u32 res_scale = 1;
+    VideoCore::PixelFormat format = VideoCore::PixelFormat::Invalid;
 };
 
 class RasterizerMetal : public VideoCore::RasterizerAccelerated {
