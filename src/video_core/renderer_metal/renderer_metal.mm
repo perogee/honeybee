@@ -8,6 +8,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -402,6 +406,96 @@ bool HasMask(const Layout::FramebufferLayout::Mirror& mirror) {
 
 } // namespace
 
+/**
+ * Mailbox presentation (as Vulkan does when the frame limit is above 100%): frames are drawn into
+ * images of their own, and a thread of its own shows the newest finished one at the display's
+ * pace, so the emulation is paced by the frame limiter, never by the display.
+ */
+struct Presenter {
+    static constexpr int NumImages = 4;
+    enum class Use { Free, Drawing, Ready, Showing };
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::array<id<MTLTexture>, NumImages> images;
+    std::array<Use, NumImages> uses{};
+    int newest = -1; ///< The newest finished frame, not shown yet
+    bool stop = false;
+    std::thread thread;
+
+    /// A frame is done on the GPU: it replaces a finished one that wasn't shown.
+    void Finished(int index) {
+        std::scoped_lock lock{mutex};
+        if (newest >= 0 && uses[newest] == Use::Ready) {
+            uses[newest] = Use::Free;
+        }
+        uses[index] = Use::Ready;
+        newest = index;
+        changed.notify_all();
+    }
+
+    void Shown(int index) {
+        std::scoped_lock lock{mutex};
+        uses[index] = Use::Free;
+        changed.notify_all();
+    }
+};
+
+void PresentLoop(std::shared_ptr<Presenter> presenter, CAMetalLayer* layer,
+                 id<MTLCommandQueue> queue) {
+    Presenter& p = *presenter;
+    while (true) {
+        @autoreleasepool {
+            {
+                std::unique_lock lock{p.mutex};
+                p.changed.wait(lock, [&] { return p.stop || p.newest >= 0; });
+                if (p.stop) {
+                    return;
+                }
+            }
+            // Waits for the display; meanwhile a newer frame may finish.
+            id<CAMetalDrawable> drawable = [layer nextDrawable];
+            if (!drawable) {
+                continue;
+            }
+            int index;
+            {
+                std::scoped_lock lock{p.mutex};
+                if (p.stop) {
+                    return;
+                }
+                index = p.newest;
+                p.newest = -1;
+                if (index < 0) {
+                    continue;
+                }
+                p.uses[index] = Presenter::Use::Showing;
+            }
+            id<MTLTexture> image = p.images[index];
+            id<MTLTexture> target = drawable.texture;
+            id<MTLCommandBuffer> buffer = [queue commandBuffer];
+            id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
+            [blit copyFromTexture:image
+                      sourceSlice:0
+                      sourceLevel:0
+                     sourceOrigin:MTLOriginMake(0, 0, 0)
+                       sourceSize:MTLSizeMake(std::min(image.width, target.width),
+                                              std::min(image.height, target.height), 1)
+                        toTexture:target
+                 destinationSlice:0
+                 destinationLevel:0
+                destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [blit endEncoding];
+            [buffer presentDrawable:drawable];
+            std::shared_ptr<Presenter> keep = presenter;
+            [buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
+              keep->Shown(index);
+            }];
+            [buffer commit];
+        }
+    }
+}
+
 struct RendererMetal::State {
     State(Core::System& system, Pica::PicaCore& pica, VideoCore::RendererBase& renderer)
         : scheduler{device}, render_manager{scheduler},
@@ -434,6 +528,7 @@ struct RendererMetal::State {
     std::array<std::shared_ptr<const std::vector<u8>>, MaskLayers> uploaded_masks{};
     std::array<PixelCopy, PixelCopies> pixel_copies{};
     id<MTLBuffer> pixel_buffer;
+    std::shared_ptr<Presenter> presenter; ///< Null: each frame waits for the display (FIFO)
 };
 
 id<MTLRenderPipelineState> RendererMetal::State::MakePipeline(id<MTLLibrary> library,
@@ -490,6 +585,16 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
         s.layer.device = device;
         s.layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         s.layer.framebufferOnly = YES;
+        // Like Vulkan: mailbox when the frame limit is above 100% (the iPhone's 60.005 Hz).
+        const double limit = Settings::GetFrameLimit();
+        static const bool fifo = std::getenv("HONEYBEE_METAL_FIFO") != nullptr;
+        if (!fifo && Settings::values.use_vsync.GetValue() && (limit > 100 || limit == 0)) {
+            s.layer.framebufferOnly = NO; // Frames are copied in
+            s.presenter = std::make_shared<Presenter>();
+            s.presenter->thread =
+                std::thread(PresentLoop, s.presenter, s.layer, s.device.Queue());
+            LOG_INFO(Render, "Metal: mailbox presentation");
+        }
 
         NSError* error = nil;
         id<MTLLibrary> library = [device newLibraryWithSource:@(ShaderSource)
@@ -565,6 +670,14 @@ RendererMetal::~RendererMetal() {
     // Lets the GPU finish what reads the textures.
     state->render_manager.EndRendering();
     state->scheduler.Finish();
+    if (state->presenter) {
+        {
+            std::scoped_lock lock{state->presenter->mutex};
+            state->presenter->stop = true;
+            state->presenter->changed.notify_all();
+        }
+        state->presenter->thread.join();
+    }
 }
 
 VideoCore::RasterizerInterface* RendererMetal::Rasterizer() {
@@ -1012,9 +1125,47 @@ void RendererMetal::SwapBuffers() {
             s.scheduler.EndEncoding();
         }
 
-        id<CAMetalDrawable> drawable = [s.layer nextDrawable];
-        if (drawable) {
-            id<MTLTexture> target = drawable.texture;
+        id<CAMetalDrawable> drawable = nil;
+        id<MTLTexture> target = nil;
+        int image = -1;
+        if (s.presenter) {
+            // Mailbox: an image the present thread isn't using (it frees them as it shows).
+            Presenter& p = *s.presenter;
+            const CGSize size = s.layer.drawableSize;
+            {
+                std::unique_lock lock{p.mutex};
+                p.changed.wait(lock, [&] {
+                    return std::ranges::any_of(
+                        p.uses, [](Presenter::Use use) { return use == Presenter::Use::Free; });
+                });
+                image = static_cast<int>(std::ranges::find(p.uses, Presenter::Use::Free) -
+                                         p.uses.begin());
+                p.uses[image] = Presenter::Use::Drawing;
+            }
+            id<MTLTexture>& texture = p.images[image];
+            const auto width = static_cast<NSUInteger>(size.width);
+            const auto height = static_cast<NSUInteger>(size.height);
+            if (width > 0 && height > 0 &&
+                (!texture || texture.width != width || texture.height != height)) {
+                MTLTextureDescriptor* desc =
+                    [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                       width:width
+                                                                      height:height
+                                                                   mipmapped:NO];
+                desc.usage = MTLTextureUsageRenderTarget;
+                desc.storageMode = MTLStorageModePrivate;
+                texture = [s.device.Get() newTextureWithDescriptor:desc];
+            }
+            target = texture;
+            if (!target) {
+                p.Shown(image); // Nothing to draw into (no size yet): free again
+                image = -1;
+            }
+        } else {
+            drawable = [s.layer nextDrawable];
+            target = drawable.texture;
+        }
+        if (target) {
             const u32 width = static_cast<u32>(target.width);
             const u32 height = static_cast<u32>(target.height);
             // FSR for the window: the screens' places there, in the texture's orientation.
@@ -1040,7 +1191,14 @@ void RendererMetal::SwapBuffers() {
             id<MTLRenderCommandEncoder> encoder = s.scheduler.BeginRender(ClearingPass(target));
             EncodePresent(s, encoder, window_layout, width, height, screens, render_window);
             s.scheduler.EndEncoding();
-            [s.scheduler.CommandBuffer() presentDrawable:drawable];
+            if (drawable) {
+                [s.scheduler.CommandBuffer() presentDrawable:drawable];
+            } else {
+                std::shared_ptr<Presenter> presenter = s.presenter;
+                [s.scheduler.CommandBuffer() addCompletedHandler:^(id<MTLCommandBuffer>) {
+                  presenter->Finished(image);
+                }];
+            }
         }
         s.frame_ticks[s.frame] = s.scheduler.CurrentTick();
         if (screenshot) {
