@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include "common/hash.h"
 #include "common/settings.h"
@@ -397,9 +398,10 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
         for (u32 i = 0; i < layout.binding_count; ++i) {
             const u32 buffer = Pica::Shader::Generator::MSL::Binding::VertexBuffers + i;
             if (layout.strides[i] == 0) {
+                // Every vertex reads the first element; Metal still wants a stride.
                 desc.layouts[buffer].stepFunction = MTLVertexStepFunctionConstant;
                 desc.layouts[buffer].stepRate = 0;
-                desc.layouts[buffer].stride = 0;
+                desc.layouts[buffer].stride = sizeof(float) * 4;
             } else {
                 desc.layouts[buffer].stepFunction = MTLVertexStepFunctionPerVertex;
                 desc.layouts[buffer].stride = layout.strides[i];
@@ -733,6 +735,67 @@ void PipelineCache::SelfTest(u32 count) {
     }
     LOG_INFO(Render, "Metal self-test: {} ubershaders failed, {:.0f} ms each", uber_failed,
              uber_ms / 20);
+
+    // Bloom's candidate: one library with the configuration in function constants, specialized
+    // for each configuration (no source to read), against compiling each one's own source.
+    {
+        using Pica::Shader::Generator::GLSL::UberVariant;
+        const auto start = std::chrono::steady_clock::now();
+        id<MTLLibrary> library = CompileLibrary(Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, UberVariant::General, false, true));
+        const double library_ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - start)
+                                      .count();
+        std::mt19937 constant_random{54321};
+        u32 tried = 0;
+        double specialize_ms = 0;
+        double build_ms = 0;
+        for (u32 i = 0; library && i < 200 && tried < 30; ++i) {
+            Pica::RegsInternal regs{};
+            for (u32 j = 0; j < Pica::RegsInternal::NUM_REGS; ++j) {
+                regs.reg_array[j] = constant_random();
+            }
+            const Pica::Shader::FSConfig config{regs};
+            if (!Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile)) {
+                continue;
+            }
+            Pica::Shader::Generator::GLSL::UberFSConfigData data{};
+            Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, data);
+            std::array<u32, sizeof(data) / sizeof(u32)> words{};
+            std::memcpy(words.data(), &data, sizeof(data));
+            @autoreleasepool {
+                MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
+                for (u32 w = 0; w < words.size(); ++w) {
+                    [values setConstantValue:&words[w] type:MTLDataTypeUInt atIndex:w];
+                }
+                const auto t0 = std::chrono::steady_clock::now();
+                NSError* error = nil;
+                id<MTLFunction> function = [library newFunctionWithName:@"fs_uber"
+                                                         constantValues:values
+                                                                  error:&error];
+                const auto t1 = std::chrono::steady_clock::now();
+                if (!function) {
+                    LOG_ERROR(Render, "Metal self-test: specializing failed: {}",
+                              error.localizedDescription.UTF8String);
+                    break;
+                }
+                PipelineKey key{};
+                key.color = VideoCore::PixelFormat::RGBA8;
+                key.depth = VideoCore::PixelFormat::D24S8;
+                key.write_mask = 0xF;
+                BuildNow(Describe(function, key));
+                const auto t2 = std::chrono::steady_clock::now();
+                specialize_ms += std::chrono::duration<double, std::milli>(t1 - t0).count();
+                build_ms += std::chrono::duration<double, std::milli>(t2 - t1).count();
+                ++tried;
+            }
+        }
+        LOG_INFO(Render,
+                 "Metal self-test: constants library {:.0f} ms; {} configurations specialized in "
+                 "{:.1f} ms + pipeline {:.1f} ms each",
+                 library_ms, tried, specialize_ms / std::max(tried, 1U),
+                 build_ms / std::max(tried, 1U));
+    }
 
     const u32 compiled = std::max(count - failed, 1U);
     LOG_INFO(Render,

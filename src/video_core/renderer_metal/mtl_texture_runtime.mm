@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -396,6 +397,20 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
         const u32 height = std::max<u32>(static_cast<u32>(texture.height) >> level, 1);
         const bool whole = rect.left == 0 && std::min(rect.bottom, rect.top) == 0 &&
                            rect.GetWidth() == width && rect.GetHeight() == height;
+        static const bool clear_now = std::getenv("HONEYBEE_METAL_CLEAR_NOW") != nullptr;
+        if (whole && level == 0 && slice == 0 && !clear_now) {
+            // Done by the next pass that draws to it, as its load action.
+            scheduler.ClearLater({
+                .texture = texture,
+                .depth = is_depth,
+                .stencil = is_depth && has_stencil,
+                .color = MTLClearColorMake(value.color[0], value.color[1], value.color[2],
+                                           value.color[3]),
+                .depth_value = value.depth,
+                .stencil_value = value.stencil,
+            });
+            return;
+        }
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         const MTLLoadAction load = whole ? MTLLoadActionClear : MTLLoadActionLoad;
         if (is_depth) {

@@ -125,9 +125,74 @@ void Scheduler::EndEncoding() {
     }
 }
 
+void Scheduler::ClearLater(const Clear& clear) {
+    std::erase_if(pending_clears, [&](const Clear& other) { return other.texture == clear.texture; });
+    pending_clears.push_back(clear);
+}
+
+void Scheduler::EncodePendingClears(MTLRenderPassDescriptor* except) {
+    if (pending_clears.empty()) {
+        return;
+    }
+    const auto attached = [except](const Clear& clear) {
+        if (!except) {
+            return false;
+        }
+        MTLRenderPassAttachmentDescriptor* attachment =
+            clear.depth ? static_cast<MTLRenderPassAttachmentDescriptor*>(except.depthAttachment)
+                        : except.colorAttachments[0];
+        return attachment.texture == clear.texture && attachment.level == 0 &&
+               attachment.slice == 0;
+    };
+    std::vector<Clear> clears;
+    clears.swap(pending_clears);
+    for (const Clear& clear : clears) {
+        if (attached(clear)) {
+            // The pass clears it as it starts, unless it overwrites it all anyway.
+            if (clear.depth) {
+                if (except.depthAttachment.loadAction == MTLLoadActionLoad) {
+                    except.depthAttachment.loadAction = MTLLoadActionClear;
+                    except.depthAttachment.clearDepth = clear.depth_value;
+                }
+                if (clear.stencil && except.stencilAttachment.texture == clear.texture &&
+                    except.stencilAttachment.loadAction == MTLLoadActionLoad) {
+                    except.stencilAttachment.loadAction = MTLLoadActionClear;
+                    except.stencilAttachment.clearStencil = clear.stencil_value;
+                }
+            } else if (except.colorAttachments[0].loadAction == MTLLoadActionLoad) {
+                except.colorAttachments[0].loadAction = MTLLoadActionClear;
+                except.colorAttachments[0].clearColor = clear.color;
+            }
+            continue;
+        }
+        @autoreleasepool {
+            MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            if (clear.depth) {
+                pass.depthAttachment.texture = clear.texture;
+                pass.depthAttachment.loadAction = MTLLoadActionClear;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+                pass.depthAttachment.clearDepth = clear.depth_value;
+                if (clear.stencil) {
+                    pass.stencilAttachment.texture = clear.texture;
+                    pass.stencilAttachment.loadAction = MTLLoadActionClear;
+                    pass.stencilAttachment.storeAction = MTLStoreActionStore;
+                    pass.stencilAttachment.clearStencil = clear.stencil_value;
+                }
+            } else {
+                pass.colorAttachments[0].texture = clear.texture;
+                pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                pass.colorAttachments[0].clearColor = clear.color;
+            }
+            [[CommandBuffer() renderCommandEncoderWithDescriptor:pass] endEncoding];
+        }
+    }
+}
+
 id<MTLBlitCommandEncoder> Scheduler::BlitEncoder() {
     if (!blit_encoder) {
         EndEncoding();
+        EncodePendingClears();
         @autoreleasepool {
             blit_encoder = [CommandBuffer() blitCommandEncoder];
         }
@@ -138,6 +203,7 @@ id<MTLBlitCommandEncoder> Scheduler::BlitEncoder() {
 id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder() {
     if (!compute_encoder) {
         EndEncoding();
+        EncodePendingClears();
         @autoreleasepool {
             compute_encoder = [CommandBuffer() computeCommandEncoder];
         }
@@ -147,6 +213,7 @@ id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder() {
 
 id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass) {
     EndEncoding();
+    EncodePendingClears(pass);
     @autoreleasepool {
         render_encoder = [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
     }
@@ -155,6 +222,7 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
 
 void Scheduler::Flush() {
     EndEncoding();
+    EncodePendingClears();
     if (!command_buffer) {
         // Nothing recorded: the tick is done as soon as everything before it is.
         CommandBuffer();

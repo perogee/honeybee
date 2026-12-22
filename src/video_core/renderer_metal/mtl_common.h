@@ -121,6 +121,23 @@ public:
         return GpuTick() >= tick;
     }
 
+    /// A clear of a whole texture (level 0, slice 0).
+    struct Clear {
+        id<MTLTexture> texture;
+        bool depth = false;   ///< Else color
+        bool stencil = false; ///< With the depth
+        MTLClearColor color{};
+        double depth_value = 0.0;
+        u32 stencil_value = 0;
+    };
+
+    /**
+     * Clears a texture as the load action of the next render pass that draws to it, so the GPU
+     * doesn't write the cleared texture out and read it back in. Anything else that uses the GPU
+     * first gets it cleared on its own. Call it with no render encoder open.
+     */
+    void ClearLater(const Clear& clear);
+
     /// Runs right before a command buffer is committed (e.g. to present).
     void AddOnSubmit(std::function<void(id<MTLCommandBuffer>)> callback) {
         on_submit.push_back(std::move(callback));
@@ -135,6 +152,10 @@ private:
     id<MTLComputeCommandEncoder> compute_encoder;
     std::function<void()> on_end_render;
     std::vector<std::function<void(id<MTLCommandBuffer>)>> on_submit;
+    std::vector<Clear> pending_clears;
+
+    /// Encodes the pending clears, but for the textures a pass is about to clear itself.
+    void EncodePendingClears(MTLRenderPassDescriptor* except = nil);
     u64 current_tick = 1;
     std::atomic<u64> gpu_tick{0};
 };
