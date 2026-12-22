@@ -530,7 +530,17 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 #ifdef EXP_ONE_LIGHT
     src_num = min(src_num, 1);
 #endif
+#ifdef EXP_LIGHT_LOOP // For comparisons: the light loop as a loop
     for (int light_index = 0; light_index < src_num; ++light_index) {
+#else
+    // Unrolled: with a fixed slot in each copy, everything about a light depends only on the
+    // draw's configuration, so the GPU loads it once per draw instead of per pixel and light.
+#pragma unroll
+    for (int light_index = 0; light_index < NUM_LIGHTS; ++light_index) {
+        if (light_index >= src_num) {
+            break;
+        }
+#endif
         ivec4 light = u_lights[light_index];
         int num = light.x & 7;
         int flags = light.w;
