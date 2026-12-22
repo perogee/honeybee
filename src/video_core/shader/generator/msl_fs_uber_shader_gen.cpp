@@ -418,27 +418,6 @@ int LutPlace(thread const Ctx& c, int sampler) {
     return ((constant int*)lighting_lut_offset)[sampler];
 }
 
-float LookupLightingLUT(thread const Ctx& c, int place, int index, float delta) {
-    vec2 entry = texelFetch(texture_buffer_lut_lf, place + index).rg;
-#ifdef EXP_NO_LUT // Measuring only (HONEYBEE_METAL_UBER_DEFINES): wrong pictures
-    return 0.5;
-#endif
-    return entry.r + entry.g * delta;
-}
-
-float LookupLightingLUTUnsigned(thread const Ctx& c, int place, float pos) {
-    int index = int(clamp(floor(pos * 256.0), 0.f, 255.f));
-    float delta = pos * 256.0 - float(index);
-    return LookupLightingLUT(c, place, index, delta);
-}
-
-float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
-    int index = int(clamp(floor(pos * 128.0), -128.f, 127.f));
-    float delta = pos * 128.0 - float(index);
-    if (index < 0) index += 256;
-    return LookupLightingLUT(c, place, index, delta);
-}
-
 void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
     l.n_h = dot(l.normal, l.half_direction);
     l.v_h = dot(l.view_direction, l.half_direction);
@@ -464,16 +443,33 @@ float LightingLutInput(thread const Ctx& c, thread const Lv& l, int input_type) 
     }
 }
 
-// Mirrors get_lut_value in the specialized generator, including its choice of looking up the
-// two-sided flag with the hardware light number.
-float LightingLutValue(thread const Ctx& c, thread const Lv& l, int lut, int place,
-                       int two_sided) {
-    float index = LightingLutInput(c, l, u_lut[lut].z);
+/// A table entry and where between it and the next one the input falls: (value, difference,
+/// position), as get_lut_value in the specialized generator reads it. Kept apart from the
+/// arithmetic (EntryValue), so that a light can start all its reads before it needs any of them.
+vec3 UnsignedEntry(thread const Ctx& c, int place, float pos) {
+    int index = int(clamp(floor(pos * 256.0), 0.f, 255.f));
+    float delta = pos * 256.0 - float(index);
+    return vec3(texelFetch(texture_buffer_lut_lf, place + index).rg, delta);
+}
+
+/// two_sided: as the specialized generator, the flag of the slot numbered like the hardware light.
+vec3 TableEntry(thread const Ctx& c, thread const Lv& l, int lut, int place, int two_sided) {
+    float pos = LightingLutInput(c, l, u_lut[lut].z);
     if (u_lut[lut].y != 0) {
-        index = two_sided != 0 ? abs(index) : max(index, 0.0);
-        return LookupLightingLUTUnsigned(c, place, index);
+        pos = two_sided != 0 ? abs(pos) : max(pos, 0.0);
+        return UnsignedEntry(c, place, pos);
     }
-    return LookupLightingLUTSigned(c, place, index);
+    int index = int(clamp(floor(pos * 128.0), -128.f, 127.f));
+    float delta = pos * 128.0 - float(index);
+    if (index < 0) index += 256;
+    return vec3(texelFetch(texture_buffer_lut_lf, place + index).rg, delta);
+}
+
+float EntryValue(vec3 entry) {
+#ifdef EXP_NO_LUT // Measuring only (HONEYBEE_METAL_UBER_DEFINES): wrong pictures
+    return 0.5;
+#endif
+    return entry.x + entry.y * entry.z;
 }
 
 float LutScale(thread const Ctx& c, int lut) {
@@ -513,8 +509,6 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #define LIGHT_DA_PLACE slot.info.y
 #define LIGHT_TWO_SIDED slot.info.z
 #endif
-#define TABLE(lut, sampler) \
-    (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
 
     if (light.y != 0) {
         l.light_vector = LIGHT_VEC(position);
@@ -540,19 +534,30 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         clamp_highlights = sign(dot_product);
     }
 
-    float spot_atten = 1.0;
 #ifdef EXP_NO_ATTEN
     flags &= ~3;
 #endif
+    // Every table the light may use is read first, then each is switched on or off: read in
+    // their own branches, each read waited for memory on its own, one after another.
+    const int two_sided = LIGHT_TWO_SIDED;
+    const float da_pos = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
+    const vec3 e_sp = TableEntry(c, l, LUT_SP, LIGHT_SP_PLACE, two_sided);
+    const vec3 e_da = UnsignedEntry(c, LIGHT_DA_PLACE, da_pos);
+    const vec3 e_d0 = TableEntry(c, l, LUT_D0, LutPlace(c, SAMPLER_D0), two_sided);
+    const vec3 e_rr = TableEntry(c, l, LUT_RR, LutPlace(c, SAMPLER_RR), two_sided);
+    const vec3 e_rg = TableEntry(c, l, LUT_RG, LutPlace(c, SAMPLER_RG), two_sided);
+    const vec3 e_rb = TableEntry(c, l, LUT_RB, LutPlace(c, SAMPLER_RB), two_sided);
+    const vec3 e_d1 = TableEntry(c, l, LUT_D1, LutPlace(c, SAMPLER_D1), two_sided);
+    const vec3 e_fr = TableEntry(c, l, LUT_FR, LutPlace(c, SAMPLER_FR), two_sided);
+
+    float spot_atten = 1.0;
     if ((flags & 2) != 0 && u_lut[LUT_SP].x != 0) {
-        spot_atten = LutScale(c, LUT_SP) *
-                     LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED);
+        spot_atten = LutScale(c, LUT_SP) * EntryValue(e_sp);
     }
 
     float dist_atten = 1.0;
     if ((flags & 1) != 0) {
-        float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
-        dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
+        dist_atten = EntryValue(e_da);
     }
 
     if ((flags & 12) != 0) {
@@ -563,30 +568,29 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     float d0_lut_value = 1.0;
 #ifndef EXP_NO_SPEC
     if (u_lut[LUT_D0].x != 0) {
-        d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
+        d0_lut_value = LutScale(c, LUT_D0) * EntryValue(e_d0);
     }
     vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
     if ((flags & 4) != 0) {
         specular_0 *= geo_factor;
     }
 
-    // Branches, not selects: a select may do both sides' table reads.
     refl_value.r = 1.0;
     if (u_lut[LUT_RR].x != 0) {
-        refl_value.r = TABLE(LUT_RR, SAMPLER_RR);
+        refl_value.r = LutScale(c, LUT_RR) * EntryValue(e_rr);
     }
     refl_value.g = refl_value.r;
     if (u_lut[LUT_RG].x != 0) {
-        refl_value.g = TABLE(LUT_RG, SAMPLER_RG);
+        refl_value.g = LutScale(c, LUT_RG) * EntryValue(e_rg);
     }
     refl_value.b = refl_value.r;
     if (u_lut[LUT_RB].x != 0) {
-        refl_value.b = TABLE(LUT_RB, SAMPLER_RB);
+        refl_value.b = LutScale(c, LUT_RB) * EntryValue(e_rb);
     }
 
     float d1_lut_value = 1.0;
     if (u_lut[LUT_D1].x != 0) {
-        d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
+        d1_lut_value = LutScale(c, LUT_D1) * EntryValue(e_d1);
     }
     vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
     if ((flags & 8) != 0) {
@@ -597,7 +601,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #endif
 
     if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
-        float value = TABLE(LUT_FR, SAMPLER_FR);
+        float value = LutScale(c, LUT_FR) * EntryValue(e_fr);
         if (u_light[1].w != 0) {
             diffuse_sum.a = value;
         }
@@ -620,7 +624,6 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #undef LIGHT_SP_PLACE
 #undef LIGHT_DA_PLACE
 #undef LIGHT_TWO_SIDED
-#undef TABLE
 }
 
 void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
