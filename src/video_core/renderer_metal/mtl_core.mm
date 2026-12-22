@@ -156,6 +156,8 @@ struct Scheduler::PassTimer {
         for (const auto& [tag, total] : totals) {
             const std::string name = tag == 100   ? std::string{"own"}
                                      : tag == 101 ? std::string{"bloom"}
+                                     : tag == 110 ? std::string{"own lit"}
+                                     : tag == 111 ? std::string{"bloom lit"}
                                      : tag == 999 ? std::string{"other"}
                                                   : "uber " + std::to_string(tag);
             LOG_INFO(Render,

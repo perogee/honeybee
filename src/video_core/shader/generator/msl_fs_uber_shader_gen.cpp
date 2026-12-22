@@ -413,6 +413,9 @@ vec4 ProcTex(thread const Ctx& c) {
 float LookupLightingLUT(thread const Ctx& c, int lut_index, int index, float delta) {
     vec2 entry = texelFetch(texture_buffer_lut_lf,
                             lighting_lut_offset[lut_index >> 2][lut_index & 3] + index).rg;
+#ifdef EXP_NO_LUT // Measuring only (HONEYBEE_METAL_UBER_DEFINES): wrong pictures
+    return 0.5;
+#endif
     return entry.r + entry.g * delta;
 }
 
@@ -509,6 +512,9 @@ void ComputeLighting(thread const Ctx& c, thread St& s) {
 
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
     int src_num = clamp(u_light[0].y, 0, NUM_LIGHTS);
+#ifdef EXP_ONE_LIGHT
+    src_num = min(src_num, 1);
+#endif
     for (int light_index = 0; light_index < src_num; ++light_index) {
         ivec4 light = u_lights[light_index];
         int num = light.x & 7;
@@ -1000,13 +1006,18 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #endif
 
 #ifndef UNLIT
+#ifndef EXP_NO_LIGHTING
     if (u_light[0].x != 0) {
         ComputeLighting(c, s);
     }
 #endif
+#endif
 
     s.next_combiner_buffer = tev_combiner_buffer_color;
     int num_stages = min(u_fb2.w, NUM_TEV_STAGES);
+#ifdef EXP_ONE_STAGE
+    num_stages = min(num_stages, 1);
+#endif
     for (int i = 0; i < num_stages; ++i) {
         RunTevStage(c, s, i);
     }

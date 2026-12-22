@@ -137,9 +137,15 @@ public:
     id<MTLRenderPipelineState> GetPipeline(PipelineKey key);
 
     /// For HONEYBEE_METAL_DRAW_TIMING: the ubershader's index, 100 for a shader compiled from its
-    /// own source, 101 for one specialized from Bloom's library.
+    /// own source, 101 for one specialized from Bloom's library, plus 10 if it's lit.
     u32 DrawTag() const {
-        return using_ubershader ? last_uber_index : (current && current->bloom ? 101 : 100);
+        if (using_ubershader) {
+            return last_uber_index;
+        }
+        if (!current) {
+            return 100;
+        }
+        return (current->bloom ? 101 : 100) + (current->config.lighting.enable ? 10 : 0);
     }
 
     /// Whether GetPipeline gave the ubershader's pipeline, which needs UberConfig().
@@ -266,7 +272,10 @@ private:
     u32 last_uber_index = 0;
     bool uber_self_blend = false;
     bool uber_logic_op = false; ///< A logic op only the shader can do
-    bool uber_fixed_blend = true; ///< HONEYBEE_METAL_UBER_FIXED_BLEND=0: always self-blending
+    bool uber_fixed_blend = true;
+    /// HONEYBEE_METAL_UBER_DEFINES=A,B: defines for the ubershaders' sources (the EXP_ ones
+    /// measure what parts cost, with wrong pictures)
+    std::string uber_defines; ///< HONEYBEE_METAL_UBER_FIXED_BLEND=0: always self-blending
     s32 self_blend_state = 0;
     Pica::Shader::Generator::GLSL::UberFSConfigData uber_config{};
 };

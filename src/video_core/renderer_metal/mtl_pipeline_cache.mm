@@ -183,6 +183,17 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* general = std::getenv("HONEYBEE_METAL_UBER_GENERAL"); general && *general == '1') {
         uber_general = true;
     }
+    if (const char* defines = std::getenv("HONEYBEE_METAL_UBER_DEFINES")) {
+        std::string list = defines;
+        for (std::size_t start = 0; start < list.size();) {
+            const std::size_t end = std::min(list.find(',', start), list.size());
+            if (end > start) {
+                uber_defines += "#define " + list.substr(start, end - start) + "\n";
+            }
+            start = end + 1;
+        }
+        LOG_WARNING(Render, "Metal: ubershaders with:\n{}", uber_defines);
+    }
     if (const char* fixed = std::getenv("HONEYBEE_METAL_UBER_FIXED_BLEND"); fixed && *fixed == '0') {
         uber_fixed_blend = false;
     }
@@ -273,7 +284,7 @@ id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* na
 void PipelineCache::StartUbershaders() {
     using Pica::Shader::Generator::GLSL::UberVariant;
     for (u32 variant = 0; variant < NumUbershaders / 2 && use_bloom; ++variant) {
-        const std::string source = Libraries::BloomLibrary(profile, variant);
+        const std::string source = uber_defines + Libraries::BloomLibrary(profile, variant);
         if (id<MTLLibrary> library = Prebuilt(fmt::format("bloom_{}", variant), source)) {
             std::scoped_lock lock{finished->mutex};
             finished->bloom_libraries.emplace_back(variant, library);
@@ -309,7 +320,7 @@ void PipelineCache::StartUbershaders() {
         CompileInBackground(InterpreterHash, interpreter, true);
     }
     for (u32 index = 0; index < NumUberFunctions; ++index) {
-        const std::string source = Libraries::Ubershader(profile, index);
+        const std::string source = uber_defines + Libraries::Ubershader(profile, index);
         id<MTLLibrary> library = Prebuilt(fmt::format("uber_{}", index), source);
         if (id<MTLFunction> function = [library newFunctionWithName:@"fs_uber"]) {
             std::scoped_lock lock{finished->mutex};
