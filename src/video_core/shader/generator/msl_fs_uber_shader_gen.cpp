@@ -861,7 +861,7 @@ struct FragIn {
 
 struct FragOut {
     float4 color [[color(0)]];
-#ifndef LEAN
+#ifdef DEPTH_OUTPUT
     float depth [[depth(any)]];
 #endif
 };
@@ -1000,12 +1000,16 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #ifndef LEAN
     else if (fog_mode == FOG_GAS) {
         // Unimplemented gas mode: transparent pixel, fixed-function depth.
+#ifdef DEPTH_OUTPUT
         frag_out.depth = gl_FragCoord.z;
+#endif
         frag_out.color = vec4(0.0);
         return frag_out;
     }
 
+#ifdef DEPTH_OUTPUT
     frag_out.depth = depth;
+#endif
 #endif
     s.combiner_output = byteround(s.combiner_output);
     vec4 color = s.combiner_output;
@@ -1090,7 +1094,7 @@ std::string ConstantConfig() {
 } // Anonymous namespace
 
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
-                                       bool self_blend, bool use_constants) {
+                                       bool self_blend, bool use_constants, bool depth_output) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
@@ -1110,6 +1114,8 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     }
     if (variant != UberVariant::General) {
         out += "#define LEAN\n";
+    } else if (depth_output) {
+        out += "#define DEPTH_OUTPUT\n";
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";

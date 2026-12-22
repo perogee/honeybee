@@ -483,7 +483,12 @@ bool RasterizerMetal::Draw(bool accelerate) {
     pipeline_key.color = framebuffer->Format(SurfaceType::Color);
     pipeline_key.depth = framebuffer->Format(SurfaceType::DepthStencil);
     pipeline_key.shadow = shadow_rendering;
-    pipeline_cache.SetBlendState(pipeline_key, regs.framebuffer.output_merger.logic_op);
+    // With blending on, the PICA ignores the logic op, even when the blend is a plain copy (and
+    // the key says no blending).
+    const auto& merger = regs.framebuffer.output_merger;
+    pipeline_cache.SetBlendState(pipeline_key, merger.alphablend_enable
+                                                   ? Pica::FramebufferRegs::LogicOp::Copy
+                                                   : merger.logic_op.Value());
     id<MTLRenderPipelineState> pipeline = pipeline_cache.GetPipeline(pipeline_key);
     if (!pipeline) {
         lap.Lap(counters.metal_shader_ns);

@@ -184,6 +184,8 @@ private:
 
     static constexpr u32 NumUbershaders =
         static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count) * 2;
+    /// Plus the General ubershader without a depth output, for draws that don't need one.
+    static constexpr u32 NumUberFunctions = NumUbershaders + 2;
 
     id<MTLFunction> Compile(const std::string& source, const char* name);
     id<MTLLibrary> CompileLibrary(const std::string& source);
@@ -222,7 +224,7 @@ private:
     /// Starts the pipelines most draws will want with an ubershader and a vertex shader.
     void PrewarmUber(u32 index, u64 vs_hash);
     bool async_shaders = false; ///< Vertex shaders compile in the background
-    std::array<id<MTLFunction>, NumUbershaders> ubershaders;
+    std::array<id<MTLFunction>, NumUberFunctions> ubershaders;
     /// Bloom: the ubershader with its configuration in function constants, by variant (without
     /// self-blending). A configuration's own shader is this specialized, not compiled.
     std::array<id<MTLLibrary>, NumUbershaders / 2> bloom_libraries;

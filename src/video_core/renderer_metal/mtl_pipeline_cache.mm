@@ -25,6 +25,14 @@ using Pica::FramebufferRegs;
 
 /// fs_hash of the ubershaders' pipelines, plus the ubershader's index
 constexpr u64 UberHashBase = 0x55424552'00000000ULL;
+
+/// Only w-buffering and the gas fog mode need the General ubershader's depth output: otherwise
+/// it's the depth the vertices already give.
+bool NeedsDepthOutput(const Pica::Shader::Generator::GLSL::UberFSConfigData& uber) {
+    return uber.fb[2] != 0 ||
+           uber.tex[3] == static_cast<s32>(Pica::TexturingRegs::FogMode::Gas);
+}
+
 /// The vertex interpreter's place among the vertex shaders.
 constexpr u64 InterpreterHash = 0x494E5452'50000001ULL;
 
@@ -239,7 +247,7 @@ void PipelineCache::StartUbershaders() {
     using Pica::Shader::Generator::GLSL::UberVariant;
     for (u32 variant = 0; variant < NumUbershaders / 2 && use_bloom; ++variant) {
         const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, static_cast<UberVariant>(variant), false, true);
+            profile, static_cast<UberVariant>(variant), false, true, false);
         std::shared_ptr<Finished> shared = finished;
         @autoreleasepool {
             id<MTLDevice> dev = device.Get();
@@ -263,9 +271,11 @@ void PipelineCache::StartUbershaders() {
     vertex_shaders[InterpreterHash].compiling = true;
     CompileInBackground(InterpreterHash,
                         Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(), true);
-    for (u32 index = 0; index < NumUbershaders; ++index) {
+    for (u32 index = 0; index < NumUberFunctions; ++index) {
+        const bool depth_output = index < NumUbershaders;
         const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, static_cast<UberVariant>(index / 2), (index & 1) != 0);
+            profile, depth_output ? static_cast<UberVariant>(index / 2) : UberVariant::General,
+            (index & 1) != 0, false, depth_output);
         std::shared_ptr<Finished> shared = finished;
         @autoreleasepool {
             id<MTLDevice> dev = device.Get();
@@ -362,7 +372,7 @@ void PipelineCache::CollectFinished() {
     }
     if (have_interpreter && !interpreter_prewarmed) {
         interpreter_prewarmed = true;
-        for (u32 index = 0; index < NumUbershaders; ++index) {
+        for (u32 index = 0; index < NumUberFunctions; ++index) {
             if (ubershaders[index]) {
                 PrewarmUber(index, InterpreterHash);
             }
@@ -373,6 +383,9 @@ void PipelineCache::CollectFinished() {
 void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
     // The pipelines most draws will want, so they're there when they do.
     for (const auto depth : {VideoCore::PixelFormat::D24S8, VideoCore::PixelFormat::Invalid}) {
+        if (index < 2 && depth == VideoCore::PixelFormat::Invalid) {
+            continue; // General with a depth output: never used without a depth buffer
+        }
         PipelineKey key{};
         key.fs_hash = UberHashBase + index;
         key.color = VideoCore::PixelFormat::RGBA8;
@@ -547,7 +560,10 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 const auto variant = Pica::Shader::Generator::GLSL::GetUberVariant(
                     shader.uber, profile, false);
                 id<MTLLibrary> library = bloom_libraries[static_cast<u32>(variant)];
-                if (library && !shader.reads_destination) {
+                const bool general_depth =
+                    variant == Pica::Shader::Generator::GLSL::UberVariant::General &&
+                    NeedsDepthOutput(shader.uber);
+                if (library && !shader.reads_destination && !general_depth) {
                     shader.bloom = true;
                     SpecializeInBackground(hash, shader, library);
                 } else {
@@ -681,7 +697,11 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     if (uber_general && key.depth != VideoCore::PixelFormat::Invalid) {
         variant = Pica::Shader::Generator::GLSL::UberVariant::General;
     }
-    const u32 index = static_cast<u32>(variant) * 2 + (self_blend ? 1 : 0);
+    u32 index = static_cast<u32>(variant) * 2 + (self_blend ? 1 : 0);
+    if (variant == Pica::Shader::Generator::GLSL::UberVariant::General &&
+        (key.depth == VideoCore::PixelFormat::Invalid || !NeedsDepthOutput(current->uber))) {
+        index = NumUbershaders + (self_blend ? 1 : 0);
+    }
     function = ubershaders[index];
     if (!function) {
         return false;

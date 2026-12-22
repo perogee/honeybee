@@ -81,7 +81,9 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  * @param use_constants The configuration comes from function constants: constant N is word N of
  *                      GLSL::UberFSConfigData. Otherwise it's in the buffer Binding::UberConfig.
  */
+/// @param depth_output False for targets without a depth buffer (General writes depth).
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
-                                       bool self_blend, bool use_constants = false);
+                                       bool self_blend, bool use_constants = false,
+                                       bool depth_output = true);
 
 } // namespace Pica::Shader::Generator::MSL
