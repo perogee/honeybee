@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <fmt/format.h>
 #include "common/hash.h"
 #include "common/settings.h"
 #include "video_core/perf_counters.h"
@@ -177,6 +178,12 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* force = std::getenv("HONEYBEE_FORCE_UBERSHADER"); force && *force == '1') {
         use_ubershaders = true;
         force_ubershaders = true;
+    }
+    if (const char* general = std::getenv("HONEYBEE_METAL_UBER_GENERAL"); general && *general == '1') {
+        uber_general = true;
+    }
+    if (const char* log = std::getenv("HONEYBEE_METAL_UBER_LOG"); log && *log == '1') {
+        uber_log = true;
     }
     if (const char* bloom = std::getenv("HONEYBEE_METAL_BLOOM"); bloom && *bloom == '0') {
         use_bloom = false; // Every configuration compiles its own source
@@ -669,8 +676,11 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
                             __strong id<MTLFunction>& function) const {
     // Without a color attachment there's nothing to blend with.
     const bool self_blend = uber_self_blend && key.color != VideoCore::PixelFormat::Invalid;
-    const auto variant =
+    auto variant =
         Pica::Shader::Generator::GLSL::GetUberVariant(current->uber, profile, self_blend);
+    if (uber_general && key.depth != VideoCore::PixelFormat::Invalid) {
+        variant = Pica::Shader::Generator::GLSL::UberVariant::General;
+    }
     const u32 index = static_cast<u32>(variant) * 2 + (self_blend ? 1 : 0);
     function = ubershaders[index];
     if (!function) {
@@ -687,6 +697,34 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     return true;
 }
 
+void PipelineCache::LogUberDraw(const PipelineKey& key, const PipelineKey& uber_key) const {
+    const auto& u = current->uber;
+    std::string text = fmt::format(
+        "Metal uber: fs {:016x} fn {} color {} depth {} blend {} mask {:x} fb {} {} {} {} "
+        "tex {} {} {} {} tex2 {} {} {} {} fb2 {} {} {:08x} {} light",
+        current_hash, uber_key.fs_hash & 0xFF, static_cast<u32>(key.color),
+        static_cast<u32>(key.depth), key.blend_enable, key.write_mask, u.fb[0], u.fb[1], u.fb[2],
+        u.fb[3], u.tex[0], u.tex[1], u.tex[2], u.tex[3], u.tex2[0], u.tex2[1], u.tex2[2],
+        u.tex2[3], u.fb2[0], u.fb2[1], static_cast<u32>(u.fb2[2]), u.fb2[3]);
+    for (const auto& v : u.light) {
+        text += fmt::format(" {},{},{},{}", v[0], v[1], v[2], v[3]);
+    }
+    text += " lut";
+    for (const auto& v : u.lut) {
+        text += fmt::format(" {},{},{}", v[0], v[1], v[2]);
+    }
+    text += " lights";
+    for (u32 i = 0; i < static_cast<u32>(std::clamp(u.light[0][1], 0, 8)); ++i) {
+        const auto& v = u.lights[i];
+        text += fmt::format(" {},{},{},{}", v[0], v[1], v[2], v[3]);
+    }
+    text += " tev";
+    for (const auto& v : u.tev) {
+        text += fmt::format(" {:x},{:x},{:x},{:x}", v[0], v[1], v[2], v[3]);
+    }
+    LOG_INFO(Render, "{}", text);
+}
+
 id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key, bool wait) {
     PipelineKey uber_key;
     id<MTLFunction> function;
@@ -694,6 +732,9 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
         return nil;
     }
     const u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
+    if (uber_log && uber_logged.size() < 400 && uber_logged.insert(current_hash ^ hash).second) {
+        LogUberDraw(key, uber_key);
+    }
     if (const auto it = pipelines.find(hash); it != pipelines.end()) {
         if (it->second.state || (it->second.building && !wait)) {
             return it->second.state;

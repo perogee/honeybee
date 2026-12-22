@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "video_core/pica/regs_framebuffer.h"
@@ -196,6 +197,7 @@ private:
     void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc);
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
     bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function) const;
+    void LogUberDraw(const PipelineKey& key, const PipelineKey& uber_key) const;
     /// The ubershader's pipeline; if it isn't made yet, made now, or with wait false started in
     /// the background (nil until it's done).
     id<MTLRenderPipelineState> GetUberPipeline(const PipelineKey& key, bool wait);
@@ -237,6 +239,9 @@ private:
 
     bool use_ubershaders = false;
     bool force_ubershaders = false; ///< HONEYBEE_FORCE_UBERSHADER=1: for every draw it can do
+    bool uber_general = false; ///< HONEYBEE_METAL_UBER_GENERAL=1: the General variant when it can
+    bool uber_log = false;     ///< HONEYBEE_METAL_UBER_LOG=1: logs each new ubershader draw setup
+    std::unordered_set<u64> uber_logged;
     bool using_ubershader = false;
     bool uber_self_blend = false;
     s32 self_blend_state = 0;
