@@ -171,6 +171,9 @@ PipelineCache::PipelineCache(Device& device_)
         use_ubershaders = true;
         force_ubershaders = true;
     }
+    if (const char* bloom = std::getenv("HONEYBEE_METAL_BLOOM"); bloom && *bloom == '0') {
+        use_bloom = false; // Every configuration compiles its own source
+    }
     async_shaders = use_ubershaders;
     if (use_ubershaders) {
         StartUbershaders();
@@ -220,6 +223,24 @@ id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* na
 
 void PipelineCache::StartUbershaders() {
     using Pica::Shader::Generator::GLSL::UberVariant;
+    for (u32 variant = 0; variant < NumUbershaders / 2 && use_bloom; ++variant) {
+        const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, static_cast<UberVariant>(variant), false, true);
+        std::shared_ptr<Finished> shared = finished;
+        @autoreleasepool {
+            [device.Get() newLibraryWithSource:@(source.c_str())
+                                       options:CompileOptions()
+                             completionHandler:^(id<MTLLibrary> library, NSError* error) {
+                               if (!library) {
+                                   LOG_ERROR(Render, "Metal: Bloom library {} didn't compile: {}",
+                                             variant,
+                                             error ? error.localizedDescription.UTF8String : "");
+                               }
+                               std::scoped_lock lock{shared->mutex};
+                               shared->bloom_libraries.emplace_back(variant, library);
+                             }];
+        }
+    }
     vertex_shaders[InterpreterHash].compiling = true;
     CompileInBackground(InterpreterHash,
                         Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(), true);
@@ -250,16 +271,22 @@ void PipelineCache::CollectFinished() {
     decltype(Finished::pipelines) built;
     decltype(Finished::ubershaders) ubers;
     decltype(Finished::vertex_shaders) vertex;
+    decltype(Finished::bloom_libraries) libraries;
     {
         std::scoped_lock lock{finished->mutex};
         if (finished->shaders.empty() && finished->pipelines.empty() &&
-            finished->ubershaders.empty() && finished->vertex_shaders.empty()) {
+            finished->ubershaders.empty() && finished->vertex_shaders.empty() &&
+            finished->bloom_libraries.empty()) {
             return;
         }
         shaders.swap(finished->shaders);
         built.swap(finished->pipelines);
         ubers.swap(finished->ubershaders);
         vertex.swap(finished->vertex_shaders);
+        libraries.swap(finished->bloom_libraries);
+    }
+    for (auto& [variant, library] : libraries) {
+        bloom_libraries[variant] = library;
     }
     for (auto& [hash, function] : vertex) {
         const auto it = vertex_shaders.find(hash);
@@ -272,6 +299,13 @@ void PipelineCache::CollectFinished() {
     for (auto& [hash, function] : shaders) {
         const auto it = fragment_shaders.find(hash);
         if (it == fragment_shaders.end() || !it->second.compiling) {
+            continue;
+        }
+        if (!function && it->second.bloom) {
+            // Couldn't be specialized: its own source, then.
+            it->second.bloom = false;
+            CompileInBackground(hash, Pica::Shader::Generator::MSL::GenerateFragmentShader(
+                                          it->second.config, profile));
             continue;
         }
         it->second.compiling = false;
@@ -473,7 +507,15 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 Pica::Shader::Generator::MSL::GenerateFragmentShader(config, profile);
             if (shader.uber_compatible) {
                 shader.compiling = true;
-                CompileInBackground(hash, source);
+                const auto variant = Pica::Shader::Generator::GLSL::GetUberVariant(
+                    shader.uber, profile, false);
+                id<MTLLibrary> library = bloom_libraries[static_cast<u32>(variant)];
+                if (library && !shader.reads_destination) {
+                    shader.bloom = true;
+                    SpecializeInBackground(hash, shader, library);
+                } else {
+                    CompileInBackground(hash, source);
+                }
             } else {
                 shader.function = Compile(source, "fs_main");
                 shader.failed = shader.function == nil;
@@ -484,6 +526,32 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
     current = &it->second;
     current_hash = hash;
     current_reads_destination = current->reads_destination;
+}
+
+void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shader,
+                                           id<MTLLibrary> library) {
+    VideoCore::Bump(VideoCore::g_perf_counters.bloom_shaders);
+    std::array<u32, sizeof(shader.uber) / sizeof(u32)> words{};
+    std::memcpy(words.data(), &shader.uber, sizeof(shader.uber));
+    std::shared_ptr<Finished> shared = finished;
+    @autoreleasepool {
+        MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
+        [values setConstantValues:words.data()
+                             type:MTLDataTypeUInt
+                        withRange:NSMakeRange(0, words.size())];
+        MTLFunctionDescriptor* desc = [MTLFunctionDescriptor functionDescriptor];
+        desc.name = @"fs_uber";
+        desc.constantValues = values;
+        [library newFunctionWithDescriptor:desc
+                         completionHandler:^(id<MTLFunction> function, NSError* error) {
+                           if (!function) {
+                               LOG_ERROR(Render, "Metal: Bloom shader {:016x} failed: {}", hash,
+                                         error ? error.localizedDescription.UTF8String : "");
+                           }
+                           std::scoped_lock lock{shared->mutex};
+                           shared->shaders.emplace_back(hash, function);
+                         }];
+    }
 }
 
 void PipelineCache::SetBlendState(const PipelineKey& key, FramebufferRegs::LogicOp logic_op) {

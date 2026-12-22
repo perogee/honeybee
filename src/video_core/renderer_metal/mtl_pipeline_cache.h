@@ -155,6 +155,7 @@ private:
         bool compiling = false;
         bool failed = false;
         bool uber_compatible = false;
+        bool bloom = false; ///< Specialized from the Bloom library (else its own source)
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
     };
 
@@ -170,6 +171,7 @@ private:
         std::vector<std::pair<u64, id<MTLRenderPipelineState>>> pipelines;
         std::vector<std::pair<u32, id<MTLFunction>>> ubershaders;
         std::vector<std::pair<u64, id<MTLFunction>>> vertex_shaders; ///< nil: failed
+        std::vector<std::pair<u32, id<MTLLibrary>>> bloom_libraries;
     };
 
     struct VertexShader {
@@ -218,6 +220,13 @@ private:
     void PrewarmUber(u32 index, u64 vs_hash);
     bool async_shaders = false; ///< Vertex shaders compile in the background
     std::array<id<MTLFunction>, NumUbershaders> ubershaders;
+    /// Bloom: the ubershader with its configuration in function constants, by variant (without
+    /// self-blending). A configuration's own shader is this specialized, not compiled.
+    std::array<id<MTLLibrary>, NumUbershaders / 2> bloom_libraries;
+    bool use_bloom = true;
+
+    /// Makes the shader for a configuration from the Bloom library, in the background.
+    void SpecializeInBackground(u64 hash, const FragmentShader& shader, id<MTLLibrary> library);
     FragmentShader* current = nullptr;
     std::optional<FragmentShader> current_storage; ///< For SelfTest
     u64 current_hash = 0;

@@ -89,6 +89,8 @@ struct PerfCounters {
     std::atomic<u64> metal_encode_ns{0};
     std::atomic<u64> metal_vertex_ns{0};
     /// Draws whose vertex program ran on the GPU, and the time (us) of those the CPU ran.
+    /// Fragment shaders made by Bloom (the prebuilt ubershader specialized for one configuration).
+    std::atomic<u64> bloom_shaders{0};
     std::atomic<u64> gpu_vertex_draws{0};
     std::atomic<u64> cpu_vertex_us{0};
     /// GPU->CPU surface downloads (each one waits for the GPU to go idle).
@@ -226,6 +228,7 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(metal_shader_ns);
     HONEYBEE_PERF_COUNTER(metal_encode_ns);
     HONEYBEE_PERF_COUNTER(metal_vertex_ns);
+    HONEYBEE_PERF_COUNTER(bloom_shaders);
     HONEYBEE_PERF_COUNTER(gpu_vertex_draws);
     HONEYBEE_PERF_COUNTER(cpu_vertex_us);
     HONEYBEE_PERF_COUNTER(surface_downloads);
