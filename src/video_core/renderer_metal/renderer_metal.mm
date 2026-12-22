@@ -1142,7 +1142,7 @@ void RendererMetal::SwapBuffers() {
                                          p.uses.begin());
                 p.uses[image] = Presenter::Use::Drawing;
             }
-            id<MTLTexture>& texture = p.images[image];
+            __strong id<MTLTexture>& texture = p.images[image];
             const auto width = static_cast<NSUInteger>(size.width);
             const auto height = static_cast<NSUInteger>(size.height);
             if (width > 0 && height > 0 &&
