@@ -542,10 +542,11 @@ void ApplySettings(const Options& options) {
     values.use_shader_jit = options.use_jit;
     values.graphics_api = Settings::GraphicsAPI::Vulkan;
 #ifdef ENABLE_METAL
-    // TEMP test switch while the Metal renderer is being built: HONEYBEE_RENDERER=metal
+    // Metal, the native renderer. TEMP test switch until MoltenVK goes: HONEYBEE_RENDERER=vulkan
+    values.graphics_api = Settings::GraphicsAPI::Metal;
     if (const char* renderer = std::getenv("HONEYBEE_RENDERER");
-        renderer && std::string_view{renderer} == "metal") {
-        values.graphics_api = Settings::GraphicsAPI::Metal;
+        renderer && std::string_view{renderer} == "vulkan") {
+        values.graphics_api = Settings::GraphicsAPI::Vulkan;
     }
 #endif
 #ifdef __APPLE__
