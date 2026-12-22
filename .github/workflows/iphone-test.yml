@@ -6,7 +6,7 @@ name: iPhone test build
 on:
   push:
     branches: [test]
-    paths-ignore: [codemagic.yaml]
+    paths-ignore: [codemagic.yaml, "tools/shader-stats/**"]
   workflow_dispatch:
 
 permissions:

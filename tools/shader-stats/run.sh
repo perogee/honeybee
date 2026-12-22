@@ -1,0 +1,69 @@
+#!/bin/bash
+# Copyright 2026 perogee
+# Licensed under GPLv2 or any later version
+# Refer to the license.txt file included.
+
+# Compiles the Metal ubershaders for Apple GPUs ahead of time and disassembles them, to see what
+# the shader compiler made of them: registers, instructions, spills. Run from the repository on a
+# Mac with Xcode: tools/shader-stats/run.sh <output folder>
+#   SHADER_DEFINES  comma-separated defines added to every ubershader (optional)
+#   SHADER_ARCHS    GPUs to compile for (default: M2 and A15)
+#   SHADER_INDICES  ubershader indices to compile (default: all)
+set -euo pipefail
+out=$(mkdir -p "$1" && cd "$1" && pwd)
+archs=${SHADER_ARCHS:-applegpu_g14g applegpu_g14p}
+work=$(mktemp -d)
+G=src/video_core/shader/generator
+
+# The disassembler (applegpu, by Dougall Johnson), at a known version.
+git clone -q https://github.com/dougallj/applegpu.git "$work/applegpu"
+git -C "$work/applegpu" checkout -q 28dd804
+make -s -C "$work/applegpu/compiler_explorer_tools" metal-archive-extractor
+
+# The shader sources, as the app makes them.
+clang++ -std=c++20 -O1 -DFMT_HEADER_ONLY -DXXH_INLINE_ALL -w -Wno-invalid-specialization \
+    -Isrc -Iexternals/fmt/include -Iexternals/boost -isystem externals/nihstro/include -Iexternals/xxHash \
+    tools/metal-libraries/main.cpp tools/metal-libraries/stubs.cpp \
+    $G/msl_fs_uber_shader_gen.cpp $G/msl_shader_gen.cpp $G/msl_vs_shader_gen.cpp \
+    $G/glsl_shader_gen.cpp $G/glsl_fs_uber_shader_gen.cpp $G/glsl_fs_shader_gen.cpp \
+    $G/glsl_shader_decompiler.cpp $G/shader_gen.cpp $G/pica_fs_config.cpp \
+    src/video_core/pica/shader_setup.cpp -o "$work/tool"
+mkdir -p "$work/src"
+"$work/tool" "$work/src"
+
+defines=""
+IFS=',' read -ra list <<< "${SHADER_DEFINES:-}"
+for define in "${list[@]}"; do
+    [ -n "$define" ] && defines+="#define $define"$'\n'
+done
+echo "Defines: ${SHADER_DEFINES:-none}" > "$out/summary.txt"
+
+compile() { # <name> <source>
+    xcrun -sdk iphoneos metal -std=metal3.2 -fmetal-math-mode=safe -fpreserve-invariance \
+        -mios-version-min=27.0 -c "$2" -o "$work/$1.air"
+    xcrun -sdk iphoneos metallib "$work/$1.air" -o "$work/$1.metallib"
+}
+compile vs_interpreter "$work/src/vs_interpreter.metal"
+
+for source in "$work"/src/uber_*.metal; do
+    name=$(basename "$source" .metal)
+    index=${name#uber_}
+    if [ -n "${SHADER_INDICES:-}" ] && [[ " $SHADER_INDICES " != *" $index "* ]]; then
+        continue
+    fi
+    { printf '%s' "$defines"; cat "$source"; } > "$work/$name.metal"
+    compile "$name" "$work/$name.metal"
+    cat > "$work/$name.mtlp-json" <<EOF
+{"pipelines": {"render_pipelines": [{"vertex_function": "vs_main", "fragment_function": "fs_uber",
+  "color_attachments": [{"pixel_format": "RGBA8Unorm"}]}]}}
+EOF
+    for arch in $archs; do
+        if ! xcrun metal-tt -arch "$arch" -o "$work/$name-$arch.bin" "$work/$name.mtlp-json" \
+                "$work/vs_interpreter.metallib" "$work/$name.metallib" 2> "$work/tt.log"; then
+            echo "$name $arch: metal-tt failed: $(head -c 400 "$work/tt.log")" | tee -a "$out/summary.txt"
+            continue
+        fi
+        python3 "$work/applegpu/compiler_explorer.py" "$work/$name-$arch.bin" > "$out/$name-$arch.txt" 2>&1 || true
+        python3 tools/shader-stats/summarize.py "$name $arch" "$out/$name-$arch.txt" | tee -a "$out/summary.txt"
+    done
+done

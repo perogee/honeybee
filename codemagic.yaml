@@ -113,3 +113,28 @@ workflows:
           ls -la out/Honeybee.ipa
     artifacts:
       - out/Honeybee.ipa
+
+  # Only compiles and disassembles the ubershaders (tools/shader-stats), for reading what the
+  # shader compiler made of them. SHADER_DEFINES and SHADER_INDICES come with the build request.
+  shader-stats:
+    name: Shader stats
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: 27.0
+    scripts:
+      - name: Submodules
+        script: git submodule update --init --depth 1 externals/fmt externals/boost externals/nihstro externals/xxHash
+      - name: Metal compiler
+        script: |
+          xcrun -sdk iphoneos metal --version && exit 0
+          xcodebuild -downloadComponent MetalToolchain || true
+          for i in $(seq 1 24); do
+            xcrun -sdk iphoneos metal --version && exit 0
+            sleep 5
+          done
+          exit 1
+      - name: Shader stats
+        script: bash tools/shader-stats/run.sh stats
+    artifacts:
+      - stats/*
