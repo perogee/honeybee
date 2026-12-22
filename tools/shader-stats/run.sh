@@ -43,7 +43,9 @@ compile() { # <name> <source>
         -mios-version-min=27.0 -c "$2" -o "$work/$1.air"
     xcrun -sdk iphoneos metallib "$work/$1.air" -o "$work/$1.metallib"
 }
-compile vs_interpreter "$work/src/vs_interpreter.metal"
+# metal-tt finds both stages in one library only: each ubershader gets a vertex stub that feeds
+# its own inputs (the varyings' values don't change the fragment shader's code).
+stub=$'\nvertex FragIn vs_stats() { FragIn out = {}; return out; }\n'
 
 for source in "$work"/src/uber_*.metal; do
     name=$(basename "$source" .metal)
@@ -51,15 +53,15 @@ for source in "$work"/src/uber_*.metal; do
     if [ -n "${SHADER_INDICES:-}" ] && [[ " $SHADER_INDICES " != *" $index "* ]]; then
         continue
     fi
-    { printf '%s' "$defines"; cat "$source"; } > "$work/$name.metal"
+    { printf '%s' "$defines"; cat "$source"; printf '%s' "$stub"; } > "$work/$name.metal"
     compile "$name" "$work/$name.metal"
     cat > "$work/$name.mtlp-json" <<EOF
-{"pipelines": {"render_pipelines": [{"vertex_function": "vs_main", "fragment_function": "fs_uber",
+{"pipelines": {"render_pipelines": [{"vertex_function": "vs_stats", "fragment_function": "fs_uber",
   "color_attachments": [{"pixel_format": "RGBA8Unorm"}]}]}}
 EOF
     for arch in $archs; do
-        if ! xcrun metal-tt -arch "$arch" -o "$work/$name-$arch.bin" "$work/$name.mtlp-json" \
-                "$work/vs_interpreter.metallib" "$work/$name.metallib" 2> "$work/tt.log"; then
+        if ! xcrun -sdk iphoneos metal-tt -arch "$arch" -o "$work/$name-$arch.bin" \
+                "$work/$name.mtlp-json" "$work/$name.metallib" 2> "$work/tt.log"; then
             echo "$name $arch: metal-tt failed: $(head -c 400 "$work/tt.log")" | tee -a "$out/summary.txt"
             continue
         fi
