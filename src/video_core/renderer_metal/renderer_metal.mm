@@ -411,6 +411,47 @@ bool HasMask(const Layout::FramebufferLayout::Mirror& mirror) {
  * images of their own, and a thread of its own shows the newest finished one at the display's
  * pace, so the emulation is paced by the frame limiter, never by the display.
  */
+/// What the screen showed: how many refreshes apart new images appeared (1 is smooth), and
+/// images replaced before they were shown. Logged every 1,200 images.
+struct DisplayStats {
+    std::mutex mutex;
+    double last = 0.0;
+    std::array<u32, 4> gaps{}; ///< 1, 2, 3, 4+ refreshes
+    u32 not_shown = 0;
+    u32 replaced = 0;
+    u32 count = 0;
+
+    void Presented(double time) {
+        std::scoped_lock lock{mutex};
+        if (time <= 0.0) {
+            ++not_shown;
+            return;
+        }
+        if (last > 0.0) {
+            const int refreshes = static_cast<int>(std::lround((time - last) * 60.0));
+            ++gaps[std::clamp(refreshes, 1, 4) - 1];
+        }
+        last = time;
+        if (++count % 1200 == 0) {
+            LOG_INFO(Render, "Metal display: gaps {} {} {} {}, not shown {}, replaced {}", gaps[0],
+                     gaps[1], gaps[2], gaps[3], not_shown, replaced);
+            gaps = {};
+            not_shown = replaced = 0;
+        }
+    }
+};
+
+DisplayStats& Display() {
+    static DisplayStats stats;
+    return stats;
+}
+
+void WatchPresented(id<CAMetalDrawable> drawable) {
+    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+      Display().Presented(shown.presentedTime);
+    }];
+}
+
 struct Presenter {
     static constexpr int NumImages = 4;
     enum class Use { Free, Drawing, Ready, Showing };
@@ -428,6 +469,8 @@ struct Presenter {
         std::scoped_lock lock{mutex};
         if (newest >= 0 && uses[newest] == Use::Ready) {
             uses[newest] = Use::Free;
+            std::scoped_lock display_lock{Display().mutex};
+            ++Display().replaced;
         }
         uses[index] = Use::Ready;
         newest = index;
@@ -486,6 +529,7 @@ void PresentLoop(std::shared_ptr<Presenter> presenter, CAMetalLayer* layer,
                  destinationLevel:0
                 destinationOrigin:MTLOriginMake(0, 0, 0)];
             [blit endEncoding];
+            WatchPresented(drawable);
             [buffer presentDrawable:drawable];
             std::shared_ptr<Presenter> keep = presenter;
             [buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
@@ -1192,6 +1236,7 @@ void RendererMetal::SwapBuffers() {
             EncodePresent(s, encoder, window_layout, width, height, screens, render_window);
             s.scheduler.EndEncoding();
             if (drawable) {
+                WatchPresented(drawable);
                 [s.scheduler.CommandBuffer() presentDrawable:drawable];
             } else {
                 std::shared_ptr<Presenter> presenter = s.presenter;
