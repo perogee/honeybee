@@ -3,12 +3,14 @@
 // Refer to the license.txt file included.
 
 #include <cctype>
+#include <functional>
 #include <string_view>
 #include <fmt/format.h>
 #include "common/assert.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/pica/shader_setup.h"
 #include "video_core/shader/generator/glsl_shader_decompiler.h"
+#include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/msl_shader_defs.h"
 #include "video_core/shader/generator/msl_shader_gen.h"
 #include "video_core/shader/generator/shader_gen.h"
@@ -109,7 +111,166 @@ std::string AdaptProgram(const std::string& program) {
     return ReplaceCalls(ReplaceCalls(kept, "ivec2", "to_ivec2"), "vec2", "to_vec2");
 }
 
+/// The interpreter's data and vertex reads (GLSL's VSInterpreterBlock and VSFetchVertices).
+constexpr std::string_view InterpreterAccess = R"(
+device const uint* interp_data;
+device const uint* vertex_data;
+constant PicaUniforms* pica_uniforms;
+
+uint DataByte(uint word_base, uint index) {
+    return (interp_data[word_base + (index >> 2)] >> ((index & 3u) * 8u)) & 0xFFu;
+}
+uint EntryPoint() { return interp_data[0]; }
+uint CodeLength() { return interp_data[3]; }
+uint ReadSwizzle(uint index) { return interp_data[SWIZZLE_BASE + index]; }
+uint ReadCode(uint index) { return interp_data[CODE_BASE + index]; }
+uint OutputAttribute(uint reg) { return DataByte(4u, reg); }
+uint SemanticSource(uint slot) { return DataByte(8u, slot); }
+uint AttributeEntry(uint reg) { return interp_data[14] + reg * 2u; }
+vec4 FloatUniform(uint index) { return pica_uniforms->f[index]; }
+uvec4 IntUniform(uint index) { return pica_uniforms->i[index]; }
+uint BoolUniforms() { return pica_uniforms->b; }
+
+// Attributes can start at any byte.
+uint ReadVertexWord(uint address) {
+    uint word = vertex_data[address >> 2];
+    uint shift = (address & 3u) * 8u;
+    return shift == 0u ? word
+                       : (word >> shift) | (vertex_data[(address >> 2) + 1u] << (32u - shift));
+}
+
+vec4 FetchAttribute(uint reg, uint vtx) {
+    uint entry = AttributeEntry(reg);
+    uint format = interp_data[entry + 1u];
+    uint address = interp_data[entry] + (format & 0xFFFFu) * vtx;
+    uint type = (format >> 16) & 3u;
+    uint size = (format >> 18) & 7u;
+    vec4 value = vec4(0.0, 0.0, 0.0, 1.0);
+    if (type == 3u) { // FLOAT
+        for (uint i = 0u; i < size; ++i) {
+            value[i] = as_type<float>(ReadVertexWord(address + i * 4u));
+        }
+    } else if (type == 2u) { // SHORT
+        for (uint i = 0u; i < size; ++i) {
+            uint word = vertex_data[(address + i * 2u) >> 2];
+            value[i] = float(extract_bits(int(word), ((address + i * 2u) & 2u) * 8u, 16u));
+        }
+    } else {
+        for (uint i = 0u; i < size; ++i) {
+            uint word = vertex_data[(address + i) >> 2];
+            uint shift = ((address + i) & 3u) * 8u;
+            value[i] = type == 0u ? float(extract_bits(int(word), shift, 8u))
+                                  : float(extract_bits(word, shift, 8u));
+        }
+    }
+    return value;
+}
+)";
+
+/// Writes out the PICA's outputs (vtx_pos and the semantics) like the trivial vertex shader.
+std::string VertexOutputs(const std::function<std::string(VSOutputAttributes::Semantic)>& semantic) {
+    const auto vector = [&](std::initializer_list<VSOutputAttributes::Semantic> slots) {
+        std::string list;
+        for (const auto slot : slots) {
+            list += list.empty() ? "" : ", ";
+            list += semantic(slot);
+        }
+        return list;
+    };
+    using S = VSOutputAttributes::Semantic;
+    std::string out = fmt::format(
+        "    float4 vtx_pos = float4({});\n",
+        vector({S::POSITION_X, S::POSITION_Y, S::POSITION_Z, S::POSITION_W}));
+    out += R"(
+    float ndc_z = vtx_pos.z / vtx_pos.w;
+    if (ndc_z > 0.f && ndc_z < 0.000001f) {
+        vtx_pos.z = 0.f;
+    }
+    if (ndc_z < -1.f && ndc_z > -1.00001f) {
+        vtx_pos.z = -vtx_pos.w;
+    }
+    if (vs.flip_viewport != 0u) {
+        vtx_pos.y = -vtx_pos.y;
+    }
+    VertOut out;
+    float z = spvFAdd(spvFMul(vtx_pos.z, vs.depth_scale), spvFMul(vtx_pos.w, vs.depth_offset));
+    out.position = float4(vtx_pos.x, -vtx_pos.y, z, vtx_pos.w);
+    out.clip_distance[0] = -vtx_pos.z;
+    out.clip_distance[1] = vs.enable_clip1 != 0u ? dot(vs.clip_coef, vtx_pos) : 0.0;
+    out.clip_distance[2] = vtx_pos.z + vtx_pos.w;
+)";
+    out += fmt::format("    out.normquat = float4({});\n",
+                       vector({S::QUATERNION_X, S::QUATERNION_Y, S::QUATERNION_Z,
+                               S::QUATERNION_W}));
+    out += fmt::format("    out.primary_color = min(abs(float4({})), float4(1.0));\n",
+                       vector({S::COLOR_R, S::COLOR_G, S::COLOR_B, S::COLOR_A}));
+    out += fmt::format("    out.texcoord0 = float2({});\n",
+                       vector({S::TEXCOORD0_U, S::TEXCOORD0_V}));
+    out += fmt::format("    out.texcoord1 = float2({});\n",
+                       vector({S::TEXCOORD1_U, S::TEXCOORD1_V}));
+    out += fmt::format("    out.texcoord0_w = {};\n", semantic(S::TEXCOORD0_W));
+    out += fmt::format("    out.view = float3({});\n", vector({S::VIEW_X, S::VIEW_Y, S::VIEW_Z}));
+    out += fmt::format("    out.texcoord2 = float2({});\n",
+                       vector({S::TEXCOORD2_U, S::TEXCOORD2_V}));
+    out += "    return out;\n";
+    return out;
+}
+
+/// Replaces the one place of `from` in `text` (asserts there is one).
+std::string ReplaceOnce(std::string text, std::string_view from, std::string_view to) {
+    const std::size_t pos = text.find(from);
+    ASSERT_MSG(pos != std::string::npos && text.find(from, pos + 1) == std::string::npos,
+               "Metal interpreter: '{}' not found once", from);
+    text.replace(pos, from.size(), to);
+    return text;
+}
+
 } // Anonymous namespace
+
+std::string GenerateVertexInterpreterShader() {
+    // GLSL's interpreter core, made to fit in a struct and Metal's rules.
+    std::string core{GLSL::VertexInterpreterCode()};
+    core = ReplaceOnce(core, "const uint MAX_STEPS = 65536u;\n", "");
+    core = ReplaceOnce(core, "dot(vec3(sanitize_mul(src1, src2)), vec3(1.0))",
+                       "dot(sanitize_mul(src1, src2).xyz, vec3(1.0))");
+
+    std::string out{Prelude};
+    out += GlslCompat;
+    out += "constant uint SWIZZLE_BASE = 16u;\nconstant uint CODE_BASE = 144u;\n";
+    out += "constant uint MAX_STEPS = 65536u;\n\n";
+    out += "struct Interpreter {\n";
+    out += InterpreterAccess;
+    out += core;
+    out += "};\n\n";
+    out += fmt::format(
+        "vertex VertOut vs_main(uint vertex_index [[vertex_id]], "
+        "constant VSData& vs [[buffer({})]], constant PicaUniforms& pica [[buffer({})]], "
+        "device const uint* interp [[buffer({})]], device const uint* vertices [[buffer({})]]) {{\n",
+        Binding::VSUniforms, Binding::VSPicaUniforms, Binding::VSInterpData, Binding::VertexData);
+    out += R"(    Interpreter p;
+    p.interp_data = interp;
+    p.vertex_data = vertices;
+    p.pica_uniforms = &pica;
+    p.accurate_mul = (interp[1] & 1u) != 0u;
+    uint zero_w = interp[2];
+    for (uint i = 0u; i < 16u; ++i) {
+        p.reg_in[i] = p.FetchAttribute(i, vertex_index);
+        if (((zero_w >> i) & 1u) != 0u) {
+            p.reg_in[i].w = 0.0;
+        }
+        p.reg_tmp[i] = vec4(0.0, 0.0, 0.0, 1.0);
+        p.out_attr[i] = vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    p.cond_code = bool2(false);
+    p.address_registers = int3(0);
+    p.ExecShader();
+)";
+    out += VertexOutputs([](VSOutputAttributes::Semantic slot) {
+        return fmt::format("p.Semantic({}u)", static_cast<u32>(slot));
+    });
+    out += "}\n";
+    return out;
+}
 
 std::string GenerateVertexShader(const Pica::ShaderSetup& setup, const PicaVSConfig& config,
                                  const ExtraVSConfig& extra) {
@@ -176,15 +337,6 @@ std::string GenerateVertexShader(const Pica::ShaderSetup& setup, const PicaVSCon
         }
         return "1.0";
     };
-    const auto vector = [&](std::initializer_list<VSOutputAttributes::Semantic> slots) {
-        std::string list;
-        for (const auto slot : slots) {
-            list += list.empty() ? "" : ", ";
-            list += semantic(slot);
-        }
-        return list;
-    };
-
     out += fmt::format(
         "vertex VertOut vs_main(VertIn v [[stage_in]], constant VSData& vs [[buffer({})]], "
         "constant PicaUniforms& pica [[buffer({})]]) {{\n",
@@ -200,43 +352,8 @@ std::string GenerateVertexShader(const Pica::ShaderSetup& setup, const PicaVSCon
         }
     }
     out += "    p.exec_shader();\n";
-
-    using S = VSOutputAttributes::Semantic;
-    out += fmt::format("    float4 vtx_pos = float4({});\n",
-                       vector({S::POSITION_X, S::POSITION_Y, S::POSITION_Z, S::POSITION_W}));
-    // The rest as the trivial vertex shader does it.
-    out += R"(
-    float ndc_z = vtx_pos.z / vtx_pos.w;
-    if (ndc_z > 0.f && ndc_z < 0.000001f) {
-        vtx_pos.z = 0.f;
-    }
-    if (ndc_z < -1.f && ndc_z > -1.00001f) {
-        vtx_pos.z = -vtx_pos.w;
-    }
-    if (vs.flip_viewport != 0u) {
-        vtx_pos.y = -vtx_pos.y;
-    }
-    VertOut out;
-    float z = spvFAdd(spvFMul(vtx_pos.z, vs.depth_scale), spvFMul(vtx_pos.w, vs.depth_offset));
-    out.position = float4(vtx_pos.x, -vtx_pos.y, z, vtx_pos.w);
-    out.clip_distance[0] = -vtx_pos.z;
-    out.clip_distance[1] = vs.enable_clip1 != 0u ? dot(vs.clip_coef, vtx_pos) : 0.0;
-    out.clip_distance[2] = vtx_pos.z + vtx_pos.w;
-)";
-    out += fmt::format("    out.normquat = float4({});\n",
-                       vector({S::QUATERNION_X, S::QUATERNION_Y, S::QUATERNION_Z,
-                               S::QUATERNION_W}));
-    out += fmt::format("    out.primary_color = min(abs(float4({})), float4(1.0));\n",
-                       vector({S::COLOR_R, S::COLOR_G, S::COLOR_B, S::COLOR_A}));
-    out += fmt::format("    out.texcoord0 = float2({});\n",
-                       vector({S::TEXCOORD0_U, S::TEXCOORD0_V}));
-    out += fmt::format("    out.texcoord1 = float2({});\n",
-                       vector({S::TEXCOORD1_U, S::TEXCOORD1_V}));
-    out += fmt::format("    out.texcoord0_w = {};\n", semantic(S::TEXCOORD0_W));
-    out += fmt::format("    out.view = float3({});\n", vector({S::VIEW_X, S::VIEW_Y, S::VIEW_Z}));
-    out += fmt::format("    out.texcoord2 = float2({});\n",
-                       vector({S::TEXCOORD2_U, S::TEXCOORD2_V}));
-    out += "    return out;\n}\n";
+    out += VertexOutputs(semantic);
+    out += "}\n";
     return out;
 }
 

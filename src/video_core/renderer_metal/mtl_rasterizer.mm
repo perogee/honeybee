@@ -16,6 +16,7 @@
 #include "video_core/pica/pica_core.h"
 #include "video_core/pica_thread.h"
 #include "video_core/renderer_metal/mtl_rasterizer.h"
+#include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/msl_shader_gen.h"
 #include "video_core/texture/texture_decode.h"
 
@@ -180,21 +181,59 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
         lap.Lap(VideoCore::g_perf_counters.metal_vertex_ns);
         return false;
     }
-    if (!pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout)) {
-        LogCpuVertices("vertex shader not ready");
-        // Its shader is still compiling: the CPU runs the program this time.
+    const bool own_shader = pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout);
+    accelerated.interpreter = false;
+    // While its own shader (or pipeline) is being made, the interpreter runs the program.
+    if (!own_shader && !UseVertexInterpreter(layout)) {
+        LogCpuVertices("vertex shader and interpreter not ready");
         VideoCore::Bump(VideoCore::g_perf_counters.sw_fallback_draws);
+        pipeline_cache.UseTrivialVertexShader();
         return false;
     }
     SetupIndices(info, is_indexed);
     lap.Lap(VideoCore::g_perf_counters.metal_vertex_ns);
     accelerated.strip = regs.pipeline.triangle_topology == TriangleTopology::Strip;
     vs_pica_data.SetFromRegs(pica.vs_setup);
-    if (!Draw(true)) {
-        pipeline_cache.UseTrivialVertexShader();
-        return false;
+    bool drawn = Draw(true);
+    if (!drawn && own_shader && UseVertexInterpreter(layout)) {
+        drawn = Draw(true);
+    }
+    if (drawn && accelerated.interpreter) {
+        VideoCore::Bump(VideoCore::g_perf_counters.vs_interp_draws);
+    }
+    if (!drawn) {
+        LogCpuVertices("pipelines not ready");
+        VideoCore::Bump(VideoCore::g_perf_counters.sw_fallback_draws);
     }
     pipeline_cache.UseTrivialVertexShader();
+    return drawn;
+}
+
+bool RasterizerMetal::UseVertexInterpreter(const VertexLayout& layout) {
+    using namespace Pica::Shader::Generator;
+    const PicaVSConfig* config = pipeline_cache.UseVertexInterpreter();
+    if (!config) {
+        return false;
+    }
+    std::array<GLSL::VSInterpreterAttribute, 16> attributes{};
+    for (u32 reg = 0; reg < 16; ++reg) {
+        const auto& attribute = layout.attributes[reg];
+        attributes[reg] = {
+            .offset = accelerated.binding_offsets[attribute.binding] + attribute.offset,
+            .stride = layout.strides[attribute.binding],
+            .type = attribute.type,
+            .size = attribute.size,
+        };
+    }
+    constexpr u32 reserve = GLSL::VSInterpreterData::MaxWords * sizeof(u32);
+    const auto mapping = vertex_buffer.Map(reserve, 4);
+    const u32 words = GLSL::PackVertexInterpreterData(
+        pica.vs_setup, *config, 0, pipeline_cache.AccurateMul(),
+        std::span<u32>(reinterpret_cast<u32*>(mapping.data), GLSL::VSInterpreterData::MaxWords),
+        attributes);
+    vertex_buffer.Commit(words * sizeof(u32));
+    accelerated.interp_offset = mapping.offset;
+    accelerated.interpreter = true;
     return true;
 }
 
@@ -548,6 +587,14 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setVertexBytes:&vs_pica_data
                          length:sizeof(vs_pica_data)
                         atIndex:Binding::VSPicaUniforms];
+        if (accelerated.interpreter) {
+            [encoder setVertexBuffer:vertex_buffer.Handle()
+                              offset:accelerated.interp_offset
+                             atIndex:Binding::VSInterpData];
+            [encoder setVertexBuffer:vertex_buffer.Handle()
+                              offset:0
+                             atIndex:Binding::VertexData];
+        }
     } else {
         [encoder setVertexBuffer:vertex_buffer.Handle()
                           offset:vertex_offset

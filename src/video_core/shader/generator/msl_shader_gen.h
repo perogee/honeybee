@@ -28,6 +28,8 @@ namespace Binding {
 // Vertex buffers (vertex stage): the uniforms at 0, vertex data from VertexBuffers on.
 constexpr unsigned VSUniforms = 0;
 constexpr unsigned VSPicaUniforms = 1; ///< The PICA program's uniforms (VSPicaUniformData)
+constexpr unsigned VSInterpData = 2; ///< The vertex interpreter's GLSL::VSInterpreterData
+constexpr unsigned VertexData = 3;   ///< The vertex buffer, for the interpreter to read
 constexpr unsigned VertexBuffers = 16;
 // Fragment buffers
 constexpr unsigned FSUniforms = 0;
@@ -51,6 +53,13 @@ std::string GenerateTrivialVertexShader();
  */
 std::string GenerateVertexShader(const Pica::ShaderSetup& setup, const PicaVSConfig& config,
                                  const ExtraVSConfig& extra);
+
+/**
+ * The vertex interpreter ("vs_main"): runs any PICA vertex program, given as
+ * GLSL::PackVertexInterpreterData writes it (buffer VSInterpData), reading the vertices itself
+ * from buffer VertexData. It draws while a program's own shader compiles.
+ */
+std::string GenerateVertexInterpreterShader();
 
 /// Whether the fragment shader reads the color already in the framebuffer.
 bool ReadsDestination(const FSConfig& config, const Profile& profile);

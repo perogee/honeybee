@@ -6,6 +6,7 @@
 
 #include <span>
 #include <string>
+#include <string_view>
 #include "common/common_types.h"
 
 // High precision may or may not be supported in GLES3. If it isn't, use medium precision instead.
@@ -78,6 +79,10 @@ struct VSInterpreterAttribute {
  *                       vertex attributes, so that one pipeline fits every vertex layout.
  */
 std::string GenerateVertexInterpreterShader(bool use_clip_planes, bool fetch_vertices = false);
+
+/// The interpreter's core (ExecShader and Semantic over reg_in, reg_tmp and out_attr), which the
+/// Metal interpreter shares.
+std::string_view VertexInterpreterCode();
 
 /**
  * Writes what the vertex interpreter needs for one draw into `out` (at least

@@ -18,6 +18,7 @@
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/profile.h"
+#include "video_core/shader/generator/shader_gen.h"
 
 namespace Pica {
 struct ShaderSetup;
@@ -104,6 +105,17 @@ public:
      */
     bool UseProgrammableVertexShader(const Pica::RegsInternal& regs, Pica::ShaderSetup& setup,
                                      const VertexLayout& layout);
+
+    /**
+     * Selects the vertex interpreter, which runs the program UseProgrammableVertexShader was last
+     * given, reading the vertices itself. Its configuration, or null if the interpreter isn't
+     * there.
+     */
+    const Pica::Shader::Generator::PicaVSConfig* UseVertexInterpreter();
+
+    bool AccurateMul() const {
+        return profile.enable_accurate_mul != 0;
+    }
 
     /// Selects the vertex shader for vertices the CPU has processed.
     void UseTrivialVertexShader() {
@@ -199,6 +211,11 @@ private:
     std::unordered_map<u64, MTLVertexDescriptor*> vertex_layouts;
     u64 current_vs = 0;
     u64 current_layout = 0;
+    std::optional<Pica::Shader::Generator::PicaVSConfig> vs_config; ///< Of the last program
+    bool interpreter_prewarmed = false;
+
+    /// Starts the pipelines most draws will want with an ubershader and a vertex shader.
+    void PrewarmUber(u32 index, u64 vs_hash);
     bool async_shaders = false; ///< Vertex shaders compile in the background
     std::array<id<MTLFunction>, NumUbershaders> ubershaders;
     FragmentShader* current = nullptr;

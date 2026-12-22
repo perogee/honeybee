@@ -77,6 +77,8 @@ private:
     void SyncAndUploadLUTsLF();
     /// Copies the vertex data of a GPU-path draw and describes it; false if it can't be done.
     bool SetupVertexArray(const VertexArrayInfo& info, VertexLayout& layout);
+    /// Selects the vertex interpreter for the draw and writes its data; false if it isn't there.
+    bool UseVertexInterpreter(const VertexLayout& layout);
     /// Copies the indices as 16 bits, from the first vertex used, and makes fans lists.
     void SetupIndices(const VertexArrayInfo& info, bool is_indexed);
     bool Draw(bool accelerate);
@@ -102,6 +104,8 @@ private:
         u32 index_offset = 0;   ///< In vertex_buffer
         bool indexed = false;   ///< 16-bit indices at index_offset
         bool strip = false;
+        bool interpreter = false; ///< The vertex interpreter runs the program
+        u32 interp_offset = 0;    ///< Its data, in vertex_buffer
     };
     AcceleratedDraw accelerated{};
     Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};

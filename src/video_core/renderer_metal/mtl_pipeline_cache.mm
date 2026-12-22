@@ -24,6 +24,8 @@ using Pica::FramebufferRegs;
 
 /// fs_hash of the ubershaders' pipelines, plus the ubershader's index
 constexpr u64 UberHashBase = 0x55424552'00000000ULL;
+/// The vertex interpreter's place among the vertex shaders.
+constexpr u64 InterpreterHash = 0x494E5452'50000001ULL;
 
 MTLBlendOperation BlendOperation(FramebufferRegs::BlendEquation equation) {
     switch (equation) {
@@ -218,6 +220,9 @@ id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* na
 
 void PipelineCache::StartUbershaders() {
     using Pica::Shader::Generator::GLSL::UberVariant;
+    vertex_shaders[InterpreterHash].compiling = true;
+    CompileInBackground(InterpreterHash,
+                        Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(), true);
     for (u32 index = 0; index < NumUbershaders; ++index) {
         const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
             profile, static_cast<UberVariant>(index / 2), (index & 1) != 0);
@@ -276,25 +281,54 @@ void PipelineCache::CollectFinished() {
     for (auto& [hash, state] : built) {
         pipelines.insert_or_assign(hash, Pipeline{state, false});
     }
+    const auto interpreter = vertex_shaders.find(InterpreterHash);
+    const bool have_interpreter =
+        interpreter != vertex_shaders.end() && interpreter->second.function;
     for (auto& [index, function] : ubers) {
         ubershaders[index] = function;
         if (!function) {
             continue;
         }
-        // The pipelines most draws will want, so they're there when they do.
-        for (const auto depth : {VideoCore::PixelFormat::D24S8, VideoCore::PixelFormat::Invalid}) {
-            PipelineKey key{};
-            key.fs_hash = UberHashBase + index;
-            key.color = VideoCore::PixelFormat::RGBA8;
-            key.depth = depth;
-            key.write_mask = 0xF;
-            const u64 hash = Common::ComputeHash64(&key, sizeof(key));
-            if (!pipelines.contains(hash)) {
-                pipelines.emplace(hash, Pipeline{nil, true});
-                BuildInBackground(hash, Describe(function, key));
+        PrewarmUber(index, 0);
+        if (have_interpreter) {
+            PrewarmUber(index, InterpreterHash);
+        }
+    }
+    if (have_interpreter && !interpreter_prewarmed) {
+        interpreter_prewarmed = true;
+        for (u32 index = 0; index < NumUbershaders; ++index) {
+            if (ubershaders[index]) {
+                PrewarmUber(index, InterpreterHash);
             }
         }
     }
+}
+
+void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
+    // The pipelines most draws will want, so they're there when they do.
+    for (const auto depth : {VideoCore::PixelFormat::D24S8, VideoCore::PixelFormat::Invalid}) {
+        PipelineKey key{};
+        key.fs_hash = UberHashBase + index;
+        key.color = VideoCore::PixelFormat::RGBA8;
+        key.depth = depth;
+        key.write_mask = 0xF;
+        key.vs_hash = vs_hash;
+        const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+        if (!pipelines.contains(hash)) {
+            pipelines.emplace(hash, Pipeline{nil, true});
+            BuildInBackground(hash, Describe(ubershaders[index], key));
+        }
+    }
+}
+
+const Pica::Shader::Generator::PicaVSConfig* PipelineCache::UseVertexInterpreter() {
+    const auto it = vertex_shaders.find(InterpreterHash);
+    if (it == vertex_shaders.end() || !it->second.function || !vs_config) {
+        return nullptr;
+    }
+    current_vs = InterpreterHash;
+    current_layout = 0;
+    return &*vs_config;
 }
 
 void PipelineCache::CompileInBackground(u64 hash, const std::string& source, bool vertex) {
@@ -353,6 +387,7 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
         attribute.type = layout.attributes[i].type;
         attribute.size = layout.attributes[i].size;
     }
+    vs_config = config;
     const u64 hash = config.Hash();
     auto [it, is_new] = vertex_shaders.try_emplace(hash);
     VertexShader& shader = it->second;
@@ -472,7 +507,8 @@ MTLRenderPipelineDescriptor* PipelineCache::Describe(id<MTLFunction> fragment,
     desc.vertexDescriptor = vertex_descriptor;
     if (key.vs_hash != 0) {
         desc.vertexFunction = vertex_shaders.at(key.vs_hash).function;
-        desc.vertexDescriptor = vertex_layouts.at(key.layout_hash);
+        // The interpreter reads the vertices itself.
+        desc.vertexDescriptor = key.layout_hash ? vertex_layouts.at(key.layout_hash) : nil;
     }
     desc.fragmentFunction = fragment;
     desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;

@@ -864,6 +864,10 @@ static std::string GetInterpreterOutputSource(bool use_clip_planes) {
     return out;
 }
 
+std::string_view VertexInterpreterCode() {
+    return VSInterpreterCode;
+}
+
 std::string GenerateVertexInterpreterShader(bool use_clip_planes, bool fetch_vertices) {
     std::string out = "#extension GL_ARB_separate_shader_objects : enable\n";
     out += VSPicaUniformBlockDef;
