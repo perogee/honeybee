@@ -138,26 +138,19 @@ MTLColorWriteMask WriteMask(u8 pica_mask) {
 
 PipelineCache::PipelineCache(Device& device_)
     : device{device_}, finished{std::make_shared<Finished>()} {
-    // What MoltenVK told the Vulkan backend about these GPUs, so both draw the same.
-    profile = Pica::Shader::Profile{
-        .has_separable_shaders = true,
-        .has_clip_planes = true,
-        .has_geometry_shader = false,
-        .has_custom_border_color = false,
-        .has_fragment_shader_interlock = true,
-        .has_fragment_shader_barycentric = true,
-        .has_only_barycentric_coordinates = true,
-        .has_blend_minmax_factor = false,
-        .has_minus_one_to_one_range = false,
-        .has_logic_op = false,
-        .has_vertex_depth_range = true,
-        .has_hardware_scissor = true,
-        .is_vulkan = true,
-    };
+    profile = Libraries::MakeProfile();
+    if (const char* prebuilt = std::getenv("HONEYBEE_METAL_PREBUILT"); prebuilt && *prebuilt == '0') {
+        use_prebuilt = false;
+    }
 
     @autoreleasepool {
-        vertex_function =
-            Compile(Pica::Shader::Generator::MSL::GenerateTrivialVertexShader(), "vs_main");
+        const std::string trivial = Pica::Shader::Generator::MSL::GenerateTrivialVertexShader();
+        if (id<MTLLibrary> library = Prebuilt("vs_trivial", trivial)) {
+            vertex_function = [library newFunctionWithName:@"vs_main"];
+        }
+        if (!vertex_function) {
+            vertex_function = Compile(trivial, "vs_main");
+        }
 
         // RasterizerAccelerated::HardwareVertex
         constexpr std::array<MTLVertexFormat, 8> formats{
@@ -200,6 +193,7 @@ PipelineCache::PipelineCache(Device& device_)
     if (use_ubershaders) {
         StartUbershaders();
     }
+    LOG_INFO(Render, "Metal: {} prebuilt shader libraries", prebuilt_count);
 }
 
 PipelineCache::~PipelineCache() = default;
@@ -214,6 +208,33 @@ id<MTLLibrary> PipelineCache::CompileLibrary(const std::string& source) {
             LOG_ERROR(Render, "Metal: shader didn't compile: {}",
                       error.localizedDescription.UTF8String);
         }
+        return library;
+    }
+}
+
+id<MTLLibrary> PipelineCache::Prebuilt(const std::string& name, const std::string& source) {
+    if (!use_prebuilt) {
+        return nil;
+    }
+    @autoreleasepool {
+        NSString* base = [[[NSBundle mainBundle].resourcePath
+            stringByAppendingPathComponent:@"metal"] stringByAppendingPathComponent:@(name.c_str())];
+        NSString* hash = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".hash"]
+                                                   encoding:NSUTF8StringEncoding
+                                                      error:nil];
+        if (!hash || fmt::format("{:016x}", Libraries::SourceHash(source)) != hash.UTF8String) {
+            return nil; // Not there, or made from another source
+        }
+        NSError* error = nil;
+        id<MTLLibrary> library = [device.Get()
+            newLibraryWithURL:[NSURL fileURLWithPath:[base stringByAppendingString:@".metallib"]]
+                        error:&error];
+        if (!library) {
+            LOG_ERROR(Render, "Metal: prebuilt {} didn't load: {}", name,
+                      error ? error.localizedDescription.UTF8String : "");
+            return nil;
+        }
+        ++prebuilt_count;
         return library;
     }
 }
@@ -246,8 +267,12 @@ id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* na
 void PipelineCache::StartUbershaders() {
     using Pica::Shader::Generator::GLSL::UberVariant;
     for (u32 variant = 0; variant < NumUbershaders / 2 && use_bloom; ++variant) {
-        const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, static_cast<UberVariant>(variant), false, true, false);
+        const std::string source = Libraries::BloomLibrary(profile, variant);
+        if (id<MTLLibrary> library = Prebuilt(fmt::format("bloom_{}", variant), source)) {
+            std::scoped_lock lock{finished->mutex};
+            finished->bloom_libraries.emplace_back(variant, library);
+            continue;
+        }
         std::shared_ptr<Finished> shared = finished;
         @autoreleasepool {
             id<MTLDevice> dev = device.Get();
@@ -269,13 +294,22 @@ void PipelineCache::StartUbershaders() {
         }
     }
     vertex_shaders[InterpreterHash].compiling = true;
-    CompileInBackground(InterpreterHash,
-                        Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(), true);
+    const std::string interpreter = Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader();
+    id<MTLLibrary> interpreter_library = Prebuilt("vs_interpreter", interpreter);
+    if (id<MTLFunction> function = [interpreter_library newFunctionWithName:@"vs_main"]) {
+        std::scoped_lock lock{finished->mutex};
+        finished->vertex_shaders.emplace_back(InterpreterHash, function);
+    } else {
+        CompileInBackground(InterpreterHash, interpreter, true);
+    }
     for (u32 index = 0; index < NumUberFunctions; ++index) {
-        const bool depth_output = index < NumUbershaders;
-        const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, depth_output ? static_cast<UberVariant>(index / 2) : UberVariant::General,
-            (index & 1) != 0, false, depth_output, index == ShadowUbershader);
+        const std::string source = Libraries::Ubershader(profile, index);
+        id<MTLLibrary> library = Prebuilt(fmt::format("uber_{}", index), source);
+        if (id<MTLFunction> function = [library newFunctionWithName:@"fs_uber"]) {
+            std::scoped_lock lock{finished->mutex};
+            finished->ubershaders.emplace_back(index, function);
+            continue;
+        }
         std::shared_ptr<Finished> shared = finished;
         @autoreleasepool {
             id<MTLDevice> dev = device.Get();

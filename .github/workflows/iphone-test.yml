@@ -116,10 +116,16 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: app-${{ github.run_id }}
 
+      # Ahead of time, so the app doesn't compile them at every start (it still can, if this fails).
+      - name: Metal libraries
+        continue-on-error: true
+        run: bash tools/metal-libraries/build.sh "$RUNNER_TEMP/metal"
+
       - name: Package
         run: |
           mkdir -p out/Payload
           cp -R "$(find build/bin -name Honeybee.app -maxdepth 3 | head -1)" out/Payload/
+          if [ -d "$RUNNER_TEMP/metal" ]; then cp -R "$RUNNER_TEMP/metal" out/Payload/Honeybee.app/metal; fi
           plutil -lint out/Payload/Honeybee.app/Info.plist
           codesign --force --sign - out/Payload/Honeybee.app
           ls -la out/Payload/Honeybee.app

@@ -17,6 +17,7 @@
 #include "video_core/pica/regs_internal.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/renderer_metal/mtl_common.h"
+#include "video_core/renderer_metal/mtl_libraries.h"
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/profile.h"
@@ -188,6 +189,8 @@ private:
     /// and without self-blending), and the one for shadow rendering.
     static constexpr u32 NumUberFunctions = NumUbershaders + 3;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
+    static_assert(NumUberFunctions == Libraries::NumUbershaders &&
+                  ShadowUbershader == Libraries::ShadowUbershader);
 
     id<MTLFunction> Compile(const std::string& source, const char* name);
     id<MTLLibrary> CompileLibrary(const std::string& source);
@@ -201,6 +204,11 @@ private:
     void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc);
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
     bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function) const;
+    /// The library the build compiled from this source ahead of time, or nil.
+    id<MTLLibrary> Prebuilt(const std::string& name, const std::string& source);
+    bool use_prebuilt = true; ///< HONEYBEE_METAL_PREBUILT=0: compiles every library at startup
+    u32 prebuilt_count = 0;
+
     void LogUberDraw(const PipelineKey& key, const PipelineKey& uber_key) const;
     /// The ubershader's pipeline; if it isn't made yet, made now, or with wait false started in
     /// the background (nil until it's done).
