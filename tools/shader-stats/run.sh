@@ -6,7 +6,9 @@
 # Compiles the Metal ubershaders for Apple GPUs ahead of time and disassembles them, to see what
 # the shader compiler made of them: registers, instructions, spills. Run from the repository on a
 # Mac with Xcode: tools/shader-stats/run.sh <output folder>
-#   SHADER_DEFINES  comma-separated defines added to every ubershader (optional)
+#   SHADER_DEFINES  comma-separated defines added to every ubershader (optional); several
+#                   sets to compare are separated by semicolons, each optionally named
+#                   name=DEF1,DEF2 (e.g. "base=;nolight=EXP_NO_LIGHTING")
 #   SHADER_ARCHS    GPUs to compile for (default: M2 and A15)
 #   SHADER_INDICES  ubershader indices to compile (default: all)
 set -euo pipefail
@@ -31,11 +33,6 @@ clang++ -std=c++20 -O1 -DFMT_HEADER_ONLY -DXXH_INLINE_ALL -w -Wno-invalid-specia
 mkdir -p "$work/src"
 "$work/tool" "$work/src"
 
-defines=""
-IFS=',' read -ra list <<< "${SHADER_DEFINES:-}"
-for define in ${list[@]+"${list[@]}"}; do
-    [ -n "$define" ] && defines+="#define $define"$'\n'
-done
 echo "Defines: ${SHADER_DEFINES:-none}" > "$out/summary.txt"
 
 compile() { # <name> <source>
@@ -47,9 +44,26 @@ compile() { # <name> <source>
 # its own inputs (the varyings' values don't change the fragment shader's code).
 stub=$'\nvertex FragIn vs_stats() { FragIn out = {}; return out; }\n'
 
+if [ -z "${SHADER_DEFINES:-}" ]; then
+    sets=("")
+else
+    IFS=';' read -ra sets <<< "$SHADER_DEFINES"
+fi
+for set in "${sets[@]}"; do
+label=""
+list_text=$set
+if [[ "$set" == *=* ]]; then
+    label=${set%%=*}
+    list_text=${set#*=}
+fi
+defines=""
+IFS=',' read -ra list <<< "$list_text"
+for define in ${list[@]+"${list[@]}"}; do
+    [ -n "$define" ] && defines+="#define $define"$'\n'
+done
 for source in "$work"/src/uber_*.metal; do
-    name=$(basename "$source" .metal)
-    index=${name#uber_}
+    name=$(basename "$source" .metal)${label:+-$label}
+    index=$(basename "$source" .metal); index=${index#uber_}
     if [ -n "${SHADER_INDICES:-}" ] && [[ " $SHADER_INDICES " != *" $index "* ]]; then
         continue
     fi
@@ -68,4 +82,5 @@ EOF
         python3 "$work/applegpu/compiler_explorer.py" "$work/$name-$arch.bin" > "$out/$name-$arch.txt" 2>&1 || true
         python3 tools/shader-stats/summarize.py "$name $arch" "$out/$name-$arch.txt" | tee -a "$out/summary.txt"
     done
+done
 done
