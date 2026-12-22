@@ -560,6 +560,9 @@ void ComputeLighting(thread const Ctx& c, thread St& s) {
         }
 
         float spot_atten = 1.0;
+#ifdef EXP_NO_ATTEN
+        flags &= ~3;
+#endif
         if ((flags & 2) != 0 && u_lut[LUT_SP].x != 0) {
             spot_atten = LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, SAMPLER_SP + num, num);
         }
@@ -577,6 +580,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s) {
         }
 
         float d0_lut_value = 1.0;
+#ifndef EXP_NO_SPEC
         if (u_lut[LUT_D0].x != 0) {
             d0_lut_value = LutScale(c, LUT_D0) * LightingLutValue(c, l, LUT_D0, SAMPLER_D0, num);
         }
@@ -607,6 +611,9 @@ void ComputeLighting(thread const Ctx& c, thread St& s) {
         if ((flags & 8) != 0) {
             specular_1 *= geo_factor;
         }
+#else
+        vec3 specular_0 = vec3(0.0), specular_1 = vec3(0.0);
+#endif
 
         if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
             float value = LutScale(c, LUT_FR) * LightingLutValue(c, l, LUT_FR, SAMPLER_FR, num);
@@ -1012,6 +1019,11 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     // Sample every texture unit the configuration uses up front, in uniform control flow.
     int texel_mask = u_tex2.w;
+#if !defined(UNLIT) && !defined(EXP_NO_LIGHTING) && defined(EXP_LIGHT_FIRST)
+    if (u_light[0].x != 0) { // Measuring only: wrong with bump maps and shadows
+        ComputeLighting(c, s);
+    }
+#endif
     vec2 duv0 = max(abs(dfdx(texcoord0)), abs(dfdy(texcoord0)));
     vec2 duv1 = max(abs(dfdx(texcoord1)), abs(dfdy(texcoord1)));
     vec2 uv2 = u_tex.y != 0 ? texcoord1 : texcoord2;
@@ -1029,12 +1041,10 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     s.texel3 = ((texel_mask & 8) != 0 && u_tex2.z != 0) ? ProcTex(c) : vec4(0.0);
 #endif
 
-#ifndef UNLIT
-#ifndef EXP_NO_LIGHTING
+#if !defined(UNLIT) && !defined(EXP_NO_LIGHTING) && !defined(EXP_LIGHT_FIRST)
     if (u_light[0].x != 0) {
         ComputeLighting(c, s);
     }
-#endif
 #endif
 
     s.next_combiner_buffer = tev_combiner_buffer_color;
