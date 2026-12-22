@@ -70,6 +70,12 @@ jobs:
         with:
           path: moltenvk
           key: ${{ steps.moltenvk.outputs.cache-primary-key }}
+      # For building on another Mac without building MoltenVK again.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: moltenvk
+          path: moltenvk/libMoltenVK.a
+          retention-days: 7
 
       - uses: actions/cache/restore@v5
         with:
