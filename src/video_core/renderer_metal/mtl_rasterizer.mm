@@ -486,6 +486,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     pipeline_cache.SetBlendState(pipeline_key, regs.framebuffer.output_merger.logic_op);
     id<MTLRenderPipelineState> pipeline = pipeline_cache.GetPipeline(pipeline_key);
     if (!pipeline) {
+        lap.Lap(counters.metal_shader_ns);
         return false;
     }
     DepthStencilKey ds_key = ds;

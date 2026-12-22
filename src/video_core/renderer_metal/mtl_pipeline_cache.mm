@@ -27,6 +27,13 @@ constexpr u64 UberHashBase = 0x55424552'00000000ULL;
 /// The vertex interpreter's place among the vertex shaders.
 constexpr u64 InterpreterHash = 0x494E5452'50000001ULL;
 
+/// Where background compiles are started from: Metal's calls that take a completion handler can
+/// still block their caller while its compiler is busy, and the drawing thread must never wait.
+dispatch_queue_t BackgroundQueue() {
+    static dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    return queue;
+}
+
 MTLBlendOperation BlendOperation(FramebufferRegs::BlendEquation equation) {
     switch (equation) {
     case FramebufferRegs::BlendEquation::Add:
@@ -228,8 +235,12 @@ void PipelineCache::StartUbershaders() {
             profile, static_cast<UberVariant>(variant), false, true);
         std::shared_ptr<Finished> shared = finished;
         @autoreleasepool {
-            [device.Get() newLibraryWithSource:@(source.c_str())
-                                       options:CompileOptions()
+            id<MTLDevice> dev = device.Get();
+            NSString* text = @(source.c_str());
+            MTLCompileOptions* options = CompileOptions();
+            dispatch_async(BackgroundQueue(), ^{
+              [dev newLibraryWithSource:text
+                                       options:options
                              completionHandler:^(id<MTLLibrary> library, NSError* error) {
                                if (!library) {
                                    LOG_ERROR(Render, "Metal: Bloom library {} didn't compile: {}",
@@ -239,6 +250,7 @@ void PipelineCache::StartUbershaders() {
                                std::scoped_lock lock{shared->mutex};
                                shared->bloom_libraries.emplace_back(variant, library);
                              }];
+            });
         }
     }
     vertex_shaders[InterpreterHash].compiling = true;
@@ -249,9 +261,12 @@ void PipelineCache::StartUbershaders() {
             profile, static_cast<UberVariant>(index / 2), (index & 1) != 0);
         std::shared_ptr<Finished> shared = finished;
         @autoreleasepool {
-            [device.Get()
-                newLibraryWithSource:@(source.c_str())
-                             options:CompileOptions()
+            id<MTLDevice> dev = device.Get();
+            NSString* text = @(source.c_str());
+            MTLCompileOptions* options = CompileOptions();
+            dispatch_async(BackgroundQueue(), ^{
+              [dev newLibraryWithSource:text
+                             options:options
                    completionHandler:^(id<MTLLibrary> library, NSError* error) {
                      id<MTLFunction> function =
                          library ? [library newFunctionWithName:@"fs_uber"] : nil;
@@ -262,6 +277,7 @@ void PipelineCache::StartUbershaders() {
                      std::scoped_lock lock{shared->mutex};
                      shared->ubershaders.emplace_back(index, function);
                    }];
+            });
         }
     }
 }
@@ -377,8 +393,12 @@ const Pica::Shader::Generator::PicaVSConfig* PipelineCache::UseVertexInterpreter
 void PipelineCache::CompileInBackground(u64 hash, const std::string& source, bool vertex) {
     std::shared_ptr<Finished> shared = finished;
     @autoreleasepool {
-        [device.Get() newLibraryWithSource:@(source.c_str())
-                                   options:CompileOptions()
+        id<MTLDevice> dev = device.Get();
+        NSString* text = @(source.c_str());
+        MTLCompileOptions* options = CompileOptions();
+        dispatch_async(BackgroundQueue(), ^{
+          [dev newLibraryWithSource:text
+                                   options:options
                          completionHandler:^(id<MTLLibrary> library, NSError* error) {
                            id<MTLFunction> function =
                                library ? [library newFunctionWithName:vertex ? @"vs_main"
@@ -392,6 +412,7 @@ void PipelineCache::CompileInBackground(u64 hash, const std::string& source, boo
                            (vertex ? shared->vertex_shaders : shared->shaders)
                                .emplace_back(hash, function);
                          }];
+        });
     }
 }
 
@@ -551,7 +572,8 @@ void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shade
         MTLFunctionDescriptor* desc = [MTLFunctionDescriptor functionDescriptor];
         desc.name = @"fs_uber";
         desc.constantValues = values;
-        [library newFunctionWithDescriptor:desc
+        dispatch_async(BackgroundQueue(), ^{
+          [library newFunctionWithDescriptor:desc
                          completionHandler:^(id<MTLFunction> function, NSError* error) {
                            if (!function) {
                                LOG_ERROR(Render, "Metal: Bloom shader {:016x} failed: {}", hash,
@@ -560,6 +582,7 @@ void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shade
                            std::scoped_lock lock{shared->mutex};
                            shared->shaders.emplace_back(hash, function);
                          }];
+        });
     }
 }
 
@@ -626,7 +649,9 @@ id<MTLRenderPipelineState> PipelineCache::BuildNow(MTLRenderPipelineDescriptor* 
 
 void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc) {
     std::shared_ptr<Finished> shared = finished;
-    [device.Get() newRenderPipelineStateWithDescriptor:desc
+    id<MTLDevice> dev = device.Get();
+    dispatch_async(BackgroundQueue(), ^{
+      [dev newRenderPipelineStateWithDescriptor:desc
                                      completionHandler:^(id<MTLRenderPipelineState> state,
                                                          NSError* error) {
                                        if (!state) {
@@ -637,6 +662,7 @@ void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* des
                                        std::scoped_lock lock{shared->mutex};
                                        shared->pipelines.emplace_back(hash, state);
                                      }];
+    });
 }
 
 bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
