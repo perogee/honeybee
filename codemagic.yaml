@@ -57,11 +57,13 @@ workflows:
           command -v ccache >/dev/null || brew install ccache
       - name: Configure
         script: |
+          unset SDKROOT
           cmake -S . -B build -GNinja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_C_FLAGS=-DIOS \
             -DCMAKE_CXX_FLAGS=-DIOS \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
