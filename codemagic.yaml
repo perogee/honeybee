@@ -52,7 +52,11 @@ workflows:
       - name: Metal compiler
         script: |
           xcrun -sdk iphoneos metal --version && exit 0
-          xcodebuild -downloadComponent MetalToolchain || true
+          # Apple's catalog sometimes fails to answer: try a few times.
+          for attempt in 1 2 3; do
+            xcodebuild -downloadComponent MetalToolchain && break
+            sleep 20
+          done
           for i in $(seq 1 24); do
             xcrun -sdk iphoneos metal --version && exit 0
             sleep 5
@@ -128,7 +132,11 @@ workflows:
       - name: Metal compiler
         script: |
           xcrun -sdk iphoneos metal --version && exit 0
-          xcodebuild -downloadComponent MetalToolchain || true
+          # Apple's catalog sometimes fails to answer: try a few times.
+          for attempt in 1 2 3; do
+            xcodebuild -downloadComponent MetalToolchain && break
+            sleep 20
+          done
           for i in $(seq 1 24); do
             xcrun -sdk iphoneos metal --version && exit 0
             sleep 5
