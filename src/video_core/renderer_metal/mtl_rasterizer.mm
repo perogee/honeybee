@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #include <bit>
 #include <cstdlib>
 #include <cstring>
@@ -96,6 +97,19 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
       texture_lf_buffer{device_, scheduler_, TextureBufferSize, "Lighting tables"} {
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
     scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) { bound_pass = ~0ULL; });
+    if (pipeline_cache.LutFiltered()) {
+        @autoreleasepool {
+            MTLTextureDescriptor* desc = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm
+                                             width:256
+                                            height:Pica::LightingRegs::NumLightingSampler * 2
+                                         mipmapped:NO];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageShaderRead;
+            lut_texture = [device.Get() newTextureWithDescriptor:desc];
+            lut_texture.label = @"Lighting tables (filtered)";
+        }
+    }
 }
 
 RasterizerMetal::~RasterizerMetal() {
@@ -646,6 +660,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
     [encoder setFragmentBytes:&fs_data length:sizeof(fs_data) atIndex:Binding::FSUniforms];
     [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
+    if (lut_texture) {
+        [encoder setFragmentTexture:lut_texture atIndex:Binding::LutTexture];
+    }
     [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRG];
     [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
     if (pipeline_cache.UsingUbershader()) {
@@ -769,7 +786,10 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
 void RasterizerMetal::SyncAndUploadLUTsLF() {
     constexpr std::size_t max_size =
         sizeof(Common::Vec2f) * 256 * Pica::LightingRegs::NumLightingSampler +
-        sizeof(Common::Vec2f) * 128; // fog
+        sizeof(Common::Vec2f) * 128 + // fog
+        sizeof(u16) * 512 * Pica::LightingRegs::NumLightingSampler; // filtered rows
+    std::array<std::pair<u32, u32>, Pica::LightingRegs::NumLightingSampler> rows; // offset, table
+    u32 row_count = 0;
 
     if (!pica.lighting.lut_dirty && !pica.fog.lut_dirty) {
         return;
@@ -794,6 +814,19 @@ void RasterizerMetal::SyncAndUploadLUTsLF() {
         fs_data.lighting_lut_offset[index / 4][index % 4] =
             static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
         bytes_used += source_lut.size() * sizeof(Common::Vec2f);
+
+        if (lut_texture) {
+            u16* row = reinterpret_cast<u16*>(buffer + bytes_used);
+            const auto unorm = [](float value) {
+                return static_cast<u16>(std::clamp(value, 0.0f, 1.0f) * 65535.0f + 0.5f);
+            };
+            for (u32 i = 0; i < 256; i++) {
+                row[i] = unorm(source_lut[i].ToFloat());
+                row[256 + i] = unorm(source_lut[(i + 128) & 255].ToFloat()); // From -128
+            }
+            rows[row_count++] = {static_cast<u32>(offset + bytes_used), index};
+            bytes_used += 512 * sizeof(u16);
+        }
     }
 
     if (pica.fog.lut_dirty) {
@@ -807,6 +840,21 @@ void RasterizerMetal::SyncAndUploadLUTsLF() {
     }
 
     texture_lf_buffer.Commit(static_cast<u32>(bytes_used));
+
+    if (row_count != 0) {
+        id<MTLBlitCommandEncoder> blit = scheduler.BlitEncoder();
+        for (u32 i = 0; i < row_count; ++i) {
+            [blit copyFromBuffer:texture_lf_buffer.Handle()
+                       sourceOffset:rows[i].first
+                  sourceBytesPerRow:256 * sizeof(u16)
+                sourceBytesPerImage:512 * sizeof(u16)
+                         sourceSize:MTLSizeMake(256, 2, 1)
+                          toTexture:lut_texture
+                   destinationSlice:0
+                   destinationLevel:0
+                  destinationOrigin:MTLOriginMake(0, rows[i].second * 2, 0)];
+        }
+    }
 }
 
 void RasterizerMetal::SyncAndUploadLUTs() {

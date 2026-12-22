@@ -43,6 +43,7 @@ constexpr unsigned TextureCube = 3;
 constexpr unsigned ShadowCubeFaces = 4; ///< 4 to 9
 constexpr unsigned ShadowTexture = 10;
 constexpr unsigned ShadowBuffer = 11;
+constexpr unsigned LutTexture = 12; ///< HONEYBEE_METAL_LUT_FILTERED=1: the lighting tables
 } // namespace Binding
 
 /// The vertex shader for vertices the CPU has processed (RasterizerAccelerated::HardwareVertex).

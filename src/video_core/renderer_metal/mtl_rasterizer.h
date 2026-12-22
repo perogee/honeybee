@@ -94,6 +94,10 @@ private:
     StreamBuffer texture_buffer;    ///< Proctex tables
     StreamBuffer texture_lf_buffer; ///< Lighting and fog tables
 
+    /// HONEYBEE_METAL_LUT_FILTERED=1: the lighting tables also in a texture, for the ubershaders
+    /// and Bloom to read with the GPU's filtering. Two rows a table: unsigned, then signed order.
+    id<MTLTexture> lut_texture;
+
     DrawState state{};
 
     /// The GPU path's draw: where its vertex data is, and how to draw it.

@@ -183,6 +183,13 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* general = std::getenv("HONEYBEE_METAL_UBER_GENERAL"); general && *general == '1') {
         uber_general = true;
     }
+    if (const char* filtered = std::getenv("HONEYBEE_METAL_LUT_FILTERED"); filtered && *filtered == '1') {
+        lut_filtered = true;
+        uber_defines += "#define LUT_FILTERED\n";
+    }
+    if (const char* light_half = std::getenv("HONEYBEE_METAL_LIGHT_HALF"); light_half && *light_half == '1') {
+        uber_defines += "#define LIGHT_HALF\n";
+    }
     if (const char* defines = std::getenv("HONEYBEE_METAL_UBER_DEFINES")) {
         std::string list = defines;
         for (std::size_t start = 0; start < list.size();) {

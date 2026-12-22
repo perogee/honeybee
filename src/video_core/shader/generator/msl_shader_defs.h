@@ -111,6 +111,9 @@ struct Ctx {
     constant FSData* fs;
     constant UberCfg* u;          // Ubershader only
     constant UberLight* lights;   // Ubershader only, without function constants
+#if defined(LUT_FILTERED) && !defined(UNLIT)
+    texture2d<float> lut_tex;     // Ubershader only, HONEYBEE_METAL_LUT_FILTERED=1
+#endif
     const device float2* lut_lf;
     const device float2* lut_rg;
     const device float4* lut_rgba;

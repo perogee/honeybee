@@ -168,6 +168,12 @@ public:
         return (current->bloom ? 101 : 100) + (current->config.lighting.enable ? 10 : 0);
     }
 
+    /// HONEYBEE_METAL_LUT_FILTERED=1: the ubershaders and Bloom read the lighting tables from a
+    /// texture with the GPU's filtering (for comparisons; not exact).
+    bool LutFiltered() const {
+        return lut_filtered;
+    }
+
     /// Whether GetPipeline gave the ubershader's pipeline, which needs UberConfig().
     bool UsingUbershader() const {
         return using_ubershader;
@@ -288,6 +294,7 @@ private:
     bool uber_general = false; ///< HONEYBEE_METAL_UBER_GENERAL=1: the General variant when it can
     bool uber_log = false;     ///< HONEYBEE_METAL_UBER_LOG=1: logs each new ubershader draw setup
     bool timing_setups = false; ///< HONEYBEE_METAL_DRAW_TIMING=2: lit draws tagged by setup
+    bool lut_filtered = false;
     std::unordered_set<u64> uber_logged;
     bool using_ubershader = false;
     u32 last_uber_index = 0;
