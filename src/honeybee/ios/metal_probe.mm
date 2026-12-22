@@ -226,7 +226,7 @@ void ProbeMetal4(id<MTLDevice> device, NSString* folder) {
 
     auto* options = [[MTLCompileOptions alloc] init];
     auto library = [&](NSString* source, bool undefined) -> id<MTLLibrary> {
-        auto* desc = [[MTLLibraryDescriptor alloc] init];
+        auto* desc = [[MTL4LibraryDescriptor alloc] init];
         desc.source = source;
         options.allowReferencingUndefinedSymbols = undefined;
         desc.options = options;
