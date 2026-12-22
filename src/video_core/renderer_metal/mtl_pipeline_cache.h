@@ -181,7 +181,9 @@ private:
     void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc);
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
     bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function) const;
-    id<MTLRenderPipelineState> GetUberPipeline(const PipelineKey& key);
+    /// The ubershader's pipeline; if it isn't made yet, made now, or with wait false started in
+    /// the background (nil until it's done).
+    id<MTLRenderPipelineState> GetUberPipeline(const PipelineKey& key, bool wait);
     /// Compiles the selected shader and its pipeline now, while the game waits.
     id<MTLRenderPipelineState> WaitForShader(PipelineKey key);
 

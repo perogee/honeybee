@@ -548,18 +548,25 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     return true;
 }
 
-id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key) {
+id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key, bool wait) {
     PipelineKey uber_key;
     id<MTLFunction> function;
     if (!UberKey(key, uber_key, function)) {
         return nil;
     }
     const u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
-    if (const auto it = pipelines.find(hash); it != pipelines.end() && it->second.state) {
-        return it->second.state;
+    if (const auto it = pipelines.find(hash); it != pipelines.end()) {
+        if (it->second.state || (it->second.building && !wait)) {
+            return it->second.state;
+        }
     }
-    // Its first draw with these formats: made now (far quicker than compiling a shader).
     @autoreleasepool {
+        if (!wait) {
+            pipelines.insert_or_assign(hash, Pipeline{nil, true});
+            BuildInBackground(hash, Describe(function, uber_key));
+            return nil;
+        }
+        // Its first draw with these formats: made now (far quicker than compiling a shader).
         id<MTLRenderPipelineState> state = BuildNow(Describe(function, uber_key));
         pipelines.insert_or_assign(hash, Pipeline{state, false});
         return state;
@@ -604,6 +611,9 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
         return nil;
     }
     FragmentShader& shader = *current;
+    // A draw with its vertex program on the GPU never waits for a pipeline: until its pipeline
+    // is made, its vertices go through the CPU, with pipelines that are there already.
+    const bool wait = key.vs_hash == 0 || !async_shaders;
     if (shader.function) {
         PipelineKey own = key;
         own.fs_hash = current_hash;
@@ -615,7 +625,7 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
         if (it == pipelines.end()) {
             @autoreleasepool {
                 MTLRenderPipelineDescriptor* desc = Describe(shader.function, own);
-                if (!shader.uber_compatible) {
+                if (!shader.uber_compatible && wait) {
                     id<MTLRenderPipelineState> state = BuildNow(desc);
                     pipelines.emplace(hash, Pipeline{state, false});
                     return state;
@@ -628,12 +638,15 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
         return nil;
     }
     if (shader.uber_compatible) {
-        if (id<MTLRenderPipelineState> state = GetUberPipeline(key)) {
+        if (id<MTLRenderPipelineState> state = GetUberPipeline(key, wait)) {
             using_ubershader = true;
             uber_config = shader.uber;
             uber_config.fb2[2] = self_blend_state;
             return state;
         }
+    }
+    if (!wait) {
+        return nil;
     }
     return WaitForShader(key);
 }
