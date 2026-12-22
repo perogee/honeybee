@@ -6,6 +6,7 @@
 #include <thread>
 #include "common/alignment.h"
 #include "common/assert.h"
+#include "video_core/perf_counters.h"
 #include "video_core/renderer_metal/mtl_common.h"
 
 namespace Metal {
@@ -96,6 +97,11 @@ id<MTLCommandBuffer> Scheduler::CommandBuffer() {
               u64 known = done->load(std::memory_order_relaxed);
               while (known < tick &&
                      !done->compare_exchange_weak(known, tick, std::memory_order_release)) {
+              }
+              if (buffer.GPUEndTime > buffer.GPUStartTime) {
+                  VideoCore::Bump(VideoCore::g_perf_counters.gpu_us,
+                                  static_cast<u64>((buffer.GPUEndTime - buffer.GPUStartTime) *
+                                                   1e6));
               }
               if (buffer.status == MTLCommandBufferStatusError) {
                   LOG_ERROR(Render, "Metal: GPU work failed: {}",
@@ -212,6 +218,7 @@ id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder() {
 }
 
 id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass) {
+    VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
     EndEncoding();
     EncodePendingClears(pass);
     @autoreleasepool {
@@ -240,6 +247,7 @@ void Scheduler::Flush() {
 
 void Scheduler::Finish() {
     Flush();
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
     @autoreleasepool {
         [last_committed waitUntilCompleted];
     }
@@ -252,6 +260,7 @@ void Scheduler::Wait(u64 tick) {
     if (tick >= current_tick) {
         Flush();
     }
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
     // Ends with the last buffer handed over, which is at least this one.
     while (!IsFree(tick)) {
         @autoreleasepool {

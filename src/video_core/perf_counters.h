@@ -82,6 +82,12 @@ struct PerfCounters {
     std::atomic<u64> metal_constants_us{0};
     std::atomic<u64> metal_gpu_code_us{0};
     std::atomic<u64> metal_sources{0}; ///< Source codes compiled
+    /// Native Metal renderer, the parts of a draw (ns): framebuffer and textures, shader and
+    /// pipeline, encoding, and copying the vertex data on the GPU path.
+    std::atomic<u64> metal_setup_ns{0};
+    std::atomic<u64> metal_shader_ns{0};
+    std::atomic<u64> metal_encode_ns{0};
+    std::atomic<u64> metal_vertex_ns{0};
     /// GPU->CPU surface downloads (each one waits for the GPU to go idle).
     std::atomic<u64> surface_downloads{0};
     /// Surfaces filled on the GPU from one at the same address with another stride.
@@ -213,6 +219,10 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(metal_constants_us);
     HONEYBEE_PERF_COUNTER(metal_gpu_code_us);
     HONEYBEE_PERF_COUNTER(metal_sources);
+    HONEYBEE_PERF_COUNTER(metal_setup_ns);
+    HONEYBEE_PERF_COUNTER(metal_shader_ns);
+    HONEYBEE_PERF_COUNTER(metal_encode_ns);
+    HONEYBEE_PERF_COUNTER(metal_vertex_ns);
     HONEYBEE_PERF_COUNTER(surface_downloads);
     HONEYBEE_PERF_COUNTER(stride_copies);
     HONEYBEE_PERF_COUNTER(draws);
@@ -284,6 +294,21 @@ bool PerfLogEnabled();
 inline void Bump(std::atomic<u64>& counter, u64 amount = 1) {
     counter.fetch_add(amount, std::memory_order_relaxed);
 }
+
+/// Adds the time since the last call, in nanoseconds, to a counter (for parts of a function).
+class PerfLap {
+public:
+    PerfLap() : last{std::chrono::steady_clock::now()} {}
+    void Lap(std::atomic<u64>& counter) {
+        const auto now = std::chrono::steady_clock::now();
+        Bump(counter, static_cast<u64>(
+                          std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count()));
+        last = now;
+    }
+
+private:
+    std::chrono::steady_clock::time_point last;
+};
 
 /// Adds the lifetime of the scope, in microseconds, to a counter.
 class ScopedPerfTimer {

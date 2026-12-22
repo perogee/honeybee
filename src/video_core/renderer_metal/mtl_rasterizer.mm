@@ -160,6 +160,7 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     if (info.Invalid()) {
         return true; // Nothing to draw
     }
+    VideoCore::PerfLap lap;
     VertexLayout layout{};
     if (!SetupVertexArray(info, layout)) {
         return false;
@@ -170,6 +171,7 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
         return false;
     }
     SetupIndices(info, is_indexed);
+    lap.Lap(VideoCore::g_perf_counters.metal_vertex_ns);
     accelerated.strip = regs.pipeline.triangle_topology == TriangleTopology::Strip;
     vs_pica_data.SetFromRegs(pica.vs_setup);
     if (!Draw(true)) {
@@ -358,6 +360,8 @@ void RasterizerMetal::SetupIndices(const VertexArrayInfo& info, bool is_indexed)
 
 bool RasterizerMetal::Draw(bool accelerate) {
     VideoCore::Bump(VideoCore::g_perf_counters.draws);
+    auto& counters = VideoCore::g_perf_counters;
+    VideoCore::PerfLap lap;
     SyncDrawState();
 
     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
@@ -408,6 +412,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
 
     SyncTextureUnits(framebuffer);
+    lap.Lap(counters.metal_setup_ns);
 
     const Pica::Shader::FSConfig fs_config{regs};
     pipeline_cache.UseFragmentShader(fs_config);
@@ -440,6 +445,13 @@ bool RasterizerMetal::Draw(bool accelerate) {
         ds_key.stencil_fail = ds_key.depth_fail = ds_key.depth_pass = {};
     }
     id<MTLDepthStencilState> depth_stencil = pipeline_cache.GetDepthStencil(ds_key);
+    lap.Lap(counters.metal_shader_ns);
+    struct EncodeLap {
+        VideoCore::PerfLap& lap;
+        ~EncodeLap() {
+            lap.Lap(VideoCore::g_perf_counters.metal_encode_ns);
+        }
+    } encode_lap{lap};
 
     u32 vertex_count = 0;
     u32 vertex_offset = 0;
