@@ -481,12 +481,120 @@ float LutScale(thread const Ctx& c, int lut) {
 #endif
 }
 
-void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
-    vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
-    vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
+// One light's share of the lighting, for the light in slot light_index.
+void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num, vec4 shadow,
+                thread vec4& diffuse_sum, thread vec4& specular_sum,
+                thread float& clamp_highlights, thread float& geo_factor) {
     float light_distance = 0.0;
     vec3 refl_value = vec3(0.0);
     float dot_product = 0.0;
+    ivec4 light = u_lights[light_index];
+    int num = light.x & 7;
+    int flags = light.w;
+
+    if (light.y != 0) {
+        l.light_vector = vec3(light_src[num].position);
+    } else {
+        l.light_vector = vec3(light_src[num].position) + view;
+    }
+    light_distance = length(l.light_vector);
+    l.light_vector = normalize(l.light_vector);
+
+    l.spot_dir = vec3(light_src[num].spot_direction);
+    vec3 half_vector = l.view_direction + l.light_vector;
+    l.half_direction = normalize(half_vector);
+
+    LightingLutInputs(c, l);
+
+    if (light.z != 0) {
+        dot_product = abs(dot(l.light_vector, l.normal));
+    } else {
+        dot_product = max(dot(l.light_vector, l.normal), 0.0);
+    }
+
+    if (u_light[1].y != 0) {
+        clamp_highlights = sign(dot_product);
+    }
+
+    float spot_atten = 1.0;
+#ifdef EXP_NO_ATTEN
+    flags &= ~3;
+#endif
+    if ((flags & 2) != 0 && u_lut[LUT_SP].x != 0) {
+        spot_atten = LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, SAMPLER_SP + num, num);
+    }
+
+    float dist_atten = 1.0;
+    if ((flags & 1) != 0) {
+        float index = clamp(light_src[num].dist_atten_scale * light_distance +
+                            light_src[num].dist_atten_bias, 0.0, 1.0);
+        dist_atten = LookupLightingLUTUnsigned(c, SAMPLER_DA + num, index);
+    }
+
+    if ((flags & 12) != 0) {
+        geo_factor = dot(half_vector, half_vector);
+        geo_factor = geo_factor == 0.0 ? 0.0 : min(dot_product / geo_factor, 1.0);
+    }
+
+    float d0_lut_value = 1.0;
+#ifndef EXP_NO_SPEC
+    if (u_lut[LUT_D0].x != 0) {
+        d0_lut_value = LutScale(c, LUT_D0) * LightingLutValue(c, l, LUT_D0, SAMPLER_D0, num);
+    }
+    vec3 specular_0 = d0_lut_value * vec3(light_src[num].specular_0);
+    if ((flags & 4) != 0) {
+        specular_0 *= geo_factor;
+    }
+
+    // Branches, not selects: a select may do both sides' table reads.
+    refl_value.r = 1.0;
+    if (u_lut[LUT_RR].x != 0) {
+        refl_value.r = LutScale(c, LUT_RR) * LightingLutValue(c, l, LUT_RR, SAMPLER_RR, num);
+    }
+    refl_value.g = refl_value.r;
+    if (u_lut[LUT_RG].x != 0) {
+        refl_value.g = LutScale(c, LUT_RG) * LightingLutValue(c, l, LUT_RG, SAMPLER_RG, num);
+    }
+    refl_value.b = refl_value.r;
+    if (u_lut[LUT_RB].x != 0) {
+        refl_value.b = LutScale(c, LUT_RB) * LightingLutValue(c, l, LUT_RB, SAMPLER_RB, num);
+    }
+
+    float d1_lut_value = 1.0;
+    if (u_lut[LUT_D1].x != 0) {
+        d1_lut_value = LutScale(c, LUT_D1) * LightingLutValue(c, l, LUT_D1, SAMPLER_D1, num);
+    }
+    vec3 specular_1 = d1_lut_value * refl_value * vec3(light_src[num].specular_1);
+    if ((flags & 8) != 0) {
+        specular_1 *= geo_factor;
+    }
+#else
+    vec3 specular_0 = vec3(0.0), specular_1 = vec3(0.0);
+#endif
+
+    if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
+        float value = LutScale(c, LUT_FR) * LightingLutValue(c, l, LUT_FR, SAMPLER_FR, num);
+        if (u_light[1].w != 0) {
+            diffuse_sum.a = value;
+        }
+        if (u_light[2].x != 0) {
+            specular_sum.a = value;
+        }
+    }
+
+    bool shadow_enable = (flags & 16) != 0;
+    vec3 shadow_primary = (u_light[2].z != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
+    vec3 shadow_secondary = (u_light[2].w != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
+
+    diffuse_sum.rgb += ((vec3(light_src[num].diffuse) * dot_product * shadow_primary) +
+                        vec3(light_src[num].ambient)) * dist_atten * spot_atten;
+    specular_sum.rgb += (specular_0 + specular_1) * clamp_highlights * dist_atten *
+                        spot_atten * shadow_secondary;
+}
+
+void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
+    vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
+    vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
     float clamp_highlights = 1.0;
     float geo_factor = 1.0;
     Lv l;
@@ -530,120 +638,42 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 #ifdef EXP_ONE_LIGHT
     src_num = min(src_num, 1);
 #endif
-#ifdef EXP_LIGHT_LOOP // For comparisons: the light loop as a loop
+#define APPLY_LIGHT(slot) \
+    ApplyLight(c, l, slot, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights, geo_factor)
+#ifdef EXP_LIGHT_LOOP // For comparisons: the lights in a loop
     for (int light_index = 0; light_index < src_num; ++light_index) {
-#else
-    // Unrolled: with a fixed slot in each copy, everything about a light depends only on the
-    // draw's configuration, so the GPU loads it once per draw instead of per pixel and light.
-#pragma unroll
-    for (int light_index = 0; light_index < NUM_LIGHTS; ++light_index) {
-        if (light_index >= src_num) {
-            break;
-        }
-#endif
-        ivec4 light = u_lights[light_index];
-        int num = light.x & 7;
-        int flags = light.w;
-
-        if (light.y != 0) {
-            l.light_vector = vec3(light_src[num].position);
-        } else {
-            l.light_vector = vec3(light_src[num].position) + view;
-        }
-        light_distance = length(l.light_vector);
-        l.light_vector = normalize(l.light_vector);
-
-        l.spot_dir = vec3(light_src[num].spot_direction);
-        vec3 half_vector = l.view_direction + l.light_vector;
-        l.half_direction = normalize(half_vector);
-
-        LightingLutInputs(c, l);
-
-        if (light.z != 0) {
-            dot_product = abs(dot(l.light_vector, l.normal));
-        } else {
-            dot_product = max(dot(l.light_vector, l.normal), 0.0);
-        }
-
-        if (u_light[1].y != 0) {
-            clamp_highlights = sign(dot_product);
-        }
-
-        float spot_atten = 1.0;
-#ifdef EXP_NO_ATTEN
-        flags &= ~3;
-#endif
-        if ((flags & 2) != 0 && u_lut[LUT_SP].x != 0) {
-            spot_atten = LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, SAMPLER_SP + num, num);
-        }
-
-        float dist_atten = 1.0;
-        if ((flags & 1) != 0) {
-            float index = clamp(light_src[num].dist_atten_scale * light_distance +
-                                light_src[num].dist_atten_bias, 0.0, 1.0);
-            dist_atten = LookupLightingLUTUnsigned(c, SAMPLER_DA + num, index);
-        }
-
-        if ((flags & 12) != 0) {
-            geo_factor = dot(half_vector, half_vector);
-            geo_factor = geo_factor == 0.0 ? 0.0 : min(dot_product / geo_factor, 1.0);
-        }
-
-        float d0_lut_value = 1.0;
-#ifndef EXP_NO_SPEC
-        if (u_lut[LUT_D0].x != 0) {
-            d0_lut_value = LutScale(c, LUT_D0) * LightingLutValue(c, l, LUT_D0, SAMPLER_D0, num);
-        }
-        vec3 specular_0 = d0_lut_value * vec3(light_src[num].specular_0);
-        if ((flags & 4) != 0) {
-            specular_0 *= geo_factor;
-        }
-
-        // Branches, not selects: a select may do both sides' table reads.
-        refl_value.r = 1.0;
-        if (u_lut[LUT_RR].x != 0) {
-            refl_value.r = LutScale(c, LUT_RR) * LightingLutValue(c, l, LUT_RR, SAMPLER_RR, num);
-        }
-        refl_value.g = refl_value.r;
-        if (u_lut[LUT_RG].x != 0) {
-            refl_value.g = LutScale(c, LUT_RG) * LightingLutValue(c, l, LUT_RG, SAMPLER_RG, num);
-        }
-        refl_value.b = refl_value.r;
-        if (u_lut[LUT_RB].x != 0) {
-            refl_value.b = LutScale(c, LUT_RB) * LightingLutValue(c, l, LUT_RB, SAMPLER_RB, num);
-        }
-
-        float d1_lut_value = 1.0;
-        if (u_lut[LUT_D1].x != 0) {
-            d1_lut_value = LutScale(c, LUT_D1) * LightingLutValue(c, l, LUT_D1, SAMPLER_D1, num);
-        }
-        vec3 specular_1 = d1_lut_value * refl_value * vec3(light_src[num].specular_1);
-        if ((flags & 8) != 0) {
-            specular_1 *= geo_factor;
-        }
-#else
-        vec3 specular_0 = vec3(0.0), specular_1 = vec3(0.0);
-#endif
-
-        if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
-            float value = LutScale(c, LUT_FR) * LightingLutValue(c, l, LUT_FR, SAMPLER_FR, num);
-            if (u_light[1].w != 0) {
-                diffuse_sum.a = value;
-            }
-            if (u_light[2].x != 0) {
-                specular_sum.a = value;
-            }
-        }
-
-        bool shadow_enable = (flags & 16) != 0;
-        vec3 shadow_primary = (u_light[2].z != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
-        vec3 shadow_secondary = (u_light[2].w != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
-
-        diffuse_sum.rgb += ((vec3(light_src[num].diffuse) * dot_product * shadow_primary) +
-                            vec3(light_src[num].ambient)) * dist_atten * spot_atten;
-        specular_sum.rgb += (specular_0 + specular_1) * clamp_highlights * dist_atten *
-                            spot_atten * shadow_secondary;
+        APPLY_LIGHT(light_index);
     }
+#else
+    // Unrolled by hand (the compiler declines to): with a fixed slot in each copy, everything
+    // about a light depends only on the draw's configuration, so the GPU loads it once per draw
+    // instead of for every pixel and light.
+    if (src_num > 0) {
+        APPLY_LIGHT(0);
+    }
+    if (src_num > 1) {
+        APPLY_LIGHT(1);
+    }
+    if (src_num > 2) {
+        APPLY_LIGHT(2);
+    }
+    if (src_num > 3) {
+        APPLY_LIGHT(3);
+    }
+    if (src_num > 4) {
+        APPLY_LIGHT(4);
+    }
+    if (src_num > 5) {
+        APPLY_LIGHT(5);
+    }
+    if (src_num > 6) {
+        APPLY_LIGHT(6);
+    }
+    if (src_num > 7) {
+        APPLY_LIGHT(7);
+    }
+#endif
+#undef APPLY_LIGHT
 
     if (u_light[3].y != 0) {
         if (u_light[1].w != 0) {
