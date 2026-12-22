@@ -519,7 +519,10 @@ bool RasterizerMetal::Draw(bool accelerate) {
     SyncTextureUnits(framebuffer);
     lap.Lap(counters.metal_setup_ns);
 
-    const Pica::Shader::FSConfig fs_config{regs};
+    Pica::Shader::FSConfig fs_config{regs};
+    if (!framebuffer->Attachment(VideoCore::SurfaceType::DepthStencil)) {
+        fs_config.framebuffer.no_depth_output.Assign(1);
+    }
     pipeline_cache.UseFragmentShader(fs_config);
 
     SyncAndUploadLUTs();

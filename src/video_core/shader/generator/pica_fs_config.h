@@ -68,6 +68,9 @@ struct FramebufferConfig {
         BitField<6, 4, Pica::FramebufferRegs::LogicOp> logic_op;
         BitField<10, 1, u32> shadow_rendering;
         BitField<11, 1, u32> alphablend_enable;
+        /// Metal only: the target has no depth buffer, and Metal refuses a shader that writes
+        /// depth there (the depth is still computed, for fog). 0 everywhere else.
+        BitField<12, 1, u32> no_depth_output;
     };
     BlendConfig requested_rgb_blend{};
     BlendConfig requested_alpha_blend{};

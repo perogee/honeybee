@@ -57,7 +57,8 @@ public:
         computes_depth = !profile.has_vertex_depth_range ||
                          config.framebuffer.depthmap_enable ==
                              RasterizerRegs::DepthBuffering::WBuffering;
-        writes_depth = computes_depth && !config.framebuffer.shadow_rendering;
+        writes_depth = computes_depth && !config.framebuffer.shadow_rendering &&
+                       !config.framebuffer.no_depth_output;
     }
 
     std::string Generate() {

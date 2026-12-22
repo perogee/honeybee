@@ -636,7 +636,7 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 id<MTLLibrary> library = bloom_libraries[static_cast<u32>(variant)];
                 const bool general_depth =
                     variant == Pica::Shader::Generator::GLSL::UberVariant::General &&
-                    NeedsDepthOutput(shader.uber);
+                    NeedsDepthOutput(shader.uber) && !config.framebuffer.no_depth_output;
                 // Bloom's libraries have no shadow rendering.
                 if (library && !shader.reads_destination && !general_depth &&
                     !config.framebuffer.shadow_rendering) {
