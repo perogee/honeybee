@@ -32,6 +32,11 @@ workflows:
           cd "$TMPDIR/mvk"
           git apply --stat --apply "$CM_BUILD_DIR/externals/moltenvk/framebuffer-fetch.patch"
           git apply --stat --apply "$CM_BUILD_DIR/externals/moltenvk/parallel-compile.patch"
+          # This Xcode refuses MoltenVK's oldest systems (iOS 14, macOS 11); the app needs iOS 27.
+          find . -name project.pbxproj -o -name "*.xcconfig" | while read -r f; do
+            sed -i '' -e 's/IPHONEOS_DEPLOYMENT_TARGET = 1[0-4]\.[0-9]*/IPHONEOS_DEPLOYMENT_TARGET = 15.0/' \
+              -e 's/MACOSX_DEPLOYMENT_TARGET = 1[01]\.[0-9]*/MACOSX_DEPLOYMENT_TARGET = 12.0/' "$f"
+          done
           # With xcpretty installed, its errors are only in this log.
           if ! ./fetchDependencies --ios; then
             grep -E "error:|fatal|Error " dependenciesbuild.log | sort -u | head -60 || true
