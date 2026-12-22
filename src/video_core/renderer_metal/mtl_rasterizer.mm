@@ -164,9 +164,9 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
         const char* value = std::getenv("HONEYBEE_METAL_CPU_VERTICES");
         return value && *value == '1';
     }();
-    if (cpu_vertices || regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No ||
-        regs.pipeline.triangle_topology == TriangleTopology::Shader) {
-        LogCpuVertices("geometry shader or shader topology");
+    // Without a geometry shader, the shader topology draws lists (as on Vulkan).
+    if (cpu_vertices || regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
+        LogCpuVertices("geometry shader");
         return false;
     }
     const VertexArrayInfo info = AnalyzeVertexArray(is_indexed, 4);
