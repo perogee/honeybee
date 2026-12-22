@@ -49,6 +49,12 @@ public:
     bool HasStencil() const {
         return current.stencil;
     }
+    u32 Width() const {
+        return width;
+    }
+    u32 Height() const {
+        return height;
+    }
 
     /// Something else drew in the open pass: the next draw binds everything again.
     void Touched() {
@@ -72,6 +78,8 @@ private:
 
     Scheduler& scheduler;
     Targets current{};
+    u32 width = 0; ///< Of the open pass
+    u32 height = 0;
     bool open = false;
     u64 pass_number = 0;
 };
@@ -102,9 +110,11 @@ private:
     /// For a clear drawn in the open pass: its attachments, writing only the one cleared.
     id<MTLRenderPipelineState> InPassClearPipeline(MTLPixelFormat color, MTLPixelFormat depth,
                                                    bool stencil, bool is_depth);
-    /// Draws a clear in the open pass, which draws to the texture.
-    void ClearInPass(u32 width, u32 height, const Common::Rectangle<u32>& rect,
-                     const VideoCore::ClearValue& value, bool is_depth, bool has_stencil);
+    /// Draws a clear of part of a texture level (width x height) in a pass that draws to it, with
+    /// these attachment formats and size; leaves the whole pass in the viewport and scissor.
+    void DrawClear(id<MTLRenderCommandEncoder> encoder, MTLPixelFormat color_format,
+                   MTLPixelFormat depth_format, bool pass_stencil, u32 pass_width,
+                   u32 pass_height, u32 width, u32 height, const Scheduler::Clear& clear);
 
     Device& device;
     Scheduler& scheduler;

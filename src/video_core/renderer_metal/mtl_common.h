@@ -139,12 +139,23 @@ public:
         MTLClearColor color{};
         double depth_value = 0.0;
         u32 stencil_value = 0;
+        bool whole = true;          ///< Else only the rectangle
+        std::array<u32, 4> rect{};  ///< Left, top, right, bottom (Common::Rectangle's order)
     };
 
+    /// Draws a clear of part of a texture in a pass that draws to it (BlitHelper::DrawClear).
+    using ClearDrawer =
+        std::function<void(id<MTLRenderCommandEncoder>, MTLRenderPassDescriptor*, const Clear&)>;
+    void SetClearDrawer(ClearDrawer drawer) {
+        clear_drawer = std::move(drawer);
+    }
+
     /**
-     * Clears a texture as the load action of the next render pass that draws to it, so the GPU
-     * doesn't write the cleared texture out and read it back in. Anything else that uses the GPU
-     * first gets it cleared on its own. Call it with no render encoder open.
+     * Clears a texture (level 0, slice 0) in the next render pass that draws to it: all of it as
+     * the pass's load action, part of it drawn as the pass begins. So the GPU doesn't write the
+     * texture out and read it back in, and the open pass goes on. Anything else that uses the GPU
+     * first gets it cleared in a pass of its own; a draw that reads it must end the open pass
+     * first (ClearPending).
      */
     void ClearLater(const Clear& clear);
 
@@ -187,8 +198,10 @@ private:
     std::vector<std::function<void(id<MTLCommandBuffer>)>> on_submit;
     std::vector<Clear> pending_clears;
 
-    /// Encodes the pending clears, but for the textures a pass is about to clear itself.
-    void EncodePendingClears(MTLRenderPassDescriptor* except = nil);
+    /// Encodes the pending clears, but for the textures a pass is about to clear itself: those it
+    /// clears as its load action, or returns for drawing as it begins.
+    std::vector<Clear> EncodePendingClears(MTLRenderPassDescriptor* except = nil);
+    ClearDrawer clear_drawer;
 
     /// Ends whichever encoder is open, noting why a render pass ended.
     void End(const char* why, const Where& where);

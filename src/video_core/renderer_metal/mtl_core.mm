@@ -330,13 +330,18 @@ void Scheduler::End(const char* why, const Where& where) {
 }
 
 void Scheduler::ClearLater(const Clear& clear) {
-    std::erase_if(pending_clears, [&](const Clear& other) { return other.texture == clear.texture; });
+    if (clear.whole) {
+        // What was to be cleared before is cleared again.
+        std::erase_if(pending_clears,
+                      [&](const Clear& other) { return other.texture == clear.texture; });
+    }
     pending_clears.push_back(clear);
 }
 
-void Scheduler::EncodePendingClears(MTLRenderPassDescriptor* except) {
+std::vector<Scheduler::Clear> Scheduler::EncodePendingClears(MTLRenderPassDescriptor* except) {
+    std::vector<Clear> in_pass;
     if (pending_clears.empty()) {
-        return;
+        return in_pass;
     }
     const auto attached = [except](const Clear& clear) {
         if (!except) {
@@ -351,6 +356,10 @@ void Scheduler::EncodePendingClears(MTLRenderPassDescriptor* except) {
     std::vector<Clear> clears;
     clears.swap(pending_clears);
     for (const Clear& clear : clears) {
+        if (attached(clear) && !clear.whole) {
+            in_pass.push_back(clear); // Drawn as the pass begins
+            continue;
+        }
         if (attached(clear)) {
             // The pass clears it as it starts, unless it overwrites it all anyway.
             if (clear.depth) {
@@ -370,30 +379,38 @@ void Scheduler::EncodePendingClears(MTLRenderPassDescriptor* except) {
             continue;
         }
         @autoreleasepool {
+            // A pass of its own: all of it cleared as the load action, part of it drawn.
+            const MTLLoadAction load = clear.whole ? MTLLoadActionClear : MTLLoadActionLoad;
             MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
             if (clear.depth) {
                 pass.depthAttachment.texture = clear.texture;
-                pass.depthAttachment.loadAction = MTLLoadActionClear;
+                pass.depthAttachment.loadAction = load;
                 pass.depthAttachment.storeAction = MTLStoreActionStore;
                 pass.depthAttachment.clearDepth = clear.depth_value;
                 if (clear.stencil) {
                     pass.stencilAttachment.texture = clear.texture;
-                    pass.stencilAttachment.loadAction = MTLLoadActionClear;
+                    pass.stencilAttachment.loadAction = load;
                     pass.stencilAttachment.storeAction = MTLStoreActionStore;
                     pass.stencilAttachment.clearStencil = clear.stencil_value;
                 }
             } else {
                 pass.colorAttachments[0].texture = clear.texture;
-                pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+                pass.colorAttachments[0].loadAction = load;
                 pass.colorAttachments[0].storeAction = MTLStoreActionStore;
                 pass.colorAttachments[0].clearColor = clear.color;
             }
-            [[CommandBuffer() renderCommandEncoderWithDescriptor:pass] endEncoding];
+            id<MTLRenderCommandEncoder> encoder =
+                [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
+            if (!clear.whole && clear_drawer) {
+                clear_drawer(encoder, pass, clear);
+            }
+            [encoder endEncoding];
             if (pass_log) {
                 ++pass_log->clear_passes;
             }
         }
     }
+    return in_pass;
 }
 
 id<MTLBlitCommandEncoder> Scheduler::BlitEncoder(Where where) {
@@ -424,7 +441,7 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
     if (pass_log) {
         pass_log->Begin(pass);
     }
-    EncodePendingClears(pass);
+    const std::vector<Clear> in_pass = EncodePendingClears(pass);
     if (timer) {
         if (!samples) {
             samples = timer->Take();
@@ -444,6 +461,11 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
     }
     @autoreleasepool {
         render_encoder = [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
+    }
+    for (const Clear& clear : in_pass) {
+        if (clear_drawer) {
+            clear_drawer(render_encoder, pass, clear);
+        }
     }
     return render_encoder;
 }
