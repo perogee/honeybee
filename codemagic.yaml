@@ -32,11 +32,10 @@ workflows:
           cd "$TMPDIR/mvk"
           git apply --stat --apply "$CM_BUILD_DIR/externals/moltenvk/framebuffer-fetch.patch"
           git apply --stat --apply "$CM_BUILD_DIR/externals/moltenvk/parallel-compile.patch"
-          ./fetchDependencies --ios
           # With xcpretty installed, its errors are only in this log.
-          if [ ! -d External/build/Latest/SPIRVTools.xcframework ]; then
-            grep -E "error|Error" dependenciesbuild.log | grep -v "^ *$" | head -60 || true
-            tail -80 dependenciesbuild.log || true
+          if ! ./fetchDependencies --ios; then
+            grep -E "error:|fatal|Error " dependenciesbuild.log | sort -u | head -60 || true
+            tail -60 dependenciesbuild.log || true
             exit 1
           fi
           make ios
