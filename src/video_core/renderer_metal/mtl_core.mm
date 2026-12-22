@@ -98,10 +98,14 @@ id<MTLCommandBuffer> Scheduler::CommandBuffer() {
               while (known < tick &&
                      !done->compare_exchange_weak(known, tick, std::memory_order_release)) {
               }
-              if (buffer.GPUEndTime > buffer.GPUStartTime) {
+              // Command buffers can overlap on the GPU: only time not counted yet (as Vulkan).
+              // Handlers of one queue run in order, on one thread at a time.
+              static double last_end = 0.0;
+              const double start = std::max(buffer.GPUStartTime, last_end);
+              if (buffer.GPUEndTime > start) {
                   VideoCore::Bump(VideoCore::g_perf_counters.gpu_us,
-                                  static_cast<u64>((buffer.GPUEndTime - buffer.GPUStartTime) *
-                                                   1e6));
+                                  static_cast<u64>((buffer.GPUEndTime - start) * 1e6));
+                  last_end = buffer.GPUEndTime;
               }
               if (buffer.status == MTLCommandBufferStatusError) {
                   LOG_ERROR(Render, "Metal: GPU work failed: {}",
