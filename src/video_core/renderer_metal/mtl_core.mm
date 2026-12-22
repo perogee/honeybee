@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <chrono>
 #include <thread>
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -303,8 +304,18 @@ StreamBuffer::Mapping StreamBuffer::Map(u32 size, u32 alignment) {
     const u32 last = std::min((offset + std::max(size, 1U) - 1) / region_size, NumRegions - 1);
     for (u32 region = first; region <= last; ++region) {
         if (region_laps[region] != lap) {
-            if (region_ticks[region] != 0) {
+            if (region_ticks[region] != 0 && !scheduler.IsFree(region_ticks[region])) {
+                const auto start = std::chrono::steady_clock::now();
+                const bool current = region_ticks[region] >= scheduler.CurrentTick();
                 scheduler.Wait(region_ticks[region]);
+                const double ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - start)
+                                      .count();
+                if (ms > 5.0 && ++slow_waits_logged <= 20) {
+                    LOG_WARNING(Render, "Metal: {} waited {:.1f} ms for the GPU{}",
+                                buffer.label.UTF8String, ms,
+                                current ? " (this frame's own work)" : "");
+                }
             }
             region_laps[region] = lap;
         }

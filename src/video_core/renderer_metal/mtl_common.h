@@ -173,6 +173,7 @@ public:
     };
 
     StreamBuffer(Device& device, Scheduler& scheduler, u32 size, std::string_view label);
+    u32 slow_waits_logged = 0;
     ~StreamBuffer();
 
     Mapping Map(u32 size, u32 alignment);

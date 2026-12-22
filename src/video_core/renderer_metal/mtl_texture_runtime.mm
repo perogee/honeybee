@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include "common/alignment.h"
@@ -508,7 +509,14 @@ u64 TextureRuntime::GetResourceFreeTick() {
 
 void TextureRuntime::Finish() {
     render_manager.EndRendering();
+    const auto start = std::chrono::steady_clock::now();
     scheduler.Finish();
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    static u32 logged = 0;
+    if (ms > 5.0 && ++logged <= 20) {
+        LOG_WARNING(Render, "Metal: the texture cache waited {:.1f} ms for the GPU", ms);
+    }
 }
 
 VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {

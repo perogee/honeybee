@@ -29,8 +29,8 @@ using VideoCore::PixelFormat;
 using VideoCore::SurfaceType;
 namespace Binding = Pica::Shader::Generator::MSL::Binding;
 
-constexpr u32 VertexBufferSize = 32_MiB;
-constexpr u32 TextureBufferSize = 2_MiB;
+constexpr u32 VertexBufferSize = 64_MiB;
+constexpr u32 TextureBufferSize = 16_MiB;
 
 static_assert(sizeof(Pica::Shader::Generator::FSUniformData) == 0x530,
               "FSUniformData must match FSData in msl_shader_gen.cpp");
