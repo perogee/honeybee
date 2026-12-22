@@ -5,6 +5,8 @@
 #include <bit>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
+#include <string_view>
 #include "common/alignment.h"
 #include "common/literals.h"
 #include "common/logging/log.h"
@@ -145,6 +147,16 @@ void RasterizerMetal::DrawTriangles() {
     vertex_batch.clear();
 }
 
+namespace {
+/// Logs the first few times each reason turns a draw to the CPU.
+void LogCpuVertices(const char* reason, u32 a = 0, u32 b = 0) {
+    static std::unordered_map<std::string_view, u32> counts;
+    if (++counts[reason] <= 5) {
+        LOG_WARNING(Render, "Metal: vertices on the CPU: {} ({}, {})", reason, a, b);
+    }
+}
+} // Anonymous namespace
+
 bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     VideoCore::CheckGpuOwner("AccelerateDrawBatch");
     using TriangleTopology = Pica::PipelineRegs::TriangleTopology;
@@ -154,18 +166,22 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     }();
     if (cpu_vertices || regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No ||
         regs.pipeline.triangle_topology == TriangleTopology::Shader) {
+        LogCpuVertices("geometry shader or shader topology");
         return false;
     }
     const VertexArrayInfo info = AnalyzeVertexArray(is_indexed, 4);
     if (info.Invalid()) {
+        LogCpuVertices("nothing to draw", info.vs_input_index_min, info.vs_input_index_max);
         return true; // Nothing to draw
     }
     VideoCore::PerfLap lap;
     VertexLayout layout{};
     if (!SetupVertexArray(info, layout)) {
+        lap.Lap(VideoCore::g_perf_counters.metal_vertex_ns);
         return false;
     }
     if (!pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout)) {
+        LogCpuVertices("vertex shader not ready");
         // Its shader is still compiling: the CPU runs the program this time.
         VideoCore::Bump(VideoCore::g_perf_counters.sw_fallback_draws);
         return false;
@@ -223,6 +239,7 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
             const u32 bytes = vertex_attributes.GetStride(attribute_index);
             const u32 reg = regs.vs.GetRegisterForAttribute(attribute_index);
             if (reg >= 16) {
+                LogCpuVertices("attribute register", attribute_index, reg);
                 return false;
             }
             layout.attributes[reg] = {
@@ -245,7 +262,8 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
         res_cache.FlushRegion(data_addr, data_size);
         // Through GetPhysicalPointer: on the PICA thread it gives the copy made with the draw.
         const u8* src = memory.GetPhysicalPointer(data_addr);
-        if (!src || memory.GetPhysicalRef(data_addr).GetSize() < data_size) {
+        if (!src) {
+            LogCpuVertices("vertex data address", data_addr, data_size);
             return false;
         }
         const auto mapping = vertex_buffer.Map(stride * vertex_num, 4);

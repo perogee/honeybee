@@ -1353,11 +1353,15 @@ void PicaCore::DrawArrays(bool is_indexed) {
 
     // Attempt to use hardware vertex shaders if possible.
     if (accelerate_draw && rasterizer->AccelerateDrawBatch(is_indexed)) {
+        VideoCore::Bump(VideoCore::g_perf_counters.gpu_vertex_draws);
         return;
     }
 
     // We cannot accelerate the draw, so load and execute the vertex shader for each vertex.
-    LoadVertices(is_indexed);
+    {
+        VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.cpu_vertex_us};
+        LoadVertices(is_indexed);
+    }
 
     // Draw emitted triangles.
     rasterizer->DrawTriangles();
