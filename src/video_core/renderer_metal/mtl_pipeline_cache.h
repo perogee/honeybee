@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -224,6 +225,8 @@ private:
     /// self-blending). A configuration's own shader is this specialized, not compiled.
     std::array<id<MTLLibrary>, NumUbershaders / 2> bloom_libraries;
     bool use_bloom = true;
+    bool startup_logged = false;
+    std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
 
     /// Makes the shader for a configuration from the Bloom library, in the background.
     void SpecializeInBackground(u64 hash, const FragmentShader& shader, id<MTLLibrary> library);

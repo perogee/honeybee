@@ -288,6 +288,15 @@ void PipelineCache::CollectFinished() {
     for (auto& [variant, library] : libraries) {
         bloom_libraries[variant] = library;
     }
+    if (!startup_logged && std::ranges::all_of(ubershaders, [](id f) { return f != nil; }) &&
+        std::ranges::all_of(bloom_libraries, [](id l) { return l != nil; }) &&
+        vertex_shaders[InterpreterHash].function) {
+        startup_logged = true;
+        LOG_INFO(Render, "Metal: startup shaders ready after {:.0f} ms",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                           created)
+                     .count());
+    }
     for (auto& [hash, function] : vertex) {
         const auto it = vertex_shaders.find(hash);
         if (it != vertex_shaders.end()) {
@@ -671,7 +680,12 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
             return nil;
         }
         // Its first draw with these formats: made now (far quicker than compiling a shader).
+        const auto start = std::chrono::steady_clock::now();
         id<MTLRenderPipelineState> state = BuildNow(Describe(function, uber_key));
+        LOG_INFO(Render, "Metal: waited {:.1f} ms for an ubershader pipeline",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                           start)
+                     .count());
         pipelines.insert_or_assign(hash, Pipeline{state, false});
         return state;
     }
