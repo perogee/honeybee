@@ -154,6 +154,7 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, Scheduler::Wh
         .color_level = framebuffer->color_level,
         .depth_level = framebuffer->depth_level,
         .shadow = framebuffer->shadow_rendering,
+        .stencil = framebuffer->Attachment(SurfaceType::DepthStencil) != nil && framebuffer->HasStencil(),
     };
     if (open && scheduler.RenderEncoder() && targets == current) {
         return;
@@ -189,6 +190,25 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, Scheduler::Wh
     current = targets;
     open = true;
     ++pass_number;
+}
+
+bool RenderManager::Attached(id<MTLTexture> texture, u32 level, bool is_depth) const {
+    if (!open || !scheduler.RenderEncoder() || current.shadow) {
+        return false;
+    }
+    const void* key = (__bridge void*)texture;
+    return is_depth ? key == current.depth && level == current.depth_level
+                    : key == current.color && level == current.color_level;
+}
+
+MTLPixelFormat RenderManager::ColorFormat() const {
+    return current.color ? ((__bridge id<MTLTexture>)current.color).pixelFormat
+                         : MTLPixelFormatInvalid;
+}
+
+MTLPixelFormat RenderManager::DepthFormat() const {
+    return current.depth ? ((__bridge id<MTLTexture>)current.depth).pixelFormat
+                         : MTLPixelFormatInvalid;
 }
 
 void RenderManager::EndRendering(Scheduler::Where where) {
@@ -231,6 +251,9 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
         depth.frontFaceStencil = stencil;
         depth.backFaceStencil = stencil;
         write_depth_stencil = [device.Get() newDepthStencilStateWithDescriptor:depth];
+        depth.frontFaceStencil = nil;
+        depth.backFaceStencil = nil;
+        write_depth = [device.Get() newDepthStencilStateWithDescriptor:depth];
         no_depth = [device.Get() newDepthStencilStateWithDescriptor:[MTLDepthStencilDescriptor new]];
 
         id<MTLFunction> kernel = [library newFunctionWithName:@"d24s8_to_rgba8"];
@@ -316,6 +339,73 @@ id<MTLRenderPipelineState> BlitHelper::ClearPipeline(MTLPixelFormat format, bool
     }
 }
 
+id<MTLRenderPipelineState> BlitHelper::InPassClearPipeline(MTLPixelFormat color,
+                                                           MTLPixelFormat depth, bool stencil,
+                                                           bool is_depth) {
+    const u64 key = (u64{is_depth ? 6u : 5u} << 40) | (u64{stencil} << 39) |
+                    (static_cast<u64>(color) << 20) | static_cast<u64>(depth);
+    if (auto it = pipelines.find(key); it != pipelines.end()) {
+        return it->second;
+    }
+    @autoreleasepool {
+        MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+        desc.vertexFunction = [library newFunctionWithName:@"blit_vertex"];
+        desc.fragmentFunction =
+            [library newFunctionWithName:is_depth ? @"clear_depth" : @"clear_color"];
+        if (color != MTLPixelFormatInvalid) {
+            desc.colorAttachments[0].pixelFormat = color;
+            desc.colorAttachments[0].writeMask =
+                is_depth ? MTLColorWriteMaskNone : MTLColorWriteMaskAll;
+        }
+        desc.depthAttachmentPixelFormat = depth;
+        if (stencil) {
+            desc.stencilAttachmentPixelFormat = depth;
+        }
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (!state) {
+            LOG_ERROR(Render, "Metal: in-pass clear pipeline failed: {}",
+                      error.localizedDescription.UTF8String);
+        }
+        return pipelines[key] = state;
+    }
+}
+
+void BlitHelper::ClearInPass(u32 width, u32 height, const Common::Rectangle<u32>& rect,
+                             const VideoCore::ClearValue& value, bool is_depth, bool has_stencil) {
+    id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
+    const auto place = ClipRect(rect, width, height);
+    const std::array<float, 8> rects = {place[0], place[1], place[2], place[3],
+                                        0.0f,     0.0f,     1.0f,     1.0f};
+    const std::array<float, 4> clear =
+        is_depth ? std::array<float, 4>{value.depth, 0, 0, 0}
+                 : std::array<float, 4>{value.color[0], value.color[1], value.color[2],
+                                        value.color[3]};
+    const bool stencil = render_manager.HasStencil();
+    [encoder setRenderPipelineState:InPassClearPipeline(render_manager.ColorFormat(),
+                                                        render_manager.DepthFormat(), stencil,
+                                                        is_depth)];
+    [encoder setDepthStencilState:!is_depth                 ? no_depth
+                                  : has_stencil && stencil ? write_depth_stencil
+                                                           : write_depth];
+    if (is_depth && has_stencil) {
+        [encoder setStencilReferenceValue:value.stencil];
+    }
+    // The rasterizer sets these again for each draw.
+    [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(width),
+                                     static_cast<double>(height), 0.0, 1.0}];
+    const u32 left = std::min(rect.left, width), right = std::min(rect.right, width);
+    const u32 top = std::min(std::min(rect.bottom, rect.top), height);
+    const u32 bottom = std::min(std::max(rect.bottom, rect.top), height);
+    [encoder setScissorRect:MTLScissorRect{left, top, right - left, bottom - top}];
+    [encoder setCullMode:MTLCullModeNone];
+    [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
+    [encoder setFragmentBytes:clear.data() length:sizeof(clear) atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    render_manager.Touched();
+}
+
 void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
                       const Common::Rectangle<u32>& src_rect, id<MTLTexture> dest, u32 dst_level,
                       u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear) {
@@ -392,14 +482,19 @@ void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
 void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
                        const Common::Rectangle<u32>& rect, const VideoCore::ClearValue& value,
                        bool is_depth, bool has_stencil) {
-    render_manager.EndRendering();
     @autoreleasepool {
         const u32 width = std::max<u32>(static_cast<u32>(texture.width) >> level, 1);
         const u32 height = std::max<u32>(static_cast<u32>(texture.height) >> level, 1);
         const bool whole = rect.left == 0 && std::min(rect.bottom, rect.top) == 0 &&
                            rect.GetWidth() == width && rect.GetHeight() == height;
         static const bool clear_now = std::getenv("HONEYBEE_METAL_CLEAR_NOW") != nullptr;
+        if (slice == 0 && !clear_now && render_manager.Attached(texture, level, is_depth)) {
+            // The open pass draws to it: cleared there, after what it drew so far.
+            ClearInPass(width, height, rect, value, is_depth, has_stencil);
+            return;
+        }
         if (whole && level == 0 && slice == 0 && !clear_now) {
+            // The open pass goes on: the rasterizer ends it first if a draw reads the texture.
             // Done by the next pass that draws to it, as its load action.
             scheduler.ClearLater({
                 .texture = texture,
@@ -412,6 +507,7 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
             });
             return;
         }
+        render_manager.EndRendering();
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         const MTLLoadAction load = whole ? MTLLoadActionClear : MTLLoadActionLoad;
         if (is_depth) {

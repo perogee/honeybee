@@ -579,6 +579,14 @@ bool RasterizerMetal::Draw(bool accelerate) {
         render_manager.EndRendering(); // Each draw in a pass of its own, to time it
         scheduler.SetPassTag(pipeline_cache.DrawTag());
     }
+    // A clear waits for the next pass that draws to its texture; one this draw reads must be done
+    // first, so the open pass ends and the next one starts after it.
+    for (id<MTLTexture> texture : textures) {
+        if (scheduler.ClearPending(texture)) {
+            render_manager.EndRendering();
+            break;
+        }
+    }
     render_manager.BeginRendering(framebuffer);
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
     const bool new_pass = bound_pass != render_manager.PassNumber();

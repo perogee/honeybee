@@ -148,6 +148,20 @@ public:
      */
     void ClearLater(const Clear& clear);
 
+    /// Whether a texture (or the texture a view is of) has a clear waiting.
+    bool ClearPending(id<MTLTexture> texture) const {
+        if (pending_clears.empty() || !texture) {
+            return false;
+        }
+        id<MTLTexture> base = texture.parentTexture ? texture.parentTexture : texture;
+        for (const Clear& clear : pending_clears) {
+            if (clear.texture == base || clear.texture == texture) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// HONEYBEE_METAL_DRAW_TIMING=1: times every render pass on the GPU (vertex and fragment
     /// stages), added up by the tag set before the pass began, and logged now and then.
     bool TimingPasses() const {

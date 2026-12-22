@@ -188,7 +188,25 @@ struct Scheduler::PassLog {
     std::unordered_map<std::string, u64> ends; ///< "why: function:line" -> render passes
     u64 passes = 0;
     u64 clear_passes = 0; ///< Passes of their own for a clear (not in passes)
+    u64 resumes = 0;      ///< Passes back on the targets of the pass before last (A, B, A)
+    u64 repeats = 0;      ///< Passes on the same targets as the last (A, A)
     u32 frames = 0;
+    std::array<std::array<const void*, 3>, 2> targets{}; ///< Color, its level, depth: last two
+
+    void Begin(MTLRenderPassDescriptor* pass) {
+        ++passes;
+        const std::array<const void*, 3> now{
+            (__bridge const void*)pass.colorAttachments[0].texture,
+            reinterpret_cast<const void*>(pass.colorAttachments[0].level),
+            (__bridge const void*)pass.depthAttachment.texture};
+        if (now == targets[0]) {
+            ++repeats;
+        } else if (now == targets[1]) {
+            ++resumes;
+        }
+        targets[1] = targets[0];
+        targets[0] = now;
+    }
 
     static std::string Name(const char* why, const Where& where) {
         // "void Metal::TextureRuntime::ClearTexture(Surface &, ...)" -> "TextureRuntime::ClearTexture"
@@ -207,14 +225,17 @@ struct Scheduler::PassLog {
         std::vector<std::pair<std::string, u64>> sorted(ends.begin(), ends.end());
         std::sort(sorted.begin(), sorted.end(),
                   [](const auto& a, const auto& b) { return a.second > b.second; });
-        LOG_INFO(Render, "Metal passes: {:.1f} per frame, and {:.1f} for clears alone; ended by:",
-                 double(passes) / frames, double(clear_passes) / frames);
+        LOG_INFO(Render,
+                 "Metal passes: {:.1f} per frame, and {:.1f} for clears alone; {:.1f} back on the "
+                 "targets of the pass before last, {:.1f} on the same as the last; ended by:",
+                 double(passes) / frames, double(clear_passes) / frames,
+                 double(resumes) / frames, double(repeats) / frames);
         for (std::size_t i = 0; i < std::min<std::size_t>(sorted.size(), 15); ++i) {
             LOG_INFO(Render, "Metal passes: {:6.2f} per frame  {}", double(sorted[i].second) / frames,
                      sorted[i].first);
         }
         ends.clear();
-        passes = clear_passes = 0;
+        passes = clear_passes = resumes = repeats = 0;
         frames = 0;
     }
 };
@@ -401,7 +422,7 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
     VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
     End("new targets", where);
     if (pass_log) {
-        ++pass_log->passes;
+        pass_log->Begin(pass);
     }
     EncodePendingClears(pass);
     if (timer) {

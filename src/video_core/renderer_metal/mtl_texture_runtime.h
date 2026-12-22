@@ -40,6 +40,21 @@ public:
         return pass_number;
     }
 
+    /// Whether the open pass draws to this level of the texture.
+    bool Attached(id<MTLTexture> texture, u32 level, bool is_depth) const;
+
+    /// The open pass's attachment formats (Invalid where it has none), and its stencil.
+    MTLPixelFormat ColorFormat() const;
+    MTLPixelFormat DepthFormat() const;
+    bool HasStencil() const {
+        return current.stencil;
+    }
+
+    /// Something else drew in the open pass: the next draw binds everything again.
+    void Touched() {
+        ++pass_number;
+    }
+
     id<MTLRenderCommandEncoder> Encoder() const {
         return scheduler.RenderEncoder();
     }
@@ -51,6 +66,7 @@ private:
         u32 color_level = 0;
         u32 depth_level = 0;
         bool shadow = false;
+        bool stencil = false;
         bool operator==(const Targets&) const = default;
     };
 
@@ -83,6 +99,12 @@ private:
     id<MTLRenderPipelineState> ColorBlitPipeline(MTLPixelFormat format);
     id<MTLRenderPipelineState> DepthBlitPipeline(MTLPixelFormat format);
     id<MTLRenderPipelineState> ClearPipeline(MTLPixelFormat format, bool is_depth);
+    /// For a clear drawn in the open pass: its attachments, writing only the one cleared.
+    id<MTLRenderPipelineState> InPassClearPipeline(MTLPixelFormat color, MTLPixelFormat depth,
+                                                   bool stencil, bool is_depth);
+    /// Draws a clear in the open pass, which draws to the texture.
+    void ClearInPass(u32 width, u32 height, const Common::Rectangle<u32>& rect,
+                     const VideoCore::ClearValue& value, bool is_depth, bool has_stencil);
 
     Device& device;
     Scheduler& scheduler;
@@ -91,6 +113,7 @@ private:
     id<MTLSamplerState> linear_sampler;
     id<MTLSamplerState> nearest_sampler;
     id<MTLDepthStencilState> write_depth_stencil;
+    id<MTLDepthStencilState> write_depth; ///< Depth only, the stencil kept
     id<MTLDepthStencilState> no_depth;
     id<MTLComputePipelineState> d24s8_to_rgba8;
     std::unordered_map<u64, id<MTLRenderPipelineState>> pipelines;
