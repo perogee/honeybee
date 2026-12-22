@@ -481,7 +481,7 @@ float LutScale(thread const Ctx& c, int lut) {
 #endif
 }
 
-void ComputeLighting(thread const Ctx& c, thread St& s) {
+void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
     vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
     vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
     float light_distance = 0.0;
@@ -499,14 +499,14 @@ void ComputeLighting(thread const Ctx& c, thread St& s) {
     vec3 surface_normal = vec3(0.0, 0.0, 1.0);
     vec3 surface_tangent = vec3(1.0, 0.0, 0.0);
     if (bump_mode == 1) {
-        surface_normal = 2.0 * Texel(s, bump_selector).rgb - 1.0;
+        surface_normal = 2.0 * bump_texel.rgb - 1.0;
         if (u_light[1].x != 0) {
             float val = (1.0 - (surface_normal.x*surface_normal.x +
                                 surface_normal.y*surface_normal.y));
             surface_normal.z = sqrt(max(val, 0.0));
         }
     } else if (bump_mode == 2) {
-        surface_tangent = 2.0 * Texel(s, bump_selector).rgb - 1.0;
+        surface_tangent = 2.0 * bump_texel.rgb - 1.0;
     }
 
     // As the specialized shaders: the quaternions of the triangle's corners, corrected from the
@@ -517,7 +517,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s) {
 
     vec4 shadow = vec4(1.0);
     if (u_light[2].y != 0) {
-        shadow = Texel(s, u_light[3].z);
+        shadow = shadow_texel;
         if (u_light[3].x != 0) {
             shadow = vec4(1.0) - shadow;
         }
@@ -1017,35 +1017,51 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     }
 #endif
 
-    // Sample every texture unit the configuration uses up front, in uniform control flow.
+    // Every texture unit the configuration uses, in uniform control flow.
     int texel_mask = u_tex2.w;
-#if !defined(UNLIT) && !defined(EXP_NO_LIGHTING) && defined(EXP_LIGHT_FIRST)
-    if (u_light[0].x != 0) { // Measuring only: wrong with bump maps and shadows
-        ComputeLighting(c, s);
-    }
-#endif
     vec2 duv0 = max(abs(dfdx(texcoord0)), abs(dfdy(texcoord0)));
     vec2 duv1 = max(abs(dfdx(texcoord1)), abs(dfdy(texcoord1)));
     vec2 uv2 = u_tex.y != 0 ? texcoord1 : texcoord2;
     vec2 duv2 = max(abs(dfdx(uv2)), abs(dfdy(uv2)));
-    s.texel0 = (texel_mask & 1) != 0 ? SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px,
-#ifndef LEAN
-                                                      face0, face1, face2, face3, face4, face5,
-#endif
-                                                      duv0) : vec4(0.0);
-    s.texel1 = (texel_mask & 2) != 0 ? SampleTexUnit1(c, tex1, tex1_s, duv1) : vec4(0.0);
-    s.texel2 = (texel_mask & 4) != 0 ? SampleTexUnit2(c, tex2, tex2_s, uv2, duv2) : vec4(0.0);
 #ifdef LEAN
-    s.texel3 = vec4(0.0);
+#define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, duv0)
+#define SAMPLE_UNIT3 vec4(0.0)
 #else
-    s.texel3 = ((texel_mask & 8) != 0 && u_tex2.z != 0) ? ProcTex(c) : vec4(0.0);
+#define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, \
+                                    face0, face1, face2, face3, face4, face5, duv0)
+#define SAMPLE_UNIT3 (u_tex2.z != 0 ? ProcTex(c) : vec4(0.0))
 #endif
+#define SAMPLE_UNIT(unit) \
+    ((unit) == 0 ? ((texel_mask & 1) != 0 ? SAMPLE_UNIT0 : vec4(0.0)) : \
+     (unit) == 1 ? ((texel_mask & 2) != 0 ? SampleTexUnit1(c, tex1, tex1_s, duv1) : vec4(0.0)) : \
+     (unit) == 2 ? ((texel_mask & 4) != 0 ? SampleTexUnit2(c, tex2, tex2_s, uv2, duv2) : vec4(0.0)) : \
+                   ((texel_mask & 8) != 0 ? SAMPLE_UNIT3 : vec4(0.0)))
 
-#if !defined(UNLIT) && !defined(EXP_NO_LIGHTING) && !defined(EXP_LIGHT_FIRST)
+    // Lighting first, with only the bump map's and shadow's texels: texture colors held through
+    // the light loop left the GPU fewer pixels in flight (a fifth of a lit draw's time).
+#if !defined(UNLIT) && !defined(EXP_NO_LIGHTING)
     if (u_light[0].x != 0) {
-        ComputeLighting(c, s);
+        vec4 bump_texel = vec4(0.0);
+        vec4 shadow_texel = vec4(0.0);
+        if (u_light[0].z != 0) {
+            const int unit = u_light[0].w & 3;
+            bump_texel = SAMPLE_UNIT(unit);
+        }
+        if (u_light[2].y != 0) {
+            const int unit = u_light[3].z & 3;
+            shadow_texel = SAMPLE_UNIT(unit);
+        }
+        ComputeLighting(c, s, bump_texel, shadow_texel);
     }
 #endif
+
+    s.texel0 = SAMPLE_UNIT(0);
+    s.texel1 = SAMPLE_UNIT(1);
+    s.texel2 = SAMPLE_UNIT(2);
+    s.texel3 = SAMPLE_UNIT(3);
+#undef SAMPLE_UNIT
+#undef SAMPLE_UNIT0
+#undef SAMPLE_UNIT3
 
     s.next_combiner_buffer = tev_combiner_buffer_color;
     int num_stages = min(u_fb2.w, NUM_TEV_STAGES);
