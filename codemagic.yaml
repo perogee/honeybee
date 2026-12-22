@@ -21,6 +21,7 @@ workflows:
       # Only built again when a patch changes.
       - name: MoltenVK
         script: |
+          set -e
           KEY="1.4.1-$(cat externals/moltenvk/*.patch | shasum -a 256 | cut -c1-16)"
           if [ -f moltenvk/libMoltenVK.a ] && [ "$(cat moltenvk/key.txt 2>/dev/null)" = "$KEY" ]; then
             echo "MoltenVK from the cache"
@@ -32,10 +33,20 @@ workflows:
           git apply --stat --apply "$CM_BUILD_DIR/externals/moltenvk/framebuffer-fetch.patch"
           git apply --stat --apply "$CM_BUILD_DIR/externals/moltenvk/parallel-compile.patch"
           ./fetchDependencies --ios
+          # With xcpretty installed, its errors are only in this log.
+          if [ ! -d External/build/Latest/SPIRVTools.xcframework ]; then
+            grep -E "error|Error" dependenciesbuild.log | grep -v "^ *$" | head -60 || true
+            tail -80 dependenciesbuild.log || true
+            exit 1
+          fi
           make ios
           mkdir -p "$CM_BUILD_DIR/moltenvk"
           cp "$(find Package/Release/MoltenVK/static -path '*ios-arm64/*' -name libMoltenVK.a | head -1)" "$CM_BUILD_DIR/moltenvk/"
           echo "$KEY" > "$CM_BUILD_DIR/moltenvk/key.txt"
+      - name: Metal compiler
+        script: |
+          xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun -sdk iphoneos metal --version
       - name: Install tools
         script: |
           command -v ninja >/dev/null || brew install ninja
