@@ -1,0 +1,91 @@
+# Test builds of the iPhone app on Codemagic: the same build as .github/workflows/iphone-test.yml,
+# for when GitHub's Macs are busy. Started by hand or through Codemagic's API, never on a push.
+workflows:
+  iphone-test:
+    name: iPhone test build
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: 27.2
+      vars:
+        CCACHE_DIR: $CM_BUILD_DIR/.ccache
+        CCACHE_COMPILERCHECK: content
+        CCACHE_SLOPPINESS: time_macros
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/.ccache
+        - $CM_BUILD_DIR/moltenvk
+    scripts:
+      - name: Submodules
+        script: git submodule update --init --recursive --depth 1
+      # Only built again when a patch changes.
+      - name: MoltenVK
+        script: |
+          KEY="1.4.1-$(cat externals/moltenvk/*.patch | shasum -a 256 | cut -c1-16)"
+          if [ -f moltenvk/libMoltenVK.a ] && [ "$(cat moltenvk/key.txt 2>/dev/null)" = "$KEY" ]; then
+            echo "MoltenVK from the cache"
+            exit 0
+          fi
+          rm -rf "$TMPDIR/mvk" moltenvk
+          git clone --depth 1 --branch v1.4.1 https://github.com/KhronosGroup/MoltenVK.git "$TMPDIR/mvk"
+          cd "$TMPDIR/mvk"
+          git apply --stat --apply "$CM_BUILD_DIR/externals/moltenvk/framebuffer-fetch.patch"
+          git apply --stat --apply "$CM_BUILD_DIR/externals/moltenvk/parallel-compile.patch"
+          ./fetchDependencies --ios
+          make ios
+          mkdir -p "$CM_BUILD_DIR/moltenvk"
+          cp "$(find Package/Release/MoltenVK/static -path '*ios-arm64/*' -name libMoltenVK.a | head -1)" "$CM_BUILD_DIR/moltenvk/"
+          echo "$KEY" > "$CM_BUILD_DIR/moltenvk/key.txt"
+      - name: Install tools
+        script: |
+          command -v ninja >/dev/null || brew install ninja
+          command -v ccache >/dev/null || brew install ccache
+      - name: Configure
+        script: |
+          cmake -S . -B build -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0 \
+            -DCMAKE_C_FLAGS=-DIOS \
+            -DCMAKE_CXX_FLAGS=-DIOS \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DIOS=ON \
+            -DENABLE_HONEYBEE_APP=ON \
+            -DHONEYBEE_VERSION=0.8.$BUILD_NUMBER \
+            -DUSE_SYSTEM_MOLTENVK=ON \
+            -DMOLTENVK_LIBRARY=$CM_BUILD_DIR/moltenvk/libMoltenVK.a \
+            -DENABLE_QT=OFF \
+            -DENABLE_SDL2=OFF \
+            -DENABLE_OPENAL=OFF \
+            -DENABLE_WEB_SERVICE=OFF \
+            -DENABLE_SCRIPTING=OFF \
+            -DENABLE_GDBSTUB=OFF \
+            -DENABLE_OPT=OFF \
+            -DHONEYBEE_USE_PRECOMPILED_HEADERS=OFF \
+            -DHONEYBEE_WARNINGS_AS_ERRORS=OFF \
+            2>&1 | tee -a build.log
+      # Keeps going after an error, to show as many as possible at once.
+      - name: Build
+        script: |
+          set -o pipefail
+          if ! cmake --build build --target honeybee -- -k 0 2>&1 | tee -a build.log; then
+            python3 tools/build_errors.py build.log
+            exit 1
+          fi
+          ccache -s
+      # Ahead of time, so the app doesn't compile them at every start (it still can, if this fails).
+      - name: Metal libraries
+        script: bash tools/metal-libraries/build.sh "$TMPDIR/metal" || echo "Metal libraries failed"
+      - name: Package
+        script: |
+          mkdir -p out/Payload
+          cp -R "$(find build/bin -name Honeybee.app -maxdepth 3 | head -1)" out/Payload/
+          if [ -d "$TMPDIR/metal" ]; then cp -R "$TMPDIR/metal" out/Payload/Honeybee.app/metal; fi
+          plutil -lint out/Payload/Honeybee.app/Info.plist
+          codesign --force --sign - out/Payload/Honeybee.app
+          (cd out && zip -qr Honeybee.ipa Payload)
+          ls -la out/Honeybee.ipa
+    artifacts:
+      - out/Honeybee.ipa

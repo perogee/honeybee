@@ -6,6 +6,7 @@ name: iPhone test build
 on:
   push:
     branches: [test]
+    paths-ignore: [codemagic.yaml]
   workflow_dispatch:
 
 permissions:
