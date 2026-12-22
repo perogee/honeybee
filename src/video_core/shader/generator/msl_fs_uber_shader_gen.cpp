@@ -1019,9 +1019,11 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     // Every texture unit the configuration uses, in uniform control flow.
     int texel_mask = u_tex2.w;
-    vec2 duv0 = max(abs(dfdx(texcoord0)), abs(dfdy(texcoord0)));
-    vec2 duv1 = max(abs(dfdx(texcoord1)), abs(dfdy(texcoord1)));
-    vec2 uv2 = u_tex.y != 0 ? texcoord1 : texcoord2;
+    // Worked out where they're used, so they aren't held through the light loop either.
+#define TEXCOORD_DERIVATIVES \
+    vec2 duv0 = max(abs(dfdx(texcoord0)), abs(dfdy(texcoord0))); \
+    vec2 duv1 = max(abs(dfdx(texcoord1)), abs(dfdy(texcoord1))); \
+    vec2 uv2 = u_tex.y != 0 ? texcoord1 : texcoord2; \
     vec2 duv2 = max(abs(dfdx(uv2)), abs(dfdy(uv2)));
 #ifdef LEAN
 #define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, duv0)
@@ -1044,10 +1046,12 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         vec4 bump_texel = vec4(0.0);
         vec4 shadow_texel = vec4(0.0);
         if (u_light[0].z != 0) {
+            TEXCOORD_DERIVATIVES
             const int unit = u_light[0].w & 3;
             bump_texel = SAMPLE_UNIT(unit);
         }
         if (u_light[2].y != 0) {
+            TEXCOORD_DERIVATIVES
             const int unit = u_light[3].z & 3;
             shadow_texel = SAMPLE_UNIT(unit);
         }
@@ -1055,11 +1059,13 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     }
 #endif
 
+    TEXCOORD_DERIVATIVES
     s.texel0 = SAMPLE_UNIT(0);
     s.texel1 = SAMPLE_UNIT(1);
     s.texel2 = SAMPLE_UNIT(2);
     s.texel3 = SAMPLE_UNIT(3);
 #undef SAMPLE_UNIT
+#undef TEXCOORD_DERIVATIVES
 #undef SAMPLE_UNIT0
 #undef SAMPLE_UNIT3
 
