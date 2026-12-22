@@ -93,10 +93,24 @@ struct UberCfg {
     int4 fb2;
 };
 
+/// The ubershader's lights in slot order (Metal::UberLight): everything about a light in one
+/// place, so the light loop reads it without first looking up the light's number.
+struct UberLight {
+    float4 position;
+    float4 spot_direction;
+    float4 specular_0;
+    float4 specular_1;
+    float4 diffuse;
+    float4 ambient;
+    float4 atten; // x: distance attenuation bias, y: scale
+    int4 info;    // x: spot table place, y: distance table place, z: the tables' two-sided flag
+};
+
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
 struct Ctx {
     constant FSData* fs;
-    constant UberCfg* u; // Ubershader only
+    constant UberCfg* u;          // Ubershader only
+    constant UberLight* lights;   // Ubershader only, without function constants
     const device float2* lut_lf;
     const device float2* lut_rg;
     const device float4* lut_rgba;

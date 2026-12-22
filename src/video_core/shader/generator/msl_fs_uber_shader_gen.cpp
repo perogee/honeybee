@@ -412,27 +412,31 @@ vec4 ProcTex(thread const Ctx& c) {
 // ---------------------------------------------------------------------------------------------
 
 #ifndef UNLIT
-float LookupLightingLUT(thread const Ctx& c, int lut_index, int index, float delta) {
+/// Where a lighting table starts in the table buffer.
+int LutPlace(thread const Ctx& c, int sampler) {
     // Read as one array: picking a vector's component by a changing index costs far more.
-    const int offset = ((constant int*)lighting_lut_offset)[lut_index];
-    vec2 entry = texelFetch(texture_buffer_lut_lf, offset + index).rg;
+    return ((constant int*)lighting_lut_offset)[sampler];
+}
+
+float LookupLightingLUT(thread const Ctx& c, int place, int index, float delta) {
+    vec2 entry = texelFetch(texture_buffer_lut_lf, place + index).rg;
 #ifdef EXP_NO_LUT // Measuring only (HONEYBEE_METAL_UBER_DEFINES): wrong pictures
     return 0.5;
 #endif
     return entry.r + entry.g * delta;
 }
 
-float LookupLightingLUTUnsigned(thread const Ctx& c, int lut_index, float pos) {
+float LookupLightingLUTUnsigned(thread const Ctx& c, int place, float pos) {
     int index = int(clamp(floor(pos * 256.0), 0.f, 255.f));
     float delta = pos * 256.0 - float(index);
-    return LookupLightingLUT(c, lut_index, index, delta);
+    return LookupLightingLUT(c, place, index, delta);
 }
 
-float LookupLightingLUTSigned(thread const Ctx& c, int lut_index, float pos) {
+float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
     int index = int(clamp(floor(pos * 128.0), -128.f, 127.f));
     float delta = pos * 128.0 - float(index);
     if (index < 0) index += 256;
-    return LookupLightingLUT(c, lut_index, index, delta);
+    return LookupLightingLUT(c, place, index, delta);
 }
 
 void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
@@ -462,14 +466,14 @@ float LightingLutInput(thread const Ctx& c, thread const Lv& l, int input_type) 
 
 // Mirrors get_lut_value in the specialized generator, including its choice of looking up the
 // two-sided flag with the hardware light number.
-float LightingLutValue(thread const Ctx& c, thread const Lv& l, int lut, int lut_sampler,
-                       int light_num) {
+float LightingLutValue(thread const Ctx& c, thread const Lv& l, int lut, int place,
+                       int two_sided) {
     float index = LightingLutInput(c, l, u_lut[lut].z);
     if (u_lut[lut].y != 0) {
-        index = u_lights[light_num & 7].z != 0 ? abs(index) : max(index, 0.0);
-        return LookupLightingLUTUnsigned(c, lut_sampler, index);
+        index = two_sided != 0 ? abs(index) : max(index, 0.0);
+        return LookupLightingLUTUnsigned(c, place, index);
     }
-    return LookupLightingLUTSigned(c, lut_sampler, index);
+    return LookupLightingLUTSigned(c, place, index);
 }
 
 float LutScale(thread const Ctx& c, int lut) {
@@ -491,16 +495,36 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     ivec4 light = u_lights[light_index];
     int num = light.x & 7;
     int flags = light.w;
+#ifdef USE_CONSTANTS
+    // The light's number is a constant here, so these read the uniforms directly.
+#define LIGHT_VEC(field) vec3(light_src[num].field)
+#define LIGHT_ATTEN_BIAS light_src[num].dist_atten_bias
+#define LIGHT_ATTEN_SCALE light_src[num].dist_atten_scale
+#define LIGHT_SP_PLACE LutPlace(c, SAMPLER_SP + num)
+#define LIGHT_DA_PLACE LutPlace(c, SAMPLER_DA + num)
+#define LIGHT_TWO_SIDED u_lights[num & 7].z
+#else
+    // The same values, put in slot order for each draw: one read, no lookups by light number.
+    constant UberLight& slot = c.lights[light_index];
+#define LIGHT_VEC(field) slot.field.xyz
+#define LIGHT_ATTEN_BIAS slot.atten.x
+#define LIGHT_ATTEN_SCALE slot.atten.y
+#define LIGHT_SP_PLACE slot.info.x
+#define LIGHT_DA_PLACE slot.info.y
+#define LIGHT_TWO_SIDED slot.info.z
+#endif
+#define TABLE(lut, sampler) \
+    (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
 
     if (light.y != 0) {
-        l.light_vector = vec3(light_src[num].position);
+        l.light_vector = LIGHT_VEC(position);
     } else {
-        l.light_vector = vec3(light_src[num].position) + view;
+        l.light_vector = LIGHT_VEC(position) + view;
     }
     light_distance = length(l.light_vector);
     l.light_vector = normalize(l.light_vector);
 
-    l.spot_dir = vec3(light_src[num].spot_direction);
+    l.spot_dir = LIGHT_VEC(spot_direction);
     vec3 half_vector = l.view_direction + l.light_vector;
     l.half_direction = normalize(half_vector);
 
@@ -521,14 +545,14 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     flags &= ~3;
 #endif
     if ((flags & 2) != 0 && u_lut[LUT_SP].x != 0) {
-        spot_atten = LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, SAMPLER_SP + num, num);
+        spot_atten = LutScale(c, LUT_SP) *
+                     LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED);
     }
 
     float dist_atten = 1.0;
     if ((flags & 1) != 0) {
-        float index = clamp(light_src[num].dist_atten_scale * light_distance +
-                            light_src[num].dist_atten_bias, 0.0, 1.0);
-        dist_atten = LookupLightingLUTUnsigned(c, SAMPLER_DA + num, index);
+        float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
+        dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
     }
 
     if ((flags & 12) != 0) {
@@ -539,9 +563,9 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     float d0_lut_value = 1.0;
 #ifndef EXP_NO_SPEC
     if (u_lut[LUT_D0].x != 0) {
-        d0_lut_value = LutScale(c, LUT_D0) * LightingLutValue(c, l, LUT_D0, SAMPLER_D0, num);
+        d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
     }
-    vec3 specular_0 = d0_lut_value * vec3(light_src[num].specular_0);
+    vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
     if ((flags & 4) != 0) {
         specular_0 *= geo_factor;
     }
@@ -549,22 +573,22 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     // Branches, not selects: a select may do both sides' table reads.
     refl_value.r = 1.0;
     if (u_lut[LUT_RR].x != 0) {
-        refl_value.r = LutScale(c, LUT_RR) * LightingLutValue(c, l, LUT_RR, SAMPLER_RR, num);
+        refl_value.r = TABLE(LUT_RR, SAMPLER_RR);
     }
     refl_value.g = refl_value.r;
     if (u_lut[LUT_RG].x != 0) {
-        refl_value.g = LutScale(c, LUT_RG) * LightingLutValue(c, l, LUT_RG, SAMPLER_RG, num);
+        refl_value.g = TABLE(LUT_RG, SAMPLER_RG);
     }
     refl_value.b = refl_value.r;
     if (u_lut[LUT_RB].x != 0) {
-        refl_value.b = LutScale(c, LUT_RB) * LightingLutValue(c, l, LUT_RB, SAMPLER_RB, num);
+        refl_value.b = TABLE(LUT_RB, SAMPLER_RB);
     }
 
     float d1_lut_value = 1.0;
     if (u_lut[LUT_D1].x != 0) {
-        d1_lut_value = LutScale(c, LUT_D1) * LightingLutValue(c, l, LUT_D1, SAMPLER_D1, num);
+        d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
     }
-    vec3 specular_1 = d1_lut_value * refl_value * vec3(light_src[num].specular_1);
+    vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
     if ((flags & 8) != 0) {
         specular_1 *= geo_factor;
     }
@@ -573,7 +597,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #endif
 
     if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
-        float value = LutScale(c, LUT_FR) * LightingLutValue(c, l, LUT_FR, SAMPLER_FR, num);
+        float value = TABLE(LUT_FR, SAMPLER_FR);
         if (u_light[1].w != 0) {
             diffuse_sum.a = value;
         }
@@ -586,10 +610,17 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     vec3 shadow_primary = (u_light[2].z != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
     vec3 shadow_secondary = (u_light[2].w != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
 
-    diffuse_sum.rgb += ((vec3(light_src[num].diffuse) * dot_product * shadow_primary) +
-                        vec3(light_src[num].ambient)) * dist_atten * spot_atten;
+    diffuse_sum.rgb += ((LIGHT_VEC(diffuse) * dot_product * shadow_primary) +
+                        LIGHT_VEC(ambient)) * dist_atten * spot_atten;
     specular_sum.rgb += (specular_0 + specular_1) * clamp_highlights * dist_atten *
                         spot_atten * shadow_secondary;
+#undef LIGHT_VEC
+#undef LIGHT_ATTEN_BIAS
+#undef LIGHT_ATTEN_SCALE
+#undef LIGHT_SP_PLACE
+#undef LIGHT_DA_PLACE
+#undef LIGHT_TWO_SIDED
+#undef TABLE
 }
 
 void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
@@ -640,14 +671,12 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 #endif
 #define APPLY_LIGHT(slot) \
     ApplyLight(c, l, slot, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights, geo_factor)
-#ifdef EXP_LIGHT_LOOP // For comparisons: the lights in a loop
+#ifndef EXP_LIGHT_UNROLL // Unrolled measured slower: eight copies overflow the instruction cache
     for (int light_index = 0; light_index < src_num; ++light_index) {
         APPLY_LIGHT(light_index);
     }
 #else
-    // Unrolled by hand (the compiler declines to): with a fixed slot in each copy, everything
-    // about a light depends only on the draw's configuration, so the GPU loads it once per draw
-    // instead of for every pixel and light.
+    // Unrolled by hand, for comparisons (the compiler declines #pragma unroll).
     if (src_num > 0) {
         APPLY_LIGHT(0);
     }
@@ -978,6 +1007,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
 #ifndef USE_CONSTANTS
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
+    , constant UberLight* uber_lights [[buffer(BINDING_UBER_LIGHTS)]]
 #endif
     , texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]]
     , texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]]
@@ -1004,6 +1034,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     c.fs = &fs_data;
 #ifndef USE_CONSTANTS
     c.u = &uber_cfg;
+    c.lights = uber_lights;
 #endif
     c.lut_lf = lut_lf;
     c.lut_rg = lut_rg;
@@ -1248,11 +1279,12 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     out += Prelude;
     out += fmt::format("#define BINDING_FS_UNIFORMS {}\n#define BINDING_LUT_LF {}\n"
                        "#define BINDING_LUT_RG {}\n#define BINDING_LUT_RGBA {}\n"
-                       "#define BINDING_UBER_CONFIG {}\n#define BINDING_TEXTURE_CUBE {}\n"
-                       "#define BINDING_SHADOW_TEXTURE {}\n#define BINDING_SHADOW_CUBE_FACES {}\n",
+                       "#define BINDING_UBER_CONFIG {}\n#define BINDING_UBER_LIGHTS {}\n"
+                       "#define BINDING_TEXTURE_CUBE {}\n#define BINDING_SHADOW_TEXTURE {}\n"
+                       "#define BINDING_SHADOW_CUBE_FACES {}\n",
                        Binding::FSUniforms, Binding::LutLF, Binding::LutRG, Binding::LutRGBA,
-                       Binding::UberConfig, Binding::TextureCube, Binding::ShadowTexture,
-                       Binding::ShadowCubeFaces);
+                       Binding::UberConfig, Binding::UberLights, Binding::TextureCube,
+                       Binding::ShadowTexture, Binding::ShadowCubeFaces);
     if (shadow) {
         out += fmt::format("#define SHADOW_RENDERING\n#define BINDING_SHADOW_BUFFER {}\n",
                            Binding::ShadowBuffer);
