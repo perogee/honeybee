@@ -154,13 +154,32 @@ PipelineCache::PipelineCache(Device& device_) : device{device_} {
 
 PipelineCache::~PipelineCache() = default;
 
+id<MTLLibrary> PipelineCache::CompileLibrary(const std::string& source) {
+    @autoreleasepool {
+        NSError* error = nil;
+        id<MTLLibrary> library = [device.Get() newLibraryWithSource:@(source.c_str())
+                                                             options:CompileOptions()
+                                                               error:&error];
+        if (!library) {
+            LOG_ERROR(Render, "Metal: shader didn't compile: {}",
+                      error.localizedDescription.UTF8String);
+        }
+        return library;
+    }
+}
+
+MTLCompileOptions* PipelineCache::CompileOptions() {
+    MTLCompileOptions* options = [MTLCompileOptions new];
+    options.languageVersion = MTLLanguageVersion3_2;
+    // Safe math, so that the GPU computes what the PICA would.
+    options.mathMode = MTLMathModeSafe;
+    options.preserveInvariance = YES;
+    return options;
+}
+
 id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* name) {
     @autoreleasepool {
-        MTLCompileOptions* options = [MTLCompileOptions new];
-        options.languageVersion = MTLLanguageVersion3_2;
-        // Safe math, so that the GPU computes what the PICA would.
-        options.mathMode = MTLMathModeSafe;
-        options.preserveInvariance = YES;
+        MTLCompileOptions* options = CompileOptions();
         NSError* error = nil;
         id<MTLLibrary> library = [device.Get() newLibraryWithSource:@(source.c_str())
                                                              options:options
@@ -319,6 +338,32 @@ void PipelineCache::SelfTest(u32 count) {
     }
     current = nullptr;
     pipelines.clear();
+
+    // The ubershaders: every variant, with the configuration in a buffer and in constants.
+    u32 uber_failed = 0;
+    double uber_ms = 0;
+    for (u32 variant = 0; variant < static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count);
+         ++variant) {
+        for (u32 flags = 0; flags < 4; ++flags) {
+            const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+                profile, static_cast<Pica::Shader::Generator::GLSL::UberVariant>(variant),
+                (flags & 1) != 0, (flags & 2) != 0);
+            const auto start = std::chrono::steady_clock::now();
+            id<MTLLibrary> library = CompileLibrary(source);
+            uber_ms += std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - start)
+                           .count();
+            if (!library) {
+                ++uber_failed;
+                if (uber_failed <= 2) {
+                    LOG_ERROR(Render, "Metal self-test: failing ubershader:\n{}", source);
+                }
+            }
+        }
+    }
+    LOG_INFO(Render, "Metal self-test: {} ubershaders failed, {:.0f} ms each", uber_failed,
+             uber_ms / 20);
+
     const u32 compiled = std::max(count - failed, 1U);
     LOG_INFO(Render,
              "Metal self-test: {} of {} shaders compiled; per shader {:.1f} ms + pipeline "

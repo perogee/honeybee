@@ -82,6 +82,8 @@ public:
 
 private:
     id<MTLFunction> Compile(const std::string& source, const char* name);
+    id<MTLLibrary> CompileLibrary(const std::string& source);
+    static MTLCompileOptions* CompileOptions();
 
     struct FragmentShader {
         Pica::Shader::FSConfig config;

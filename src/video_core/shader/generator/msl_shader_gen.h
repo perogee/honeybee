@@ -5,6 +5,7 @@
 #pragma once
 
 #include <string>
+#include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 
 /**
@@ -23,6 +24,7 @@ constexpr unsigned FSUniforms = 0;
 constexpr unsigned LutLF = 1;
 constexpr unsigned LutRG = 2;
 constexpr unsigned LutRGBA = 3;
+constexpr unsigned UberConfig = 4; ///< The ubershader's GLSL::UberFSConfigData
 // Fragment textures; samplers 0-2 go with textures 0-2, and the cube map uses sampler 0.
 constexpr unsigned TextureCube = 3;
 constexpr unsigned ShadowCubeFaces = 4; ///< 4 to 9
@@ -38,5 +40,22 @@ bool ReadsDestination(const FSConfig& config, const Profile& profile);
 
 /// The fragment shader for a PICA configuration; its function is "fs_main".
 std::string GenerateFragmentShader(const FSConfig& config, const Profile& profile);
+
+/**
+ * Whether the ubershader draws the configuration exactly like its own shader would. Shadow
+ * rendering and custom normal maps are left to their own shaders.
+ */
+bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, const Profile& profile);
+
+/**
+ * The fragment ubershader, the same as GLSL's (glsl_fs_uber_shader_gen.cpp); its function is
+ * "fs_uber".
+ * @param self_blend Blends, applies the logic op and masks the color itself, reading the color in
+ *                   the framebuffer. The pipeline then has no blending, and writes all of it.
+ * @param use_constants The configuration comes from function constants: constant N is word N of
+ *                      GLSL::UberFSConfigData. Otherwise it's in the buffer Binding::UberConfig.
+ */
+std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
+                                       bool self_blend, bool use_constants = false);
 
 } // namespace Pica::Shader::Generator::MSL
