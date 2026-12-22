@@ -808,6 +808,7 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
         return nil;
     }
     const u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
+    last_uber_index = static_cast<u32>(uber_key.fs_hash - UberHashBase);
     if (uber_log && uber_logged.size() < 400 && uber_logged.insert(current_hash ^ hash).second) {
         LogUberDraw(key, uber_key);
     }

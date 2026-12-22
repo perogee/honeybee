@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -138,6 +139,15 @@ public:
      */
     void ClearLater(const Clear& clear);
 
+    /// HONEYBEE_METAL_DRAW_TIMING=1: times every render pass on the GPU (vertex and fragment
+    /// stages), added up by the tag set before the pass began, and logged now and then.
+    bool TimingPasses() const {
+        return timer != nullptr;
+    }
+    void SetPassTag(u32 tag) {
+        pass_tag = tag;
+    }
+
     /// Runs right before a command buffer is committed (e.g. to present).
     void AddOnSubmit(std::function<void(id<MTLCommandBuffer>)> callback) {
         on_submit.push_back(std::move(callback));
@@ -156,6 +166,13 @@ private:
 
     /// Encodes the pending clears, but for the textures a pass is about to clear itself.
     void EncodePendingClears(MTLRenderPassDescriptor* except = nil);
+
+    struct PassTimer;
+    std::shared_ptr<PassTimer> timer;
+    u32 pass_tag = 999; ///< 999: not a game draw
+    id<MTLCounterSampleBuffer> samples; ///< Of the command buffer being recorded
+    std::vector<u32> sample_tags;       ///< One per timed pass, 4 samples each
+
     u64 current_tick = 1;
     std::atomic<u64> gpu_tick{0};
 };

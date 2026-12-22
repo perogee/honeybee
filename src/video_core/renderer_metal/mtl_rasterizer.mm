@@ -529,6 +529,10 @@ bool RasterizerMetal::Draw(bool accelerate) {
         vertex_offset = mapping.offset;
     }
 
+    if (scheduler.TimingPasses()) {
+        render_manager.EndRendering(); // Each draw in a pass of its own, to time it
+        scheduler.SetPassTag(pipeline_cache.DrawTag());
+    }
     render_manager.BeginRendering(framebuffer);
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
     const bool new_pass = bound_pass != render_manager.PassNumber();

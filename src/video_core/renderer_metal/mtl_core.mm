@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <map>
+#include <mutex>
 #include <thread>
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -81,7 +84,110 @@ const FormatTraits& Device::GetTraits(VideoCore::CustomPixelFormat format) const
 
 // Scheduler ----------------------------------------------------------------------------------
 
-Scheduler::Scheduler(Device& device_) : device{device_} {}
+struct Scheduler::PassTimer {
+    static constexpr u32 SamplesPerBuffer = 4096; // 4 per pass
+    static constexpr u64 LogEvery = 20000;        // passes
+
+    id<MTLDevice> device;
+    id<MTLCounterSet> set;
+    std::mutex mutex;
+    std::vector<id<MTLCounterSampleBuffer>> free;
+    struct Total {
+        u64 passes = 0;
+        double vertex = 0.0; ///< GPU ticks
+        double fragment = 0.0;
+    };
+    std::map<u32, Total> totals;
+    u64 passes = 0;
+    MTLTimestamp cpu_start = 0, gpu_start = 0;
+    std::chrono::steady_clock::time_point clock_start;
+
+    id<MTLCounterSampleBuffer> Take() {
+        {
+            std::scoped_lock lock{mutex};
+            if (!free.empty()) {
+                id<MTLCounterSampleBuffer> buffer = free.back();
+                free.pop_back();
+                return buffer;
+            }
+        }
+        MTLCounterSampleBufferDescriptor* desc = [MTLCounterSampleBufferDescriptor new];
+        desc.counterSet = set;
+        desc.storageMode = MTLStorageModeShared;
+        desc.sampleCount = SamplesPerBuffer;
+        NSError* error = nil;
+        id<MTLCounterSampleBuffer> buffer = [device newCounterSampleBufferWithDescriptor:desc
+                                                                                   error:&error];
+        if (!buffer) {
+            LOG_ERROR(Render, "Metal: no pass timer: {}",
+                      error ? error.localizedDescription.UTF8String : "");
+        }
+        return buffer;
+    }
+
+    void Done(id<MTLCounterSampleBuffer> buffer, const std::vector<u32>& tags) {
+        NSData* data = [buffer resolveCounterRange:NSMakeRange(0, tags.size() * 4)];
+        const auto* results = static_cast<const MTLCounterResultTimestamp*>(data.bytes);
+        std::scoped_lock lock{mutex};
+        free.push_back(buffer);
+        for (std::size_t i = 0; results && i < tags.size(); ++i) {
+            const u64 vs = results[i * 4].timestamp, ve = results[i * 4 + 1].timestamp;
+            const u64 fs = results[i * 4 + 2].timestamp, fe = results[i * 4 + 3].timestamp;
+            if (vs == MTLCounterErrorValue || ve == MTLCounterErrorValue ||
+                fs == MTLCounterErrorValue || fe == MTLCounterErrorValue || ve < vs || fe < fs) {
+                continue;
+            }
+            Total& total = totals[tags[i]];
+            ++total.passes;
+            total.vertex += static_cast<double>(ve - vs);
+            total.fragment += static_cast<double>(fe - fs);
+        }
+        passes += tags.size();
+        if (passes < LogEvery) {
+            return;
+        }
+        // GPU ticks to time, against the CPU's clock since the start.
+        MTLTimestamp cpu_now = 0, gpu_now = 0;
+        [device sampleTimestamps:&cpu_now gpuTimestamp:&gpu_now];
+        const double ns = std::chrono::duration<double, std::nano>(
+                              std::chrono::steady_clock::now() - clock_start)
+                              .count();
+        const double ns_per_tick = gpu_now > gpu_start ? ns / (gpu_now - gpu_start) : 1.0;
+        for (const auto& [tag, total] : totals) {
+            const std::string name = tag == 100   ? std::string{"own"}
+                                     : tag == 101 ? std::string{"bloom"}
+                                     : tag == 999 ? std::string{"other"}
+                                                  : "uber " + std::to_string(tag);
+            LOG_INFO(Render,
+                     "Metal pass time: {:>8}: {:6} passes, fragment {:8.1f} ms ({:6.1f} us each), "
+                     "vertex {:7.1f} ms",
+                     name, total.passes, total.fragment * ns_per_tick / 1e6,
+                     total.fragment * ns_per_tick / 1e3 / total.passes,
+                     total.vertex * ns_per_tick / 1e6);
+        }
+        totals.clear();
+        passes = 0;
+    }
+};
+
+Scheduler::Scheduler(Device& device_) : device{device_} {
+    const char* timing = std::getenv("HONEYBEE_METAL_DRAW_TIMING");
+    id<MTLDevice> dev = device.Get();
+    if (!timing || *timing != '1' ||
+        ![dev supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) {
+        return;
+    }
+    for (id<MTLCounterSet> set in dev.counterSets) {
+        if ([set.name isEqualToString:MTLCommonCounterSetTimestamp]) {
+            timer = std::make_shared<PassTimer>();
+            timer->device = dev;
+            timer->set = set;
+            [dev sampleTimestamps:&timer->cpu_start gpuTimestamp:&timer->gpu_start];
+            timer->clock_start = std::chrono::steady_clock::now();
+            LOG_INFO(Render, "Metal: timing every render pass");
+        }
+    }
+}
 
 Scheduler::~Scheduler() {
     Finish();
@@ -226,6 +332,23 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
     VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
     EndEncoding();
     EncodePendingClears(pass);
+    if (timer) {
+        if (!samples) {
+            samples = timer->Take();
+        }
+        if (samples && (sample_tags.size() + 1) * 4 <= PassTimer::SamplesPerBuffer) {
+            const u32 first = static_cast<u32>(sample_tags.size()) * 4;
+            MTLRenderPassSampleBufferAttachmentDescriptor* attachment =
+                pass.sampleBufferAttachments[0];
+            attachment.sampleBuffer = samples;
+            attachment.startOfVertexSampleIndex = first;
+            attachment.endOfVertexSampleIndex = first + 1;
+            attachment.startOfFragmentSampleIndex = first + 2;
+            attachment.endOfFragmentSampleIndex = first + 3;
+            sample_tags.push_back(pass_tag);
+        }
+        pass_tag = 999;
+    }
     @autoreleasepool {
         render_encoder = [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
     }
@@ -242,6 +365,16 @@ void Scheduler::Flush() {
     @autoreleasepool {
         for (const auto& callback : on_submit) {
             callback(command_buffer);
+        }
+        if (samples) {
+            std::shared_ptr<PassTimer> pass_timer = timer;
+            id<MTLCounterSampleBuffer> buffer = samples;
+            const std::vector<u32> tags = std::move(sample_tags);
+            [command_buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
+              pass_timer->Done(buffer, tags);
+            }];
+            samples = nil;
+            sample_tags.clear();
         }
         [command_buffer commit];
     }

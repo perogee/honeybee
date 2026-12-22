@@ -136,6 +136,12 @@ public:
      */
     id<MTLRenderPipelineState> GetPipeline(PipelineKey key);
 
+    /// For HONEYBEE_METAL_DRAW_TIMING: the ubershader's index, 100 for a shader compiled from its
+    /// own source, 101 for one specialized from Bloom's library.
+    u32 DrawTag() const {
+        return using_ubershader ? last_uber_index : (current && current->bloom ? 101 : 100);
+    }
+
     /// Whether GetPipeline gave the ubershader's pipeline, which needs UberConfig().
     bool UsingUbershader() const {
         return using_ubershader;
@@ -255,6 +261,7 @@ private:
     bool uber_log = false;     ///< HONEYBEE_METAL_UBER_LOG=1: logs each new ubershader draw setup
     std::unordered_set<u64> uber_logged;
     bool using_ubershader = false;
+    u32 last_uber_index = 0;
     bool uber_self_blend = false;
     s32 self_blend_state = 0;
     Pica::Shader::Generator::GLSL::UberFSConfigData uber_config{};
