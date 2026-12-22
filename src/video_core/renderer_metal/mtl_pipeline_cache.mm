@@ -192,6 +192,9 @@ PipelineCache::PipelineCache(Device& device_)
     async_shaders = use_ubershaders;
     if (use_ubershaders) {
         StartUbershaders();
+        // Prebuilt ubershaders are there already: their pipelines start building now, during
+        // the game's boot, not at its first draw.
+        CollectFinished();
     }
     LOG_INFO(Render, "Metal: {} prebuilt shader libraries", prebuilt_count);
 }
