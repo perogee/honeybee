@@ -629,10 +629,11 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
         s.layer.device = device;
         s.layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         s.layer.framebufferOnly = YES;
-        // Like Vulkan: mailbox when the frame limit is above 100% (the iPhone's 60.005 Hz).
+        // Each frame waits for the screen: measured on the screen, mailbox (like Vulkan's, when
+        // the frame limit is above 100%) stalled as often and also dropped frames.
         const double limit = Settings::GetFrameLimit();
-        static const bool fifo = std::getenv("HONEYBEE_METAL_FIFO") != nullptr;
-        if (!fifo && Settings::values.use_vsync.GetValue() && (limit > 100 || limit == 0)) {
+        static const bool mailbox = std::getenv("HONEYBEE_METAL_MAILBOX") != nullptr;
+        if (mailbox && Settings::values.use_vsync.GetValue() && (limit > 100 || limit == 0)) {
             s.layer.framebufferOnly = NO; // Frames are copied in
             s.presenter = std::make_shared<Presenter>();
             s.presenter->thread =
