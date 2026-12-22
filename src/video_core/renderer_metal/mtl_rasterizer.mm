@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include "common/alignment.h"
 #include "common/literals.h"
@@ -139,11 +140,223 @@ void RasterizerMetal::DrawTriangles() {
     if (vertex_batch.empty()) {
         return;
     }
-    Draw();
+    pipeline_cache.UseTrivialVertexShader();
+    Draw(false);
     vertex_batch.clear();
 }
 
-bool RasterizerMetal::Draw() {
+bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
+    VideoCore::CheckGpuOwner("AccelerateDrawBatch");
+    using TriangleTopology = Pica::PipelineRegs::TriangleTopology;
+    static const bool cpu_vertices = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_CPU_VERTICES");
+        return value && *value == '1';
+    }();
+    if (cpu_vertices || regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No ||
+        regs.pipeline.triangle_topology == TriangleTopology::Shader) {
+        return false;
+    }
+    const VertexArrayInfo info = AnalyzeVertexArray(is_indexed, 4);
+    if (info.Invalid()) {
+        return true; // Nothing to draw
+    }
+    VertexLayout layout{};
+    if (!SetupVertexArray(info, layout)) {
+        return false;
+    }
+    if (!pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout)) {
+        // Its shader is still compiling: the CPU runs the program this time.
+        VideoCore::Bump(VideoCore::g_perf_counters.sw_fallback_draws);
+        return false;
+    }
+    SetupIndices(info, is_indexed);
+    accelerated.strip = regs.pipeline.triangle_topology == TriangleTopology::Strip;
+    vs_pica_data.SetFromRegs(pica.vs_setup);
+    if (!Draw(true)) {
+        pipeline_cache.UseTrivialVertexShader();
+        return false;
+    }
+    pipeline_cache.UseTrivialVertexShader();
+    return true;
+}
+
+bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout& layout) {
+    const auto& vertex_attributes = regs.pipeline.vertex_attributes;
+    const PAddr base_address = vertex_attributes.GetPhysicalBaseAddress();
+    const u32 vertex_num = info.vs_input_index_max - info.vs_input_index_min + 1;
+    std::array<bool, 16> enabled{};
+    u32 binding = 0;
+
+    for (const auto& loader : vertex_attributes.attribute_loaders) {
+        if (loader.component_count == 0 || loader.byte_count == 0) {
+            continue;
+        }
+        // Where each attribute is in the PICA's data, and where Metal wants it: at a multiple
+        // of 4 bytes.
+        struct Part {
+            u32 from;
+            u32 to;
+            u32 bytes;
+        };
+        std::array<Part, 12> parts{};
+        u32 num_parts = 0;
+        u32 offset = 0;
+        u32 packed = 0;
+        bool moved = false;
+        for (u32 comp = 0; comp < loader.component_count && comp < 12; ++comp) {
+            const u32 attribute_index = loader.GetComponent(comp);
+            if (attribute_index >= 12) {
+                // Ids 12 to 15 are 4, 8, 12 and 16 bytes of padding.
+                offset = Common::AlignUp(offset, 4u) + (attribute_index - 11) * 4;
+                packed = Common::AlignUp(packed, 4u) + (attribute_index - 11) * 4;
+                continue;
+            }
+            const u32 size = vertex_attributes.GetNumElements(attribute_index);
+            if (size == 0) {
+                continue;
+            }
+            offset = Common::AlignUp(offset,
+                                     vertex_attributes.GetElementSizeInBytes(attribute_index));
+            packed = Common::AlignUp(packed, 4u);
+            const u32 bytes = vertex_attributes.GetStride(attribute_index);
+            const u32 reg = regs.vs.GetRegisterForAttribute(attribute_index);
+            if (reg >= 16) {
+                return false;
+            }
+            layout.attributes[reg] = {
+                .binding = static_cast<u8>(binding),
+                .type = static_cast<u8>(vertex_attributes.GetFormat(attribute_index)),
+                .size = static_cast<u8>(size),
+                .offset = packed,
+            };
+            enabled[reg] = true;
+            parts[num_parts++] = {offset, packed, bytes};
+            moved |= offset != packed;
+            offset += bytes;
+            packed += bytes;
+        }
+        const u32 stride = Common::AlignUp(std::max<u32>(packed, loader.byte_count), 4u);
+
+        const PAddr data_addr =
+            base_address + loader.data_offset + info.vs_input_index_min * loader.byte_count;
+        const u32 data_size = loader.byte_count * vertex_num;
+        res_cache.FlushRegion(data_addr, data_size);
+        // Through GetPhysicalPointer: on the PICA thread it gives the copy made with the draw.
+        const u8* src = memory.GetPhysicalPointer(data_addr);
+        if (!src || memory.GetPhysicalRef(data_addr).GetSize() < data_size) {
+            return false;
+        }
+        const auto mapping = vertex_buffer.Map(stride * vertex_num, 4);
+        u8* dst = mapping.data;
+        if (!moved && stride == loader.byte_count) {
+            std::memcpy(dst, src, data_size);
+        } else if (!moved) {
+            for (u32 vertex = 0; vertex < vertex_num; ++vertex) {
+                std::memcpy(dst + vertex * stride, src + vertex * loader.byte_count,
+                            loader.byte_count);
+            }
+        } else {
+            for (u32 vertex = 0; vertex < vertex_num; ++vertex) {
+                for (u32 part = 0; part < num_parts; ++part) {
+                    std::memcpy(dst + vertex * stride + parts[part].to,
+                                src + vertex * loader.byte_count + parts[part].from,
+                                parts[part].bytes);
+                }
+            }
+        }
+        vertex_buffer.Commit(stride * vertex_num);
+        layout.strides[binding] = stride;
+        accelerated.binding_offsets[binding] = mapping.offset;
+        ++binding;
+    }
+
+    // The last binding holds the fixed attributes and the default one, the same for every vertex.
+    const auto mapping = vertex_buffer.Map(17 * sizeof(Common::Vec4f), 4);
+    static const Common::Vec4f default_attribute{0.f, 0.f, 0.f, 1.f};
+    std::memcpy(mapping.data, default_attribute.AsArray(), sizeof(Common::Vec4f));
+    u32 fixed_offset = sizeof(Common::Vec4f);
+    for (u32 i = 0; i < 16; ++i) {
+        if (!vertex_attributes.IsDefaultAttribute(i)) {
+            continue;
+        }
+        const u32 reg = regs.vs.GetRegisterForAttribute(i);
+        if (reg >= 16 || enabled[reg]) {
+            continue;
+        }
+        const auto& attr = pica.input_default_attributes[i];
+        const std::array<float, 4> data = {attr.x.ToFloat32(), attr.y.ToFloat32(),
+                                           attr.z.ToFloat32(), attr.w.ToFloat32()};
+        std::memcpy(mapping.data + fixed_offset, data.data(), sizeof(data));
+        layout.attributes[reg] = {
+            .binding = static_cast<u8>(binding),
+            .type = static_cast<u8>(Pica::PipelineRegs::VertexAttributeFormat::FLOAT),
+            .size = 4,
+            .offset = fixed_offset,
+        };
+        enabled[reg] = true;
+        fixed_offset += sizeof(data);
+    }
+    for (u32 i = 0; i < 16; ++i) {
+        if (!enabled[i]) {
+            layout.attributes[i] = {
+                .binding = static_cast<u8>(binding),
+                .type = static_cast<u8>(Pica::PipelineRegs::VertexAttributeFormat::FLOAT),
+                .size = 4,
+                .offset = 0,
+            };
+        }
+    }
+    vertex_buffer.Commit(fixed_offset);
+    layout.strides[binding] = 0;
+    accelerated.binding_offsets[binding] = mapping.offset;
+    layout.binding_count = binding + 1;
+    accelerated.binding_count = binding + 1;
+    return true;
+}
+
+void RasterizerMetal::SetupIndices(const VertexArrayInfo& info, bool is_indexed) {
+    const u32 count = regs.pipeline.num_vertices;
+    const bool fan =
+        regs.pipeline.triangle_topology == Pica::PipelineRegs::TriangleTopology::Fan;
+    accelerated.indexed = is_indexed || fan;
+    accelerated.count = count;
+    if (!accelerated.indexed) {
+        return;
+    }
+    // Every index as the place of its vertex in the copied data.
+    const auto index_at = [&, data = is_indexed ? memory.GetPhysicalPointer(
+                                                      regs.pipeline.vertex_attributes
+                                                          .GetPhysicalBaseAddress() +
+                                                      regs.pipeline.index_array.offset)
+                                                : nullptr,
+                           u8_indices = regs.pipeline.index_array.format == 0](u32 i) -> u16 {
+        if (!data) {
+            return static_cast<u16>(i);
+        }
+        const u32 index = u8_indices ? data[i] : reinterpret_cast<const u16*>(data)[i];
+        return static_cast<u16>(index - info.vs_input_index_min);
+    };
+    // Metal has no triangle fans: each triangle of one becomes three indices.
+    const u32 out_count = fan ? (count >= 3 ? (count - 2) * 3 : 0) : count;
+    const auto mapping = vertex_buffer.Map(std::max(out_count, 1u) * sizeof(u16), 4);
+    u16* out = reinterpret_cast<u16*>(mapping.data);
+    if (fan) {
+        for (u32 i = 2; i < count; ++i) {
+            *out++ = index_at(0);
+            *out++ = index_at(i - 1);
+            *out++ = index_at(i);
+        }
+    } else {
+        for (u32 i = 0; i < count; ++i) {
+            out[i] = index_at(i);
+        }
+    }
+    vertex_buffer.Commit(std::max(out_count, 1u) * sizeof(u16));
+    accelerated.index_offset = mapping.offset;
+    accelerated.count = out_count;
+}
+
+bool RasterizerMetal::Draw(bool accelerate) {
     VideoCore::Bump(VideoCore::g_perf_counters.draws);
     SyncDrawState();
 
@@ -228,11 +441,16 @@ bool RasterizerMetal::Draw() {
     }
     id<MTLDepthStencilState> depth_stencil = pipeline_cache.GetDepthStencil(ds_key);
 
-    const u32 vertex_count = static_cast<u32>(vertex_batch.size());
-    const u32 vertex_size = vertex_count * sizeof(HardwareVertex);
-    const auto mapping = vertex_buffer.Map(vertex_size, 4);
-    std::memcpy(mapping.data, vertex_batch.data(), vertex_size);
-    vertex_buffer.Commit(vertex_size);
+    u32 vertex_count = 0;
+    u32 vertex_offset = 0;
+    if (!accelerate) {
+        vertex_count = static_cast<u32>(vertex_batch.size());
+        const u32 vertex_size = vertex_count * sizeof(HardwareVertex);
+        const auto mapping = vertex_buffer.Map(vertex_size, 4);
+        std::memcpy(mapping.data, vertex_batch.data(), vertex_size);
+        vertex_buffer.Commit(vertex_size);
+        vertex_offset = mapping.offset;
+    }
 
     render_manager.BeginRendering(framebuffer);
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
@@ -291,9 +509,20 @@ bool RasterizerMetal::Draw() {
     [encoder setStencilReferenceValue:state.stencil_reference];
 
     [encoder setVertexBytes:&vs_data length:sizeof(vs_data) atIndex:Binding::VSUniforms];
-    [encoder setVertexBuffer:vertex_buffer.Handle()
-                      offset:mapping.offset
-                     atIndex:Binding::VertexBuffers];
+    if (accelerate) {
+        for (u32 i = 0; i < accelerated.binding_count; ++i) {
+            [encoder setVertexBuffer:vertex_buffer.Handle()
+                              offset:accelerated.binding_offsets[i]
+                             atIndex:Binding::VertexBuffers + i];
+        }
+        [encoder setVertexBytes:&vs_pica_data
+                         length:sizeof(vs_pica_data)
+                        atIndex:Binding::VSPicaUniforms];
+    } else {
+        [encoder setVertexBuffer:vertex_buffer.Handle()
+                          offset:vertex_offset
+                         atIndex:Binding::VertexBuffers];
+    }
     [encoder setFragmentBytes:&fs_data length:sizeof(fs_data) atIndex:Binding::FSUniforms];
     [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
     [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRG];
@@ -314,7 +543,24 @@ bool RasterizerMetal::Draw() {
     vs_data_dirty = false;
     fs_data_dirty = false;
 
-    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertex_count];
+    if (!accelerate) {
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertex_count];
+        return true;
+    }
+    const MTLPrimitiveType type =
+        accelerated.strip ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle;
+    if (accelerated.count == 0) {
+        return true;
+    }
+    if (accelerated.indexed) {
+        [encoder drawIndexedPrimitives:type
+                            indexCount:accelerated.count
+                             indexType:MTLIndexTypeUInt16
+                           indexBuffer:vertex_buffer.Handle()
+                     indexBufferOffset:accelerated.index_offset];
+    } else {
+        [encoder drawPrimitives:type vertexStart:0 vertexCount:accelerated.count];
+    }
     return true;
 }
 

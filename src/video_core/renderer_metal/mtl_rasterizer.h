@@ -42,6 +42,7 @@ public:
     void TickFrame();
 
     void DrawTriangles() override;
+    bool AccelerateDrawBatch(bool is_indexed) override;
     void FlushAll() override;
     void FlushRegion(PAddr addr, u32 size) override;
     void InvalidateRegion(PAddr addr, u32 size) override;
@@ -74,7 +75,11 @@ private:
     void SyncTextureUnits(const Framebuffer* framebuffer);
     void SyncAndUploadLUTs();
     void SyncAndUploadLUTsLF();
-    bool Draw();
+    /// Copies the vertex data of a GPU-path draw and describes it; false if it can't be done.
+    bool SetupVertexArray(const VertexArrayInfo& info, VertexLayout& layout);
+    /// Copies the indices as 16 bits, from the first vertex used, and makes fans lists.
+    void SetupIndices(const VertexArrayInfo& info, bool is_indexed);
+    bool Draw(bool accelerate);
 
     Device& device;
     Scheduler& scheduler;
@@ -88,6 +93,18 @@ private:
     StreamBuffer texture_lf_buffer; ///< Lighting and fog tables
 
     DrawState state{};
+
+    /// The GPU path's draw: where its vertex data is, and how to draw it.
+    struct AcceleratedDraw {
+        std::array<u32, 16> binding_offsets{};
+        u32 binding_count = 0;
+        u32 count = 0;          ///< Vertices or indices
+        u32 index_offset = 0;   ///< In vertex_buffer
+        bool indexed = false;   ///< 16-bit indices at index_offset
+        bool strip = false;
+    };
+    AcceleratedDraw accelerated{};
+    Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};
 
     /// What a draw binds to the fragment stage (see MSL::Binding).
     std::array<id<MTLTexture>, 12> textures{};

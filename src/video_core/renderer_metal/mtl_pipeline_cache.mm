@@ -8,6 +8,9 @@
 #include <random>
 #include "common/hash.h"
 #include "common/settings.h"
+#include "video_core/perf_counters.h"
+#include "video_core/pica/shader_setup.h"
+#include "video_core/shader/generator/shader_gen.h"
 #include "common/logging/log.h"
 #include "video_core/renderer_metal/mtl_pipeline_cache.h"
 #include "video_core/shader/generator/msl_shader_gen.h"
@@ -165,6 +168,7 @@ PipelineCache::PipelineCache(Device& device_)
         use_ubershaders = true;
         force_ubershaders = true;
     }
+    async_shaders = use_ubershaders;
     if (use_ubershaders) {
         StartUbershaders();
     }
@@ -239,15 +243,25 @@ void PipelineCache::CollectFinished() {
     decltype(Finished::shaders) shaders;
     decltype(Finished::pipelines) built;
     decltype(Finished::ubershaders) ubers;
+    decltype(Finished::vertex_shaders) vertex;
     {
         std::scoped_lock lock{finished->mutex};
         if (finished->shaders.empty() && finished->pipelines.empty() &&
-            finished->ubershaders.empty()) {
+            finished->ubershaders.empty() && finished->vertex_shaders.empty()) {
             return;
         }
         shaders.swap(finished->shaders);
         built.swap(finished->pipelines);
         ubers.swap(finished->ubershaders);
+        vertex.swap(finished->vertex_shaders);
+    }
+    for (auto& [hash, function] : vertex) {
+        const auto it = vertex_shaders.find(hash);
+        if (it != vertex_shaders.end()) {
+            it->second.compiling = false;
+            it->second.function = function;
+            it->second.failed = function == nil;
+        }
     }
     for (auto& [hash, function] : shaders) {
         const auto it = fragment_shaders.find(hash);
@@ -282,22 +296,120 @@ void PipelineCache::CollectFinished() {
     }
 }
 
-void PipelineCache::CompileInBackground(u64 hash, const std::string& source) {
+void PipelineCache::CompileInBackground(u64 hash, const std::string& source, bool vertex) {
     std::shared_ptr<Finished> shared = finished;
     @autoreleasepool {
         [device.Get() newLibraryWithSource:@(source.c_str())
                                    options:CompileOptions()
                          completionHandler:^(id<MTLLibrary> library, NSError* error) {
                            id<MTLFunction> function =
-                               library ? [library newFunctionWithName:@"fs_main"] : nil;
+                               library ? [library newFunctionWithName:vertex ? @"vs_main"
+                                                                             : @"fs_main"]
+                                       : nil;
                            if (!function) {
                                LOG_ERROR(Render, "Metal: shader {:016x} didn't compile: {}", hash,
                                          error ? error.localizedDescription.UTF8String : "");
                            }
                            std::scoped_lock lock{shared->mutex};
-                           shared->shaders.emplace_back(hash, function);
+                           (vertex ? shared->vertex_shaders : shared->shaders)
+                               .emplace_back(hash, function);
                          }];
     }
+}
+
+namespace {
+
+MTLVertexFormat VertexFormat(u8 type, u8 size) {
+    using Format = Pica::PipelineRegs::VertexAttributeFormat;
+    static constexpr std::array<std::array<MTLVertexFormat, 4>, 4> table{{
+        {MTLVertexFormatChar, MTLVertexFormatChar2, MTLVertexFormatChar3, MTLVertexFormatChar4},
+        {MTLVertexFormatUChar, MTLVertexFormatUChar2, MTLVertexFormatUChar3,
+         MTLVertexFormatUChar4},
+        {MTLVertexFormatShort, MTLVertexFormatShort2, MTLVertexFormatShort3,
+         MTLVertexFormatShort4},
+        {MTLVertexFormatFloat, MTLVertexFormatFloat2, MTLVertexFormatFloat3,
+         MTLVertexFormatFloat4},
+    }};
+    static_assert(static_cast<u32>(Format::BYTE) == 0 && static_cast<u32>(Format::UBYTE) == 1 &&
+                  static_cast<u32>(Format::SHORT) == 2 && static_cast<u32>(Format::FLOAT) == 3);
+    return table[type & 3][std::clamp<u8>(size, 1, 4) - 1];
+}
+
+} // Anonymous namespace
+
+bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
+                                                Pica::ShaderSetup& setup,
+                                                const VertexLayout& layout) {
+    using Pica::Shader::Generator::AttribLoadFlags;
+    using Format = Pica::PipelineRegs::VertexAttributeFormat;
+    CollectFinished();
+
+    Pica::Shader::Generator::PicaVSConfig config{regs, setup};
+    config.state.used_input_vertex_attributes = 16;
+    for (u32 i = 0; i < 16; ++i) {
+        auto& attribute = config.state.input_vertex_attributes[i];
+        attribute.location = static_cast<u8>(i);
+        attribute.type = layout.attributes[i].type;
+        attribute.size = layout.attributes[i].size;
+    }
+    const u64 hash = config.Hash();
+    auto [it, is_new] = vertex_shaders.try_emplace(hash);
+    VertexShader& shader = it->second;
+    if (is_new) {
+        VideoCore::Bump(VideoCore::g_perf_counters.new_vs_configs);
+        Pica::Shader::Generator::ExtraVSConfig extra{};
+        extra.use_clip_planes = 1;
+        extra.separable_shader = 1;
+        extra.sanitize_mul = profile.enable_accurate_mul ? 1 : 0;
+        // Metal reads whole numbers as whole numbers: the shader makes them floats.
+        for (u32 i = 0; i < 16; ++i) {
+            const auto type = static_cast<Format>(layout.attributes[i].type);
+            extra.load_flags[i] = type == Format::FLOAT   ? AttribLoadFlags::Float
+                                  : type == Format::UBYTE ? AttribLoadFlags::Uint
+                                                          : AttribLoadFlags::Sint;
+        }
+        const std::string source =
+            Pica::Shader::Generator::MSL::GenerateVertexShader(setup, config, extra);
+        if (source.empty()) {
+            shader.failed = true;
+        } else if (async_shaders) {
+            shader.compiling = true;
+            CompileInBackground(hash, source, true);
+        } else {
+            shader.function = Compile(source, "vs_main");
+            shader.failed = shader.function == nil;
+        }
+    }
+    if (!shader.function) {
+        return false;
+    }
+
+    const u64 layout_hash = Common::ComputeHash64(&layout, sizeof(layout)) | 1;
+    if (!vertex_layouts.contains(layout_hash)) {
+        MTLVertexDescriptor* desc = [MTLVertexDescriptor vertexDescriptor];
+        for (u32 i = 0; i < 16; ++i) {
+            const auto& attribute = layout.attributes[i];
+            desc.attributes[i].format = VertexFormat(attribute.type, attribute.size);
+            desc.attributes[i].offset = attribute.offset;
+            desc.attributes[i].bufferIndex =
+                Pica::Shader::Generator::MSL::Binding::VertexBuffers + attribute.binding;
+        }
+        for (u32 i = 0; i < layout.binding_count; ++i) {
+            const u32 buffer = Pica::Shader::Generator::MSL::Binding::VertexBuffers + i;
+            if (layout.strides[i] == 0) {
+                desc.layouts[buffer].stepFunction = MTLVertexStepFunctionConstant;
+                desc.layouts[buffer].stepRate = 0;
+                desc.layouts[buffer].stride = 0;
+            } else {
+                desc.layouts[buffer].stepFunction = MTLVertexStepFunctionPerVertex;
+                desc.layouts[buffer].stride = layout.strides[i];
+            }
+        }
+        vertex_layouts.emplace(layout_hash, desc);
+    }
+    current_vs = hash;
+    current_layout = layout_hash;
+    return true;
 }
 
 void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
@@ -355,8 +467,12 @@ MTLRenderPipelineDescriptor* PipelineCache::Describe(id<MTLFunction> fragment,
                                                      const PipelineKey& key) {
     MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
     desc.vertexFunction = vertex_function;
-    desc.fragmentFunction = fragment;
     desc.vertexDescriptor = vertex_descriptor;
+    if (key.vs_hash != 0) {
+        desc.vertexFunction = vertex_shaders.at(key.vs_hash).function;
+        desc.vertexDescriptor = vertex_layouts.at(key.layout_hash);
+    }
+    desc.fragmentFunction = fragment;
     desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     desc.rasterSampleCount = 1;
     if (!key.shadow && key.color != VideoCore::PixelFormat::Invalid) {
@@ -409,7 +525,7 @@ void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* des
 }
 
 bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
-                            id<MTLFunction>& function) const {
+                            __strong id<MTLFunction>& function) const {
     // Without a color attachment there's nothing to blend with.
     const bool self_blend = uber_self_blend && key.color != VideoCore::PixelFormat::Invalid;
     const auto variant =
@@ -425,6 +541,8 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     uber_key.color = key.color;
     uber_key.depth = key.depth;
     uber_key.write_mask = 0xF;
+    uber_key.vs_hash = key.vs_hash;
+    uber_key.layout_hash = key.layout_hash;
     return true;
 }
 
@@ -478,6 +596,8 @@ id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
 id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     CollectFinished();
     using_ubershader = false;
+    key.vs_hash = current_vs;
+    key.layout_hash = current_layout;
     if (!current || !vertex_function) {
         return nil;
     }

@@ -12,11 +12,16 @@
 #include <utility>
 #include <vector>
 #include "video_core/pica/regs_framebuffer.h"
+#include "video_core/pica/regs_internal.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/renderer_metal/mtl_common.h"
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/profile.h"
+
+namespace Pica {
+struct ShaderSetup;
+}
 
 namespace Metal {
 
@@ -36,8 +41,24 @@ struct PipelineKey { // No padding: hashed as bytes
     Pica::FramebufferRegs::BlendFactor src_alpha{};
     Pica::FramebufferRegs::BlendFactor dst_alpha{};
     u32 pad2 = 0;
+    u64 vs_hash = 0;     ///< 0: the trivial vertex shader (vertices from the CPU)
+    u64 layout_hash = 0; ///< 0: RasterizerAccelerated::HardwareVertex
 
     bool operator==(const PipelineKey&) const = default;
+};
+
+/// How a draw's vertex data reaches the PICA program's input registers (on the GPU path).
+struct VertexLayout { // No padding: hashed as bytes
+    struct Attribute {
+        u8 binding = 0;
+        u8 type = 0; ///< Pica::PipelineRegs::VertexAttributeFormat
+        u8 size = 0; ///< 1 to 4 components
+        u8 pad = 0;
+        u32 offset = 0;
+    };
+    std::array<Attribute, 16> attributes{}; ///< By input register
+    std::array<u32, 16> strides{};          ///< By binding; 0: the same data for every vertex
+    u32 binding_count = 0;
 };
 
 /// The depth and stencil tests, which Metal keeps in an object of their own.
@@ -75,6 +96,20 @@ public:
      * in for compiles in the background (unless HONEYBEE_METAL_SYNC=1); others compile now.
      */
     void UseFragmentShader(const Pica::Shader::FSConfig& config);
+
+    /**
+     * Selects the vertex shader for the PICA's vertex program and the draw's vertex layout. False
+     * while it compiles in the background (the draw then goes through the CPU), or if it can't
+     * be made.
+     */
+    bool UseProgrammableVertexShader(const Pica::RegsInternal& regs, Pica::ShaderSetup& setup,
+                                     const VertexLayout& layout);
+
+    /// Selects the vertex shader for vertices the CPU has processed.
+    void UseTrivialVertexShader() {
+        current_vs = 0;
+        current_layout = 0;
+    }
 
     /// The draw's blending, for the ubershader that blends by itself: the key as SyncDrawState
     /// left it, and the PICA's logic op.
@@ -122,6 +157,13 @@ private:
         std::vector<std::pair<u64, id<MTLFunction>>> shaders; ///< nil: failed
         std::vector<std::pair<u64, id<MTLRenderPipelineState>>> pipelines;
         std::vector<std::pair<u32, id<MTLFunction>>> ubershaders;
+        std::vector<std::pair<u64, id<MTLFunction>>> vertex_shaders; ///< nil: failed
+    };
+
+    struct VertexShader {
+        id<MTLFunction> function;
+        bool compiling = false;
+        bool failed = false;
     };
 
     static constexpr u32 NumUbershaders =
@@ -133,12 +175,12 @@ private:
 
     void StartUbershaders();
     void CollectFinished();
-    void CompileInBackground(u64 hash, const std::string& source);
+    void CompileInBackground(u64 hash, const std::string& source, bool vertex = false);
     MTLRenderPipelineDescriptor* Describe(id<MTLFunction> fragment, const PipelineKey& key);
     id<MTLRenderPipelineState> BuildNow(MTLRenderPipelineDescriptor* desc);
     void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc);
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
-    bool UberKey(const PipelineKey& key, PipelineKey& uber_key, id<MTLFunction>& function) const;
+    bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function) const;
     id<MTLRenderPipelineState> GetUberPipeline(const PipelineKey& key);
     /// Compiles the selected shader and its pipeline now, while the game waits.
     id<MTLRenderPipelineState> WaitForShader(PipelineKey key);
@@ -151,6 +193,11 @@ private:
     std::unordered_map<u64, FragmentShader> fragment_shaders;
     std::unordered_map<u64, Pipeline> pipelines;
     std::unordered_map<u64, id<MTLDepthStencilState>> depth_stencil_states;
+    std::unordered_map<u64, VertexShader> vertex_shaders;
+    std::unordered_map<u64, MTLVertexDescriptor*> vertex_layouts;
+    u64 current_vs = 0;
+    u64 current_layout = 0;
+    bool async_shaders = false; ///< Vertex shaders compile in the background
     std::array<id<MTLFunction>, NumUbershaders> ubershaders;
     FragmentShader* current = nullptr;
     std::optional<FragmentShader> current_storage; ///< For SelfTest
