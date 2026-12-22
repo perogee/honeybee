@@ -140,6 +140,7 @@ void RasterizerMetal::SyncDrawState() {
 
 void RasterizerMetal::DrawTriangles() {
     VideoCore::CheckGpuOwner("DrawTriangles");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_draw_calls_ns};
     if (vertex_batch.empty()) {
         return;
     }
@@ -160,6 +161,7 @@ void LogCpuVertices(const char* reason, u32 a = 0, u32 b = 0) {
 
 bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     VideoCore::CheckGpuOwner("AccelerateDrawBatch");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_draw_calls_ns};
     using TriangleTopology = Pica::PipelineRegs::TriangleTopology;
     static const bool cpu_vertices = [] {
         const char* value = std::getenv("HONEYBEE_METAL_CPU_VERTICES");
@@ -822,42 +824,50 @@ void RasterizerMetal::SyncAndUploadLUTs() {
 }
 
 void RasterizerMetal::FlushAll() {
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_cache_calls_ns};
     res_cache.FlushAll();
 }
 
 void RasterizerMetal::FlushRegion(PAddr addr, u32 size) {
     VideoCore::CheckGpuOwner("FlushRegion");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_cache_calls_ns};
     res_cache.FlushRegion(addr, size);
 }
 
 void RasterizerMetal::InvalidateRegion(PAddr addr, u32 size) {
     VideoCore::CheckGpuOwner("InvalidateRegion");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_cache_calls_ns};
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerMetal::FlushAndInvalidateRegion(PAddr addr, u32 size) {
     VideoCore::CheckGpuOwner("FlushAndInvalidateRegion");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_cache_calls_ns};
     res_cache.FlushRegion(addr, size);
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerMetal::ClearAll(bool flush) {
     VideoCore::CheckGpuOwner("ClearAll");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_cache_calls_ns};
     res_cache.ClearAll(flush);
 }
 
 bool RasterizerMetal::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
     VideoCore::CheckGpuOwner("AccelerateDisplayTransfer");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_transfer_calls_ns};
     return res_cache.AccelerateDisplayTransfer(config);
 }
 
 bool RasterizerMetal::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
     VideoCore::CheckGpuOwner("AccelerateTextureCopy");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_transfer_calls_ns};
     return res_cache.AccelerateTextureCopy(config);
 }
 
 bool RasterizerMetal::AccelerateFill(const Pica::MemoryFillConfig& config) {
     VideoCore::CheckGpuOwner("AccelerateFill");
+    VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_transfer_calls_ns};
     return res_cache.AccelerateFill(config);
 }
 

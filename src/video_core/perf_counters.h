@@ -88,6 +88,11 @@ struct PerfCounters {
     std::atomic<u64> metal_shader_ns{0};
     std::atomic<u64> metal_encode_ns{0};
     std::atomic<u64> metal_vertex_ns{0};
+    /// Whole Metal rasterizer calls (ns): draws (both vertex paths), cache flushes/invalidations,
+    /// and transfers/fills.
+    std::atomic<u64> metal_draw_calls_ns{0};
+    std::atomic<u64> metal_cache_calls_ns{0};
+    std::atomic<u64> metal_transfer_calls_ns{0};
     /// Draws whose vertex program ran on the GPU, and the time (us) of those the CPU ran.
     /// Fragment shaders made by Bloom (the prebuilt ubershader specialized for one configuration).
     std::atomic<u64> bloom_shaders{0};
@@ -228,6 +233,9 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(metal_shader_ns);
     HONEYBEE_PERF_COUNTER(metal_encode_ns);
     HONEYBEE_PERF_COUNTER(metal_vertex_ns);
+    HONEYBEE_PERF_COUNTER(metal_draw_calls_ns);
+    HONEYBEE_PERF_COUNTER(metal_cache_calls_ns);
+    HONEYBEE_PERF_COUNTER(metal_transfer_calls_ns);
     HONEYBEE_PERF_COUNTER(bloom_shaders);
     HONEYBEE_PERF_COUNTER(gpu_vertex_draws);
     HONEYBEE_PERF_COUNTER(cpu_vertex_us);
@@ -316,6 +324,19 @@ public:
 
 private:
     std::chrono::steady_clock::time_point last;
+};
+
+/// Adds the lifetime of the scope, in nanoseconds, to a counter.
+class ScopedPerfTimerNs {
+public:
+    explicit ScopedPerfTimerNs(std::atomic<u64>& counter_) : counter{counter_} {}
+    ~ScopedPerfTimerNs() {
+        lap.Lap(counter);
+    }
+
+private:
+    std::atomic<u64>& counter;
+    PerfLap lap;
 };
 
 /// Adds the lifetime of the scope, in microseconds, to a counter.
