@@ -183,6 +183,9 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* general = std::getenv("HONEYBEE_METAL_UBER_GENERAL"); general && *general == '1') {
         uber_general = true;
     }
+    if (const char* fixed = std::getenv("HONEYBEE_METAL_UBER_FIXED_BLEND"); fixed && *fixed == '0') {
+        uber_fixed_blend = false;
+    }
     if (const char* log = std::getenv("HONEYBEE_METAL_UBER_LOG"); log && *log == '1') {
         uber_log = true;
     }
@@ -666,6 +669,7 @@ void PipelineCache::SetBlendState(const PipelineKey& key, FramebufferRegs::Logic
     const auto copy = FramebufferRegs::LogicOp::Copy;
     const auto logic = blend ? copy : logic_op; // Only without blending
     uber_self_blend = blend || logic != copy || key.write_mask != 0xF;
+    uber_logic_op = logic != copy;
     const u32 factors =
         blend ? (static_cast<u32>(key.src_color) | static_cast<u32>(key.dst_color) << 4 |
                  static_cast<u32>(key.color_eq) << 8 | static_cast<u32>(key.src_alpha) << 11 |
@@ -741,10 +745,10 @@ void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* des
 }
 
 bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
-                            __strong id<MTLFunction>& function) const {
+                            __strong id<MTLFunction>& function, bool fixed_blend) const {
     // Without a color attachment there's nothing to blend with.
-    const bool self_blend =
-        uber_self_blend && key.color != VideoCore::PixelFormat::Invalid && !key.shadow;
+    const bool self_blend = !fixed_blend && uber_self_blend &&
+                            key.color != VideoCore::PixelFormat::Invalid && !key.shadow;
     auto variant =
         Pica::Shader::Generator::GLSL::GetUberVariant(current->uber, profile, self_blend);
     if (uber_general && key.depth != VideoCore::PixelFormat::Invalid) {
@@ -762,15 +766,20 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     if (!function) {
         return false;
     }
-    // The pipeline neither blends nor masks: the shader does that, or the draw needs neither.
+    // Unless it's fixed_blend, the pipeline neither blends nor masks: the shader does that, or the
+    // draw needs neither.
     uber_key = PipelineKey{};
+    if (fixed_blend) {
+        uber_key = key;
+        uber_key.fs_hash = 0;
+    }
     uber_key.fs_hash = UberHashBase + index;
     uber_key.shadow = key.shadow;
     if (!key.shadow) { // Shadow rendering has neither attachment
         uber_key.color = key.color;
         uber_key.depth = key.depth;
     }
-    uber_key.write_mask = 0xF;
+    uber_key.write_mask = fixed_blend ? key.write_mask : 0xF;
     uber_key.vs_hash = key.vs_hash;
     uber_key.layout_hash = key.layout_hash;
     return true;
@@ -807,6 +816,26 @@ void PipelineCache::LogUberDraw(const PipelineKey& key, const PipelineKey& uber_
 id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key, bool wait) {
     PipelineKey uber_key;
     id<MTLFunction> function;
+    // Blending in the shader makes the GPU finish overlapping pixels one after another (and it
+    // was 9/10 of the ubershaders' GPU time): blending and masking in the pipeline instead, once
+    // that pipeline is made. Only logic ops other than copy, clear and set need the shader.
+    if (uber_fixed_blend && uber_self_blend && !uber_logic_op && !key.shadow &&
+        key.color != VideoCore::PixelFormat::Invalid &&
+        UberKey(key, uber_key, function, true)) {
+        const u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
+        const auto it = pipelines.find(hash);
+        if (it != pipelines.end() && it->second.state) {
+            last_uber_index = static_cast<u32>(uber_key.fs_hash - UberHashBase);
+            return it->second.state;
+        }
+        if (it == pipelines.end()) {
+            @autoreleasepool {
+                pipelines.insert_or_assign(hash, Pipeline{nil, true});
+                BuildInBackground(hash, Describe(function, uber_key));
+            }
+        }
+        // Meanwhile (or if it failed), the shader blends.
+    }
     if (!UberKey(key, uber_key, function)) {
         return nil;
     }

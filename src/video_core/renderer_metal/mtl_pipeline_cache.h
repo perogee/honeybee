@@ -209,7 +209,9 @@ private:
     id<MTLRenderPipelineState> BuildNow(MTLRenderPipelineDescriptor* desc);
     void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc);
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
-    bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function) const;
+    /// @param fixed_blend The pipeline blends and masks (fixed function), not the shader.
+    bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function,
+                 bool fixed_blend = false) const;
     /// The library the build compiled from this source ahead of time, or nil.
     id<MTLLibrary> Prebuilt(const std::string& name, const std::string& source);
     bool use_prebuilt = true; ///< HONEYBEE_METAL_PREBUILT=0: compiles every library at startup
@@ -263,6 +265,8 @@ private:
     bool using_ubershader = false;
     u32 last_uber_index = 0;
     bool uber_self_blend = false;
+    bool uber_logic_op = false; ///< A logic op only the shader can do
+    bool uber_fixed_blend = true; ///< HONEYBEE_METAL_UBER_FIXED_BLEND=0: always self-blending
     s32 self_blend_state = 0;
     Pica::Shader::Generator::GLSL::UberFSConfigData uber_config{};
 };
