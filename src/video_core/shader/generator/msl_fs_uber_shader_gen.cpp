@@ -71,6 +71,8 @@ struct Lv {
     vec3 spot_dir;
     vec3 view_direction;
     vec3 half_direction;
+    // The six lookup-table inputs, worked out once per light rather than once per table
+    float n_h, v_h, n_v, l_n, l_s, t_h;
 };
 
 vec4 Texel(thread const St& s, int unit) {
@@ -411,8 +413,9 @@ vec4 ProcTex(thread const Ctx& c) {
 
 #ifndef UNLIT
 float LookupLightingLUT(thread const Ctx& c, int lut_index, int index, float delta) {
-    vec2 entry = texelFetch(texture_buffer_lut_lf,
-                            lighting_lut_offset[lut_index >> 2][lut_index & 3] + index).rg;
+    // Read as one array: picking a vector's component by a changing index costs far more.
+    const int offset = ((constant int*)lighting_lut_offset)[lut_index];
+    vec2 entry = texelFetch(texture_buffer_lut_lf, offset + index).rg;
 #ifdef EXP_NO_LUT // Measuring only (HONEYBEE_METAL_UBER_DEFINES): wrong pictures
     return 0.5;
 #endif
@@ -432,20 +435,27 @@ float LookupLightingLUTSigned(thread const Ctx& c, int lut_index, float pos) {
     return LookupLightingLUT(c, lut_index, index, delta);
 }
 
+void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
+    l.n_h = dot(l.normal, l.half_direction);
+    l.v_h = dot(l.view_direction, l.half_direction);
+    l.n_v = dot(l.normal, l.view_direction);
+    l.l_n = dot(l.light_vector, l.normal);
+    l.l_s = dot(l.light_vector, l.spot_dir);
+    l.t_h = 0.0;
+    if (u_light[1].z == LIGHTING_CONFIG7) {
+        vec3 half_angle_proj = l.half_direction - l.normal * dot(l.normal, l.half_direction);
+        l.t_h = dot(half_angle_proj, l.tangent);
+    }
+}
+
 float LightingLutInput(thread const Ctx& c, thread const Lv& l, int input_type) {
     switch (input_type) {
-    case 0: return dot(l.normal, l.half_direction);
-    case 1: return dot(l.view_direction, l.half_direction);
-    case 2: return dot(l.normal, l.view_direction);
-    case 3: return dot(l.light_vector, l.normal);
-    case 4: return dot(l.light_vector, l.spot_dir);
-    case 5:
-        if (u_light[1].z == LIGHTING_CONFIG7) {
-            vec3 half_angle_proj =
-                l.half_direction - l.normal * dot(l.normal, l.half_direction);
-            return dot(half_angle_proj, l.tangent);
-        }
-        return 0.0;
+    case 0: return l.n_h;
+    case 1: return l.v_h;
+    case 2: return l.n_v;
+    case 3: return l.l_n;
+    case 4: return l.l_s;
+    case 5: return l.t_h;
     default: return 0.0;
     }
 }
@@ -463,7 +473,12 @@ float LightingLutValue(thread const Ctx& c, thread const Lv& l, int lut, int lut
 }
 
 float LutScale(thread const Ctx& c, int lut) {
-    return u_lut_scale[lut >> 2][lut & 3];
+#ifndef USE_CONSTANTS
+    // Read as one array: picking a vector's component by a changing index costs far more.
+    return ((constant float*)u_lut_scale)[lut];
+#else
+    return u_lut_scale[lut >> 2][lut & 3]; // Function constants: folds to one value
+#endif
 }
 
 void ComputeLighting(thread const Ctx& c, thread St& s) {
@@ -532,6 +547,8 @@ void ComputeLighting(thread const Ctx& c, thread St& s) {
         vec3 half_vector = l.view_direction + l.light_vector;
         l.half_direction = normalize(half_vector);
 
+        LightingLutInputs(c, l);
+
         if (light.z != 0) {
             dot_product = abs(dot(l.light_vector, l.normal));
         } else {
@@ -568,12 +585,19 @@ void ComputeLighting(thread const Ctx& c, thread St& s) {
             specular_0 *= geo_factor;
         }
 
-        refl_value.r = u_lut[LUT_RR].x != 0 ?
-            LutScale(c, LUT_RR) * LightingLutValue(c, l, LUT_RR, SAMPLER_RR, num) : 1.0;
-        refl_value.g = u_lut[LUT_RG].x != 0 ?
-            LutScale(c, LUT_RG) * LightingLutValue(c, l, LUT_RG, SAMPLER_RG, num) : refl_value.r;
-        refl_value.b = u_lut[LUT_RB].x != 0 ?
-            LutScale(c, LUT_RB) * LightingLutValue(c, l, LUT_RB, SAMPLER_RB, num) : refl_value.r;
+        // Branches, not selects: a select may do both sides' table reads.
+        refl_value.r = 1.0;
+        if (u_lut[LUT_RR].x != 0) {
+            refl_value.r = LutScale(c, LUT_RR) * LightingLutValue(c, l, LUT_RR, SAMPLER_RR, num);
+        }
+        refl_value.g = refl_value.r;
+        if (u_lut[LUT_RG].x != 0) {
+            refl_value.g = LutScale(c, LUT_RG) * LightingLutValue(c, l, LUT_RG, SAMPLER_RG, num);
+        }
+        refl_value.b = refl_value.r;
+        if (u_lut[LUT_RB].x != 0) {
+            refl_value.b = LutScale(c, LUT_RB) * LightingLutValue(c, l, LUT_RB, SAMPLER_RB, num);
+        }
 
         float d1_lut_value = 1.0;
         if (u_lut[LUT_D1].x != 0) {
