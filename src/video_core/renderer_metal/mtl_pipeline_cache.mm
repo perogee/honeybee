@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <random>
 #include "common/hash.h"
+#include "common/settings.h"
 #include "common/logging/log.h"
 #include "video_core/renderer_metal/mtl_pipeline_cache.h"
 #include "video_core/shader/generator/msl_shader_gen.h"
@@ -15,6 +17,9 @@ namespace Metal {
 namespace {
 
 using Pica::FramebufferRegs;
+
+/// fs_hash of the ubershaders' pipelines, plus the ubershader's index
+constexpr u64 UberHashBase = 0x55424552'00000000ULL;
 
 MTLBlendOperation BlendOperation(FramebufferRegs::BlendEquation equation) {
     switch (equation) {
@@ -109,7 +114,8 @@ MTLColorWriteMask WriteMask(u8 pica_mask) {
 
 } // Anonymous namespace
 
-PipelineCache::PipelineCache(Device& device_) : device{device_} {
+PipelineCache::PipelineCache(Device& device_)
+    : device{device_}, finished{std::make_shared<Finished>()} {
     // What MoltenVK told the Vulkan backend about these GPUs, so both draw the same.
     profile = Pica::Shader::Profile{
         .has_separable_shaders = true,
@@ -149,6 +155,18 @@ PipelineCache::PipelineCache(Device& device_) : device{device_} {
         }
         vertex_descriptor.layouts[buffer].stride = offset;
         vertex_descriptor.layouts[buffer].stepFunction = MTLVertexStepFunctionPerVertex;
+    }
+
+    use_ubershaders = Settings::values.use_ubershaders.GetValue();
+    if (const char* sync = std::getenv("HONEYBEE_METAL_SYNC"); sync && *sync == '1') {
+        use_ubershaders = false; // Every draw with its own shader: exact pictures
+    }
+    if (const char* force = std::getenv("HONEYBEE_FORCE_UBERSHADER"); force && *force == '1') {
+        use_ubershaders = true;
+        force_ubershaders = true;
+    }
+    if (use_ubershaders) {
+        StartUbershaders();
     }
 }
 
@@ -193,24 +211,125 @@ id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* na
     }
 }
 
+void PipelineCache::StartUbershaders() {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    for (u32 index = 0; index < NumUbershaders; ++index) {
+        const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, static_cast<UberVariant>(index / 2), (index & 1) != 0);
+        std::shared_ptr<Finished> shared = finished;
+        @autoreleasepool {
+            [device.Get()
+                newLibraryWithSource:@(source.c_str())
+                             options:CompileOptions()
+                   completionHandler:^(id<MTLLibrary> library, NSError* error) {
+                     id<MTLFunction> function =
+                         library ? [library newFunctionWithName:@"fs_uber"] : nil;
+                     if (!function) {
+                         LOG_ERROR(Render, "Metal: ubershader {} didn't compile: {}", index,
+                                   error ? error.localizedDescription.UTF8String : "");
+                     }
+                     std::scoped_lock lock{shared->mutex};
+                     shared->ubershaders.emplace_back(index, function);
+                   }];
+        }
+    }
+}
+
+void PipelineCache::CollectFinished() {
+    decltype(Finished::shaders) shaders;
+    decltype(Finished::pipelines) built;
+    decltype(Finished::ubershaders) ubers;
+    {
+        std::scoped_lock lock{finished->mutex};
+        if (finished->shaders.empty() && finished->pipelines.empty() &&
+            finished->ubershaders.empty()) {
+            return;
+        }
+        shaders.swap(finished->shaders);
+        built.swap(finished->pipelines);
+        ubers.swap(finished->ubershaders);
+    }
+    for (auto& [hash, function] : shaders) {
+        const auto it = fragment_shaders.find(hash);
+        if (it == fragment_shaders.end() || !it->second.compiling) {
+            continue;
+        }
+        it->second.compiling = false;
+        it->second.function = function;
+        it->second.failed = function == nil;
+    }
+    for (auto& [hash, state] : built) {
+        pipelines.insert_or_assign(hash, Pipeline{state, false});
+    }
+    for (auto& [index, function] : ubers) {
+        ubershaders[index] = function;
+        if (!function) {
+            continue;
+        }
+        // The pipelines most draws will want, so they're there when they do.
+        for (const auto depth : {VideoCore::PixelFormat::D24S8, VideoCore::PixelFormat::Invalid}) {
+            PipelineKey key{};
+            key.fs_hash = UberHashBase + index;
+            key.color = VideoCore::PixelFormat::RGBA8;
+            key.depth = depth;
+            key.write_mask = 0xF;
+            const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+            if (!pipelines.contains(hash)) {
+                pipelines.emplace(hash, Pipeline{nil, true});
+                BuildInBackground(hash, Describe(function, key));
+            }
+        }
+    }
+}
+
+void PipelineCache::CompileInBackground(u64 hash, const std::string& source) {
+    std::shared_ptr<Finished> shared = finished;
+    @autoreleasepool {
+        [device.Get() newLibraryWithSource:@(source.c_str())
+                                   options:CompileOptions()
+                         completionHandler:^(id<MTLLibrary> library, NSError* error) {
+                           id<MTLFunction> function =
+                               library ? [library newFunctionWithName:@"fs_main"] : nil;
+                           if (!function) {
+                               LOG_ERROR(Render, "Metal: shader {:016x} didn't compile: {}", hash,
+                                         error ? error.localizedDescription.UTF8String : "");
+                           }
+                           std::scoped_lock lock{shared->mutex};
+                           shared->shaders.emplace_back(hash, function);
+                         }];
+    }
+}
+
 void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
+    CollectFinished();
     const u64 hash = config.Hash();
     if (current && hash == current_hash && current->config == config) {
         return;
     }
     auto it = fragment_shaders.find(hash);
     if (it == fragment_shaders.end() || !(it->second.config == config)) {
-        const auto start = std::chrono::steady_clock::now();
-        const std::string source =
-            Pica::Shader::Generator::MSL::GenerateFragmentShader(config, profile);
         FragmentShader shader{
             .config = config,
-            .function = Compile(source, "fs_main"),
+            .function = nil,
             .reads_destination = Pica::Shader::Generator::MSL::ReadsDestination(config, profile),
         };
-        const auto took = std::chrono::steady_clock::now() - start;
-        LOG_DEBUG(Render, "Metal: fragment shader {:016x} in {} us", hash,
-                  std::chrono::duration_cast<std::chrono::microseconds>(took).count());
+        shader.uber_compatible =
+            use_ubershaders &&
+            Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile);
+        if (shader.uber_compatible) {
+            Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, shader.uber);
+        }
+        if (!(shader.uber_compatible && force_ubershaders)) {
+            const std::string source =
+                Pica::Shader::Generator::MSL::GenerateFragmentShader(config, profile);
+            if (shader.uber_compatible) {
+                shader.compiling = true;
+                CompileInBackground(hash, source);
+            } else {
+                shader.function = Compile(source, "fs_main");
+                shader.failed = shader.function == nil;
+            }
+        }
         it = fragment_shaders.insert_or_assign(hash, std::move(shader)).first;
     }
     current = &it->second;
@@ -218,52 +337,183 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
     current_reads_destination = current->reads_destination;
 }
 
-id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
-    if (!current || !current->function || !vertex_function) {
+void PipelineCache::SetBlendState(const PipelineKey& key, FramebufferRegs::LogicOp logic_op) {
+    const bool blend = key.blend_enable != 0;
+    const auto copy = FramebufferRegs::LogicOp::Copy;
+    const auto logic = blend ? copy : logic_op; // Only without blending
+    uber_self_blend = blend || logic != copy || key.write_mask != 0xF;
+    const u32 factors =
+        blend ? (static_cast<u32>(key.src_color) | static_cast<u32>(key.dst_color) << 4 |
+                 static_cast<u32>(key.color_eq) << 8 | static_cast<u32>(key.src_alpha) << 11 |
+                 static_cast<u32>(key.dst_alpha) << 15 | static_cast<u32>(key.alpha_eq) << 19)
+              : 0;
+    self_blend_state = Pica::Shader::Generator::GLSL::PackSelfBlendState(
+        factors, static_cast<u32>(logic), key.write_mask, blend);
+}
+
+MTLRenderPipelineDescriptor* PipelineCache::Describe(id<MTLFunction> fragment,
+                                                     const PipelineKey& key) {
+    MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+    desc.vertexFunction = vertex_function;
+    desc.fragmentFunction = fragment;
+    desc.vertexDescriptor = vertex_descriptor;
+    desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+    desc.rasterSampleCount = 1;
+    if (!key.shadow && key.color != VideoCore::PixelFormat::Invalid) {
+        MTLRenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
+        color.pixelFormat = device.GetTraits(key.color).native;
+        color.writeMask = WriteMask(key.write_mask);
+        if (key.blend_enable) {
+            color.blendingEnabled = YES;
+            color.rgbBlendOperation = BlendOperation(key.color_eq);
+            color.alphaBlendOperation = BlendOperation(key.alpha_eq);
+            color.sourceRGBBlendFactor = BlendFactor(key.src_color);
+            color.destinationRGBBlendFactor = BlendFactor(key.dst_color);
+            color.sourceAlphaBlendFactor = BlendFactor(key.src_alpha);
+            color.destinationAlphaBlendFactor = BlendFactor(key.dst_alpha);
+        }
+    }
+    if (!key.shadow && key.depth != VideoCore::PixelFormat::Invalid) {
+        const FormatTraits& traits = device.GetTraits(key.depth);
+        desc.depthAttachmentPixelFormat = traits.native;
+        if (traits.has_stencil) {
+            desc.stencilAttachmentPixelFormat = traits.native;
+        }
+    }
+    return desc;
+}
+
+id<MTLRenderPipelineState> PipelineCache::BuildNow(MTLRenderPipelineDescriptor* desc) {
+    NSError* error = nil;
+    id<MTLRenderPipelineState> state =
+        [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
+    if (!state) {
+        LOG_ERROR(Render, "Metal: pipeline failed: {}", error.localizedDescription.UTF8String);
+    }
+    return state;
+}
+
+void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc) {
+    std::shared_ptr<Finished> shared = finished;
+    [device.Get() newRenderPipelineStateWithDescriptor:desc
+                                     completionHandler:^(id<MTLRenderPipelineState> state,
+                                                         NSError* error) {
+                                       if (!state) {
+                                           LOG_ERROR(Render, "Metal: pipeline failed: {}",
+                                                     error ? error.localizedDescription.UTF8String
+                                                           : "");
+                                       }
+                                       std::scoped_lock lock{shared->mutex};
+                                       shared->pipelines.emplace_back(hash, state);
+                                     }];
+}
+
+bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
+                            id<MTLFunction>& function) const {
+    // Without a color attachment there's nothing to blend with.
+    const bool self_blend = uber_self_blend && key.color != VideoCore::PixelFormat::Invalid;
+    const auto variant =
+        Pica::Shader::Generator::GLSL::GetUberVariant(current->uber, profile, self_blend);
+    const u32 index = static_cast<u32>(variant) * 2 + (self_blend ? 1 : 0);
+    function = ubershaders[index];
+    if (!function) {
+        return false;
+    }
+    // The pipeline neither blends nor masks: the shader does that, or the draw needs neither.
+    uber_key = PipelineKey{};
+    uber_key.fs_hash = UberHashBase + index;
+    uber_key.color = key.color;
+    uber_key.depth = key.depth;
+    uber_key.write_mask = 0xF;
+    return true;
+}
+
+id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key) {
+    PipelineKey uber_key;
+    id<MTLFunction> function;
+    if (!UberKey(key, uber_key, function)) {
         return nil;
+    }
+    const u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
+    if (const auto it = pipelines.find(hash); it != pipelines.end() && it->second.state) {
+        return it->second.state;
+    }
+    // Its first draw with these formats: made now (far quicker than compiling a shader).
+    @autoreleasepool {
+        id<MTLRenderPipelineState> state = BuildNow(Describe(function, uber_key));
+        pipelines.insert_or_assign(hash, Pipeline{state, false});
+        return state;
+    }
+}
+
+id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
+    const auto start = std::chrono::steady_clock::now();
+    FragmentShader& shader = *current;
+    if (!shader.function) {
+        // A compile in the background may still finish later; it's then the same shader.
+        shader.function = Compile(
+            Pica::Shader::Generator::MSL::GenerateFragmentShader(shader.config, profile), "fs_main");
+        shader.compiling = false;
+        shader.failed = shader.function == nil;
+        if (shader.failed) {
+            return nil;
+        }
     }
     key.fs_hash = current_hash;
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
-    if (auto it = pipelines.find(hash); it != pipelines.end()) {
-        return it->second;
-    }
     @autoreleasepool {
-        MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
-        desc.vertexFunction = vertex_function;
-        desc.fragmentFunction = current->function;
-        desc.vertexDescriptor = vertex_descriptor;
-        desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
-        desc.rasterSampleCount = 1;
-        if (!key.shadow && key.color != VideoCore::PixelFormat::Invalid) {
-            MTLRenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
-            color.pixelFormat = device.GetTraits(key.color).native;
-            color.writeMask = WriteMask(key.write_mask);
-            if (key.blend_enable) {
-                color.blendingEnabled = YES;
-                color.rgbBlendOperation = BlendOperation(key.color_eq);
-                color.alphaBlendOperation = BlendOperation(key.alpha_eq);
-                color.sourceRGBBlendFactor = BlendFactor(key.src_color);
-                color.destinationRGBBlendFactor = BlendFactor(key.dst_color);
-                color.sourceAlphaBlendFactor = BlendFactor(key.src_alpha);
-                color.destinationAlphaBlendFactor = BlendFactor(key.dst_alpha);
-            }
+        id<MTLRenderPipelineState> state = BuildNow(Describe(shader.function, key));
+        pipelines.insert_or_assign(hash, Pipeline{state, false});
+        if (use_ubershaders) {
+            LOG_INFO(Render, "Metal: waited {:.1f} ms for shader {:016x}",
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                               start)
+                         .count(),
+                     current_hash);
         }
-        if (!key.shadow && key.depth != VideoCore::PixelFormat::Invalid) {
-            const FormatTraits& traits = device.GetTraits(key.depth);
-            desc.depthAttachmentPixelFormat = traits.native;
-            if (traits.has_stencil) {
-                desc.stencilAttachmentPixelFormat = traits.native;
-            }
-        }
-        NSError* error = nil;
-        id<MTLRenderPipelineState> state =
-            [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
-        if (!state) {
-            LOG_ERROR(Render, "Metal: pipeline failed: {}", error.localizedDescription.UTF8String);
-        }
-        pipelines.emplace(hash, state);
         return state;
     }
+}
+
+id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
+    CollectFinished();
+    using_ubershader = false;
+    if (!current || !vertex_function) {
+        return nil;
+    }
+    FragmentShader& shader = *current;
+    if (shader.function) {
+        PipelineKey own = key;
+        own.fs_hash = current_hash;
+        const u64 hash = Common::ComputeHash64(&own, sizeof(own));
+        const auto it = pipelines.find(hash);
+        if (it != pipelines.end() && (it->second.state || !it->second.building)) {
+            return it->second.state; // nil if it failed
+        }
+        if (it == pipelines.end()) {
+            @autoreleasepool {
+                MTLRenderPipelineDescriptor* desc = Describe(shader.function, own);
+                if (!shader.uber_compatible) {
+                    id<MTLRenderPipelineState> state = BuildNow(desc);
+                    pipelines.emplace(hash, Pipeline{state, false});
+                    return state;
+                }
+                pipelines.emplace(hash, Pipeline{nil, true});
+                BuildInBackground(hash, desc);
+            }
+        }
+    } else if (shader.failed) {
+        return nil;
+    }
+    if (shader.uber_compatible) {
+        if (id<MTLRenderPipelineState> state = GetUberPipeline(key)) {
+            using_ubershader = true;
+            uber_config = shader.uber;
+            uber_config.fb2[2] = self_blend_state;
+            return state;
+        }
+    }
+    return WaitForShader(key);
 }
 
 id<MTLDepthStencilState> PipelineCache::GetDepthStencil(const DepthStencilKey& key) {

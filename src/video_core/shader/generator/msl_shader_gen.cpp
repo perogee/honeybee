@@ -1104,9 +1104,7 @@ float ProcTexNoiseCoef(thread const Ctx& c, vec2 x) {
                    "lut_index_f * "
                    "texelFetch(texture_buffer_lut_rgba, lut_index_i + proctex_diff_lut_offset);\n";
             break;
-        case ProcTexFilter::Nearest:
-        case ProcTexFilter::NearestMipmapLinear:
-        case ProcTexFilter::NearestMipmapNearest:
+        default: // Unknown values as the ubershader treats them
             out += "lut_coord += float(lut_offset);\n";
             out += "return texelFetch(texture_buffer_lut_rgba, int(round(lut_coord)) + "
                    "proctex_lut_offset);\n";
@@ -1160,8 +1158,7 @@ float ProcTexNoiseCoef(thread const Ctx& c, vec2 x) {
         case ProcTexFilter::LinearMipmapNearest:
             out += "vec4 final_color = SampleProcTexColor(c, lut_coord, int(round(lod)));\n";
             break;
-        case ProcTexFilter::NearestMipmapLinear:
-        case ProcTexFilter::LinearMipmapLinear:
+        default: // NearestMipmapLinear, LinearMipmapLinear and, as the ubershader, unknown ones
             out += "int lod_i = int(lod);\n"
                    "float lod_f = fract(lod);\n"
                    "vec4 final_color = mix(SampleProcTexColor(c, lut_coord, lod_i), "

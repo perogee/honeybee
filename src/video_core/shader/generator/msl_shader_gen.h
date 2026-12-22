@@ -12,12 +12,22 @@
  * Metal Shading Language for the native Metal renderer: the same math as the GLSL generator
  * (glsl_fs_shader_gen.cpp), written for Metal.
  */
+namespace Pica {
+struct ShaderSetup;
+}
+
+namespace Pica::Shader::Generator {
+struct PicaVSConfig;
+struct ExtraVSConfig;
+} // namespace Pica::Shader::Generator
+
 namespace Pica::Shader::Generator::MSL {
 
 /// Where the shaders find their resources.
 namespace Binding {
 // Vertex buffers (vertex stage): the uniforms at 0, vertex data from VertexBuffers on.
 constexpr unsigned VSUniforms = 0;
+constexpr unsigned VSPicaUniforms = 1; ///< The PICA program's uniforms (VSPicaUniformData)
 constexpr unsigned VertexBuffers = 16;
 // Fragment buffers
 constexpr unsigned FSUniforms = 0;
@@ -34,6 +44,13 @@ constexpr unsigned ShadowBuffer = 11;
 
 /// The vertex shader for vertices the CPU has processed (RasterizerAccelerated::HardwareVertex).
 std::string GenerateTrivialVertexShader();
+
+/**
+ * The vertex shader that runs the PICA's vertex program (decompiled as for GLSL); its function is
+ * "vs_main". Input register N is vertex attribute N. Empty if the program can't be decompiled.
+ */
+std::string GenerateVertexShader(const Pica::ShaderSetup& setup, const PicaVSConfig& config,
+                                 const ExtraVSConfig& extra);
 
 /// Whether the fragment shader reads the color already in the framebuffer.
 bool ReadsDestination(const FSConfig& config, const Profile& profile);

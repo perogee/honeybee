@@ -23,6 +23,9 @@
 #include "video_core/renderer_metal/mtl_rasterizer.h"
 #include "video_core/renderer_metal/renderer_metal.h"
 
+extern "C" void* objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void* pool);
+
 namespace Metal {
 
 namespace {
@@ -1054,6 +1057,14 @@ void RendererMetal::SwapBuffers() {
     s.rasterizer.TickFrame();
     system.perf_stats->EndSwap();
     EndFrame();
+
+    // Drawing makes autoreleased objects (encoders, pass descriptors) on a thread with no pool of
+    // its own: they're let go of once a frame, on the thread that drew them.
+    static thread_local void* frame_pool = nullptr;
+    if (frame_pool) {
+        objc_autoreleasePoolPop(frame_pool);
+    }
+    frame_pool = objc_autoreleasePoolPush();
 }
 
 } // namespace Metal

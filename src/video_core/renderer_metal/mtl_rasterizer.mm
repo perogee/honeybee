@@ -206,6 +206,7 @@ bool RasterizerMetal::Draw() {
     pipeline_key.color = framebuffer->Format(SurfaceType::Color);
     pipeline_key.depth = framebuffer->Format(SurfaceType::DepthStencil);
     pipeline_key.shadow = shadow_rendering;
+    pipeline_cache.SetBlendState(pipeline_key, regs.framebuffer.output_merger.logic_op);
     id<MTLRenderPipelineState> pipeline = pipeline_cache.GetPipeline(pipeline_key);
     if (!pipeline) {
         return false;
@@ -297,6 +298,11 @@ bool RasterizerMetal::Draw() {
     [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
     [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRG];
     [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
+    if (pipeline_cache.UsingUbershader()) {
+        VideoCore::Bump(VideoCore::g_perf_counters.uber_draws);
+        const auto& uber = pipeline_cache.UberConfig();
+        [encoder setFragmentBytes:&uber length:sizeof(uber) atIndex:Binding::UberConfig];
+    }
     for (u32 i = 0; i < textures.size(); ++i) {
         if (textures[i]) {
             [encoder setFragmentTexture:textures[i] atIndex:i];

@@ -91,6 +91,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     shader/generator/msl_shader_defs.h
     shader/generator/msl_shader_gen.cpp
     shader/generator/msl_shader_gen.h
+    shader/generator/msl_vs_shader_gen.cpp
     shader/generator/pica_fs_config.cpp
     shader/generator/pica_fs_config.h
     shader/generator/profile.h

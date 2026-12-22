@@ -4,11 +4,17 @@
 
 #pragma once
 
+#include <array>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 #include "video_core/pica/regs_framebuffer.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/renderer_metal/mtl_common.h"
+#include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/profile.h"
 
@@ -53,7 +59,7 @@ struct DepthStencilKey { // No padding: hashed as bytes
 
 /**
  * Compiles the MSL shaders for the PICA's configurations and makes the pipelines that draw with
- * them. For now it compiles while the game waits, so every draw is exact.
+ * them. While a shader compiles, the ubershader draws in its place.
  */
 class PipelineCache {
 public:
@@ -64,16 +70,30 @@ public:
         return profile;
     }
 
-    /// Selects the fragment shader for the configuration (compiling it if it's new).
+    /**
+     * Selects the fragment shader for the configuration. A new one that the ubershader can stand
+     * in for compiles in the background (unless HONEYBEE_METAL_SYNC=1); others compile now.
+     */
     void UseFragmentShader(const Pica::Shader::FSConfig& config);
 
-    /// Whether the selected shader reads the color already in the framebuffer.
-    bool ReadsDestination() const {
-        return current_reads_destination;
+    /// The draw's blending, for the ubershader that blends by itself: the key as SyncDrawState
+    /// left it, and the PICA's logic op.
+    void SetBlendState(const PipelineKey& key, Pica::FramebufferRegs::LogicOp logic_op);
+
+    /**
+     * The pipeline for the selected fragment shader and the rest of the state: the shader's own
+     * when it's ready, else the ubershader's. nil if it failed.
+     */
+    id<MTLRenderPipelineState> GetPipeline(PipelineKey key);
+
+    /// Whether GetPipeline gave the ubershader's pipeline, which needs UberConfig().
+    bool UsingUbershader() const {
+        return using_ubershader;
     }
 
-    /// The pipeline for the selected fragment shader and the rest of the state; nil if it failed.
-    id<MTLRenderPipelineState> GetPipeline(PipelineKey key);
+    const Pica::Shader::Generator::GLSL::UberFSConfigData& UberConfig() const {
+        return uber_config;
+    }
 
     id<MTLDepthStencilState> GetDepthStencil(const DepthStencilKey& key);
 
@@ -81,27 +101,68 @@ public:
     void SelfTest(u32 count);
 
 private:
+    struct FragmentShader {
+        Pica::Shader::FSConfig config;
+        id<MTLFunction> function; ///< nil until it's compiled
+        bool reads_destination = false;
+        bool compiling = false;
+        bool failed = false;
+        bool uber_compatible = false;
+        Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
+    };
+
+    struct Pipeline {
+        id<MTLRenderPipelineState> state; ///< nil while it's built, or if it failed
+        bool building = false;
+    };
+
+    /// What Metal's compiler threads hand back, picked up on the GPU thread.
+    struct Finished {
+        std::mutex mutex;
+        std::vector<std::pair<u64, id<MTLFunction>>> shaders; ///< nil: failed
+        std::vector<std::pair<u64, id<MTLRenderPipelineState>>> pipelines;
+        std::vector<std::pair<u32, id<MTLFunction>>> ubershaders;
+    };
+
+    static constexpr u32 NumUbershaders =
+        static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count) * 2;
+
     id<MTLFunction> Compile(const std::string& source, const char* name);
     id<MTLLibrary> CompileLibrary(const std::string& source);
     static MTLCompileOptions* CompileOptions();
 
-    struct FragmentShader {
-        Pica::Shader::FSConfig config;
-        id<MTLFunction> function;
-        bool reads_destination;
-    };
+    void StartUbershaders();
+    void CollectFinished();
+    void CompileInBackground(u64 hash, const std::string& source);
+    MTLRenderPipelineDescriptor* Describe(id<MTLFunction> fragment, const PipelineKey& key);
+    id<MTLRenderPipelineState> BuildNow(MTLRenderPipelineDescriptor* desc);
+    void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc);
+    /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
+    bool UberKey(const PipelineKey& key, PipelineKey& uber_key, id<MTLFunction>& function) const;
+    id<MTLRenderPipelineState> GetUberPipeline(const PipelineKey& key);
+    /// Compiles the selected shader and its pipeline now, while the game waits.
+    id<MTLRenderPipelineState> WaitForShader(PipelineKey key);
 
     Device& device;
     Pica::Shader::Profile profile{};
     MTLVertexDescriptor* vertex_descriptor;
     id<MTLFunction> vertex_function;
+    std::shared_ptr<Finished> finished;
     std::unordered_map<u64, FragmentShader> fragment_shaders;
-    std::unordered_map<u64, id<MTLRenderPipelineState>> pipelines;
+    std::unordered_map<u64, Pipeline> pipelines;
     std::unordered_map<u64, id<MTLDepthStencilState>> depth_stencil_states;
-    const FragmentShader* current = nullptr;
+    std::array<id<MTLFunction>, NumUbershaders> ubershaders;
+    FragmentShader* current = nullptr;
     std::optional<FragmentShader> current_storage; ///< For SelfTest
     u64 current_hash = 0;
     bool current_reads_destination = false;
+
+    bool use_ubershaders = false;
+    bool force_ubershaders = false; ///< HONEYBEE_FORCE_UBERSHADER=1: for every draw it can do
+    bool using_ubershader = false;
+    bool uber_self_blend = false;
+    s32 self_blend_state = 0;
+    Pica::Shader::Generator::GLSL::UberFSConfigData uber_config{};
 };
 
 } // namespace Metal
