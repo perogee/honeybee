@@ -47,10 +47,17 @@ workflows:
           mkdir -p "$CM_BUILD_DIR/moltenvk"
           cp "$(find Package/Release/MoltenVK/static -path '*ios-arm64/*' -name libMoltenVK.a | head -1)" "$CM_BUILD_DIR/moltenvk/"
           echo "$KEY" > "$CM_BUILD_DIR/moltenvk/key.txt"
+      # Downloaded when missing; it can take a while to be ready after the download. Without it
+      # the app still builds, and compiles its Metal shaders when it starts.
       - name: Metal compiler
         script: |
-          xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
-          xcrun -sdk iphoneos metal --version
+          xcrun -sdk iphoneos metal --version && exit 0
+          xcodebuild -downloadComponent MetalToolchain || true
+          for i in $(seq 1 24); do
+            xcrun -sdk iphoneos metal --version && exit 0
+            sleep 5
+          done
+          echo "No Metal compiler: the app will compile its shaders at startup"
       - name: Install tools
         script: |
           command -v ninja >/dev/null || brew install ninja
