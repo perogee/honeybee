@@ -33,7 +33,7 @@ mkdir -p "$work/src"
 
 defines=""
 IFS=',' read -ra list <<< "${SHADER_DEFINES:-}"
-for define in "${list[@]}"; do
+for define in ${list[@]+"${list[@]}"}; do
     [ -n "$define" ] && defines+="#define $define"$'\n'
 done
 echo "Defines: ${SHADER_DEFINES:-none}" > "$out/summary.txt"
