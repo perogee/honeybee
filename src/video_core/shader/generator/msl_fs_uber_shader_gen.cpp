@@ -14,9 +14,8 @@ using namespace Defs;
 
 bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user,
                             const Profile& profile) {
-    // Metal draws shadows without a color attachment, which the ubershader always writes.
-    return !config.framebuffer.shadow_rendering &&
-           GLSL::UberShaderIncompatibility(config, user, profile, true) == nullptr;
+    // Shadow rendering has its own ubershader (shadow = true below).
+    return GLSL::UberShaderIncompatibility(config, user, profile, true) == nullptr;
 }
 
 namespace {
@@ -98,6 +97,25 @@ float LodFromDerivatives(vec2 duv, ivec2 size) {
 // ---------------------------------------------------------------------------------------------
 // Shadows (same math as the specialized generator)
 // ---------------------------------------------------------------------------------------------
+
+#ifdef SHADOW_RENDERING
+uint EncodeShadow(uvec2 pixel) {
+    return (pixel.x << 8) | pixel.y;
+}
+
+uint UpdateShadow(thread const Ctx& c, uint pixel, uint d, uint s) {
+    uvec2 ref = DecodeShadow(pixel);
+    if (d < ref.x) {
+        if (s == 0u) {
+            ref.x = d;
+        } else {
+            s = uint(float(s) / (shadow_bias_constant + shadow_bias_linear * float(d) / float(ref.x)));
+            ref.y = min(s, ref.y);
+        }
+    }
+    return EncodeShadow(ref);
+}
+#endif
 
 float CompareShadow(uint pixel, uint z) {
     uvec2 p = DecodeShadow(pixel);
@@ -866,7 +884,14 @@ struct FragOut {
 #endif
 };
 
+// Shadow rendering writes the shadow map in raster order instead of a color.
+#ifdef SHADOW_RENDERING
+#define RETURN_OUT return
+fragment void fs_uber(FragIn in [[stage_in]]
+#else
+#define RETURN_OUT return frag_out
 fragment FragOut fs_uber(FragIn in [[stage_in]]
+#endif
 #ifndef UNLIT
     , float3 bary [[barycentric_coord]]
 #endif
@@ -892,6 +917,10 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #endif
 #ifdef SELF_BLEND
     , float4 dest_color_in [[color(0)]]
+#endif
+#ifdef SHADOW_RENDERING
+    , texture2d<uint, access::read_write> shadow_buffer
+          [[texture(BINDING_SHADOW_BUFFER), raster_order_group(0)]]
 #endif
     ) {
     Ctx c;
@@ -1004,9 +1033,19 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         frag_out.depth = gl_FragCoord.z;
 #endif
         frag_out.color = vec4(0.0);
-        return frag_out;
+        RETURN_OUT;
     }
 
+#ifdef SHADOW_RENDERING
+    {
+        uint d = uint(clamp(depth, 0.0, 1.0) * float(0xFFFFFF));
+        uint sv = uint(s.combiner_output.g * float(0xFF));
+        uint2 image_coord = uint2(gl_FragCoord.xy);
+        uint old_shadow = shadow_buffer.read(image_coord).x;
+        shadow_buffer.write(uint4(UpdateShadow(c, old_shadow, d, sv)), image_coord);
+        return;
+    }
+#endif
 #ifdef DEPTH_OUTPUT
     frag_out.depth = depth;
 #endif
@@ -1025,7 +1064,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     }
 #endif
     frag_out.color = color;
-    return frag_out;
+    RETURN_OUT;
 }
 )";
 
@@ -1094,7 +1133,8 @@ std::string ConstantConfig() {
 } // Anonymous namespace
 
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
-                                       bool self_blend, bool use_constants, bool depth_output) {
+                                       bool self_blend, bool use_constants, bool depth_output,
+                                       bool shadow) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
@@ -1106,6 +1146,13 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
                        Binding::FSUniforms, Binding::LutLF, Binding::LutRG, Binding::LutRGBA,
                        Binding::UberConfig, Binding::TextureCube, Binding::ShadowTexture,
                        Binding::ShadowCubeFaces);
+    if (shadow) {
+        out += fmt::format("#define SHADOW_RENDERING\n#define BINDING_SHADOW_BUFFER {}\n",
+                           Binding::ShadowBuffer);
+        variant = UberVariant::General;
+        self_blend = false;
+        depth_output = false;
+    }
     if (self_blend) {
         out += "#define SELF_BLEND\n";
     }

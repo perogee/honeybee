@@ -275,7 +275,7 @@ void PipelineCache::StartUbershaders() {
         const bool depth_output = index < NumUbershaders;
         const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
             profile, depth_output ? static_cast<UberVariant>(index / 2) : UberVariant::General,
-            (index & 1) != 0, false, depth_output);
+            (index & 1) != 0, false, depth_output, index == ShadowUbershader);
         std::shared_ptr<Finished> shared = finished;
         @autoreleasepool {
             id<MTLDevice> dev = device.Get();
@@ -382,6 +382,19 @@ void PipelineCache::CollectFinished() {
 
 void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
     // The pipelines most draws will want, so they're there when they do.
+    if (index == ShadowUbershader) {
+        PipelineKey key{};
+        key.fs_hash = UberHashBase + index;
+        key.shadow = 1;
+        key.write_mask = 0xF;
+        key.vs_hash = vs_hash;
+        const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+        if (!pipelines.contains(hash)) {
+            pipelines.emplace(hash, Pipeline{nil, true});
+            BuildInBackground(hash, Describe(ubershaders[index], key));
+        }
+        return;
+    }
     for (const auto depth : {VideoCore::PixelFormat::D24S8, VideoCore::PixelFormat::Invalid}) {
         if (index < 2 && depth == VideoCore::PixelFormat::Invalid) {
             continue; // General with a depth output: never used without a depth buffer
@@ -563,7 +576,9 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 const bool general_depth =
                     variant == Pica::Shader::Generator::GLSL::UberVariant::General &&
                     NeedsDepthOutput(shader.uber);
-                if (library && !shader.reads_destination && !general_depth) {
+                // Bloom's libraries have no shadow rendering.
+                if (library && !shader.reads_destination && !general_depth &&
+                    !config.framebuffer.shadow_rendering) {
                     shader.bloom = true;
                     SpecializeInBackground(hash, shader, library);
                 } else {
@@ -691,7 +706,8 @@ void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* des
 bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
                             __strong id<MTLFunction>& function) const {
     // Without a color attachment there's nothing to blend with.
-    const bool self_blend = uber_self_blend && key.color != VideoCore::PixelFormat::Invalid;
+    const bool self_blend =
+        uber_self_blend && key.color != VideoCore::PixelFormat::Invalid && !key.shadow;
     auto variant =
         Pica::Shader::Generator::GLSL::GetUberVariant(current->uber, profile, self_blend);
     if (uber_general && key.depth != VideoCore::PixelFormat::Invalid) {
@@ -702,6 +718,9 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
         (key.depth == VideoCore::PixelFormat::Invalid || !NeedsDepthOutput(current->uber))) {
         index = NumUbershaders + (self_blend ? 1 : 0);
     }
+    if (key.shadow) {
+        index = ShadowUbershader;
+    }
     function = ubershaders[index];
     if (!function) {
         return false;
@@ -709,8 +728,11 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     // The pipeline neither blends nor masks: the shader does that, or the draw needs neither.
     uber_key = PipelineKey{};
     uber_key.fs_hash = UberHashBase + index;
-    uber_key.color = key.color;
-    uber_key.depth = key.depth;
+    uber_key.shadow = key.shadow;
+    if (!key.shadow) { // Shadow rendering has neither attachment
+        uber_key.color = key.color;
+        uber_key.depth = key.depth;
+    }
     uber_key.write_mask = 0xF;
     uber_key.vs_hash = key.vs_hash;
     uber_key.layout_hash = key.layout_hash;

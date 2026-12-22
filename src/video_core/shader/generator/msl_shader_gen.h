@@ -82,8 +82,9 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  *                      GLSL::UberFSConfigData. Otherwise it's in the buffer Binding::UberConfig.
  */
 /// @param depth_output False for targets without a depth buffer (General writes depth).
+/// @param shadow The General ubershader for shadow rendering, which writes no color.
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
-                                       bool depth_output = true);
+                                       bool depth_output = true, bool shadow = false);
 
 } // namespace Pica::Shader::Generator::MSL
