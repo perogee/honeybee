@@ -454,14 +454,18 @@ vec3 UnsignedEntry(thread const Ctx& c, int place, float pos) {
 
 /// two_sided: as the specialized generator, the flag of the slot numbered like the hardware light.
 vec3 TableEntry(thread const Ctx& c, thread const Lv& l, int lut, int place, int two_sided) {
-    float pos = LightingLutInput(c, l, u_lut[lut].z);
-    if (u_lut[lut].y != 0) {
-        pos = two_sided != 0 ? abs(pos) : max(pos, 0.0);
-        return UnsignedEntry(c, place, pos);
-    }
-    int index = int(clamp(floor(pos * 128.0), -128.f, 127.f));
-    float delta = pos * 128.0 - float(index);
-    if (index < 0) index += 256;
+    // Both kinds of input worked out and one picked, so the read itself is outside any branch
+    // (the GPU waits for a read in a branch before going on).
+    const float pos = LightingLutInput(c, l, u_lut[lut].z);
+    const float upos = two_sided != 0 ? abs(pos) : max(pos, 0.0);
+    const int uindex = int(clamp(floor(upos * 256.0), 0.f, 255.f));
+    const float udelta = upos * 256.0 - float(uindex);
+    int sindex = int(clamp(floor(pos * 128.0), -128.f, 127.f));
+    const float sdelta = pos * 128.0 - float(sindex);
+    if (sindex < 0) sindex += 256;
+    const bool is_unsigned = u_lut[lut].y != 0;
+    const int index = is_unsigned ? uindex : sindex;
+    const float delta = is_unsigned ? udelta : sdelta;
     return vec3(texelFetch(texture_buffer_lut_lf, place + index).rg, delta);
 }
 
