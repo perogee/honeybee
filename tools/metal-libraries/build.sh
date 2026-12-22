@@ -9,8 +9,9 @@ set -euo pipefail
 out=$1
 work=$(mktemp -d)
 G=src/video_core/shader/generator
-clang++ -std=c++20 -O1 -DFMT_HEADER_ONLY -DXXH_INLINE_ALL \
-    -Isrc -Iexternals/fmt/include -Iexternals/boost -Iexternals/nihstro/include -Iexternals/xxHash \
+# nihstro as in externals/CMakeLists.txt: a system header, with its specialization allowed.
+clang++ -std=c++20 -O1 -DFMT_HEADER_ONLY -DXXH_INLINE_ALL -w -Wno-invalid-specialization \
+    -Isrc -Iexternals/fmt/include -Iexternals/boost -isystem externals/nihstro/include -Iexternals/xxHash \
     tools/metal-libraries/main.cpp tools/metal-libraries/stubs.cpp \
     $G/msl_fs_uber_shader_gen.cpp $G/msl_shader_gen.cpp $G/msl_vs_shader_gen.cpp \
     $G/glsl_shader_gen.cpp $G/glsl_fs_uber_shader_gen.cpp $G/glsl_fs_shader_gen.cpp \
