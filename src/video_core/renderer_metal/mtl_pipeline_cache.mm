@@ -234,18 +234,38 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* value = std::getenv("HONEYBEE_METAL_INTERP_ALWAYS"); value && *value == '1') {
         interpreter_always = true;
     }
-    if (const char* value = std::getenv("HONEYBEE_METAL_PETAL"); value && *value == '1') {
+    if (const char* value = std::getenv("HONEYBEE_METAL_PETAL");
+        value && (*value == '1' || *value == '2')) {
+        u32 count = 4;
+        if (const char* compilers = std::getenv("HONEYBEE_METAL_PETAL_COMPILERS")) {
+            count = std::clamp(std::atoi(compilers), 1, 16);
+        }
         if ([device.Get() supportsFamily:MTLGPUFamilyMetal4]) {
             NSError* error = nil;
-            petal_compiler = [device.Get() newCompilerWithDescriptor:[MTL4CompilerDescriptor new]
-                                                               error:&error];
-            petal = petal_compiler != nil;
+            for (u32 i = 0; i <= count; ++i) {
+                id<MTL4Compiler> compiler =
+                    [device.Get() newCompilerWithDescriptor:[MTL4CompilerDescriptor new]
+                                                      error:&error];
+                if (!compiler) {
+                    break;
+                }
+                if (i == 0) {
+                    petal_compiler = compiler;
+                } else {
+                    petal_compilers.push_back(compiler);
+                }
+            }
+            petal = petal_compiler != nil && !petal_compilers.empty();
             if (!petal) {
                 LOG_ERROR(Render, "Metal: no Metal 4 compiler for Petal: {}",
                           error ? error.localizedDescription.UTF8String : "");
             }
         }
-        LOG_INFO(Render, "Metal: Petal {}", petal ? "on" : "unavailable");
+        petal_mode = petal ? static_cast<u32>(*value - '0') : 0;
+        LOG_INFO(Render, "Metal: Petal {} ({} compilers)",
+                 petal ? (petal_mode == 1 ? "for ubershaders" : "for every pipeline")
+                       : "unavailable",
+                 petal_compilers.size());
     }
     async_shaders = use_ubershaders;
     if (use_ubershaders) {
@@ -914,7 +934,7 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 // Bloom's libraries have no shadow rendering.
                 if (library && !shader.reads_destination && !config.framebuffer.shadow_rendering) {
                     shader.bloom = true;
-                    if (petal) {
+                    if (petal_mode == 2) {
                         shader.function = PetalBloomHandle(shader, library);
                         shader.compiling = false;
                     } else {
@@ -1057,6 +1077,9 @@ MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragm
     if (!fragment || !vertex || fs == sources.end() || vs == sources.end()) {
         return nil;
     }
+    if (petal_mode == 1 && (fs->second.constants || ![fs->second.name isEqualToString:@"fs_uber"])) {
+        return nil; // Not an ubershader: the usual way
+    }
     const auto function_descriptor = [](const FunctionSource& source) -> MTL4FunctionDescriptor* {
         MTL4LibraryFunctionDescriptor* named = [MTL4LibraryFunctionDescriptor new];
         named.library = source.library;
@@ -1117,7 +1140,7 @@ void PipelineCache::PetalSpecialize(const PetalBase& base, const PetalWaiter& wa
     MTL4RenderPipelineDescriptor* desc = [base.desc copy];
     SetPetalOutput(desc, waiter.key);
     std::shared_ptr<Finished> shared = finished;
-    id<MTL4Compiler> compiler = petal_compiler;
+    id<MTL4Compiler> compiler = NextPetalCompiler();
     id<MTLRenderPipelineState> open = base.state;
     id<MTLFunction> fragment = waiter.fragment;
     const u64 hash = waiter.hash;
@@ -1212,7 +1235,7 @@ void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey&
                     base.building = true;
                     base.desc = desc;
                     std::shared_ptr<Finished> shared = finished;
-                    id<MTL4Compiler> compiler = petal_compiler;
+                    id<MTL4Compiler> compiler = NextPetalCompiler();
                     dispatch_async(BackgroundQueue(), ^{
                       [compiler newRenderPipelineStateWithDescriptor:desc
                                                  compilerTaskOptions:nil

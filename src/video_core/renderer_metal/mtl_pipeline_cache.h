@@ -285,7 +285,16 @@ private:
      * specialization of it (under a millisecond instead of 50-130 ms).
      */
     bool petal = false;
-    id<MTL4Compiler> petal_compiler;
+    /// HONEYBEE_METAL_PETAL=1: ubershader pipelines only; 2: every pipeline.
+    u32 petal_mode = 0;
+    id<MTL4Compiler> petal_compiler; ///< For pipelines made now
+    /// HONEYBEE_METAL_PETAL_COMPILERS=n (default 4): background compiles take turns among these
+    /// (one compiler seemed to work through its jobs one at a time).
+    std::vector<id<MTL4Compiler>> petal_compilers;
+    std::size_t petal_next = 0;
+    id<MTL4Compiler> NextPetalCompiler() {
+        return petal_compilers[petal_next++ % petal_compilers.size()];
+    }
     /// HONEYBEE_METAL_JELLY=1: the vertex interpreter runs programs decoded once on the CPU
     /// (GLSL::DecodeJellyProgram) instead of decoding every instruction for every vertex.
     bool jelly = false;
