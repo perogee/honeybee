@@ -15,6 +15,11 @@ namespace {
 
 NSString* const WelcomeKey = @"WelcomeShown";
 
+/// The app's color. Views that aren't on the screen yet don't have it as their tint.
+UIColor* Honey() {
+    return [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
+}
+
 constexpr int SkinColors[][3] = {{255, 211, 173}, {255, 182, 107}, {222, 121, 66},
                                  {255, 170, 140}, {173, 81, 41},   {99, 44, 24}};
 constexpr int HairColors[][3] = {{30, 26, 24},   {64, 32, 16},   {92, 24, 10},   {124, 58, 20},
@@ -717,7 +722,7 @@ std::vector<CGPoint> FringeOf(int family, CGFloat w, CGFloat top) {
     }
     for (UIButton* button in _parts.arrangedSubviews) {
         const bool chosen = button.tag == static_cast<NSInteger>(part);
-        button.backgroundColor = chosen ? self.view.tintColor : UIColor.tertiarySystemFillColor;
+        button.backgroundColor = chosen ? Honey() : UIColor.tertiarySystemFillColor;
         [button setTitleColor:chosen ? UIColor.blackColor : UIColor.labelColor
                      forState:UIControlStateNormal];
     }
@@ -858,7 +863,7 @@ std::vector<CGPoint> FringeOf(int family, CGFloat w, CGFloat top) {
         UIButton* const swatch = [UIButton buttonWithType:UIButtonTypeCustom];
         swatch.backgroundColor = ColorIn(palette, i);
         swatch.layer.cornerRadius = 16;
-        swatch.layer.borderColor = self.view.tintColor.CGColor;
+        swatch.layer.borderColor = Honey().CGColor;
         swatch.layer.borderWidth = i == _mii.*(setting->value) ? 3 : 0;
         swatch.accessibilityLabel = [NSString stringWithFormat:@"Color %d", i + 1];
         [swatch.widthAnchor constraintEqualToConstant:32].active = YES;
@@ -948,7 +953,7 @@ UIButton* MakeWelcomeButton(NSString* title, bool main, void (^tapped)(void)) {
     [button setTitle:title forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     if (main) {
-        button.backgroundColor = [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
+        button.backgroundColor = Honey();
         [button setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
         button.layer.cornerRadius = 14;
     }
