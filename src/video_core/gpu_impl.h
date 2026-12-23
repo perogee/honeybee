@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <boost/icl/interval_set.hpp>
@@ -80,10 +81,15 @@ struct GPU::Impl {
     } thread_log;
 
     // Last, so it stops before anything its work uses goes away.
-    // HONEYBEE_PICA_THREAD=1 turns the thread on, HONEYBEE_PICA_LATE=1 runs it a frame late.
+    // The thread is on unless HONEYBEE_PICA_THREAD=0; HONEYBEE_PICA_LATE=1 runs it a frame late.
     std::unique_ptr<PicaThread> pica_thread =
-        std::make_unique<PicaThread>(std::getenv("HONEYBEE_PICA_THREAD") != nullptr,
+        std::make_unique<PicaThread>(!IsSwitchedOff("HONEYBEE_PICA_THREAD"),
                                      std::getenv("HONEYBEE_PICA_LATE") != nullptr);
+
+    static bool IsSwitchedOff(const char* name) {
+        const char* const value = std::getenv(name);
+        return value && std::string_view{value} == "0";
+    }
 
     explicit Impl(Core::System& system, Frontend::EmuWindow& emu_window,
                   Frontend::EmuWindow* secondary_window)

@@ -272,7 +272,7 @@ private:
     void CollectFinished();
 
 public:
-    /// HONEYBEE_METAL_QUEEN_WAIT=1: while the frame waits for the GPU, finished builds are
+    /// On unless HONEYBEE_METAL_QUEEN_WAIT=0: while the frame waits for the GPU, finished builds are
     /// collected and Queen starts the next ones, instead of at the next draw.
     bool QueenWaits() const {
         return queen && queen_wait;
@@ -338,7 +338,7 @@ private:
     /// HONEYBEE_METAL_LEAN_COMBINERS=1: unlit draws whose combiners only replace, modulate and add
     /// use ubershaders with just that.
     bool lean_combiners = false;
-    /// HONEYBEE_METAL_LEAN_WBUFFER=1: W-buffered lit draws use the lean lit tiers (those writing
+    /// On unless HONEYBEE_METAL_LEAN_WBUFFER=0: W-buffered lit draws use the lean lit tiers (those writing
     /// the depth where there's a depth buffer) instead of General.
     bool lean_wbuffer = false;
     /// HONEYBEE_METAL_FS_DEFINES (measuring): defines put before every specialized fragment shader.
@@ -367,13 +367,13 @@ private:
                   const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const;
     /**
      * Queen (HONEYBEE_METAL_QUEEN=1): background compiles and pipeline builds wait in one queue and
-     * go to Metal a few at a time (HONEYBEE_METAL_QUEEN_LIMIT, default 8), the one worth the most
+     * go to Metal a few at a time (HONEYBEE_METAL_QUEEN_LIMIT, default 4), the one worth the most
      * GPU time first: a lit configuration the ubershader draws often before an unlit one, before
      * a vertex program the interpreter covers, before prewarming. Otherwise each goes to Metal the
      * moment a draw asks, in Metal's order.
      */
     bool queen = false;
-    std::size_t queen_limit = 8;
+    std::size_t queen_limit = 4; ///< As many as Metal compiles at once
     enum QueenKind : u32 { QueenFragment, QueenVertex, QueenPipeline, QueenPetalBase };
     struct QueenJob {
         u32 kind;
@@ -405,9 +405,9 @@ private:
     bool queen_budget = false;
     bool queen_tight = false;
     bool queen_wait = false;
-    /// HONEYBEE_METAL_QUEEN_VERTEX=n: at most n vertex shaders build at once (0: no limit), so
-    /// fragment shaders and pipelines don't queue behind them inside Metal.
-    u32 queen_vertex_max = 0;
+    /// HONEYBEE_METAL_QUEEN_VERTEX=n: at most n vertex shaders build at once (default 1, 0: no
+    /// limit), so fragment shaders and pipelines don't queue behind them inside Metal.
+    u32 queen_vertex_max = 1;
     u32 queen_vertex_running = 0;
     u64 queen_frame_seen = 0;
     u64 queen_last_idle = 0;

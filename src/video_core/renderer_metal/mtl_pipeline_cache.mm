@@ -265,12 +265,14 @@ PipelineCache::PipelineCache(Device& device_)
             queen_limit = static_cast<std::size_t>(std::clamp(std::atoi(limit), 1, 64));
         }
         LOG_INFO(Render, "Metal: Queen on ({} at a time)", queen_limit);
-        if (const char* wait = std::getenv("HONEYBEE_METAL_QUEEN_WAIT"); wait && *wait == '1') {
+        if (on_unless_zero("HONEYBEE_METAL_QUEEN_WAIT")) {
             queen_wait = true;
             LOG_INFO(Render, "Metal: Queen works while the frame waits for the GPU");
         }
         if (const char* vertex = std::getenv("HONEYBEE_METAL_QUEEN_VERTEX"); vertex && *vertex) {
             queen_vertex_max = static_cast<u32>(std::clamp(std::atoi(vertex), 0, 64));
+        }
+        if (queen_vertex_max) {
             LOG_INFO(Render, "Metal: Queen builds at most {} vertex shaders at once",
                      queen_vertex_max);
         }
@@ -286,8 +288,7 @@ PipelineCache::PipelineCache(Device& device_)
             light_tiers = static_cast<u32>(std::atoi(tiers)) & 3;
         }
         LOG_INFO(Render, "Metal: lean lit ubershaders on (tiers {:02b})", light_tiers);
-        if (const char* wbuffer = std::getenv("HONEYBEE_METAL_LEAN_WBUFFER");
-            wbuffer && *wbuffer == '1') {
+        if (on_unless_zero("HONEYBEE_METAL_LEAN_WBUFFER")) {
             lean_wbuffer = true;
             LOG_INFO(Render, "Metal: W-buffered lit draws use the lean lit ubershaders");
         }
