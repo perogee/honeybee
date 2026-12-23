@@ -8,6 +8,7 @@
 #include <string_view>
 #include <cstring>
 #include <random>
+#include <thread>
 #include <fmt/format.h>
 #include "common/hash.h"
 #include "common/settings.h"
@@ -259,8 +260,15 @@ PipelineCache::PipelineCache(Device& device_)
         LOG_INFO(Render, "Metal: Queen on ({} at a time)", queen_limit);
     }
     if (const char* value = std::getenv("HONEYBEE_METAL_LEAN_LIGHTING"); value && *value == '1') {
-        lean_lighting = true;
-        LOG_INFO(Render, "Metal: lean lit ubershaders on");
+        light_tiers = 7;
+        if (const char* tiers = std::getenv("HONEYBEE_METAL_LIGHT_TIERS")) {
+            light_tiers = static_cast<u32>(std::atoi(tiers)) & 7;
+        }
+        LOG_INFO(Render, "Metal: lean lit ubershaders on (tiers {:03b})", light_tiers);
+    }
+    if (const char* value = std::getenv("HONEYBEE_METAL_LEAN_COMBINERS"); value && *value == '1') {
+        lean_combiners = true;
+        LOG_INFO(Render, "Metal: simple-combiner ubershaders on");
     }
     if (const char* value = std::getenv("HONEYBEE_METAL_INTERP_ALWAYS"); value && *value == '1') {
         interpreter_always = true;
@@ -618,6 +626,7 @@ void PipelineCache::CollectFinished() {
         pipelines.insert_or_assign(hash, Pipeline{state, false});
         prewarming.erase(hash);
         if (rest_in_flight.erase(hash) && rest_in_flight.empty() && rest_queue.empty()) {
+            rest_done = true;
             LOG_INFO(Render, "Metal: {} more ubershader pipelines ready after {:.0f} ms",
                      rest_total,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
@@ -630,7 +639,7 @@ void PipelineCache::CollectFinished() {
         interpreter != vertex_shaders.end() && interpreter->second.function;
     for (auto& [index, function] : ubers) {
         ubershaders[index] = function;
-        if (!function || (index >= Libraries::SimpleUbershaderBase && !lean_lighting)) {
+        if (!function || !UberEnabled(index)) {
             continue;
         }
         PrewarmUber(index, 0);
@@ -641,7 +650,7 @@ void PipelineCache::CollectFinished() {
     if (have_interpreter && !interpreter_prewarmed) {
         interpreter_prewarmed = true;
         for (u32 index = 0; index < NumUberFunctions; ++index) {
-            if (ubershaders[index] && (index < Libraries::SimpleUbershaderBase || lean_lighting)) {
+            if (ubershaders[index] && UberEnabled(index)) {
                 PrewarmUber(index, InterpreterHash);
             }
         }
@@ -687,18 +696,16 @@ void PipelineCache::QueueUberRest() {
         {PixelFormat::RGB8, PixelFormat::D24S8},
     }};
     std::vector<u32> indices{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1};
-    if (lean_lighting) {
-        for (u32 i = 0; i < 4; ++i) {
-            indices.push_back(Libraries::SimpleUbershaderBase + i);
+    for (u32 index = Libraries::TierUbershaderBase; index < Libraries::NumUbershaders; ++index) {
+        if (UberEnabled(index)) {
+            indices.push_back(index);
         }
     }
     for (const Target& target : targets) {
         for (const u32 index : indices) {
             const bool color = target.color != PixelFormat::Invalid;
             const bool depth = target.depth != PixelFormat::Invalid;
-            const bool self_blend = index >= Libraries::SimpleUbershaderBase
-                                        ? ((index - Libraries::SimpleUbershaderBase) & 1) != 0
-                                        : index % 2 == 1;
+            const bool self_blend = Libraries::UbershaderSelfBlends(index);
             // Self-blending needs a color target; General with a depth output (0, 1) a depth
             // buffer.
             if ((self_blend && !color) || (index < 2 && !depth) || !ubershaders[index]) {
@@ -1003,11 +1010,8 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 using Pica::Shader::Generator::GLSL::UberVariant;
                 u32 bloom_index = general_depth ? Libraries::BloomDepthLibrary
                                                 : static_cast<u32>(variant);
-                if (lean_lighting &&
-                    (variant == UberVariant::Lean || variant == UberVariant::Opaque) &&
-                    Pica::Shader::Generator::MSL::UsesSimpleLighting(shader.uber)) {
-                    bloom_index = variant == UberVariant::Opaque ? Libraries::BloomSimpleOpaque
-                                                                 : Libraries::BloomSimpleLean;
+                if (const u32 lean = LeanBloom(variant, shader.uber); lean != ~0u) {
+                    bloom_index = lean;
                 }
                 id<MTLLibrary> library = bloom_libraries[bloom_index];
                 // Bloom's libraries have no shadow rendering.
@@ -1478,8 +1482,77 @@ void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* des
     }, prewarming.contains(hash));
 }
 
+void PipelineCache::FinishStartupWork(const std::atomic_bool& stop) {
+    static const u32 level = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_BOOT_WAIT");
+        return value && *value ? static_cast<u32>(std::atoi(value)) : 0u;
+    }();
+    static const auto limit = std::chrono::milliseconds{[] {
+        const char* value = std::getenv("HONEYBEE_METAL_BOOT_WAIT_MS");
+        return value && *value ? std::atoll(value) : 15000LL;
+    }()};
+    if (level == 0) {
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const auto done = [&] {
+        CollectFinished(); // Also starts the next ones
+        return level >= 2 ? rest_done : startup_logged;
+    };
+    bool ready = done();
+    while (!ready && !stop && std::chrono::steady_clock::now() - start < limit) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        ready = done();
+    }
+    LOG_INFO(Render, "Metal: loading waited {:.0f} ms for {} ({})",
+             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                 .count(),
+             level >= 2 ? "every ubershader pipeline" : "the startup set",
+             ready ? "ready" : "time limit");
+}
+
+u32 PipelineCache::LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
+                            const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    namespace MSL = Pica::Shader::Generator::MSL;
+    if (light_tiers && (variant == UberVariant::Lean || variant == UberVariant::Opaque)) {
+        // A configuration of tier t fits tiers t to 3: the narrowest of those that's on.
+        for (u32 tier = MSL::LightingTier(config); tier != 0 && tier <= 3; ++tier) {
+            if ((light_tiers >> (tier - 1) & 1) != 0) {
+                return Libraries::TierUbershader(tier, variant == UberVariant::Opaque, self_blend);
+            }
+        }
+    }
+    if (lean_combiners &&
+        (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) &&
+        MSL::UsesSimpleCombiners(config)) {
+        return Libraries::CombinerUbershader(variant == UberVariant::OpaqueUnlit, self_blend);
+    }
+    return 0;
+}
+
+u32 PipelineCache::LeanBloom(Pica::Shader::Generator::GLSL::UberVariant variant,
+                             const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    namespace MSL = Pica::Shader::Generator::MSL;
+    if (light_tiers && (variant == UberVariant::Lean || variant == UberVariant::Opaque)) {
+        for (u32 tier = MSL::LightingTier(config); tier != 0 && tier <= 3; ++tier) {
+            if ((light_tiers >> (tier - 1) & 1) != 0) {
+                return Libraries::BloomTierLibrary(tier, variant == UberVariant::Opaque);
+            }
+        }
+    }
+    if (lean_combiners &&
+        (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) &&
+        MSL::UsesSimpleCombiners(config)) {
+        return Libraries::BloomCombinerLibrary(variant == UberVariant::OpaqueUnlit);
+    }
+    return ~0u;
+}
+
 bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
-                            __strong id<MTLFunction>& function, bool fixed_blend) const {
+                            __strong id<MTLFunction>& function, bool fixed_blend,
+                            bool lean) const {
     // Without a color attachment there's nothing to blend with.
     const bool self_blend = !fixed_blend && uber_self_blend &&
                             key.color != VideoCore::PixelFormat::Invalid && !key.shadow;
@@ -1493,11 +1566,10 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
         (key.depth == VideoCore::PixelFormat::Invalid || !NeedsDepthOutput(current->uber))) {
         index = NumUbershaders + (self_blend ? 1 : 0);
     }
-    using Pica::Shader::Generator::GLSL::UberVariant;
-    if (lean_lighting && !uber_general &&
-        (variant == UberVariant::Lean || variant == UberVariant::Opaque) &&
-        Pica::Shader::Generator::MSL::UsesSimpleLighting(current->uber)) {
-        index = Libraries::SimpleUbershader(variant == UberVariant::Opaque, self_blend);
+    if (lean && !uber_general) {
+        if (const u32 lean_index = LeanUber(variant, self_blend, current->uber)) {
+            index = lean_index;
+        }
     }
     if (key.shadow) {
         index = ShadowUbershader;
@@ -1579,7 +1651,26 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
     if (!UberKey(key, uber_key, function)) {
         return nil;
     }
-    const u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
+    u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
+    if (uber_key.fs_hash - UberHashBase >= Libraries::TierUbershaderBase) {
+        // A lean one: until its pipeline is made (in the background), the wider one it stands in
+        // for, so a lean ubershader never makes a draw wait.
+        const auto lean_it = pipelines.find(hash);
+        if (lean_it != pipelines.end() && lean_it->second.state) {
+            last_uber_index = static_cast<u32>(uber_key.fs_hash - UberHashBase);
+            return lean_it->second.state;
+        }
+        if (lean_it == pipelines.end()) {
+            @autoreleasepool {
+                pipelines.insert_or_assign(hash, Pipeline{nil, true});
+                Build(hash, function, uber_key);
+            }
+        }
+        if (!UberKey(key, uber_key, function, false, false)) {
+            return nil;
+        }
+        hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
+    }
     last_uber_index = static_cast<u32>(uber_key.fs_hash - UberHashBase);
     if (uber_log && uber_logged.size() < 400 && uber_logged.insert(current_hash ^ hash).second) {
         LogUberDraw(key, uber_key);

@@ -45,6 +45,7 @@ public:
 
     void DrawTriangles() override;
     bool AccelerateDrawBatch(bool is_indexed) override;
+    void FinishStartupWork(const std::atomic_bool& stop_loading) override;
     void FlushAll() override;
     void FlushRegion(PAddr addr, u32 size) override;
     void InvalidateRegion(PAddr addr, u32 size) override;

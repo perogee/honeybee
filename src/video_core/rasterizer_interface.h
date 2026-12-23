@@ -89,6 +89,10 @@ public:
 
     virtual void SwitchDiskResources([[maybe_unused]] u64 title_id) {}
 
+    /// Waits, while the game loads, for work the renderer started in the background that the
+    /// first scenes need (Metal: its ubershader pipelines).
+    virtual void FinishStartupWork([[maybe_unused]] const std::atomic_bool& stop_loading) {}
+
     static void SetSwitchDiskResourcesCallback(const DiskResourceLoadCallback& callback) {
         switch_disk_resources_callback = callback;
     }

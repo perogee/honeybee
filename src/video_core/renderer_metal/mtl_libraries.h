@@ -39,24 +39,45 @@ inline Pica::Shader::Profile MakeProfile() {
 
 constexpr u32 NumVariants = static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count);
 /// Every variant with and without self-blending, then General without a depth output (both),
-/// then shadow rendering, then the lean lit ones (SIMPLE_LIGHTING): Lean and Opaque, with and
-/// without self-blending.
+/// then shadow rendering; then the lean lit tiers 1-3 (MSL::LightingTier), each Lean and Opaque
+/// with and without self-blending; then simple combiners (unlit Lean and Opaque, both).
 constexpr u32 ShadowUbershader = NumVariants * 2 + 2;
-constexpr u32 SimpleUbershaderBase = NumVariants * 2 + 3;
-constexpr u32 NumUbershaders = SimpleUbershaderBase + 4;
+constexpr u32 TierUbershaderBase = NumVariants * 2 + 3;
+constexpr u32 CombinerUbershaderBase = TierUbershaderBase + 12;
+constexpr u32 NumUbershaders = CombinerUbershaderBase + 4;
 
-/// The lean lit ubershader for Lean (else Opaque), with or without self-blending.
-constexpr u32 SimpleUbershader(bool opaque, bool self_blend) {
-    return SimpleUbershaderBase + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
+/// The lean lit ubershader of a tier (1-3) for Lean (else Opaque), with or without self-blending.
+constexpr u32 TierUbershader(u32 tier, bool opaque, bool self_blend) {
+    return TierUbershaderBase + (tier - 1) * 4 + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
+}
+
+/// The simple-combiner ubershader for unlit Lean (else Opaque), with or without self-blending.
+constexpr u32 CombinerUbershader(bool opaque, bool self_blend) {
+    return CombinerUbershaderBase + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
+}
+
+/// Whether an ubershader blends with what's there (needs a color target).
+constexpr bool UbershaderSelfBlends(u32 index) {
+    if (index >= TierUbershaderBase) {
+        return ((index - TierUbershaderBase) & 1) != 0;
+    }
+    return index % 2 == 1 && index < NumVariants * 2 + 2;
 }
 
 inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
     using Pica::Shader::Generator::GLSL::UberVariant;
-    if (index >= SimpleUbershaderBase) {
-        const u32 simple = index - SimpleUbershaderBase;
+    if (index >= CombinerUbershaderBase) {
+        const u32 sub = index - CombinerUbershaderBase;
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, simple >= 2 ? UberVariant::Opaque : UberVariant::Lean, (simple & 1) != 0,
-            false, true, false, true);
+            profile, sub >= 2 ? UberVariant::OpaqueUnlit : UberVariant::LeanUnlit, (sub & 1) != 0,
+            false, true, false, 0, true);
+    }
+    if (index >= TierUbershaderBase) {
+        const u32 sub = (index - TierUbershaderBase) % 4;
+        const u32 tier = (index - TierUbershaderBase) / 4 + 1;
+        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, sub >= 2 ? UberVariant::Opaque : UberVariant::Lean, (sub & 1) != 0, false,
+            true, false, tier);
     }
     const bool depth_output = index < NumVariants * 2;
     return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
@@ -65,18 +86,34 @@ inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
 }
 
 /// Bloom's libraries: one per variant, configuration in function constants, no self-blending;
-/// then General with a depth output (W-buffer and gas fog); then the lean lit Lean and Opaque.
+/// then General with a depth output (W-buffer and gas fog); then the lean lit tiers 1-3, Lean
+/// and Opaque; then simple combiners, unlit Lean and Opaque.
 constexpr u32 BloomDepthLibrary = NumVariants;
-constexpr u32 BloomSimpleLean = NumVariants + 1;
-constexpr u32 BloomSimpleOpaque = NumVariants + 2;
-constexpr u32 NumBloomLibraries = NumVariants + 3;
+constexpr u32 BloomTierBase = NumVariants + 1;
+constexpr u32 BloomCombinerBase = BloomTierBase + 6;
+constexpr u32 NumBloomLibraries = BloomCombinerBase + 2;
+
+constexpr u32 BloomTierLibrary(u32 tier, bool opaque) {
+    return BloomTierBase + (tier - 1) * 2 + (opaque ? 1 : 0);
+}
+
+constexpr u32 BloomCombinerLibrary(bool opaque) {
+    return BloomCombinerBase + (opaque ? 1 : 0);
+}
 
 inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 variant) {
     using Pica::Shader::Generator::GLSL::UberVariant;
-    if (variant == BloomSimpleLean || variant == BloomSimpleOpaque) {
+    if (variant >= BloomCombinerBase) {
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, variant == BloomSimpleOpaque ? UberVariant::Opaque : UberVariant::Lean,
-            false, true, true, false, true);
+            profile,
+            variant == BloomCombinerBase + 1 ? UberVariant::OpaqueUnlit : UberVariant::LeanUnlit,
+            false, true, true, false, 0, true);
+    }
+    if (variant >= BloomTierBase) {
+        const u32 sub = variant - BloomTierBase;
+        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, (sub & 1) != 0 ? UberVariant::Opaque : UberVariant::Lean, false, true, true,
+            false, sub / 2 + 1);
     }
     const bool depth_output = variant == BloomDepthLibrary;
     return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(

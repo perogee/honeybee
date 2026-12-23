@@ -723,6 +723,7 @@ std::string Run(const Options& options, Listener& listener) {
     system.WaitBootCompile(g_stop, [&listener, code](std::size_t percent) {
         listener.OnProgress(code, percent, 100);
     });
+    system.GPU().Renderer().Rasterizer()->FinishStartupWork(g_stop);
 
     if (g_stop) {
         return {};

@@ -758,6 +758,10 @@ bool RasterizerMetal::Draw(bool accelerate) {
     return true;
 }
 
+void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
+    pipeline_cache.FinishStartupWork(stop_loading);
+}
+
 void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
     SlowScope slow{"SyncTextureUnits"};
     using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;

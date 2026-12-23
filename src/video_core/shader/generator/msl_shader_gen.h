@@ -92,10 +92,15 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
                                        bool depth_output = true, bool shadow = false,
-                                       bool simple_lighting = false);
+                                       u32 light_tier = 0, bool simple_combiners = false);
 
-/// Whether a lit configuration fits the lean lit ubershaders (SIMPLE_LIGHTING): no bump or
-/// tangent map, no tangent-frame lighting, no shadow, no fresnel table.
-bool UsesSimpleLighting(const GLSL::UberFSConfigData& config);
+/// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
+/// blue reflection tables, dot3 combiners); 3 with shadow or fresnel; 2 without them; 1 also
+/// without the second distribution table, geometric factors and clamped highlights.
+u32 LightingTier(const GLSL::UberFSConfigData& config);
+
+/// Whether the active combiner stages use only replace, modulate and add.
+bool UsesSimpleCombiners(const GLSL::UberFSConfigData& config);
+bool UsesDot3(const GLSL::UberFSConfigData& config);
 
 } // namespace Pica::Shader::Generator::MSL

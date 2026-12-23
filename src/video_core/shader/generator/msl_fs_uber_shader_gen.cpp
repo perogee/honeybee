@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #include <array>
 #include <fmt/format.h>
 #include "common/assert.h"
@@ -547,7 +548,7 @@ void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
     l.l_n = dot(l.light_vector, l.normal);
     l.l_s = dot(l.light_vector, l.spot_dir);
     l.t_h = 0.0;
-#ifndef SIMPLE_LIGHTING // (No tangent frame there)
+#ifndef LIGHT_NO_BUMP // (No tangent frame there)
     if (u_light[1].z == LIGHTING_CONFIG7) {
         LV3 half_angle_proj = l.half_direction - l.normal * dot(l.normal, l.half_direction);
         l.t_h = dot(half_angle_proj, l.tangent);
@@ -643,9 +644,11 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         dot_product = max(float(dot(l.light_vector, l.normal)), 0.0);
     }
 
+#ifndef LIGHT_NO_CLAMP
     if (u_light[1].y != 0) {
         clamp_highlights = sign(dot_product);
     }
+#endif
 
     float spot_atten = 1.0;
 #ifdef EXP_NO_ATTEN
@@ -662,10 +665,12 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
     }
 
+#ifndef LIGHT_NO_GEO
     if ((flags & 12) != 0) {
         geo_factor = dot(half_vector, half_vector);
         geo_factor = geo_factor == 0.0 ? 0.0 : min(dot_product / geo_factor, 1.0);
     }
+#endif
 
     float d0_lut_value = 1.0;
 #ifndef EXP_NO_SPEC
@@ -673,9 +678,11 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
     }
     vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
+#ifndef LIGHT_NO_GEO
     if ((flags & 4) != 0) {
         specular_0 *= geo_factor;
     }
+#endif
 
     // Branches, not selects: a select may do both sides' table reads.
     refl_value.r = 1.0;
@@ -683,27 +690,33 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         refl_value.r = TABLE(LUT_RR, SAMPLER_RR);
     }
     refl_value.g = refl_value.r;
+    refl_value.b = refl_value.r;
+#ifndef LIGHT_NO_RGB // (Only the red table there, which stands for all three)
     if (u_lut[LUT_RG].x != 0) {
         refl_value.g = TABLE(LUT_RG, SAMPLER_RG);
     }
-    refl_value.b = refl_value.r;
     if (u_lut[LUT_RB].x != 0) {
         refl_value.b = TABLE(LUT_RB, SAMPLER_RB);
     }
+#endif
 
     float d1_lut_value = 1.0;
+#ifndef LIGHT_NO_D1
     if (u_lut[LUT_D1].x != 0) {
         d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
     }
+#endif
     vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
+#ifndef LIGHT_NO_GEO
     if ((flags & 8) != 0) {
         specular_1 *= geo_factor;
     }
+#endif
 #else
     vec3 specular_0 = vec3(0.0), specular_1 = vec3(0.0);
 #endif
 
-#ifndef SIMPLE_LIGHTING // (No fresnel table and no shadow there: shadow is 1)
+#ifndef LIGHT_NO_FRESNEL
     if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
         float value = TABLE(LUT_FR, SAMPLER_FR);
         if (u_light[1].w != 0) {
@@ -713,7 +726,9 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
             specular_sum.a = value;
         }
     }
+#endif
 
+#ifndef LIGHT_NO_SHADOW // (Shadow is 1 there)
     bool shadow_enable = (flags & 16) != 0;
     vec3 shadow_primary = (u_light[2].z != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
     vec3 shadow_secondary = (u_light[2].w != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
@@ -747,7 +762,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 
     vec3 surface_normal = vec3(0.0, 0.0, 1.0);
     vec3 surface_tangent = vec3(1.0, 0.0, 0.0);
-#ifndef SIMPLE_LIGHTING // (No bump or tangent map there)
+#ifndef LIGHT_NO_BUMP
     int bump_mode = u_light[0].z;
     if (bump_mode == 1) {
         surface_normal = 2.0 * bump_texel.rgb - 1.0;
@@ -765,14 +780,14 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     // pixel's place in it.
     vec4 normalized_normquat = normalize(CorrectQuaternion(normquat, c.m_bary));
     l.normal = LV3(quaternion_rotate(normalized_normquat, surface_normal));
-#ifndef SIMPLE_LIGHTING
+#ifndef LIGHT_NO_BUMP
     l.tangent = LV3(quaternion_rotate(normalized_normquat, surface_tangent));
 #else
     l.tangent = LV3(0.0);
 #endif
 
     vec4 shadow = vec4(1.0);
-#ifndef SIMPLE_LIGHTING
+#ifndef LIGHT_NO_SHADOW
     if (u_light[2].y != 0) {
         shadow = shadow_texel;
         if (u_light[3].x != 0) {
@@ -823,7 +838,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 #endif
 #undef APPLY_LIGHT
 
-#ifndef SIMPLE_LIGHTING
+#ifndef LIGHT_NO_SHADOW
     if (u_light[3].y != 0) {
         if (u_light[1].w != 0) {
             diffuse_sum.a *= shadow.a;
@@ -895,13 +910,17 @@ vec3 ColorCombine(uint op, vec3 r1, vec3 r2, vec3 r3) {
     case 0u: return r1;
     case 1u: return r1 * r2;
     case 2u: return r1 + r2;
+#ifndef SIMPLE_COMBINERS // (Only replace, modulate and add there)
     case 3u: return r1 + r2 - vec3(0.5);
     case 4u: return mix(r2, r1, r3);
     case 5u: return r1 - r2;
+#ifndef NO_DOT3
     case 6u:
     case 7u: return vec3(dot(r1 - vec3(0.5), r2 - vec3(0.5)) * 4.0);
+#endif
     case 8u: return fma(r1, r2, r3);
     case 9u: return min(r1 + r2, vec3(1.0)) * r3;
+#endif
     default: return vec3(0.0);
     }
 }
@@ -911,11 +930,13 @@ float AlphaCombine(uint op, float r1, float r2, float r3) {
     case 0u: return r1;
     case 1u: return r1 * r2;
     case 2u: return r1 + r2;
+#ifndef SIMPLE_COMBINERS
     case 3u: return r1 + r2 - 0.5;
     case 4u: return mix(r2, r1, r3);
     case 5u: return r1 - r2;
     case 8u: return fma(r1, r2, r3);
     case 9u: return min(r1 + r2, 1.0) * r3;
+#endif
     default: return 0.0;
     }
 }
@@ -955,26 +976,33 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
         if (color_op != 0u) {
             color_results_2 = ColorModifier(cm2, GetSource(c, s, first && cs2 == 15u ? cs3 : cs2, index));
         }
+#ifndef SIMPLE_COMBINERS
         if (color_op == 4u || color_op >= 8u) {
             color_results_3 = ColorModifier(cm3, GetSource(c, s, cs3, index));
         }
+#endif
         vec3 color_output = byteround(clamp(
             ColorCombine(color_op, color_results_1, color_results_2, color_results_3),
             vec3(0.0), vec3(1.0)));
 
         float alpha_output;
+#if !defined(NO_DOT3) && !defined(SIMPLE_COMBINERS)
         if (color_op == 7u) {
             alpha_output = color_output[0];
-        } else {
+        } else
+#endif
+        {
             float alpha_results_1 = AlphaModifier(am1, GetSource(c, s, first && as1 == 15u ? as3 : as1, index));
             float alpha_results_2 = 0.0;
             float alpha_results_3 = 0.0;
             if (alpha_op != 0u) {
                 alpha_results_2 = AlphaModifier(am2, GetSource(c, s, first && as2 == 15u ? as3 : as2, index));
             }
+#ifndef SIMPLE_COMBINERS
             if (alpha_op == 4u || alpha_op >= 8u) {
                 alpha_results_3 = AlphaModifier(am3, GetSource(c, s, as3, index));
             }
+#endif
             alpha_output = byteround(clamp(
                 AlphaCombine(alpha_op, alpha_results_1, alpha_results_2, alpha_results_3),
                 0.0, 1.0));
@@ -1243,12 +1271,14 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     if (u_light[0].x != 0) {
         vec4 bump_texel = vec4(0.0);
         vec4 shadow_texel = vec4(0.0);
-#ifndef SIMPLE_LIGHTING
+#ifndef LIGHT_NO_BUMP
         if (u_light[0].z != 0) {
             TEXCOORD_DERIVATIVES
             const int unit = u_light[0].w & 3;
             bump_texel = SAMPLE_UNIT(unit);
         }
+#endif
+#ifndef LIGHT_NO_SHADOW
         if (u_light[2].y != 0) {
             TEXCOORD_DERIVATIVES
             const int unit = u_light[3].z & 3;
@@ -1399,17 +1429,57 @@ std::string ConstantConfig() {
 
 } // Anonymous namespace
 
-bool UsesSimpleLighting(const GLSL::UberFSConfigData& config) {
-    return config.light[0][0] != 0 && // Lit
-           config.light[0][2] == 0 && // No bump or tangent map
-           config.light[1][2] != 8 && // Not LIGHTING_CONFIG7 (tangent frame)
-           config.light[2][1] == 0 && // No shadow
-           config.lut[3][0] == 0;     // No fresnel table
+namespace {
+u32 ActiveStages(const GLSL::UberFSConfigData& config) {
+    return static_cast<u32>(std::clamp(config.fb2[3], 0, 6));
+}
+} // Anonymous namespace
+
+bool UsesDot3(const GLSL::UberFSConfigData& config) {
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        const u32 color_op = config.tev[i][2] & 0xF;
+        if (color_op == 6 || color_op == 7) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool UsesSimpleCombiners(const GLSL::UberFSConfigData& config) {
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        const u32 color_op = config.tev[i][2] & 0xF;
+        const u32 alpha_op = (config.tev[i][2] >> 16) & 0xF;
+        if (color_op > 2 || alpha_op > 2) {
+            return false;
+        }
+    }
+    return true;
+}
+
+u32 LightingTier(const GLSL::UberFSConfigData& config) {
+    if (config.light[0][0] == 0 ||                          // Unlit
+        config.light[0][2] != 0 || config.light[1][2] == 8 || // Bump/tangent map, tangent frame
+        config.lut[5][0] != 0 || config.lut[6][0] != 0 ||   // Green or blue reflection table
+        UsesDot3(config)) {
+        return 0;
+    }
+    if (config.light[2][1] != 0 || config.lut[3][0] != 0) { // Shadow or fresnel
+        return 3;
+    }
+    bool geo = false;
+    const s32 count = std::clamp(config.light[0][1], 0, 8);
+    for (s32 i = 0; i < count; ++i) {
+        geo |= (config.lights[i][3] & 12) != 0;
+    }
+    if (config.lut[1][0] != 0 || geo || config.light[1][1] != 0) { // D1, geometric, clamp
+        return 2;
+    }
+    return 1;
 }
 
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
-                                       bool shadow, bool simple_lighting) {
+                                       bool shadow, u32 light_tier, bool simple_combiners) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
@@ -1443,8 +1513,17 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     } else if (depth_output) {
         out += "#define DEPTH_OUTPUT\n";
     }
-    if (simple_lighting) {
-        out += "#define SIMPLE_LIGHTING\n";
+    if (light_tier != 0) {
+        out += "#define LIGHT_NO_BUMP\n#define LIGHT_NO_RGB\n#define NO_DOT3\n";
+    }
+    if (light_tier == 1 || light_tier == 2) {
+        out += "#define LIGHT_NO_SHADOW\n#define LIGHT_NO_FRESNEL\n";
+    }
+    if (light_tier == 1) {
+        out += "#define LIGHT_NO_D1\n#define LIGHT_NO_GEO\n#define LIGHT_NO_CLAMP\n";
+    }
+    if (simple_combiners) {
+        out += "#define SIMPLE_COMBINERS\n#define NO_DOT3\n";
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";

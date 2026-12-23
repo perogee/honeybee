@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <atomic>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -256,8 +257,8 @@ private:
         static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count) * 2;
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
-    /// Then the four lean lit ubershaders (Libraries::SimpleUbershader).
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 4;
+    /// Then the lean ones: lit tiers and simple combiners (Libraries::TierUbershader).
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 16;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);
@@ -268,6 +269,13 @@ private:
 
     void StartUbershaders();
     void CollectFinished();
+
+public:
+    /// HONEYBEE_METAL_BOOT_WAIT: 0 none, 1 the startup set, 2 every ubershader pipeline. Waits
+    /// for that while the game loads, at most 15 s (HONEYBEE_METAL_BOOT_WAIT_MS).
+    void FinishStartupWork(const std::atomic_bool& stop);
+
+private:
     void CompileInBackground(u64 hash, const std::string& source, bool vertex = false);
     MTLRenderPipelineDescriptor* Describe(id<MTLFunction> fragment, const PipelineKey& key);
     id<MTLRenderPipelineState> BuildNow(MTLRenderPipelineDescriptor* desc);
@@ -303,7 +311,24 @@ private:
     /// (GLSL::DecodeJellyProgram) instead of decoding every instruction for every vertex.
     /// HONEYBEE_METAL_LEAN_LIGHTING=1: lit draws without bump/tangent maps, shadow or fresnel
     /// (most of them) use lean lit ubershaders and Bloom libraries without that code.
-    bool lean_lighting = false;
+    u32 light_tiers = 0; ///< Bit t-1: lean lit tier t (HONEYBEE_METAL_LEAN_LIGHTING=1, _TIERS)
+    /// HONEYBEE_METAL_LEAN_COMBINERS=1: unlit draws whose combiners only replace, modulate and add
+    /// use ubershaders with just that.
+    bool lean_combiners = false;
+    bool UberEnabled(u32 index) const {
+        if (index >= Libraries::CombinerUbershaderBase) {
+            return lean_combiners;
+        }
+        if (index >= Libraries::TierUbershaderBase) {
+            return (light_tiers >> ((index - Libraries::TierUbershaderBase) / 4) & 1) != 0;
+        }
+        return true;
+    }
+    /// The narrowest lean ubershader (else 0) or Bloom library (else ~0) that fits.
+    u32 LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
+                 const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const;
+    u32 LeanBloom(Pica::Shader::Generator::GLSL::UberVariant variant,
+                  const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const;
     /**
      * Queen (HONEYBEE_METAL_QUEEN=1): background compiles and pipeline builds wait in one queue and
      * go to Metal a few at a time (HONEYBEE_METAL_QUEEN_LIMIT, default 8), the one worth the most
@@ -368,7 +393,7 @@ private:
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
     /// @param fixed_blend The pipeline blends and masks (fixed function), not the shader.
     bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function,
-                 bool fixed_blend = false) const;
+                 bool fixed_blend = false, bool lean = true) const;
     /// The library the build compiled from this source ahead of time, or nil.
     id<MTLLibrary> Prebuilt(const std::string& name, const std::string& source);
     bool use_prebuilt = true; ///< HONEYBEE_METAL_PREBUILT=0: compiles every library at startup
@@ -432,6 +457,7 @@ private:
     std::array<id<MTLLibrary>, Libraries::NumBloomLibraries> bloom_libraries;
     bool use_bloom = true;
     bool startup_logged = false;
+    bool rest_done = false; ///< The queued ubershader pipelines (QueueUberRest) are all made
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
     /// HONEYBEE_METAL_SLOW_LOG=1: when each background compile and build began, to log how long
     /// it took and what else was waiting
