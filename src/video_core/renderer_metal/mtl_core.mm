@@ -662,6 +662,20 @@ void Scheduler::Wait(u64 tick, Where where) {
     }
 }
 
+void Scheduler::WaitWhile(u64 tick, const std::function<void()>& meanwhile, Where where) {
+    if (IsFree(tick)) {
+        return;
+    }
+    if (tick >= current_tick) {
+        Flush(where);
+    }
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
+    while (!IsFree(tick)) {
+        meanwhile();
+        std::this_thread::sleep_for(std::chrono::microseconds{500});
+    }
+}
+
 // StreamBuffer -------------------------------------------------------------------------------
 
 StreamBuffer::StreamBuffer(Device& device, Scheduler& scheduler_, u32 size, std::string_view label)

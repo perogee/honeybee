@@ -265,6 +265,15 @@ PipelineCache::PipelineCache(Device& device_)
             queen_limit = static_cast<std::size_t>(std::clamp(std::atoi(limit), 1, 64));
         }
         LOG_INFO(Render, "Metal: Queen on ({} at a time)", queen_limit);
+        if (const char* wait = std::getenv("HONEYBEE_METAL_QUEEN_WAIT"); wait && *wait == '1') {
+            queen_wait = true;
+            LOG_INFO(Render, "Metal: Queen works while the frame waits for the GPU");
+        }
+        if (const char* vertex = std::getenv("HONEYBEE_METAL_QUEEN_VERTEX"); vertex && *vertex) {
+            queen_vertex_max = static_cast<u32>(std::clamp(std::atoi(vertex), 0, 64));
+            LOG_INFO(Render, "Metal: Queen builds at most {} vertex shaders at once",
+                     queen_vertex_max);
+        }
         if (const char* budget = std::getenv("HONEYBEE_METAL_QUEEN_BUDGET");
             budget && *budget == '1') {
             queen_budget = true;
@@ -1212,6 +1221,9 @@ void PipelineCache::QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_
 
 void PipelineCache::QueenDone(u32 kind, u64 hash) {
     if (queen && queen_running.erase(QueenId(kind, hash))) {
+        if (kind == QueenVertex && queen_vertex_running > 0) {
+            --queen_vertex_running;
+        }
         QueenPump();
     }
 }
@@ -1254,20 +1266,27 @@ void PipelineCache::QueenPump() {
     while (queen_running.size() < queen_limit && !queen_queue.empty()) {
         std::size_t best = 0;
         double best_score = -1.0;
+        const bool vertex_full = queen_vertex_max != 0 && queen_vertex_running >= queen_vertex_max;
         for (std::size_t i = 0; i < queen_queue.size(); ++i) {
+            if (vertex_full && queen_queue[i].kind == QueenVertex) {
+                continue;
+            }
             const double score = QueenScore(queen_queue[i]);
             if (score > best_score) {
                 best = i;
                 best_score = score;
             }
         }
-        if (queen_tight && best_score < 100.0) {
+        if (best_score < 0.0 || (queen_tight && best_score < 100.0)) {
             break; // Prewarming and the game list wait for a frame with room
         }
         QueenJob job = std::move(queen_queue[best]);
         queen_queue[best] = std::move(queen_queue.back());
         queen_queue.pop_back();
         queen_running.insert(QueenId(job.kind, job.hash));
+        if (job.kind == QueenVertex) {
+            ++queen_vertex_running;
+        }
         if (SlowScope::Enabled()) {
             LOG_INFO(Render, "Queen: starts {} {:016x} (score {:.0f}, waited {:.0f} ms, {} queued, "
                              "{} running)",

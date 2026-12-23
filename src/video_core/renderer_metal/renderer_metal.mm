@@ -1119,7 +1119,12 @@ void RendererMetal::SwapBuffers() {
     @autoreleasepool {
         // At most FramesInFlight frames ahead of the GPU.
         s.frame = (s.frame + 1) % FramesInFlight;
-        s.scheduler.Wait(s.frame_ticks[s.frame]);
+        if (PipelineCache& cache = s.rasterizer.GetPipelineCache(); cache.QueenWaits()) {
+            s.scheduler.WaitWhile(s.frame_ticks[s.frame],
+                                  [&cache] { cache.CollectWhileWaiting(); });
+        } else {
+            s.scheduler.Wait(s.frame_ticks[s.frame]);
+        }
 
         const Layout::FramebufferLayout& window_layout = render_window.GetFramebufferLayout();
         std::array<Screen, 2> screens{};

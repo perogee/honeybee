@@ -271,6 +271,15 @@ private:
     void CollectFinished();
 
 public:
+    /// HONEYBEE_METAL_QUEEN_WAIT=1: while the frame waits for the GPU, finished builds are
+    /// collected and Queen starts the next ones, instead of at the next draw.
+    bool QueenWaits() const {
+        return queen && queen_wait;
+    }
+    void CollectWhileWaiting() {
+        CollectFinished();
+    }
+
     /// HONEYBEE_METAL_BOOT_WAIT: 0 none, 1 the startup set, 2 every ubershader pipeline. Waits
     /// for that while the game loads, at most 15 s (HONEYBEE_METAL_BOOT_WAIT_MS).
     void FinishStartupWork(const std::atomic_bool& stop);
@@ -384,6 +393,11 @@ private:
      */
     bool queen_budget = false;
     bool queen_tight = false;
+    bool queen_wait = false;
+    /// HONEYBEE_METAL_QUEEN_VERTEX=n: at most n vertex shaders build at once (0: no limit), so
+    /// fragment shaders and pipelines don't queue behind them inside Metal.
+    u32 queen_vertex_max = 0;
+    u32 queen_vertex_running = 0;
     u64 queen_frame_seen = 0;
     u64 queen_last_idle = 0;
     std::chrono::steady_clock::time_point queen_last_frame{};

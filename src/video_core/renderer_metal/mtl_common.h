@@ -153,6 +153,9 @@ public:
 
     /// Waits until the GPU is past a tick (handing it over first if it's the current one).
     void Wait(u64 tick, Where where = Where::current());
+    /// The same, running meanwhile every half millisecond or so.
+    void WaitWhile(u64 tick, const std::function<void()>& meanwhile,
+                   Where where = Where::current());
 
     /// Once per frame shown: HONEYBEE_METAL_PASS_LOG=1 logs the render passes per frame and what
     /// ended them, every few hundred frames.
