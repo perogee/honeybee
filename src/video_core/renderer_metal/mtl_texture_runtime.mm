@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/hash.h"
@@ -1296,6 +1297,28 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
                            !scheduler.ClearPending(Texture());
     const bool hit = cacheable && download_cached && download_key == key &&
                      download_count == count && download_cache.size() == staging.size;
+    if (cache_mode != 0 && !hit && SlowScope::Enabled()) {
+        id<MTLTexture> base = Texture(TextureKind::Base);
+        id<MTLTexture> now = Texture();
+        id<MTLTexture> last =
+            scheduler.WriteCount(now) > scheduler.WriteCount(base) ? now : base;
+        const Scheduler::Where where = scheduler.LastWriter(last);
+        std::string_view function = where.function_name();
+        function = function.substr(0, function.find('('));
+        if (const auto space = function.rfind(' '); space != std::string_view::npos) {
+            function.remove_prefix(space + 1);
+        }
+        LOG_INFO(Render,
+                 "Metal: download cache miss {}x{}: {}; writes base {} scaled {}, last by {}:{}",
+                 download.texture_rect.GetWidth(), download.texture_rect.GetHeight(),
+                 !cacheable          ? "a clear is waiting"
+                 : !download_cached  ? "first download"
+                 : download_key != key ? "another rectangle"
+                 : download_count != count ? "written since"
+                                           : "size",
+                 scheduler.Writes(base), now != base ? scheduler.Writes(now) : 0, function,
+                 where.line());
+    }
     if (hit && cache_mode == 1) {
         std::memcpy(staging.mapped.data(), download_cache.data(), download_cache.size());
         runtime->download_buffer.Commit(staging.size);

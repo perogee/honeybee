@@ -206,14 +206,32 @@ public:
      * download means its contents are too (Surface::Download's cache). Marks are dropped while
      * Quiet is on (a download's own downscale changes nothing the game sees).
      */
-    void MarkWritten(id<MTLTexture> texture) {
+    void MarkWritten(id<MTLTexture> texture, Where where = Where::current()) {
         if (!texture || quiet_marks) {
             return;
         }
         while (texture.parentTexture) {
             texture = texture.parentTexture;
         }
-        write_counts[(__bridge const void*)texture] = ++write_serial;
+        auto& entry = write_counts[(__bridge const void*)texture];
+        entry.count = ++write_serial;
+        entry.where = where;
+        ++entry.writes;
+    }
+    /// What wrote the texture last, and how many writes it has had (for the slow log).
+    Where LastWriter(id<MTLTexture> texture) const {
+        while (texture && texture.parentTexture) {
+            texture = texture.parentTexture;
+        }
+        const auto it = write_counts.find((__bridge const void*)texture);
+        return it != write_counts.end() ? it->second.where : Where{};
+    }
+    u64 Writes(id<MTLTexture> texture) const {
+        while (texture && texture.parentTexture) {
+            texture = texture.parentTexture;
+        }
+        const auto it = write_counts.find((__bridge const void*)texture);
+        return it != write_counts.end() ? it->second.writes : 0;
     }
     u64 WriteCount(id<MTLTexture> texture) const {
         if (!texture) {
@@ -223,7 +241,7 @@ public:
             texture = texture.parentTexture;
         }
         const auto it = write_counts.find((__bridge const void*)texture);
-        return it != write_counts.end() ? it->second : 0;
+        return it != write_counts.end() ? it->second.count : 0;
     }
     bool quiet_marks = false;
 
@@ -291,7 +309,12 @@ private:
     std::vector<u32> sample_tags;       ///< One per timed pass, 4 samples each
 
     u64 current_tick = 1;
-    std::unordered_map<const void*, u64> write_counts;
+    struct WriteEntry {
+        u64 count = 0;
+        u64 writes = 0;
+        Where where{};
+    };
+    std::unordered_map<const void*, WriteEntry> write_counts;
     u64 write_serial = 0;
     std::atomic<u64> gpu_tick{0};
 };

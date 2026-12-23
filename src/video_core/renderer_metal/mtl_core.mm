@@ -489,10 +489,10 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
         pass_log->Begin(pass);
     }
     for (u32 i = 0; i < 4; ++i) {
-        MarkWritten(pass.colorAttachments[i].texture);
+        MarkWritten(pass.colorAttachments[i].texture, where);
     }
-    MarkWritten(pass.depthAttachment.texture);
-    MarkWritten(pass.stencilAttachment.texture);
+    MarkWritten(pass.depthAttachment.texture, where);
+    MarkWritten(pass.stencilAttachment.texture, where);
     const std::vector<Clear> in_pass = EncodePendingClears(pass);
     if (timer) {
         if (!samples) {
