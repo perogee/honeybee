@@ -24,7 +24,7 @@ struct MiiImage {
 
 struct MiiMesh {
     enum class Look {
-        Skin,    ///< Lit, in `color`
+        Skin,    ///< Lit, in `color`, or in `image` if it has one, mirrored across its right edge
         Hair,    ///< Lit and shiny, in `color`
         Picture, ///< `image` over the shape, which shows only where the picture does
     };

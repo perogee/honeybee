@@ -30,12 +30,45 @@ struct Placement {
     float aspect_step;      ///< Height change for each point from the middle (3)
     float rotate0, rotate1; ///< Degrees
 };
-constexpr Placement EyePlacement{5.0334f, 1.3347f, 53.7452f, -1.5677f, 18.4451f,
-                                 15.7981f, 0.1707f, 0.1051f, -3.9188f, 0.3929f};
-constexpr Placement BrowPlacement{6.4f, 1.4f, 57.0f, -1.57f, 14.0f, 7.0f, 0.1f, 0.1f, 0.0f, 5.0f};
-constexpr Placement MouthPlacement{0.0f, 0.0f, 38.3443f, -1.632f, 22.725f,
-                                   17.5209f, 0.1584f, 0.0341f, 0.0f, 0.0f};
-constexpr float MouthWidthAspect = 0.0066f;
+constexpr Placement EyePlacement{-0.15f, 1.3987f, 50.33f, -1.6023f, 20.4921f,
+                                 15.0784f, 0.242f, 0.1208f, -42.5f, 11.25f};
+constexpr float EyeTurnPoint = 0.5f; ///< The inner edge, in widths from the middle
+// Eyebrows are placed and turned by their inner end.
+constexpr Placement BrowPlacement{-0.05f, 1.336f, 54.75f, -1.656f, 19.5f,
+                                  17.8f, 0.1f, 0.121f, -69.2f, 11.25f};
+// Eyebrows are a little darker than the hair, which is lit differently
+constexpr float BrowShade[3] = {0.885f, 0.84f, 0.72f};
+// Some eye types sit a little higher
+constexpr std::array<float, 60> EyeRaises{
+    1.7f, 0.0f, 0.0f, 0.0f, 1.4f, 0.4f, 0.0f, 0.0f, 1.1f, 0.0f, 0.3f, 0.0f,
+    0.0f, 1.2f, 1.4f, 0.0f, 0.0f, 0.0f, 1.0f, 1.5f, -0.9f, -2.0f, 0.0f, 1.7f,
+    1.8f, 0.0f, 1.5f, 0.0f, 0.0f, 1.3f, 0.0f, 0.0f, 0.0f, 1.4f, 1.4f, 1.9f,
+    0.0f, 0.4f, 1.7f, 1.6f, 1.8f, 0.0f, 0.0f, 1.7f, 1.8f, 1.1f, 1.6f, 1.3f,
+    1.7f, 1.7f, 1.8f, 1.4f, 0.0f, 0.0f, 0.0f, 0.0f, 1.8f, 0.0f, 0.0f, 1.7f};
+// Each eyebrow type's own turn, in degrees
+constexpr std::array<float, 24> BrowTurns{
+    -7.3f, -0.7f, 12.9f, -14.0f, 0.9f, -12.8f, 0.0f, -14.3f, 24.5f, -15.3f, 0.3f, -25.9f,
+    11.5f, 13.9f, 0.8f,  1.8f,  0.0f, -14.4f, 1.2f, -0.5f, 12.0f, 0.4f, -13.4f, 0.0f};
+
+float ForType(const auto& table, int type) {
+    return type >= 0 && type < static_cast<int>(table.size()) ? table[type] : 0.0f;
+}
+constexpr Placement MouthPlacement{0.0f, 0.0f, 34.866f, -1.7017f, 22.168f,
+                                   15.972f, 0.1616f, 0.134f, 0.0f, 0.0f};
+constexpr float MouthWidthAspect = 0.0006f;
+// Moles: across, down and size, for each setting point
+constexpr float MoleX0 = -22.2f, MoleX1 = 2.78f;
+constexpr float MoleY0 = 52.3f, MoleY1 = -1.69f;
+constexpr float MoleSize = 3.08f * 16 / 12; ///< The picture's dot is 12 of its 16 pixels
+constexpr float MoleScaleStep = 0.133f;
+// Mustaches: two mirrored halves that meet in the middle
+constexpr float MustacheY0 = 30.4f, MustacheY1 = -1.667f;
+constexpr float MustacheWidth = 16.5f, MustacheHeight = 33.0f; ///< One half
+constexpr float MustacheScaleStep = 0.16f;
+// Glasses: a picture on a flat shape, from the face line's nose place
+constexpr float GlassesY0 = 20.5f, GlassesY1 = -1.425f;
+constexpr float GlassesDepth = 0.0f;
+constexpr float GlassesScaleStep = 0.162f;
 // The nose: from the face line's nose place
 constexpr float NoseY0 = 11.8573f;
 constexpr float NoseY1 = -1.4735f;
@@ -57,24 +90,28 @@ constexpr std::array<std::array<std::uint8_t, 3>, 6> SkinColors{{{252, 208, 172}
                                                                  {252, 170, 141},
                                                                  {174, 85, 46},
                                                                  {103, 50, 31}}};
-constexpr std::array<std::array<std::uint8_t, 3>, 6> EyeColors{{{49, 49, 48},
+constexpr std::array<std::array<std::uint8_t, 3>, 6> EyeColors{{{24, 24, 24},
                                                                 {139, 140, 135},
                                                                 {132, 96, 83},
                                                                 {130, 126, 86},
                                                                 {109, 117, 173},
                                                                 {95, 139, 114}}};
+// The lower lip, and the upper one, which is darker
 constexpr std::array<std::array<std::uint8_t, 3>, 5> LipColors{
-    {{216, 82, 8}, {240, 12, 8}, {245, 72, 72}, {240, 154, 116}, {140, 80, 64}}};
+    {{231, 100, 18}, {247, 34, 18}, {247, 83, 83}, {247, 165, 132}, {149, 100, 83}}};
+constexpr std::array<std::array<std::uint8_t, 3>, 5> UpperLipColors{
+    {{152, 70, 37}, {138, 38, 37}, {155, 53, 56}, {233, 135, 102}, {90, 53, 37}}};
 constexpr std::array<std::array<std::uint8_t, 3>, 6> GlassesColors{
-    {{20, 20, 20}, {128, 88, 50}, {160, 40, 40}, {66, 81, 134}, {200, 140, 40}, {150, 142, 134}}};
+    {{57, 56, 56}, {127, 87, 49}, {197, 49, 41}, {64, 80, 133}, {197, 126, 33}, {149, 141, 132}}};
+
+using Rgb = std::array<float, 3>;
+constexpr Rgb WrinkleColor{0.55f, 0.42f, 0.35f};
 
 template <std::size_t N>
 std::array<std::uint8_t, 3> Pick(const std::array<std::array<std::uint8_t, 3>, N>& colors,
                                  int index) {
     return colors[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(N) - 1))];
 }
-
-using Rgb = std::array<float, 3>;
 
 Rgb ToRgb(std::array<std::uint8_t, 3> color) {
     return {color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f};
@@ -147,6 +184,12 @@ void Draw(MiiImage& image, const MiiParts::Picture& picture, const Paint& paint,
                     color[k] = paint.rest[k] * rest + paint.first[k] * m0 +
                                paint.second[k] * m1 + paint.third[k] * m2;
                 }
+            } else if (picture.channels == 2) {
+                const float light = sample(u, v, 0);
+                alpha = sample(u, v, 1);
+                for (int k = 0; k < 3; k++) {
+                    color[k] = paint.rest[k] * light;
+                }
             } else {
                 alpha = sample(u, v, 0);
                 color = paint.rest;
@@ -168,22 +211,45 @@ void Draw(MiiImage& image, const MiiParts::Picture& picture, const Paint& paint,
     }
 }
 
-/// Draws a pair of parts (eyes, eyebrows): the picture is the Mii's left one, on the viewer's
-/// right.
-void DrawPair(MiiImage& image, PictureKind kind, int type, const Paint& paint,
+/// Draws a pair of eyes: the picture is the Mii's right one, on the viewer's left.
+void DrawEyes(MiiImage& image, int type, const Paint& paint,
               const Placement& place, int x, int y, int scale, int aspect, int rotate) {
-    const auto picture = MiiParts::GetPicture(kind, type);
+    const auto picture = MiiParts::GetPicture(PictureKind::Eye, type);
     if (!picture) {
         return;
     }
     const float size = 1 + place.scale_step * (scale - 4);
     const float width = place.width * size;
     const float height = place.height * size * (1 + place.aspect_step * (aspect - 3));
-    const float cx = place.x0 + place.x1 * x;
-    const float cy = place.y0 + place.y1 * y;
     const float degrees = place.rotate0 + place.rotate1 * rotate;
-    Draw(image, *picture, paint, cx, cy, width, height, degrees, false);
-    Draw(image, *picture, paint, -cx, cy, width, height, -degrees, true);
+    // Eyes are placed and turned by their inner edge.
+    const float radians = degrees * 3.14159265f / 180.0f;
+    const float reach = EyeTurnPoint * width;
+    const float cx = place.x0 + place.x1 * x + reach * std::cos(radians);
+    const float cy =
+        place.y0 + place.y1 * y + ForType(EyeRaises, type) + reach * std::sin(radians);
+    Draw(image, *picture, paint, cx, cy, width, height, degrees, true);
+    Draw(image, *picture, paint, -cx, cy, width, height, -degrees, false);
+}
+
+/// The eyebrow picture is the Mii's right one, on the viewer's left. Each is placed and turned by
+/// its inner end.
+void DrawBrows(MiiImage& image, const MiiLook& look, const Paint& paint) {
+    const auto picture = MiiParts::GetPicture(PictureKind::Eyebrow, look.brow_style);
+    if (!picture) {
+        return;
+    }
+    const Placement& place = BrowPlacement;
+    const float size = 1 + place.scale_step * (look.brow_scale - 4);
+    const float width = place.width * size;
+    const float height = place.height * size * (1 + place.aspect_step * (look.brow_aspect - 3));
+    const float degrees = place.rotate0 + place.rotate1 * look.brow_rotate +
+                          ForType(BrowTurns, look.brow_style);
+    const float radians = degrees * 3.14159265f / 180.0f;
+    const float cx = place.x0 + place.x1 * look.brow_x + 0.5f * width * std::cos(radians);
+    const float cy = place.y0 + place.y1 * look.brow_y + 0.5f * width * std::sin(radians);
+    Draw(image, *picture, paint, cx, cy, width, height, degrees, true);
+    Draw(image, *picture, paint, -cx, cy, width, height, -degrees, false);
 }
 
 MiiImage MakeFaceImage(const MiiLook& look) {
@@ -192,16 +258,20 @@ MiiImage MakeFaceImage(const MiiLook& look) {
     const Rgb black{0, 0, 0};
     Paint brow;
     brow.rest = ToRgb(Pick(HairColors, look.brow_color));
-    DrawPair(image, PictureKind::Eyebrow, look.brow_style, brow, BrowPlacement, look.brow_x,
-             look.brow_y, look.brow_scale, look.brow_aspect, look.brow_rotate);
+    for (int k = 0; k < 3; k++) {
+        brow.rest[k] *= BrowShade[k];
+    }
+    DrawBrows(image, look, brow);
     Paint eye;
     eye.rest = black;
     eye.third = ToRgb(Pick(EyeColors, look.eye_color));
-    DrawPair(image, PictureKind::Eye, look.eye_type, eye, EyePlacement, look.eye_x, look.eye_y,
+    DrawEyes(image, look.eye_type, eye, EyePlacement, look.eye_x, look.eye_y,
              look.eye_scale, look.eye_aspect, look.eye_rotate);
     if (const auto mouth = MiiParts::GetPicture(PictureKind::Mouth, look.mouth_type)) {
         Paint lips;
-        lips.first = lips.third = ToRgb(Pick(LipColors, look.mouth_color));
+        lips.first = ToRgb(Pick(UpperLipColors, look.mouth_color));
+        lips.second = ToRgb(Pick(LipColors, look.mouth_color));
+        lips.third = {1, 1, 1};
         lips.rest = black;
         const float size = 1 + MouthPlacement.scale_step * (look.mouth_scale - 4);
         const float aspect = static_cast<float>(look.mouth_aspect - 3);
@@ -209,6 +279,75 @@ MiiImage MakeFaceImage(const MiiLook& look) {
              MouthPlacement.width * size * (1 + MouthWidthAspect * aspect),
              MouthPlacement.height * size * (1 + MouthPlacement.aspect_step * aspect), 0, false);
     }
+    if (look.mustache_type > 0) {
+        if (const auto mustache = MiiParts::GetPicture(PictureKind::Mustache, look.mustache_type)) {
+            Paint hair;
+            hair.rest = ToRgb(Pick(HairColors, look.beard_color));
+            const float size = 1 + MustacheScaleStep * (look.mustache_scale - 4);
+            const float width = MustacheWidth * size;
+            const float height = MustacheHeight * size;
+            const float cy = MustacheY0 + MustacheY1 * look.mustache_y;
+            // The picture is the viewer's left half; its right edge is the middle.
+            Draw(image, *mustache, hair, -width / 2, cy, width, height, 0, false);
+            Draw(image, *mustache, hair, width / 2, cy, width, height, 0, true);
+        }
+    }
+    if (look.mole_type > 0) {
+        if (const auto mole = MiiParts::GetPicture(PictureKind::Mole, look.mole_type)) {
+            Paint dot;
+            dot.rest = black;
+            const float size = MoleSize * (1 + MoleScaleStep * (look.mole_scale - 4));
+            Draw(image, *mole, dot, MoleX0 + MoleX1 * look.mole_x, MoleY0 + MoleY1 * look.mole_y,
+                 size, size, 0, false);
+        }
+    }
+    return image;
+}
+
+/// The face line's picture: the skin with makeup, wrinkles and a drawn beard over it. It's half the
+/// face, the middle at its right edge; the shape mirrors it for the other half.
+MiiImage MakeFaceLineImage(const MiiLook& look) {
+    const auto pick = [](PictureKind kind, int index) {
+        return index > 0 ? MiiParts::GetPicture(kind, index) : std::nullopt;
+    };
+    const auto makeup = pick(PictureKind::Makeup, look.makeup);
+    const auto wrinkles = pick(PictureKind::Wrinkles, look.wrinkles);
+    const auto beard = look.beard_type >= 4 ? pick(PictureKind::Beard, look.beard_type - 3)
+                                           : std::nullopt;
+    constexpr int Width = 32;
+    constexpr int Height = 64;
+    MiiImage image{Width, Height};
+    const auto skin = Pick(SkinColors, look.skin_color);
+    image.rgba.resize(static_cast<std::size_t>(Width) * Height * 4);
+    for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+        image.rgba[i] = skin[0];
+        image.rgba[i + 1] = skin[1];
+        image.rgba[i + 2] = skin[2];
+        image.rgba[i + 3] = 255;
+    }
+    const auto over = [&](const std::optional<MiiParts::Picture>& picture, Rgb tint) {
+        if (!picture || picture->width != Width || picture->height != Height) {
+            return;
+        }
+        for (int y = 0; y < Height; y++) {
+            for (int x = 0; x < Width; x++) {
+                const std::size_t at = static_cast<std::size_t>(y) * Width + x;
+                const std::uint8_t* const in = &picture->pixels[at * picture->channels];
+                const float alpha = in[picture->channels - 1] / 255.0f;
+                std::uint8_t* const out = &image.rgba[at * 4];
+                for (int k = 0; k < 3; k++) {
+                    const float color = picture->channels == 4 ? in[k] / 255.0f : tint[k];
+                    out[k] = static_cast<std::uint8_t>(
+                        std::clamp(out[k] / 255.0f * (1 - alpha) + color * alpha, 0.0f, 1.0f) *
+                            255 +
+                        0.5f);
+                }
+            }
+        }
+    };
+    over(makeup, {});
+    over(wrinkles, WrinkleColor);
+    over(beard, ToRgb(Pick(HairColors, look.beard_color)));
     return image;
 }
 
@@ -252,7 +391,8 @@ std::optional<MiiHead> BuildMiiHead(const MiiLook& look) {
             head.meshes.push_back({std::move(*shape), kind, color, image});
         }
     };
-    add(MiiParts::GetShape(ShapeKind::FaceLine, look.face_type), MiiMesh::Look::Skin, skin);
+    head.images.push_back(MakeFaceLineImage(look));
+    add(MiiParts::GetShape(ShapeKind::FaceLine, look.face_type), MiiMesh::Look::Skin, skin, 0);
 
     // Hair and the forehead under it: each style has a second shape for under a hat.
     const int hair_index = look.hair_style * 2;
@@ -278,7 +418,8 @@ std::optional<MiiHead> BuildMiiHead(const MiiLook& look) {
     }
 
     head.images.push_back(MakeFaceImage(look));
-    add(MiiParts::GetShape(ShapeKind::Mask, look.face_type), MiiMesh::Look::Picture, skin, 0);
+    add(MiiParts::GetShape(ShapeKind::Mask, look.face_type), MiiMesh::Look::Picture, skin,
+        static_cast<int>(head.images.size()) - 1);
 
     if (auto line = MiiParts::GetShape(ShapeKind::NoseLine, look.nose_type)) {
         if (const auto picture = MiiParts::GetPicture(PictureKind::NoseLine, look.nose_type)) {
@@ -290,6 +431,37 @@ std::optional<MiiHead> BuildMiiHead(const MiiLook& look) {
             head.images.push_back(std::move(image));
             Move(*line, nose_place, nose_scale);
             add(std::move(line), MiiMesh::Look::Picture, {0, 0, 0},
+                static_cast<int>(head.images.size()) - 1);
+        }
+    }
+    if (look.beard_type >= 1 && look.beard_type <= 3) {
+        if (auto beard = MiiParts::GetShape(ShapeKind::Beard, look.beard_type)) {
+            Move(*beard, places.beard);
+            add(std::move(beard), MiiMesh::Look::Hair, ToRgb(Pick(HairColors, look.beard_color)));
+        }
+    }
+
+    if (look.glasses_type > 0) {
+        auto glasses = MiiParts::GetShape(ShapeKind::Glasses, 0);
+        const auto picture = MiiParts::GetPicture(PictureKind::Glasses, look.glasses_type);
+        if (glasses && picture && picture->channels == 2) {
+            const auto color = ToRgb(Pick(GlassesColors, look.glasses_color));
+            MiiImage image{picture->width, picture->height};
+            image.rgba.resize(static_cast<std::size_t>(image.width) * image.height * 4);
+            for (std::size_t i = 0; i < picture->pixels.size() / 2; i++) {
+                const float light = picture->pixels[i * 2] / 255.0f;
+                for (int k = 0; k < 3; k++) {
+                    image.rgba[i * 4 + k] = static_cast<std::uint8_t>(color[k] * light * 255 + 0.5f);
+                }
+                image.rgba[i * 4 + 3] = picture->pixels[i * 2 + 1];
+            }
+            head.images.push_back(std::move(image));
+            const float scale = 1 + GlassesScaleStep * (look.glasses_scale - 4);
+            Move(*glasses,
+                 Add(places.nose, {0, GlassesY0 + GlassesY1 * look.glasses_y, GlassesDepth}),
+                 scale);
+            // The picture is the left half, mirrored for the right.
+            add(std::move(glasses), MiiMesh::Look::Picture, color,
                 static_cast<int>(head.images.size()) - 1);
         }
     }

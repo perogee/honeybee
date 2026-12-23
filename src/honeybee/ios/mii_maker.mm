@@ -6,11 +6,13 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#import <Metal/Metal.h>
 #import <SceneKit/SceneKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #import "honeybee/ios/mii_maker.h"
 #include "honeybee/mii_head.h"
+#include "honeybee/mii_parts.h"
 
 using Honeybee::MiiLook;
 using Honeybee::MiiPart;
@@ -79,8 +81,8 @@ UIImage* ImageOf(const Honeybee::MiiImage& image) {
     return result;
 }
 
-// Mii Maker's light, measured from its pictures: a soft light from the upper left, a shine that
-// pales the skin, and a little light around the edges. The color is the part's own.
+// Mii Maker's light, measured from its pictures: a soft light from the upper left, a gray shine
+// added on top, and a little light around the edges. The color is the part's own.
 NSString* const Shading = @"#pragma arguments\n"
                            "float3 ambient;\n"
                            "float3 diffuse;\n"
@@ -137,17 +139,25 @@ SCNNode* NodeOf(const Honeybee::MiiMesh& mesh, const std::vector<Honeybee::MiiIm
     if (mesh.look == Honeybee::MiiMesh::Look::Picture && mesh.image >= 0 &&
         mesh.image < static_cast<int>(images.size())) {
         material.diffuse.contents = ImageOf(images[mesh.image]);
-        material.diffuse.wrapS = SCNWrapModeClamp;
+        // Glasses are half a picture, mirrored for the other half.
+        material.diffuse.wrapS = SCNWrapModeMirror;
         material.diffuse.wrapT = SCNWrapModeClamp;
         material.transparencyMode = SCNTransparencyModeAOne;
         material.blendMode = SCNBlendModeAlpha;
         material.writesToDepthBuffer = NO;
         node.renderingOrder = 10;
     } else {
-        material.diffuse.contents = [UIColor colorWithRed:mesh.color[0]
-                                                    green:mesh.color[1]
-                                                     blue:mesh.color[2]
-                                                    alpha:1];
+        if (mesh.image >= 0 && mesh.image < static_cast<int>(images.size())) {
+            // The face line's picture is half the face, mirrored for the other half.
+            material.diffuse.contents = ImageOf(images[mesh.image]);
+            material.diffuse.wrapS = SCNWrapModeMirror;
+            material.diffuse.wrapT = SCNWrapModeClamp;
+        } else {
+            material.diffuse.contents = [UIColor colorWithRed:mesh.color[0]
+                                                        green:mesh.color[1]
+                                                         blue:mesh.color[2]
+                                                        alpha:1];
+        }
         material.shaderModifiers = @{SCNShaderModifierEntryPointFragment : Shading};
         const bool hair = mesh.look == Honeybee::MiiMesh::Look::Hair;
         const auto set = [&](NSString* key, float x, float y, float z) {
@@ -162,7 +172,7 @@ SCNNode* NodeOf(const Honeybee::MiiMesh& mesh, const std::vector<Honeybee::MiiIm
         } else {
             set(@"ambient", 0.925f, 0.913f, 0.89f);
             set(@"diffuse", 0.083f, 0.067f, 0.058f);
-            set(@"shine", -0.016f, 0.243f, 0.29f);
+            set(@"shine", 0.26f, 0.26f, 0.26f);
             [material setValue:@8.0f forKey:@"shine_power"];
             set(@"rim", 0.016f, 0.016f, 0.063f);
         }
@@ -171,7 +181,218 @@ SCNNode* NodeOf(const Honeybee::MiiMesh& mesh, const std::vector<Honeybee::MiiIm
     return node;
 }
 
+// Like Mii Maker's pictures: from the front, almost level, the head filling the height.
+constexpr float FullMiddle = 36.5f;
+constexpr float FullScale = 45;
+
+/// The head as a scene, seen from a camera centered on `middle` that shows `scale` above and
+/// below it
+SCNScene* SceneOf(const Honeybee::MiiHead& head, float middle, float scale, SCNNode** eye_out) {
+    SCNScene* const scene = [SCNScene scene];
+    scene.background.contents = UIColor.clearColor;
+    for (const auto& mesh : head.meshes) {
+        [scene.rootNode addChildNode:NodeOf(mesh, head.images)];
+    }
+    constexpr float Tilt = 0.056f;
+    constexpr float Distance = 200;
+    SCNCamera* const camera = [SCNCamera camera];
+    camera.usesOrthographicProjection = YES;
+    camera.orthographicScale = scale;
+    camera.zNear = 1;
+    camera.zFar = 400;
+    SCNNode* const eye = [SCNNode node];
+    eye.camera = camera;
+    eye.position = Vector(0, middle + Distance * std::sin(Tilt), Distance * std::cos(Tilt));
+    eye.eulerAngles = Vector(-Tilt, 0, 0);
+    [scene.rootNode addChildNode:eye];
+    *eye_out = eye;
+    return scene;
+}
+
+/// The settings chosen from pictures, and the part of the head their pictures show
+struct PictureSetting {
+    int MiiLook::*value;
+    float middle;
+    float scale;
+};
+constexpr PictureSetting PictureSettings[] = {
+    {&MiiLook::face_type, FullMiddle, FullScale},
+    {&MiiLook::hair_style, FullMiddle, FullScale},
+    {&MiiLook::eye_type, 32, 20},
+    {&MiiLook::brow_style, 40, 20},
+    {&MiiLook::nose_type, 24, 14},
+    {&MiiLook::mouth_type, 15, 14},
+    {&MiiLook::mustache_type, 14, 18},
+    {&MiiLook::beard_type, 16, 32},
+    {&MiiLook::glasses_type, 32, 28},
+};
+
+const PictureSetting* PictureSettingOf(int MiiLook::*value) {
+    for (const PictureSetting& setting : PictureSettings) {
+        if (setting.value == value) {
+            return &setting;
+        }
+    }
+    return nullptr;
+}
+
+/// Draws heads away from the screen, one at a time
+SCNRenderer* Painter() {
+    static SCNRenderer* painter =
+        [SCNRenderer rendererWithDevice:MTLCreateSystemDefaultDevice() options:nil];
+    return painter;
+}
+
+dispatch_queue_t PainterQueue() {
+    static dispatch_queue_t queue =
+        dispatch_queue_create("honeybee.mii.pictures", DISPATCH_QUEUE_SERIAL);
+    return queue;
+}
+
+/// Only on PainterQueue
+UIImage* PictureOf(const MiiLook& look, const PictureSetting& setting, CGFloat size) {
+    const auto head = Honeybee::BuildMiiHead(look);
+    if (!head) {
+        return nil;
+    }
+    SCNNode* eye = nil;
+    SCNRenderer* const painter = Painter();
+    painter.scene = SceneOf(*head, setting.middle, setting.scale, &eye);
+    painter.pointOfView = eye;
+    return [painter snapshotAtTime:0
+                          withSize:CGSizeMake(size, size)
+                  antialiasingMode:SCNAntialiasingModeMultisampling4X];
+}
+
+constexpr CGFloat ChoiceSize = 64;
+
 } // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+/// A row of pictures to choose a part from, each the Mii with that part
+@interface MiiChoices : UIView <UICollectionViewDataSource, UICollectionViewDelegate>
+- (instancetype)initWithLook:(const MiiLook&)look
+                     setting:(const MiiSetting*)setting
+                      picked:(void (^)(int))picked;
+@end
+
+@implementation MiiChoices {
+    MiiLook _look;
+    const MiiSetting* _setting;
+    const PictureSetting* _picture;
+    void (^_picked)(int);
+    UICollectionView* _list;
+    NSMutableDictionary<NSNumber*, UIImage*>* _pictures;
+    NSMutableSet<NSNumber*>* _asked;
+    int _chosen;
+}
+
+- (instancetype)initWithLook:(const MiiLook&)look
+                     setting:(const MiiSetting*)setting
+                      picked:(void (^)(int))picked {
+    self = [super initWithFrame:CGRectZero];
+    _look = look;
+    _setting = setting;
+    _picture = PictureSettingOf(setting->value);
+    _picked = [picked copy];
+    _pictures = [NSMutableDictionary dictionary];
+    _asked = [NSMutableSet set];
+    _chosen = look.*(setting->value);
+
+    UICollectionViewFlowLayout* const layout = [[UICollectionViewFlowLayout alloc] init];
+    layout.scrollDirection = UICollectionViewScrollDirectionHorizontal;
+    layout.itemSize = CGSizeMake(ChoiceSize, ChoiceSize);
+    layout.minimumLineSpacing = 8;
+    _list = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];
+    _list.backgroundColor = UIColor.clearColor;
+    _list.showsHorizontalScrollIndicator = NO;
+    _list.dataSource = self;
+    _list.delegate = self;
+    [_list registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"choice"];
+    _list.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_list];
+    [NSLayoutConstraint activateConstraints:@[
+        [_list.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [_list.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [_list.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [_list.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [self.heightAnchor constraintEqualToConstant:ChoiceSize],
+    ]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self->_list scrollToItemAtIndexPath:[NSIndexPath indexPathForItem:self->_chosen
+                                                               inSection:0]
+                          atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally
+                                  animated:NO];
+    });
+    return self;
+}
+
+- (NSInteger)collectionView:(UICollectionView*)collectionView
+     numberOfItemsInSection:(NSInteger)section {
+    return _setting->max + 1;
+}
+
+- (UICollectionViewCell*)collectionView:(UICollectionView*)collectionView
+                 cellForItemAtIndexPath:(NSIndexPath*)indexPath {
+    UICollectionViewCell* const cell =
+        [collectionView dequeueReusableCellWithReuseIdentifier:@"choice" forIndexPath:indexPath];
+    const int value = static_cast<int>(indexPath.item);
+    UIImageView* view = (UIImageView*)[cell.contentView viewWithTag:1];
+    if (!view) {
+        view = [[UIImageView alloc] initWithFrame:cell.contentView.bounds];
+        view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        view.contentMode = UIViewContentModeScaleAspectFit;
+        view.tag = 1;
+        [cell.contentView addSubview:view];
+        cell.contentView.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+        cell.contentView.layer.cornerRadius = 12;
+        cell.contentView.clipsToBounds = YES;
+        cell.layer.cornerRadius = 12;
+        cell.layer.borderColor = Honey().CGColor;
+    }
+    cell.layer.borderWidth = value == _chosen ? 3 : 0;
+    cell.accessibilityLabel = [NSString stringWithFormat:@"%s %d", _setting->name, value + 1];
+    cell.isAccessibilityElement = YES;
+    NSNumber* const key = @(value);
+    view.image = _pictures[key];
+    if (!view.image && _picture && ![_asked containsObject:key]) {
+        [_asked addObject:key];
+        MiiLook look = _look;
+        look.*(_setting->value) = value;
+        const PictureSetting picture = *_picture;
+        const CGFloat size = ChoiceSize * UIScreen.mainScreen.scale;
+        __weak MiiChoices* weak_self = self;
+        dispatch_async(PainterQueue(), ^{
+          UIImage* const image = PictureOf(look, picture, size);
+          dispatch_async(dispatch_get_main_queue(), ^{
+            [weak_self show:image for:value];
+          });
+        });
+    }
+    return cell;
+}
+
+- (void)show:(UIImage*)image for:(int)value {
+    if (!image) {
+        return;
+    }
+    _pictures[@(value)] = image;
+    UICollectionViewCell* const cell =
+        [_list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:value inSection:0]];
+    ((UIImageView*)[cell.contentView viewWithTag:1]).image = image;
+}
+
+- (void)collectionView:(UICollectionView*)collectionView
+    didSelectItemAtIndexPath:(NSIndexPath*)indexPath {
+    _chosen = static_cast<int>(indexPath.item);
+    for (UICollectionViewCell* cell in collectionView.visibleCells) {
+        cell.layer.borderWidth = [collectionView indexPathForCell:cell].item == _chosen ? 3 : 0;
+    }
+    _picked(_chosen);
+}
+
+@end
 
 // ---------------------------------------------------------------------------------------------
 
@@ -210,25 +431,8 @@ SCNNode* NodeOf(const Honeybee::MiiMesh& mesh, const std::vector<Honeybee::MiiIm
         _scene_view.scene = nil;
         return;
     }
-    SCNScene* const scene = [SCNScene scene];
-    for (const auto& mesh : head->meshes) {
-        [scene.rootNode addChildNode:NodeOf(mesh, head->images)];
-    }
-    // Like Mii Maker's pictures: from the front, almost level, the head filling the height.
-    constexpr float Tilt = 0.056f;
-    constexpr float Middle = 36.5f;
-    constexpr float Distance = 200;
-    SCNCamera* const camera = [SCNCamera camera];
-    camera.usesOrthographicProjection = YES;
-    camera.orthographicScale = 45;
-    camera.zNear = 1;
-    camera.zFar = 400;
-    SCNNode* const eye = [SCNNode node];
-    eye.camera = camera;
-    eye.position = Vector(0, Middle + Distance * std::sin(Tilt), Distance * std::cos(Tilt));
-    eye.eulerAngles = Vector(-Tilt, 0, 0);
-    [scene.rootNode addChildNode:eye];
-    _scene_view.scene = scene;
+    SCNNode* eye = nil;
+    _scene_view.scene = SceneOf(*head, FullMiddle, FullScale, &eye);
     _scene_view.pointOfView = eye;
 }
 
@@ -569,6 +773,12 @@ SCNNode* NodeOf(const Honeybee::MiiMesh& mesh, const std::vector<Honeybee::MiiIm
     __weak MiiMaker* weak_self = self;
     if (setting->color) {
         control = [self swatchesFor:setting];
+    } else if (PictureSettingOf(setting->value) && Honeybee::MiiParts::IsLoaded()) {
+        control = [[MiiChoices alloc] initWithLook:_mii
+                                           setting:setting
+                                            picked:^(int picked) {
+                                              [weak_self set:setting to:picked];
+                                            }];
     } else if (setting->max == 1) {
         NSArray<NSString*>* choices = @[ @"Off", @"On" ];
         if (setting->value == &MiiLook::gender) {

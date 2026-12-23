@@ -214,13 +214,13 @@ std::optional<Picture> GetPicture(PictureKind kind, int index) {
     };
     picture.width = padded(picture.used_width);
     picture.height = padded(picture.used_height);
-    // 2: 4-bit coverage, 4: 8-bit coverage, 10: four 4-bit masks
+    // 2: 4-bit coverage, 4: 4-bit light and 4-bit coverage, 10: four 4-bit channels
     const int bits = format == 2 ? 4 : format == 4 ? 8 : format == 10 ? 16 : 0;
     const std::size_t pixel_count = static_cast<std::size_t>(picture.width) * picture.height;
     if (bits == 0 || range.begin + 8 + pixel_count * bits / 8 > range.end) {
         return std::nullopt;
     }
-    picture.channels = format == 10 ? 4 : 1;
+    picture.channels = format == 10 ? 4 : format == 4 ? 2 : 1;
     picture.pixels.resize(pixel_count * picture.channels);
     const u8* const source = g_data.data() + range.begin + 8;
     // The pixels go in 8x8 tiles, each in Z order.
@@ -238,7 +238,8 @@ std::optional<Picture> GetPicture(PictureKind kind, int index) {
                 const u8 value = (source[i / 2] >> (4 * (i & 1))) & 0xF;
                 out[0] = static_cast<u8>(value * 17);
             } else if (bits == 8) {
-                out[0] = source[i];
+                out[0] = static_cast<u8>((source[i] >> 4) * 17);
+                out[1] = static_cast<u8>((source[i] & 0xF) * 17);
             } else {
                 const u16 value = static_cast<u16>(source[2 * i] | source[2 * i + 1] << 8);
                 for (int c = 0; c < 4; c++) {
