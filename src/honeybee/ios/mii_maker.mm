@@ -974,7 +974,7 @@ UIViewController* MakeWelcome(void (^done)(void)) {
     MiiFaceView* const face = [[MiiFaceView alloc] init];
     face.look = Honeybee::GetOwnMii();
     WelcomePage* const mii_page = [[WelcomePage alloc]
-        initWithTitle:@"Let's see our Mii!"
+        initWithTitle:@"Let's see your Mii!"
               picture:face
               buttons:@[
                   MakeWelcomeButton(@"Make My Mii", true,
