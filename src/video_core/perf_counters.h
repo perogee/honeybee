@@ -191,6 +191,12 @@ struct PerfCounters {
     std::atomic<u64> pass_resumes{0};
     /// Pixels of all render areas. Each one is loaded (unless cleared) and stored by its pass.
     std::atomic<u64> pass_pixels{0};
+    /// Swarm: copies left out (nothing changed), made to wait, done inside the open pass, and
+    /// times the waiting ones went out.
+    std::atomic<u64> swarm_skipped{0};
+    std::atomic<u64> swarm_deferred{0};
+    std::atomic<u64> swarm_tiled{0};
+    std::atomic<u64> swarm_flushes{0};
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -290,6 +296,10 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(pass_area_restarts);
     HONEYBEE_PERF_COUNTER(pass_resumes);
     HONEYBEE_PERF_COUNTER(pass_pixels);
+    HONEYBEE_PERF_COUNTER(swarm_skipped);
+    HONEYBEE_PERF_COUNTER(swarm_deferred);
+    HONEYBEE_PERF_COUNTER(swarm_tiled);
+    HONEYBEE_PERF_COUNTER(swarm_flushes);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }

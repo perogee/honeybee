@@ -124,6 +124,10 @@ RasterizerMetal::~RasterizerMetal() {
     scheduler.Finish();
 }
 
+void RasterizerMetal::FlushSwarm() {
+    runtime.Blits().FlushPending();
+}
+
 void RasterizerMetal::TickFrame() {
     res_cache.TickFrame();
 }
@@ -616,6 +620,22 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (scheduler.TimingPasses()) {
         render_manager.EndRendering(); // Each draw in a pass of its own, to time it
         scheduler.SetPassTag(pipeline_cache.DrawTag());
+    }
+    // Swarm: copies waiting on this draw's targets or textures go out first, and a texture a copy
+    // inside the open pass wrote is read only once that pass has ended.
+    BlitHelper& swarm = runtime.Blits();
+    if (swarm.HasPending()) {
+        swarm.FlushIfTouches(framebuffer->Attachment(SurfaceType::Color),
+                             framebuffer->Attachment(SurfaceType::DepthStencil));
+        for (id<MTLTexture> texture : textures) {
+            swarm.FlushIfTouches(texture);
+        }
+    }
+    for (id<MTLTexture> texture : textures) {
+        if (swarm.TileWritten(texture)) {
+            render_manager.EndRendering();
+            break;
+        }
     }
     // A clear waits for the next pass that draws to its texture; one this draw reads must be done
     // first, so the open pass ends and the next one starts after it.

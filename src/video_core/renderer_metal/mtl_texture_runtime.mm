@@ -8,6 +8,7 @@
 #include <cstring>
 #include "common/alignment.h"
 #include "common/assert.h"
+#include "common/hash.h"
 #include "common/literals.h"
 #include "video_core/custom_textures/material.h"
 #include "video_core/perf_counters.h"
@@ -159,6 +160,10 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, Scheduler::Wh
     if (open && scheduler.RenderEncoder() && targets == current) {
         return;
     }
+    if (before_new_pass) {
+        before_new_pass(); // May end the open pass
+    }
+    ++begins;
     @autoreleasepool {
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         if (id<MTLTexture> color = framebuffer->Attachment(SurfaceType::Color)) {
@@ -232,6 +237,24 @@ void RenderManager::EndRendering(Scheduler::Where where) {
 
 BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& render_manager_)
     : device{device_}, scheduler{scheduler_}, render_manager{render_manager_} {
+    const auto swarm_switch = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value && *value ? std::atoi(value) : 0;
+    };
+    swarm_skip = swarm_switch("HONEYBEE_METAL_SWARM_SKIP");
+    swarm_defer = swarm_switch("HONEYBEE_METAL_SWARM_DEFER");
+    swarm_tile = swarm_switch("HONEYBEE_METAL_SWARM_TILE");
+    if (swarm_skip || swarm_defer || swarm_tile) {
+        LOG_INFO(Render, "Metal: Swarm on (skip {}, wait {}, in the pass {})", swarm_skip,
+                 swarm_defer, swarm_tile);
+    }
+    if (swarm_defer) {
+        render_manager.before_new_pass = [this] {
+            if (!pending.empty()) {
+                FlushPending();
+            }
+        };
+    }
     scheduler.SetClearDrawer([this](id<MTLRenderCommandEncoder> encoder,
                                     MTLRenderPassDescriptor* pass, const Scheduler::Clear& clear) {
         id<MTLTexture> color = pass.colorAttachments[0].texture;
@@ -506,6 +529,196 @@ void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
         scheduler.NoteBlit(source, dest, src_rect.GetWidth(), src_rect.GetHeight(),
                            dst_rect.GetWidth(), dst_rect.GetHeight(), where);
     }
+    const PendingBlit blit{source, src_level, src_slice, src_rect, dest,
+                           dst_level, dst_slice, dst_rect, linear};
+    // A copy inside the pass goes ahead of the waiting ones: only if they don't share textures.
+    if (swarm_tile && !Touches(source) && !Touches(dest) && TileCopy(blit)) {
+        VideoCore::Bump(VideoCore::g_perf_counters.swarm_tiled);
+        return;
+    }
+    if (swarm_defer) {
+        pending.push_back(blit);
+        VideoCore::Bump(VideoCore::g_perf_counters.swarm_deferred);
+        return;
+    }
+    Execute(blit);
+}
+
+bool BlitHelper::Touches(id<MTLTexture> texture) const {
+    if (!texture || pending.empty()) {
+        return false;
+    }
+    while (texture.parentTexture) {
+        texture = texture.parentTexture;
+    }
+    for (const PendingBlit& blit : pending) {
+        if (blit.source == texture || blit.dest == texture) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void BlitHelper::FlushIfTouches(id<MTLTexture> a, id<MTLTexture> b) {
+    if (!pending.empty() && (Touches(a) || Touches(b))) {
+        FlushPending();
+    }
+}
+
+void BlitHelper::FlushPending() {
+    if (pending.empty()) {
+        return;
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.swarm_flushes);
+    std::vector<PendingBlit> now;
+    now.swap(pending);
+    for (const PendingBlit& blit : now) {
+        Execute(blit);
+    }
+}
+
+bool BlitHelper::TileWritten(id<MTLTexture> texture) const {
+    if (tile_dests.empty() || tile_pass != render_manager.Begins() || !texture) {
+        return false;
+    }
+    while (texture.parentTexture) {
+        texture = texture.parentTexture;
+    }
+    return std::find(tile_dests.begin(), tile_dests.end(), texture) != tile_dests.end();
+}
+
+bool BlitHelper::TileCopy(const PendingBlit& blit) {
+    if (tile_failed || !render_manager.Open()) {
+        return false;
+    }
+    id<MTLTexture> target = render_manager.ColorTarget();
+    const auto& s = blit.src_rect;
+    const auto& d = blit.dst_rect;
+    if (blit.source != target || blit.src_level != render_manager.ColorLevel() ||
+        blit.src_slice != 0 || blit.dest == blit.source ||
+        target.pixelFormat != MTLPixelFormatRGBA8Unorm ||
+        blit.dest.pixelFormat != MTLPixelFormatRGBA8Unorm ||
+        !(blit.dest.usage & MTLTextureUsageShaderWrite) || blit.dest.parentTexture ||
+        s.bottom >= s.top || d.bottom >= d.top || s.GetWidth() != d.GetWidth() ||
+        s.GetHeight() != d.GetHeight() || s.right > render_manager.Width() ||
+        s.top > render_manager.Height() ||
+        d.right > std::max<u32>(static_cast<u32>(blit.dest.width) >> blit.dst_level, 1) ||
+        d.top > std::max<u32>(static_cast<u32>(blit.dest.height) >> blit.dst_level, 1)) {
+        return false;
+    }
+    @autoreleasepool {
+        if (!tile_copy) {
+            static constexpr const char* source = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct TileColor { float4 color [[color(0)]]; };
+// info[0]: the source rectangle (left, top row, right, bottom row + 1), info[1]: where it goes.
+kernel void tile_copy(imageblock<TileColor, imageblock_layout_implicit> block,
+                      ushort2 local [[thread_position_in_threadgroup]],
+                      uint2 tile [[threadgroup_position_in_grid]],
+                      ushort2 size [[threads_per_threadgroup]],
+                      texture2d<float, access::write> dest [[texture(0)]],
+                      constant int4* info [[buffer(0)]]) {
+    const int2 p = int2(tile * uint2(size) + uint2(local));
+    if (any(p < info[0].xy) || any(p >= info[0].zw)) {
+        return;
+    }
+    dest.write(block.read(local).color, uint2(p - info[0].xy + info[1].xy));
+}
+)";
+            NSError* error = nil;
+            id<MTLLibrary> lib = [device.Get() newLibraryWithSource:@(source)
+                                                           options:nil
+                                                             error:&error];
+            MTLTileRenderPipelineDescriptor* desc = [MTLTileRenderPipelineDescriptor new];
+            desc.tileFunction = lib ? [lib newFunctionWithName:@"tile_copy"] : nil;
+            desc.rasterSampleCount = 1;
+            desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+            desc.threadgroupSizeMatchesTileSize = YES;
+            if (desc.tileFunction) {
+                tile_copy = [device.Get() newRenderPipelineStateWithTileDescriptor:desc
+                                                                           options:MTLPipelineOptionNone
+                                                                        reflection:nil
+                                                                             error:&error];
+            }
+            if (!tile_copy) {
+                LOG_ERROR(Render, "Metal: Swarm's copy inside the pass is off: {}",
+                          error ? error.localizedDescription.UTF8String : "");
+                tile_failed = true;
+                return false;
+            }
+        }
+        id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
+        const std::array<s32, 8> info = {
+            static_cast<s32>(s.left), static_cast<s32>(s.bottom), static_cast<s32>(s.right),
+            static_cast<s32>(s.top),  static_cast<s32>(d.left),   static_cast<s32>(d.bottom),
+            0,                        0,
+        };
+        [encoder setRenderPipelineState:tile_copy];
+        [encoder setTileTexture:LevelView(blit.dest, blit.dst_level, blit.dst_slice,
+                                          MTLPixelFormatRGBA8Unorm)
+                        atIndex:0];
+        [encoder setTileBytes:info.data() length:sizeof(info) atIndex:0];
+        [encoder dispatchThreadsPerTile:MTLSizeMake(encoder.tileWidth, encoder.tileHeight, 1)];
+    }
+    render_manager.Touched(); // The next draw binds its pipeline again
+    // The source too: the pass goes on drawing to it, which counts nowhere else.
+    scheduler.MarkWritten(blit.dest);
+    scheduler.MarkWritten(blit.source);
+    if (tile_pass != render_manager.Begins()) {
+        tile_dests.clear();
+        tile_pass = render_manager.Begins();
+    }
+    tile_dests.push_back(blit.dest);
+    return true;
+}
+
+void BlitHelper::Execute(const PendingBlit& blit) {
+    id<MTLTexture> source = blit.source;
+    id<MTLTexture> dest = blit.dest;
+    const u32 src_level = blit.src_level;
+    const u32 src_slice = blit.src_slice;
+    const u32 dst_level = blit.dst_level;
+    const u32 dst_slice = blit.dst_slice;
+    const Common::Rectangle<u32>& src_rect = blit.src_rect;
+    const Common::Rectangle<u32>& dst_rect = blit.dst_rect;
+    const bool linear = blit.linear;
+    u64 key = 0;
+    if (swarm_skip) {
+        struct {
+            const void* source;
+            const void* dest;
+            u32 levels[4];
+            u32 rects[8];
+            u32 linear;
+            u32 pad;
+        } blit_id{};
+        blit_id.source = (__bridge const void*)source;
+        blit_id.dest = (__bridge const void*)dest;
+        blit_id.levels[0] = src_level;
+        blit_id.levels[1] = src_slice;
+        blit_id.levels[2] = dst_level;
+        blit_id.levels[3] = dst_slice;
+        blit_id.rects[0] = src_rect.left;
+        blit_id.rects[1] = src_rect.bottom;
+        blit_id.rects[2] = src_rect.right;
+        blit_id.rects[3] = src_rect.top;
+        blit_id.rects[4] = dst_rect.left;
+        blit_id.rects[5] = dst_rect.bottom;
+        blit_id.rects[6] = dst_rect.right;
+        blit_id.rects[7] = dst_rect.top;
+        blit_id.linear = linear;
+        key = Common::ComputeHash64(&blit_id, sizeof(blit_id));
+        const u64 source_count = scheduler.WriteCount(source);
+        const u64 dest_count = scheduler.WriteCount(dest);
+        const auto it = blits_done.find(key);
+        if (it != blits_done.end() && source_count != 0 && dest_count != 0 &&
+            it->second.source_count == source_count && it->second.dest_count == dest_count &&
+            !scheduler.ClearPending(source) && !scheduler.ClearPending(dest)) {
+            VideoCore::Bump(VideoCore::g_perf_counters.swarm_skipped);
+            return;
+        }
+    }
     render_manager.EndRendering();
     @autoreleasepool {
         const MTLPixelFormat format = dest.pixelFormat;
@@ -573,6 +786,12 @@ void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
         }
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         scheduler.EndEncoding();
+    }
+    if (swarm_skip) {
+        if (blits_done.size() > 4096) {
+            blits_done.clear();
+        }
+        blits_done[key] = {scheduler.WriteCount(source), scheduler.WriteCount(dest)};
     }
 }
 
@@ -733,6 +952,7 @@ VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
 bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
                                  const VideoCore::TextureCopy& copy) {
     SlowScope slow{"Reinterpret"};
+    blit_helper.FlushIfTouches(source.Texture(), dest.Texture());
     scheduler.MarkWritten(dest.Texture());
     const PixelFormat src_format = source.pixel_format;
     const PixelFormat dst_format = dest.pixel_format;
@@ -784,6 +1004,7 @@ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
 }
 
 bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClear& clear) {
+    blit_helper.FlushIfTouches(surface.Texture(), surface.Texture(TextureKind::Base));
     SlowScope slow{"ClearTexture"};
     const bool is_depth = surface.type == SurfaceType::Depth ||
                           surface.type == SurfaceType::DepthStencil;
@@ -795,6 +1016,7 @@ bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
 bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
                                   std::span<const VideoCore::TextureCopy> copies) {
     SlowScope slow{"CopyTextures"};
+    blit_helper.FlushIfTouches(source.Texture(), dest.Texture());
     scheduler.MarkWritten(dest.Texture());
     render_manager.EndRendering();
     @autoreleasepool {
@@ -832,6 +1054,7 @@ void TextureRuntime::GenerateMipmaps(Surface& surface) {
     render_manager.EndRendering();
     @autoreleasepool {
         scheduler.MarkWritten(surface.Texture());
+        blit_helper.FlushIfTouches(surface.Texture());
         [scheduler.BlitEncoder() generateMipmapsForTexture:surface.Texture()];
     }
 }
@@ -858,6 +1081,8 @@ id<MTLTexture> Surface::MakeTexture(u32 tex_width, u32 tex_height, MTLPixelForma
         desc.usage = UsageFor(traits, pixel_format);
         id<MTLTexture> texture = [runtime->GetDevice().Get() newTextureWithDescriptor:desc];
         texture.label = [NSString stringWithUTF8String:name];
+        // A new count: one left by a texture freed at the same address isn't this one's.
+        runtime->scheduler.MarkWritten(texture);
         return texture;
     }
 }
@@ -934,6 +1159,7 @@ id<MTLTexture> Surface::CopyTexture() {
     }
     runtime->render_manager.EndRendering();
     @autoreleasepool {
+        runtime->blit_helper.FlushIfTouches(texture, copy);
         runtime->scheduler.MarkWritten(copy);
         [runtime->scheduler.BlitEncoder() copyFromTexture:texture toTexture:copy];
     }
@@ -943,6 +1169,7 @@ id<MTLTexture> Surface::CopyTexture() {
 void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
                      const VideoCore::StagingData& staging) {
     SlowScope slow{"Surface::Upload"};
+    runtime->blit_helper.FlushIfTouches(Texture(TextureKind::Base), Texture());
     runtime->scheduler.MarkWritten(Texture(TextureKind::Base));
     runtime->render_manager.EndRendering();
     const auto rect = upload.texture_rect;
@@ -1029,6 +1256,7 @@ void Surface::UploadCustom(const VideoCore::Material* mat, u32 level) {
             // Compressed rows count blocks of 4 pixels.
             const u32 row = compressed ? size / std::max<u32>((mat_height + 3) / 4, 1)
                                        : mat_width * 4;
+            runtime->blit_helper.FlushIfTouches(Texture(kind));
             runtime->scheduler.MarkWritten(Texture(kind));
             [runtime->scheduler.BlitEncoder() copyFromBuffer:runtime->upload_buffer.Handle()
                                                  sourceOffset:mapping.offset
@@ -1057,6 +1285,8 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
         return value && *value ? std::atoi(value) : 0;
     }();
     Scheduler& scheduler = runtime->scheduler;
+    // Copies waiting to write this surface go first: they count as writes for the cache.
+    runtime->blit_helper.FlushIfTouches(Texture(TextureKind::Base), Texture());
     const std::array<u32, 6> key = {download.texture_level, download.texture_rect.left,
                                     download.texture_rect.bottom, download.texture_rect.right,
                                     download.texture_rect.top, static_cast<u32>(staging.size)};
@@ -1085,8 +1315,10 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
         };
         scheduler.quiet_marks = true; // The scaled copy's contents, nothing new
         BlitScale(blit, false);
+        runtime->blit_helper.FlushIfTouches(Texture(TextureKind::Base), Texture());
         scheduler.quiet_marks = false;
     }
+    runtime->blit_helper.FlushIfTouches(Texture(TextureKind::Base), Texture());
     const auto rect = download.texture_rect;
     const u32 rect_width = rect.GetWidth();
     const u32 rect_height = rect.GetHeight();

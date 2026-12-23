@@ -65,6 +65,24 @@ public:
         return scheduler.RenderEncoder();
     }
 
+    /// Whether a pass is open, and its color target (nil if none) and level.
+    bool Open() const {
+        return open && scheduler.RenderEncoder() && !current.shadow;
+    }
+    id<MTLTexture> ColorTarget() const {
+        return (__bridge id<MTLTexture>)current.color;
+    }
+    u32 ColorLevel() const {
+        return current.color_level;
+    }
+    /// Counts passes begun (not Touched).
+    u64 Begins() const {
+        return begins;
+    }
+
+    /// Runs as a new pass is about to begin (Swarm's delayed copies go out then).
+    std::function<void()> before_new_pass;
+
     /// The command buffer (tick) that last drew to the texture, 0 if none (for the slow log).
     u64 LastDrawTick(id<MTLTexture> texture) const {
         const auto it = draw_ticks.find((__bridge const void*)texture);
@@ -90,6 +108,7 @@ private:
     u32 height = 0;
     bool open = false;
     u64 pass_number = 0;
+    u64 begins = 0;
 };
 
 /// Draws and computes for the texture runtime: scaled copies, clears, format conversions.
@@ -103,6 +122,24 @@ public:
               const Common::Rectangle<u32>& src_rect, id<MTLTexture> dest, u32 dst_level,
               u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear,
               Scheduler::Where where = Scheduler::Where::current());
+
+    /**
+     * Swarm, for the copies above, so they break the open pass as seldom as they can:
+     * HONEYBEE_METAL_SWARM_SKIP=1: a copy whose source and destination nothing wrote to since it
+     *   last ran is left out (the destination holds its result already).
+     * HONEYBEE_METAL_SWARM_DEFER=1: copies wait until something uses their textures, or a new pass
+     *   begins anyway, and then go out in order.
+     * HONEYBEE_METAL_SWARM_TILE=1: a same-size copy out of the open pass's color target is done
+     *   inside the pass, by a tile shader, without ending it.
+     */
+    void FlushPending();
+    /// Sends the waiting copies first if they read or write either texture.
+    void FlushIfTouches(id<MTLTexture> a, id<MTLTexture> b = nil);
+    bool HasPending() const {
+        return !pending.empty();
+    }
+    /// Whether a copy inside the open pass wrote the texture (a draw reading it ends the pass).
+    bool TileWritten(id<MTLTexture> texture) const;
 
     /// Fills a rectangle of a texture with a color, or a depth and stencil value.
     void Clear(id<MTLTexture> texture, u32 level, u32 slice, const Common::Rectangle<u32>& rect,
@@ -126,6 +163,34 @@ private:
     void DrawClear(id<MTLRenderCommandEncoder> encoder, MTLPixelFormat color_format,
                    MTLPixelFormat depth_format, bool pass_stencil, u32 pass_width,
                    u32 pass_height, u32 width, u32 height, const Scheduler::Clear& clear);
+
+    struct PendingBlit {
+        id<MTLTexture> source;
+        u32 src_level;
+        u32 src_slice;
+        Common::Rectangle<u32> src_rect;
+        id<MTLTexture> dest;
+        u32 dst_level;
+        u32 dst_slice;
+        Common::Rectangle<u32> dst_rect;
+        bool linear;
+    };
+    void Execute(const PendingBlit& blit);
+    bool TileCopy(const PendingBlit& blit);
+    bool Touches(id<MTLTexture> texture) const;
+    int swarm_skip = 0;
+    int swarm_defer = 0;
+    int swarm_tile = 0;
+    std::vector<PendingBlit> pending;
+    struct BlitDone {
+        u64 source_count;
+        u64 dest_count;
+    };
+    std::unordered_map<u64, BlitDone> blits_done;
+    std::vector<id<MTLTexture>> tile_dests; ///< Written by tile copies in the pass begun at:
+    u64 tile_pass = ~0ULL;
+    id<MTLRenderPipelineState> tile_copy = nil;
+    bool tile_failed = false;
 
     Device& device;
     Scheduler& scheduler;
@@ -189,6 +254,13 @@ private:
     RenderManager& render_manager;
     BlitHelper blit_helper;
     StreamBuffer upload_buffer;
+
+public:
+    BlitHelper& Blits() {
+        return blit_helper;
+    }
+
+private:
     StreamBuffer download_buffer;
 };
 
