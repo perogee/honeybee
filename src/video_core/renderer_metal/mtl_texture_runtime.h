@@ -66,11 +66,6 @@ public:
     }
 
 private:
-    /// Split stages' two targets (tile memory only), at least the pass's size.
-    id<MTLTexture> split_targets[2] = {nil, nil};
-    u32 split_width = 0;
-    u32 split_height = 0;
-
     struct Targets {
         void* color = nullptr; ///< The textures, as keys
         void* depth = nullptr;

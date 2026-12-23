@@ -4,7 +4,6 @@
 
 #pragma once
 
-#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,58 +43,15 @@ constexpr u32 NumVariants = static_cast<u32>(Pica::Shader::Generator::GLSL::Uber
 /// without self-blending.
 constexpr u32 ShadowUbershader = NumVariants * 2 + 2;
 constexpr u32 SimpleUbershaderBase = NumVariants * 2 + 3;
-/// Split stages (measuring only): the lighting step, full and lean; then the second step for Lean
-/// and Opaque, with and without self-blending.
-constexpr u32 SplitLightUbershader = SimpleUbershaderBase + 4;
-constexpr u32 SplitLightSimpleUbershader = SplitLightUbershader + 1;
-constexpr u32 SplitTevBase = SplitLightUbershader + 2;
-constexpr u32 NumUbershaders = SplitTevBase + 4;
+constexpr u32 NumUbershaders = SimpleUbershaderBase + 4;
 
 /// The lean lit ubershader for Lean (else Opaque), with or without self-blending.
 constexpr u32 SimpleUbershader(bool opaque, bool self_blend) {
     return SimpleUbershaderBase + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
 }
 
-constexpr u32 SplitTevUbershader(bool opaque, bool self_blend) {
-    return SplitTevBase + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
-}
-
-/// Whether an ubershader blends with what's there (needs a color target).
-constexpr bool UbershaderSelfBlends(u32 index) {
-    if (index >= SplitTevBase) {
-        return ((index - SplitTevBase) & 1) != 0;
-    }
-    if (index >= SplitLightUbershader) {
-        return false;
-    }
-    if (index >= SimpleUbershaderBase) {
-        return ((index - SimpleUbershaderBase) & 1) != 0;
-    }
-    return index % 2 == 1 && index < NumVariants * 2 + 2;
-}
-
-/// Split stages need two more color targets in every game pass, kept in tile memory only.
-inline bool SplitStages() {
-    static const bool on = [] {
-        const char* value = std::getenv("HONEYBEE_METAL_SPLIT");
-        return value && *value == '1';
-    }();
-    return on;
-}
-
 inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
     using Pica::Shader::Generator::GLSL::UberVariant;
-    if (index >= SplitTevBase) {
-        const u32 tev = index - SplitTevBase;
-        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, tev >= 2 ? UberVariant::Opaque : UberVariant::Lean, (tev & 1) != 0, false,
-            true, false, false, 2);
-    }
-    if (index >= SplitLightUbershader) {
-        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, UberVariant::Opaque, false, false, false, false,
-            index == SplitLightSimpleUbershader, 1);
-    }
     if (index >= SimpleUbershaderBase) {
         const u32 simple = index - SimpleUbershaderBase;
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(

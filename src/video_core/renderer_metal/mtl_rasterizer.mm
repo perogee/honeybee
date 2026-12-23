@@ -592,15 +592,6 @@ bool RasterizerMetal::Draw(bool accelerate) {
         ds_key.stencil_fail = ds_key.depth_fail = ds_key.depth_pass = {};
     }
     id<MTLDepthStencilState> depth_stencil = pipeline_cache.GetDepthStencil(ds_key);
-    // Split stages: the lighting step first, testing depth and stencil but writing neither.
-    id<MTLRenderPipelineState> split_light = pipeline_cache.SplitLightPipeline();
-    id<MTLDepthStencilState> split_depth_stencil = nil;
-    if (split_light) {
-        DepthStencilKey light_key = ds_key;
-        light_key.depth_write = 0;
-        light_key.write_mask = 0;
-        split_depth_stencil = pipeline_cache.GetDepthStencil(light_key);
-    }
     lap.Lap(counters.metal_shader_ns);
     struct EncodeLap {
         VideoCore::PerfLap& lap;
@@ -746,36 +737,24 @@ bool RasterizerMetal::Draw(bool accelerate) {
     vs_data_dirty = false;
     fs_data_dirty = false;
 
-    const auto issue = [&] {
-        if (!accelerate) {
-            [encoder drawPrimitives:MTLPrimitiveTypeTriangle
-                        vertexStart:0
-                        vertexCount:vertex_count];
-            return;
-        }
-        const MTLPrimitiveType type =
-            accelerated.strip ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle;
-        if (accelerated.count == 0) {
-            return;
-        }
-        if (accelerated.indexed) {
-            [encoder drawIndexedPrimitives:type
-                                indexCount:accelerated.count
-                                 indexType:MTLIndexTypeUInt16
-                               indexBuffer:vertex_buffer.Handle()
-                         indexBufferOffset:accelerated.index_offset];
-        } else {
-            [encoder drawPrimitives:type vertexStart:0 vertexCount:accelerated.count];
-        }
-    };
-    if (split_light) {
-        [encoder setRenderPipelineState:split_light];
-        [encoder setDepthStencilState:split_depth_stencil];
-        issue();
-        [encoder setRenderPipelineState:pipeline];
-        [encoder setDepthStencilState:depth_stencil];
+    if (!accelerate) {
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertex_count];
+        return true;
     }
-    issue();
+    const MTLPrimitiveType type =
+        accelerated.strip ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle;
+    if (accelerated.count == 0) {
+        return true;
+    }
+    if (accelerated.indexed) {
+        [encoder drawIndexedPrimitives:type
+                            indexCount:accelerated.count
+                             indexType:MTLIndexTypeUInt16
+                           indexBuffer:vertex_buffer.Handle()
+                     indexBufferOffset:accelerated.index_offset];
+    } else {
+        [encoder drawPrimitives:type vertexStart:0 vertexCount:accelerated.count];
+    }
     return true;
 }
 

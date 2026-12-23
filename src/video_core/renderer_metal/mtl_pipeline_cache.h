@@ -192,12 +192,6 @@ public:
     }
 
     /// Whether GetPipeline gave the ubershader's pipeline, which needs UberConfig().
-    /// With split stages: the first step's pipeline for the draw GetPipeline just chose, to draw
-    /// before it; nil when the draw isn't split.
-    id<MTLRenderPipelineState> SplitLightPipeline() const {
-        return using_ubershader ? split_light_state : nil;
-    }
-
     bool UsingUbershader() const {
         return using_ubershader;
     }
@@ -262,9 +256,8 @@ private:
         static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count) * 2;
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
-    /// Then the four lean lit ubershaders (Libraries::SimpleUbershader), then the six of split
-    /// stages.
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 4 + 6;
+    /// Then the four lean lit ubershaders (Libraries::SimpleUbershader).
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 4;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);
@@ -311,21 +304,6 @@ private:
     /// HONEYBEE_METAL_LEAN_LIGHTING=1: lit draws without bump/tangent maps, shadow or fresnel
     /// (most of them) use lean lit ubershaders and Bloom libraries without that code.
     bool lean_lighting = false;
-    /// HONEYBEE_METAL_SPLIT=1 (measuring only, pictures not exact): a lit Lean/Opaque ubershader
-    /// draw becomes two, lighting into tile memory and then the rest (Libraries::SplitStages).
-    bool split_stages = false;
-    id<MTLRenderPipelineState> split_light_state = nil;
-    id<MTLRenderPipelineState> PrepareSplit(const PipelineKey& key);
-    static bool IsSplitLight(const PipelineKey& key);
-    bool UberEnabled(u32 index) const {
-        if (index >= Libraries::SplitLightUbershader) {
-            return split_stages;
-        }
-        if (index >= Libraries::SimpleUbershaderBase) {
-            return lean_lighting;
-        }
-        return true;
-    }
     /**
      * Queen (HONEYBEE_METAL_QUEEN=1): background compiles and pipeline builds wait in one queue and
      * go to Metal a few at a time (HONEYBEE_METAL_QUEEN_LIMIT, default 8), the one worth the most
