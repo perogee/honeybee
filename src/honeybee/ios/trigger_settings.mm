@@ -1017,7 +1017,9 @@ UILabel* MakeLineLabel(NSString* text) {
     Triggers triggers = self.triggers;
     const std::vector<Check>& checks = HookOf(triggers, line).checks;
     const std::string current = number < checks.size() ? checks[number].thing : std::string{};
-    __weak TriggerSettings* weak_self = self;
+    // Picking closes these settings, so the answer can't ask them for anything.
+    const Honeybee::Honeycomb& (^const honeycomb)(void) = self.honeycomb;
+    const Honeybee::Thing owner = self.owner;
     self.pickThing(line == ShowLine, current, ^(Triggers& mine, const Check& check) {
       std::vector<Check>& changed = HookOf(mine, line).checks;
       if (number >= changed.size()) {
@@ -1026,8 +1028,8 @@ UILabel* MakeLineLabel(NSString* text) {
           changed.back().or_before = changed.size() > 2 && changed[changed.size() - 2].or_before;
       } else if (changed[number].thing != check.thing) {
           // The same question about something else, if that's possible
-          const auto kinds = Honeybee::GetChecksByName(weak_self.honeycomb(), weak_self.owner,
-                                                       line == ShowLine, check.thing);
+          const auto kinds =
+              Honeybee::GetChecksByName(honeycomb(), owner, line == ShowLine, check.thing);
           const bool fits = std::ranges::find(kinds, changed[number].kind) != kinds.end();
           changed[number].thing = check.thing;
           changed[number].kind = fits ? changed[number].kind : check.kind;

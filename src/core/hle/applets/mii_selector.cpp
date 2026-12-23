@@ -86,35 +86,7 @@ Result MiiSelector::Finalize() {
 }
 
 MiiResult MiiSelector::GetStandardMiiResult() {
-    // This data was obtained by writing the returned buffer in AppletManager::GlanceParameter of
-    // the LLEd Mii picker of version system version 11.8.0 to a file and then matching the values
-    // to the members of the MiiResult struct
-    Mii::MiiData mii_data;
-    mii_data.version = 0x03;
-    mii_data.mii_options.raw = 0x00;
-    mii_data.mii_pos.raw = 0x10;
-    mii_data.console_identity.raw = 0x30;
-    mii_data.system_id = 0xD285B6B300C8850A;
-    mii_data.mii_id = 0x98391EE4;
-    mii_data.mac = {0x40, 0xF4, 0x07, 0xB7, 0x37, 0x10};
-    mii_data.pad = 0x0000;
-    mii_data.mii_details.raw = 0xA600;
-    mii_data.mii_name = {'C', 'i', 't', 'r', 'a', 0x0, 0x0, 0x0, 0x0, 0x0};
-    mii_data.height = 0x40;
-    mii_data.width = 0x40;
-    mii_data.face_style.raw = 0x00;
-    mii_data.face_details.raw = 0x00;
-    mii_data.hair_style = 0x21;
-    mii_data.hair_details.raw = 0x01;
-    mii_data.eye_details.raw = 0x02684418;
-    mii_data.eyebrow_details.raw = 0x26344614;
-    mii_data.nose_details.raw = 0x8112;
-    mii_data.mouth_details.raw = 0x1768;
-    mii_data.mustache_details.raw = 0x0D00;
-    mii_data.beard_details.raw = 0x0029;
-    mii_data.glasses_details.raw = 0x0052;
-    mii_data.mole_details.raw = 0x4850;
-    mii_data.author_name = {u'f', u'l', u'T', u'o', u'b', u'i'};
+    const Mii::MiiData mii_data = Mii::GetOwnMii();
 
     MiiResult result;
     result.return_code = 0x0;

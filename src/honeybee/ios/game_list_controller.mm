@@ -12,6 +12,7 @@
 #import "honeybee/ios/game_view_controller.h"
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
+#import "honeybee/ios/mii_maker.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/rows_controller.h"
@@ -459,6 +460,23 @@ bool IsGame(NSString* name) {
 }
 
 - (void)fill {
+    RowsSection* const mii = [self addSection:nil footer:nil];
+    UITableViewCell* const edit = [self cellWithText:@"Edit Mii" detail:nil];
+    edit.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    __weak AppSettings* weak_self = self;
+    [self addRowTo:mii
+              cell:edit
+            tapped:^{
+              MiiMaker* const maker =
+                  [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
+                                           done:^{
+                                             [weak_self.navigationController
+                                                 popToViewController:weak_self
+                                                            animated:YES];
+                                           }];
+              [weak_self.navigationController pushViewController:maker animated:YES];
+            }];
+
     RowsSection* const online = [self
         addSection:nil
             footer:@"Honeybee currently only connects online for the shared honeycomb database. "
@@ -521,6 +539,10 @@ bool IsGame(NSString* name) {
             [self play:@(autoplay) edit:false];
         }
         return;
+    }
+    if (!WelcomeShown() && !self.presentedViewController) {
+        [self presentViewController:MakeWelcome(nil) animated:YES completion:nil];
+        return; // The online question comes when it's closed.
     }
     if (!OnlineAsked() && !_askedOnline && !self.presentedViewController) {
         _askedOnline = true;

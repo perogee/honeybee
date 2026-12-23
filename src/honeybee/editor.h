@@ -164,6 +164,11 @@ public:
     void Open(const Honeycomb& honeycomb, const Sheet& sheet);
     /// The phone was turned, or something like that.
     void SetSheet(const Sheet& sheet);
+    /// Something drawn over the honeycomb (the editor's bar) that the handle, the menu's button
+    /// and the arrows stay off, as they stay on the phone.
+    void SetObstacle(std::optional<Rect> rect) {
+        obstacle = rect;
+    }
 
     /// Shows the layout for the model's arrangement (see SwitchLayout in honeycomb.h).
     void SwitchLayout(const Honeycomb& model, bool import);
@@ -279,6 +284,9 @@ public:
     std::vector<ListRow> GetList() const;
     /// Selects only that. A stack that it isn't in is closed.
     void Select(Item item);
+    /// Adds it to the selection, or takes it out, as a second finger does. Only those next to
+    /// what's selected (in the same stack) can be added; with nothing selected, it's Select.
+    void PickMore(Item item);
     /**
      * Moves a cell or a stack among those next to it in the list, and selects it.
      * @param position 0 = at the top
@@ -432,6 +440,9 @@ private:
     float Snap(const std::vector<float>& edges, bool vertical);
     void MoveTo(Item item, const Rect& rect, bool new_align);
     void KeepOnPhone(Rect& rect) const;
+    bool IsBlocked(const Rect& rect) const;
+    /// Off the obstacle, below it or else above it, if it's on it.
+    Point AvoidObstacle(Point point) const;
     Place PlaceAt(const Rect& rect) const;
     Nodes MakeNodes() const;
     void UseNodes(const Nodes& nodes);
@@ -451,6 +462,7 @@ private:
 
     Honeycomb honeycomb;
     Sheet sheet;
+    std::optional<Rect> obstacle;
     std::vector<Item> selection;
     std::optional<std::size_t> open;
     std::vector<Snapshot> history;

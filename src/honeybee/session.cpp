@@ -46,6 +46,7 @@
 #include "core/memory.h"
 #include "core/movie.h"
 #include "core/savestate.h"
+#include "honeybee/own_mii.h"
 #include "honeybee/session.h"
 #include "honeybee/value_finder.h"
 #include "video_core/gpu.h"
@@ -707,6 +708,7 @@ std::string Run(const Options& options, Listener& listener) {
     if (movie && *movie) {
         system.Movie().StartPlayback(movie);
     }
+    ApplyMiiToProfile();
 
     // Shaders first, then the game's code, and only then does it run.
     system.StartBootCompile();

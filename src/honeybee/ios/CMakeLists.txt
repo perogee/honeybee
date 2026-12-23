@@ -15,6 +15,7 @@ set(SOURCES
     honeycomb_store.mm
     main.mm
     metal_probe.mm
+    mii_maker.mm
     mirror_mask.mm
     online.mm
     own_keyboard.mm
@@ -40,6 +41,7 @@ add_executable(honeybee
     gravity_check.h
     honeycomb_options.h
     honeycomb_store.h
+    mii_maker.h
     mirror_mask.h
     online.h
     own_keyboard.h

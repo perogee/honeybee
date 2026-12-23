@@ -10,6 +10,8 @@ add_library(honeybee_session STATIC
     game_things.h
     honeycomb.cpp
     honeycomb.h
+    own_mii.cpp
+    own_mii.h
     session.cpp
     session.h
     value_finder.cpp

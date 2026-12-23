@@ -778,6 +778,22 @@ void Editor::Select(Item item) {
     selection = {item};
 }
 
+void Editor::PickMore(Item item) {
+    if (selection.empty() || item >= StatsItem) {
+        Select(item);
+        return;
+    }
+    const auto outer = [this](Item one) {
+        return one < StatsItem ? OuterOf(ThingOf(one)) : std::nullopt;
+    };
+    if (outer(item) != outer(selection[0])) {
+        return;
+    }
+    LetGo();
+    nudging = false;
+    Pick(item);
+}
+
 void Editor::LeaveStacksFor(Thing thing) {
     while (open && (!IsInOpenStack(thing) || (thing.is_stack && *open == thing.index))) {
         open = honeycomb.stacks[*open].parent;
@@ -1001,7 +1017,9 @@ std::pair<Editor::Point, Editor::Point> Editor::FindCorners() const {
     const Rect room = sheet.GetArea().Grown(-HandleDistance / 2);
     const auto fits = [&](Point corner) {
         const Point place = OutsideCorner(bounds, corner);
-        return room.Contains(place.x, place.y);
+        return room.Contains(place.x, place.y) &&
+               !IsBlocked({place.x - HandleDistance / 2, place.y - HandleDistance / 2,
+                           HandleDistance, HandleDistance});
     };
     const auto find = [&](std::array<Point, 4> corners, std::optional<Point> taken) {
         for (const Point corner : corners) {
@@ -1024,8 +1042,8 @@ std::optional<Editor::Point> Editor::GetHandle() const {
     }
     const Rect area = sheet.GetArea().Grown(-HandleDistance);
     const Point place = OutsideCorner(*bounds, FindCorners().first);
-    return Point{std::clamp(place.x, area.x, area.x + area.width),
-                 std::clamp(place.y, area.y, area.y + area.height)};
+    return AvoidObstacle({std::clamp(place.x, area.x, area.x + area.width),
+                          std::clamp(place.y, area.y, area.y + area.height)});
 }
 
 std::optional<Editor::Point> Editor::GetMenuButton() const {
@@ -1035,8 +1053,8 @@ std::optional<Editor::Point> Editor::GetMenuButton() const {
     }
     const Rect area = sheet.GetArea().Grown(-HandleDistance);
     const Point place = OutsideCorner(*bounds, FindCorners().second);
-    return Point{std::clamp(place.x, area.x, area.x + area.width),
-                 std::clamp(place.y, area.y, area.y + area.height)};
+    return AvoidObstacle({std::clamp(place.x, area.x, area.x + area.width),
+                          std::clamp(place.y, area.y, area.y + area.height)});
 }
 
 std::optional<Rect> Editor::GetArrows() const {
@@ -1054,7 +1072,7 @@ std::optional<Rect> Editor::GetArrows() const {
             return std::hypot(point.x - std::clamp(point.x, rect.x, rect.x + rect.width),
                               point.y - std::clamp(point.y, rect.y, rect.y + rect.height));
         };
-        return distance(handle) >= 17 && distance(menu) >= 17;
+        return distance(handle) >= 17 && distance(menu) >= 17 && !IsBlocked(rect);
     };
 
     const float beside = ArrowsDistance + ArrowsWidth / 2;
@@ -1291,6 +1309,31 @@ float Editor::Snap(const std::vector<float>& edges, bool vertical) {
                                   : Line{{line, area.y}, {line, area.y + area.height}});
     }
     return best.value_or(0);
+}
+
+bool Editor::IsBlocked(const Rect& rect) const {
+    if (!obstacle) {
+        return false;
+    }
+    const Rect& o = *obstacle;
+    return rect.x < o.x + o.width && o.x < rect.x + rect.width && rect.y < o.y + o.height &&
+           o.y < rect.y + rect.height;
+}
+
+Editor::Point Editor::AvoidObstacle(Point point) const {
+    const float half = HandleDistance / 2;
+    if (!IsBlocked({point.x - half, point.y - half, 2 * half, 2 * half})) {
+        return point;
+    }
+    const Rect area = sheet.GetArea().Grown(-HandleDistance);
+    const float below = obstacle->y + obstacle->height + half;
+    const float above = obstacle->y - half;
+    if (below <= area.y + area.height) {
+        point.y = below;
+    } else if (above >= area.y) {
+        point.y = above;
+    }
+    return point;
 }
 
 void Editor::KeepOnPhone(Rect& rect) const {
