@@ -653,8 +653,10 @@ bool RasterizerMetal::Draw(bool accelerate) {
         vertex_offset = mapping.offset;
     }
 
-    if (scheduler.TimingPasses()) {
+    if (scheduler.TimingDraws()) {
         render_manager.EndRendering(); // Each draw in a pass of its own, to time it
+    }
+    if (scheduler.TimingPasses()) {
         scheduler.SetPassTag(pipeline_cache.DrawTag());
     }
     // Swarm: copies waiting on this draw's targets or textures go out first, and a texture a copy

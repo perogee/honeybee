@@ -233,7 +233,7 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* fixed = std::getenv("HONEYBEE_METAL_UBER_FIXED_BLEND"); fixed && *fixed == '0') {
         uber_fixed_blend = false;
     }
-    if (const char* timing = std::getenv("HONEYBEE_METAL_DRAW_TIMING"); timing && *timing == '2') {
+    if (const char* timing = std::getenv("HONEYBEE_METAL_DRAW_TIMING"); timing && (*timing == '2' || *timing == '3')) {
         timing_setups = true;
     }
     if (const char* log = std::getenv("HONEYBEE_METAL_UBER_LOG"); log && *log == '1') {

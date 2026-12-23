@@ -135,42 +135,92 @@ struct Scheduler::PassTimer {
                            tag / 10 % 10, atten & 1 ? " dist" : "", atten & 2 ? " spot" : "");
     }
 
-    void Done(id<MTLCounterSampleBuffer> buffer, const std::vector<u32>& tags) {
-        NSData* data = [buffer resolveCounterRange:NSMakeRange(0, tags.size() * 4)];
-        const auto* results = static_cast<const MTLCounterResultTimestamp*>(data.bytes);
-        std::scoped_lock lock{mutex};
-        free.push_back(buffer);
-        for (std::size_t i = 0; results && i < tags.size(); ++i) {
-            const u64 vs = results[i * 4].timestamp, ve = results[i * 4 + 1].timestamp;
-            const u64 fs = results[i * 4 + 2].timestamp, fe = results[i * 4 + 3].timestamp;
-            if (vs == MTLCounterErrorValue || ve == MTLCounterErrorValue ||
-                fs == MTLCounterErrorValue || fe == MTLCounterErrorValue || ve < vs || fe < fs) {
-                continue;
-            }
-            Total& total = totals[tags[i]];
-            ++total.passes;
-            total.vertex += static_cast<double>(ve - vs);
-            total.fragment += static_cast<double>(fe - fs);
-        }
-        passes += tags.size();
-        if (passes < LogEvery) {
-            return;
-        }
-        // GPU ticks to time, against the CPU's clock since the start.
+    static std::string TagName(u32 tag) {
+        return tag >= 10000 ? SetupName(tag)
+               : tag == 100 ? std::string{"own"}
+               : tag == 101 ? std::string{"bloom"}
+               : tag == 110 ? std::string{"own lit"}
+               : tag == 111 ? std::string{"bloom lit"}
+               : tag == 990 ? std::string{"blit"}
+               : tag == 991 ? std::string{"compute"}
+               : tag == 999 ? std::string{"other"}
+                            : "uber " + std::to_string(tag);
+    }
+
+    double NsPerTick() {
         MTLTimestamp cpu_now = 0, gpu_now = 0;
         [device sampleTimestamps:&cpu_now gpuTimestamp:&gpu_now];
         const double ns = std::chrono::duration<double, std::nano>(
                               std::chrono::steady_clock::now() - clock_start)
                               .count();
-        const double ns_per_tick = gpu_now > gpu_start ? ns / (gpu_now - gpu_start) : 1.0;
+        return gpu_now > gpu_start ? ns / (gpu_now - gpu_start) : 1.0;
+    }
+
+    double hitch_ms = 0.0; ///< HONEYBEE_METAL_DRAW_TIMING=3: command buffers this long are listed
+
+    void Done(id<MTLCounterSampleBuffer> buffer, const std::vector<TimedPass>& tags,
+              double buffer_ms) {
+        NSData* data = [buffer resolveCounterRange:NSMakeRange(0, tags.size() * 4)];
+        const auto* results = static_cast<const MTLCounterResultTimestamp*>(data.bytes);
+        std::scoped_lock lock{mutex};
+        free.push_back(buffer);
+        struct Timed {
+            std::size_t index;
+            double vertex, fragment; ///< GPU ticks; blits and compute count as fragment
+        };
+        std::vector<Timed> timed;
+        for (std::size_t i = 0; results && i < tags.size(); ++i) {
+            const bool render = tags[i].tag < 990 || tags[i].tag >= 10000 || tags[i].tag == 999;
+            const u64 vs = results[i * 4].timestamp, ve = results[i * 4 + 1].timestamp;
+            const u64 fs = render ? results[i * 4 + 2].timestamp : vs;
+            const u64 fe = render ? results[i * 4 + 3].timestamp : ve;
+            if (vs == MTLCounterErrorValue || ve == MTLCounterErrorValue ||
+                fs == MTLCounterErrorValue || fe == MTLCounterErrorValue || ve < vs || fe < fs) {
+                continue;
+            }
+            const double vertex = render ? static_cast<double>(ve - vs) : 0.0;
+            const double fragment = static_cast<double>(fe - fs);
+            Total& total = totals[tags[i].tag];
+            ++total.passes;
+            total.vertex += vertex;
+            total.fragment += fragment;
+            timed.push_back({i, vertex, fragment});
+        }
+        passes += tags.size();
+        if (hitch_ms > 0.0 && buffer_ms >= hitch_ms) {
+            const double ns_per_tick = NsPerTick();
+            double sum = 0.0;
+            for (const Timed& t : timed) {
+                sum += t.vertex + t.fragment;
+            }
+            std::sort(timed.begin(), timed.end(), [](const Timed& a, const Timed& b) {
+                return a.vertex + a.fragment > b.vertex + b.fragment;
+            });
+            std::string list;
+            for (std::size_t i = 0; i < std::min<std::size_t>(timed.size(), 12); ++i) {
+                const TimedPass& pass = tags[timed[i].index];
+                list += fmt::format("\n  {:>22} {:6.2f} ms (vertex {:5.2f})", TagName(pass.tag),
+                                    (timed[i].vertex + timed[i].fragment) * ns_per_tick / 1e6,
+                                    timed[i].vertex * ns_per_tick / 1e6);
+                if (pass.width) {
+                    list += fmt::format(" {}x{}", pass.width, pass.height);
+                }
+                if (pass.where.line()) {
+                    list += fmt::format(" {}:{}", pass.where.function_name(), pass.where.line());
+                }
+            }
+            LOG_WARNING(Render,
+                        "Metal hitch: command buffer {:.1f} ms on the GPU, {} timed passes and "
+                        "encoders {:.1f} ms; longest:{}",
+                        buffer_ms, timed.size(), sum * ns_per_tick / 1e6, list);
+        }
+        if (passes < LogEvery) {
+            return;
+        }
+        // GPU ticks to time, against the CPU's clock since the start.
+        const double ns_per_tick = NsPerTick();
         for (const auto& [tag, total] : totals) {
-            const std::string name = tag >= 10000 ? SetupName(tag)
-                                     : tag == 100 ? std::string{"own"}
-                                     : tag == 101 ? std::string{"bloom"}
-                                     : tag == 110 ? std::string{"own lit"}
-                                     : tag == 111 ? std::string{"bloom lit"}
-                                     : tag == 999 ? std::string{"other"}
-                                                  : "uber " + std::to_string(tag);
+            const std::string name = TagName(tag);
             LOG_INFO(Render,
                      "Metal pass time: {:>8}: {:6} passes, fragment {:8.1f} ms ({:6.1f} us each), "
                      "vertex {:7.1f} ms",
@@ -279,7 +329,7 @@ Scheduler::Scheduler(Device& device_) : device{device_} {
     }
     const char* timing = std::getenv("HONEYBEE_METAL_DRAW_TIMING");
     id<MTLDevice> dev = device.Get();
-    if (!timing || (*timing != '1' && *timing != '2') ||
+    if (!timing || (*timing != '1' && *timing != '2' && *timing != '3') ||
         ![dev supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) {
         return;
     }
@@ -290,6 +340,11 @@ Scheduler::Scheduler(Device& device_) : device{device_} {
             timer->set = set;
             [dev sampleTimestamps:&timer->cpu_start gpuTimestamp:&timer->gpu_start];
             timer->clock_start = std::chrono::steady_clock::now();
+            if (*timing == '3') {
+                const char* ms = std::getenv("HONEYBEE_METAL_HITCH_MS");
+                timer->hitch_ms = ms && *ms ? std::atof(ms) : 20.0;
+                timing_hitches = true;
+            }
             LOG_INFO(Render, "Metal: timing every render pass");
         }
     }
@@ -453,7 +508,16 @@ id<MTLBlitCommandEncoder> Scheduler::BlitEncoder(Where where) {
         End("blit", where);
         EncodePendingClears();
         @autoreleasepool {
-            blit_encoder = [CommandBuffer() blitCommandEncoder];
+            const u32 first = timer ? TakeSamples({990, 0, 0, where}) : ~0u;
+            if (first != ~0u) {
+                MTLBlitPassDescriptor* desc = [MTLBlitPassDescriptor blitPassDescriptor];
+                desc.sampleBufferAttachments[0].sampleBuffer = samples;
+                desc.sampleBufferAttachments[0].startOfEncoderSampleIndex = first;
+                desc.sampleBufferAttachments[0].endOfEncoderSampleIndex = first + 1;
+                blit_encoder = [CommandBuffer() blitCommandEncoderWithDescriptor:desc];
+            } else {
+                blit_encoder = [CommandBuffer() blitCommandEncoder];
+            }
         }
     }
     return blit_encoder;
@@ -464,7 +528,16 @@ id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder(Where where) {
         End("compute", where);
         EncodePendingClears();
         @autoreleasepool {
-            compute_encoder = [CommandBuffer() computeCommandEncoder];
+            const u32 first = timer ? TakeSamples({991, 0, 0, where}) : ~0u;
+            if (first != ~0u) {
+                MTLComputePassDescriptor* desc = [MTLComputePassDescriptor computePassDescriptor];
+                desc.sampleBufferAttachments[0].sampleBuffer = samples;
+                desc.sampleBufferAttachments[0].startOfEncoderSampleIndex = first;
+                desc.sampleBufferAttachments[0].endOfEncoderSampleIndex = first + 1;
+                compute_encoder = [CommandBuffer() computeCommandEncoderWithDescriptor:desc];
+            } else {
+                compute_encoder = [CommandBuffer() computeCommandEncoder];
+            }
         }
     }
     return compute_encoder;
@@ -495,11 +568,13 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
     MarkWritten(pass.stencilAttachment.texture, where);
     const std::vector<Clear> in_pass = EncodePendingClears(pass);
     if (timer) {
-        if (!samples) {
-            samples = timer->Take();
-        }
-        if (samples && (sample_tags.size() + 1) * 4 <= PassTimer::SamplesPerBuffer) {
-            const u32 first = static_cast<u32>(sample_tags.size()) * 4;
+        id<MTLTexture> target =
+            pass.colorAttachments[0].texture ? pass.colorAttachments[0].texture
+                                             : pass.depthAttachment.texture;
+        const u32 first =
+            TakeSamples({pass_tag, target ? static_cast<u32>(target.width) : 0,
+                         target ? static_cast<u32>(target.height) : 0, Where{}});
+        if (first != ~0u) {
             MTLRenderPassSampleBufferAttachmentDescriptor* attachment =
                 pass.sampleBufferAttachments[0];
             attachment.sampleBuffer = samples;
@@ -507,7 +582,6 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
             attachment.endOfVertexSampleIndex = first + 1;
             attachment.startOfFragmentSampleIndex = first + 2;
             attachment.endOfFragmentSampleIndex = first + 3;
-            sample_tags.push_back(pass_tag);
         }
         pass_tag = 999;
     }
@@ -520,6 +594,17 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
         }
     }
     return render_encoder;
+}
+
+u32 Scheduler::TakeSamples(const TimedPass& timed) {
+    if (!samples) {
+        samples = timer->Take();
+    }
+    if (!samples || (sample_tags.size() + 1) * 4 > PassTimer::SamplesPerBuffer) {
+        return ~0u;
+    }
+    sample_tags.push_back(timed);
+    return static_cast<u32>(sample_tags.size() - 1) * 4;
 }
 
 void Scheduler::Flush(Where where) {
@@ -536,9 +621,9 @@ void Scheduler::Flush(Where where) {
         if (samples) {
             std::shared_ptr<PassTimer> pass_timer = timer;
             id<MTLCounterSampleBuffer> buffer = samples;
-            const std::vector<u32> tags = std::move(sample_tags);
-            [command_buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
-              pass_timer->Done(buffer, tags);
+            const std::vector<TimedPass> tags = std::move(sample_tags);
+            [command_buffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
+              pass_timer->Done(buffer, tags, (done.GPUEndTime - done.GPUStartTime) * 1e3);
             }];
             samples = nil;
             sample_tags.clear();

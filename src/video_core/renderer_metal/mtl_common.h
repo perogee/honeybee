@@ -268,8 +268,14 @@ public:
 
     /// HONEYBEE_METAL_DRAW_TIMING=1: times every render pass on the GPU (vertex and fragment
     /// stages), added up by the tag set before the pass began, and logged now and then.
+    /// =3: passes stay as they are, blits and compute are timed too, and every command buffer
+    /// that takes HONEYBEE_METAL_HITCH_MS (20) or longer on the GPU lists its longest parts.
     bool TimingPasses() const {
         return timer != nullptr;
+    }
+    /// Each draw in a pass of its own, so its time is its own (DRAW_TIMING=1 and 2).
+    bool TimingDraws() const {
+        return timer != nullptr && !timing_hitches;
     }
     void SetPassTag(u32 tag) {
         pass_tag = tag;
@@ -304,9 +310,19 @@ private:
 
     struct PassTimer;
     std::shared_ptr<PassTimer> timer;
+    bool timing_hitches = false;
     u32 pass_tag = 999; ///< 999: not a game draw
     id<MTLCounterSampleBuffer> samples; ///< Of the command buffer being recorded
-    std::vector<u32> sample_tags;       ///< One per timed pass, 4 samples each
+    /// One per timed pass (4 samples each), or blit or compute encoder (its first 2 of 4).
+    struct TimedPass {
+        u32 tag;    ///< A render pass's draw tag, 990 for blits, 991 for compute
+        u32 width;  ///< Of a render pass's targets
+        u32 height;
+        Where where; ///< Who began a blit or compute encoder
+    };
+    std::vector<TimedPass> sample_tags;
+    /// The next 4 samples for a timed pass or encoder, or ~0u when the buffer is full.
+    u32 TakeSamples(const TimedPass& timed);
 
     u64 current_tick = 1;
     struct WriteEntry {
