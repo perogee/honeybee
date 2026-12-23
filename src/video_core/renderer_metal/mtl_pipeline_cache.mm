@@ -417,6 +417,7 @@ void PipelineCache::CollectFinished() {
     }
     for (auto& [hash, state] : built) {
         pipelines.insert_or_assign(hash, Pipeline{state, false});
+        prewarming.erase(hash);
     }
     const auto interpreter = vertex_shaders.find(InterpreterHash);
     const bool have_interpreter =
@@ -439,6 +440,51 @@ void PipelineCache::CollectFinished() {
             }
         }
     }
+    if (interpreter_prewarmed && !rest_prewarmed && prewarming.empty() && startup_logged) {
+        rest_prewarmed = true;
+        for (u32 index = 0; index < NumUberFunctions; ++index) {
+            if (ubershaders[index]) {
+                PrewarmUberRest(index, 0);
+                PrewarmUberRest(index, InterpreterHash);
+            }
+        }
+    }
+}
+
+void PipelineCache::Prewarm(const PipelineKey& key, u32 index) {
+    const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+    if (!pipelines.contains(hash)) {
+        pipelines.emplace(hash, Pipeline{nil, true});
+        if (!rest_prewarmed) {
+            prewarming.insert(hash);
+        }
+        BuildInBackground(hash, Describe(ubershaders[index], key));
+    }
+}
+
+void PipelineCache::PrewarmUberRest(u32 index, u64 vs_hash) {
+    if (index == ShadowUbershader) {
+        return;
+    }
+    PipelineKey key{};
+    key.fs_hash = UberHashBase + index;
+    key.write_mask = 0xF;
+    key.vs_hash = vs_hash;
+    if (index % 2 == 1 && index != 1) {
+        // Self-blending (there's a color target), no depth: 16-bit and RGB8 targets, as for
+        // effects drawn into textures. Index 1 is General with a depth output.
+        for (const auto color : {VideoCore::PixelFormat::RGB8, VideoCore::PixelFormat::RGB5A1,
+                                 VideoCore::PixelFormat::RGB565, VideoCore::PixelFormat::RGBA4}) {
+            key.color = color;
+            key.depth = VideoCore::PixelFormat::Invalid;
+            Prewarm(key, index);
+        }
+    } else if (index % 2 == 0) {
+        // Depth alone (no color target, so no self-blending).
+        key.color = VideoCore::PixelFormat::Invalid;
+        key.depth = VideoCore::PixelFormat::D24S8;
+        Prewarm(key, index);
+    }
 }
 
 void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
@@ -449,11 +495,7 @@ void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
         key.shadow = 1;
         key.write_mask = 0xF;
         key.vs_hash = vs_hash;
-        const u64 hash = Common::ComputeHash64(&key, sizeof(key));
-        if (!pipelines.contains(hash)) {
-            pipelines.emplace(hash, Pipeline{nil, true});
-            BuildInBackground(hash, Describe(ubershaders[index], key));
-        }
+        Prewarm(key, index);
         return;
     }
     for (const auto depth : {VideoCore::PixelFormat::D24S8, VideoCore::PixelFormat::Invalid}) {
@@ -466,11 +508,7 @@ void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
         key.depth = depth;
         key.write_mask = 0xF;
         key.vs_hash = vs_hash;
-        const u64 hash = Common::ComputeHash64(&key, sizeof(key));
-        if (!pipelines.contains(hash)) {
-            pipelines.emplace(hash, Pipeline{nil, true});
-            BuildInBackground(hash, Describe(ubershaders[index], key));
-        }
+        Prewarm(key, index);
     }
 }
 

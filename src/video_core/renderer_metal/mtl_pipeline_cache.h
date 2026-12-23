@@ -273,6 +273,12 @@ private:
 
     /// Starts the pipelines most draws will want with an ubershader and a vertex shader.
     void PrewarmUber(u32 index, u64 vs_hash);
+    /// Then the targets fewer draws use: other color formats, and depth alone. Each pipeline
+    /// takes Metal 70-220 ms to make, which a draw that needs it would otherwise wait for.
+    void PrewarmUberRest(u32 index, u64 vs_hash);
+    void Prewarm(const PipelineKey& key, u32 index);
+    std::unordered_set<u64> prewarming; ///< The first ones, until they're made
+    bool rest_prewarmed = false;
     bool async_shaders = false; ///< Vertex shaders compile in the background
     std::array<id<MTLFunction>, NumUberFunctions> ubershaders;
     /// Bloom: the ubershader with its configuration in function constants, by variant (without
