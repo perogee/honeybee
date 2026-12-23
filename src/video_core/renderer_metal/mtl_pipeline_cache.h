@@ -275,6 +275,14 @@ public:
     /// for that while the game loads, at most 15 s (HONEYBEE_METAL_BOOT_WAIT_MS).
     void FinishStartupWork(const std::atomic_bool& stop);
 
+    /**
+     * The game list (HONEYBEE_METAL_GAME_LIST=1): every fragment configuration, vertex program,
+     * vertex layout and pipeline the game used goes in a file for the game (by program id); the
+     * next time it starts, Queen compiles and builds them all in the background, in the order the
+     * game first used them, below anything a draw is waiting on. Call before the loading wait.
+     */
+    void OpenGameList(u64 program_id);
+
 private:
     void CompileInBackground(u64 hash, const std::string& source, bool vertex = false);
     MTLRenderPipelineDescriptor* Describe(id<MTLFunction> fragment, const PipelineKey& key);
@@ -362,6 +370,30 @@ private:
     void QueenDone(u32 kind, u64 hash);
     void QueenPump();
     double QueenScore(const QueenJob& job) const;
+    /// Once per presented frame (from CollectFinished): the frame budget, the game list's builds.
+    void QueenFrame();
+    /**
+     * The frame budget (HONEYBEE_METAL_QUEEN_BUDGET=1): after a frame whose emulation work (not
+     * counting waits for the GPU or the frame limiter) took over 80% of a frame's time, only jobs
+     * a draw waits on start; prewarming and the game list wait for a frame with room.
+     */
+    bool queen_budget = false;
+    bool queen_tight = false;
+    u64 queen_frame_seen = 0;
+    u64 queen_last_idle = 0;
+    std::chrono::steady_clock::time_point queen_last_frame{};
+    // The game list.
+    std::FILE* game_list = nullptr;
+    bool game_list_loading = false; ///< What it adds now came from the file
+    std::unordered_set<u64> foreseen; ///< Fragment and vertex hashes from the file, not drawn yet
+    std::vector<PipelineKey> foreseen_pipelines; ///< Built once their shaders are
+    std::unordered_set<u64> listed_pipelines;
+    void ListRecord(u8 type, const void* data, std::size_t size, const void* extra = nullptr,
+                    std::size_t extra_size = 0);
+    void AddFragmentShader(const Pica::Shader::FSConfig& config, u64 hash);
+    void AddVertexShader(u64 hash, const std::string& source);
+    u64 AddVertexLayout(const VertexLayout& layout);
+    void BuildForeseen();
     bool jelly = false;
     bool jelly_inputs = false; ///< HONEYBEE_METAL_JELLY_INPUTS=1: only the inputs it reads
     bool jelly_select = false; ///< HONEYBEE_METAL_JELLY_SELECT=1: registers out of memory

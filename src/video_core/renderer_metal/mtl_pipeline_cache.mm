@@ -10,7 +10,9 @@
 #include <random>
 #include <thread>
 #include <fmt/format.h>
+#include "common/file_util.h"
 #include "common/hash.h"
+#include "common/scm_rev.h"
 #include "common/settings.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/shader_setup.h"
@@ -263,6 +265,11 @@ PipelineCache::PipelineCache(Device& device_)
             queen_limit = static_cast<std::size_t>(std::clamp(std::atoi(limit), 1, 64));
         }
         LOG_INFO(Render, "Metal: Queen on ({} at a time)", queen_limit);
+        if (const char* budget = std::getenv("HONEYBEE_METAL_QUEEN_BUDGET");
+            budget && *budget == '1') {
+            queen_budget = true;
+            LOG_INFO(Render, "Metal: Queen keeps to the frame budget");
+        }
     }
     if (on_unless_zero("HONEYBEE_METAL_LEAN_LIGHTING")) {
         light_tiers = 3;
@@ -503,6 +510,12 @@ void PipelineCache::StartUbershaders() {
 }
 
 void PipelineCache::CollectFinished() {
+    if (const u64 frames = VideoCore::g_perf_counters.frames_presented.load(
+            std::memory_order_relaxed);
+        frames != queen_frame_seen) {
+        queen_frame_seen = frames;
+        QueenFrame();
+    }
     decltype(Finished::shaders) shaders;
     decltype(Finished::pipelines) built;
     decltype(Finished::ubershaders) ubers;
@@ -944,6 +957,9 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
         }
         const std::string source =
             Pica::Shader::Generator::MSL::GenerateVertexShader(setup, config, extra);
+        if (game_list && !source.empty()) {
+            ListRecord('V', &hash, sizeof(hash), source.data(), source.size());
+        }
         if (source.empty()) {
             shader.failed = true;
         } else if (async_shaders) {
@@ -963,8 +979,27 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
         return false;
     }
 
+    current_vs = hash;
+    current_layout = AddVertexLayout(layout);
+    return true;
+}
+
+void PipelineCache::AddVertexShader(u64 hash, const std::string& source) {
+    auto [it, is_new] = vertex_shaders.try_emplace(hash);
+    if (!is_new) {
+        return;
+    }
+    foreseen.insert(hash);
+    it->second.compiling = true;
+    CompileInBackground(hash, source, true);
+}
+
+u64 PipelineCache::AddVertexLayout(const VertexLayout& layout) {
     const u64 layout_hash = Common::ComputeHash64(&layout, sizeof(layout)) | 1;
     if (!vertex_layouts.contains(layout_hash)) {
+        if (game_list && !game_list_loading) {
+            ListRecord('L', &layout, sizeof(layout));
+        }
         MTLVertexDescriptor* desc = [MTLVertexDescriptor vertexDescriptor];
         for (u32 i = 0; i < 16; ++i) {
             const auto& attribute = layout.attributes[i];
@@ -987,9 +1022,7 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
         }
         vertex_layouts.emplace(layout_hash, desc);
     }
-    current_vs = hash;
-    current_layout = layout_hash;
-    return true;
+    return layout_hash;
 }
 
 void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
@@ -1001,6 +1034,21 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
     }
     auto it = fragment_shaders.find(hash);
     if (it == fragment_shaders.end() || !(it->second.config == config)) {
+        AddFragmentShader(config, hash);
+        it = fragment_shaders.find(hash);
+    }
+    current = &it->second;
+    current_hash = hash;
+    current_reads_destination = current->reads_destination;
+}
+
+void PipelineCache::AddFragmentShader(const Pica::Shader::FSConfig& config, u64 hash) {
+    if (game_list_loading) {
+        foreseen.insert(hash);
+    } else if (game_list) {
+        ListRecord('F', &config, sizeof(config));
+    }
+    {
         FragmentShader shader{
             .config = config,
             .function = nil,
@@ -1041,16 +1089,16 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 } else {
                     CompileInBackground(hash, source);
                 }
+            } else if (game_list_loading && async_shaders) {
+                shader.compiling = true; // Nothing waits on it yet
+                CompileInBackground(hash, source);
             } else {
                 shader.function = Compile(source, "fs_main");
                 shader.failed = shader.function == nil;
             }
         }
-        it = fragment_shaders.insert_or_assign(hash, std::move(shader)).first;
+        fragment_shaders.insert_or_assign(hash, std::move(shader));
     }
-    current = &it->second;
-    current_hash = hash;
-    current_reads_destination = current->reads_destination;
 }
 
 void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shader,
@@ -1177,6 +1225,15 @@ double PipelineCache::QueenScore(const QueenJob& job) const {
         (prewarming.contains(job.hash) || rest_in_flight.contains(job.hash))) {
         return 1.0 + age; // Prewarming: nothing draws with it yet
     }
+    if (foreseen.contains(job.owner)) {
+        // From the game list: below prewarming, in the order the game first used them (the
+        // first queued has waited longest), until a draw wants it.
+        const bool drawn = job.kind == QueenVertex ? queen_vs_draws.contains(job.owner)
+                                                   : queen_draws.contains(job.owner);
+        if (!drawn) {
+            return 0.5 + age;
+        }
+    }
     if (job.kind == QueenVertex) {
         const auto it = queen_vs_draws.find(job.owner);
         return 300.0 * (1.0 + (it != queen_vs_draws.end() ? it->second : 0)) + age;
@@ -1204,6 +1261,9 @@ void PipelineCache::QueenPump() {
                 best_score = score;
             }
         }
+        if (queen_tight && best_score < 100.0) {
+            break; // Prewarming and the game list wait for a frame with room
+        }
         QueenJob job = std::move(queen_queue[best]);
         queen_queue[best] = std::move(queen_queue.back());
         queen_queue.pop_back();
@@ -1219,6 +1279,181 @@ void PipelineCache::QueenPump() {
         }
         dispatch_async(BackgroundQueue(), job.start);
     }
+}
+
+void PipelineCache::QueenFrame() {
+    if (queen_budget) {
+        // Emulation work in the frame just done: its time less the waits for the GPU (present,
+        // downloads) and the frame limiter's sleep.
+        const auto& c = VideoCore::g_perf_counters;
+        const u64 idle = c.swap_us.load(std::memory_order_relaxed) +
+                         c.vk_wait_us.load(std::memory_order_relaxed) +
+                         c.limiter_sleep_us.load(std::memory_order_relaxed);
+        const auto now = std::chrono::steady_clock::now();
+        if (queen_last_frame != std::chrono::steady_clock::time_point{}) {
+            const double frame_us =
+                std::chrono::duration<double, std::micro>(now - queen_last_frame).count();
+            const double busy = frame_us - static_cast<double>(idle - queen_last_idle);
+            queen_tight = busy > 0.8 * 16'715.0;
+        }
+        queen_last_frame = now;
+        queen_last_idle = idle;
+    }
+    if (!foreseen_pipelines.empty()) {
+        BuildForeseen();
+    }
+    if (queen && !queen_queue.empty()) {
+        QueenPump();
+    }
+}
+
+void PipelineCache::ListRecord(u8 type, const void* data, std::size_t size, const void* extra,
+                               std::size_t extra_size) {
+    const u32 total = static_cast<u32>(size + extra_size);
+    std::fwrite(&type, 1, 1, game_list);
+    std::fwrite(&total, sizeof(total), 1, game_list);
+    std::fwrite(data, 1, size, game_list);
+    if (extra_size) {
+        std::fwrite(extra, 1, extra_size, game_list);
+    }
+    std::fflush(game_list);
+}
+
+void PipelineCache::OpenGameList(u64 program_id) {
+    static const bool enabled = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_GAME_LIST");
+        return value && *value == '1';
+    }();
+    if (!enabled || game_list || program_id == 0) {
+        return;
+    }
+    const std::string dir = FileUtil::GetUserPath(FileUtil::UserPath::ShaderDir) + "metal_lists/";
+    FileUtil::CreateFullPath(dir);
+    const std::string path = fmt::format("{}{:016X}.list", dir, program_id);
+    // The file is only good for the same build and settings that made it.
+    struct Header {
+        char magic[4];
+        u32 version;
+        u64 config_hash;
+        u64 build_hash;
+        u32 key_size;
+        u32 layout_size;
+    };
+    const u64 settings = Common::ComputeHash64(fs_defines.data(), fs_defines.size()) ^
+                         (u64{profile.enable_accurate_mul} << 1) ^ (u64{use_ubershaders} << 2);
+    const Header header{{'H', 'B', 'G', 'L'},
+                        1,
+                        Pica::Shader::FSConfig::StructHash(),
+                        Common::ComputeHash64(Common::g_scm_rev, std::strlen(Common::g_scm_rev)) ^
+                            settings,
+                        sizeof(PipelineKey),
+                        sizeof(VertexLayout)};
+    std::vector<u8> data;
+    if (std::FILE* in = std::fopen(path.c_str(), "rb")) {
+        std::fseek(in, 0, SEEK_END);
+        data.resize(static_cast<std::size_t>(std::max(0L, std::ftell(in))));
+        std::fseek(in, 0, SEEK_SET);
+        data.resize(std::fread(data.data(), 1, data.size(), in));
+        std::fclose(in);
+    }
+    const bool usable =
+        data.size() >= sizeof(Header) && std::memcmp(data.data(), &header, sizeof(Header)) == 0;
+    u32 counts[4]{};
+    std::size_t good = sizeof(Header);
+    if (usable) {
+        game_list_loading = true;
+        std::size_t at = sizeof(Header);
+        while (at + 5 <= data.size()) {
+            const u8 type = data[at];
+            u32 size;
+            std::memcpy(&size, &data[at + 1], 4);
+            const u8* body = &data[at + 5];
+            if (at + 5 + size > data.size()) {
+                break; // Cut short when the app stopped
+            }
+            if (type == 'F' && size == sizeof(Pica::Shader::FSConfig)) {
+                alignas(Pica::Shader::FSConfig) std::array<u8, sizeof(Pica::Shader::FSConfig)> raw;
+                std::memcpy(raw.data(), body, size);
+                const auto& config = *reinterpret_cast<const Pica::Shader::FSConfig*>(raw.data());
+                const u64 hash = config.Hash();
+                if (!fragment_shaders.contains(hash)) {
+                    AddFragmentShader(config, hash);
+                    ++counts[0];
+                }
+            } else if (type == 'V' && size > 8) {
+                u64 hash;
+                std::memcpy(&hash, body, 8);
+                AddVertexShader(hash, std::string(reinterpret_cast<const char*>(body + 8), size - 8));
+                ++counts[1];
+            } else if (type == 'L' && size == sizeof(VertexLayout)) {
+                VertexLayout layout;
+                std::memcpy(&layout, body, size);
+                AddVertexLayout(layout);
+                ++counts[2];
+            } else if (type == 'P' && size == sizeof(PipelineKey)) {
+                PipelineKey key;
+                std::memcpy(&key, body, size);
+                if (listed_pipelines.insert(Common::ComputeHash64(&key, sizeof(key))).second) {
+                    foreseen_pipelines.push_back(key);
+                    ++counts[3];
+                }
+            } else {
+                break;
+            }
+            at += 5 + size;
+            good = at;
+        }
+        game_list_loading = false;
+    }
+    // Written again from what was read (anything after a record cut short is dropped), or new.
+    game_list = std::fopen(path.c_str(), "wb");
+    if (game_list) {
+        if (usable) {
+            std::fwrite(data.data(), 1, good, game_list);
+        } else {
+            std::fwrite(&header, sizeof(header), 1, game_list);
+        }
+        std::fflush(game_list);
+    }
+    LOG_INFO(Render,
+             "Metal: game list {:016X}: {} fragment shaders, {} vertex programs, {} layouts, "
+             "{} pipelines to build ahead{}",
+             program_id, counts[0], counts[1], counts[2], counts[3],
+             usable || data.empty() ? "" : " (old list dropped)");
+}
+
+void PipelineCache::BuildForeseen() {
+    std::erase_if(foreseen_pipelines, [&](const PipelineKey& key) {
+        const auto fs = fragment_shaders.find(key.fs_hash);
+        if (fs == fragment_shaders.end() || fs->second.failed) {
+            return true;
+        }
+        if (!fs->second.function) {
+            return false; // Not compiled yet
+        }
+        if (key.vs_hash != 0) {
+            const auto vs = vertex_shaders.find(key.vs_hash);
+            if (vs == vertex_shaders.end() || vs->second.failed) {
+                return true;
+            }
+            if (!vs->second.function) {
+                return false;
+            }
+            if (key.layout_hash && !vertex_layouts.contains(key.layout_hash)) {
+                return true;
+            }
+        } else if (!vertex_function) {
+            return false;
+        }
+        const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+        if (!pipelines.contains(hash)) {
+            pipelines.emplace(hash, Pipeline{nil, true});
+            @autoreleasepool {
+                Build(hash, fs->second.function, key);
+            }
+        }
+        return true;
+    });
 }
 
 void PipelineCache::CountDrawPipeline(u64 hash) {
@@ -1766,6 +2001,9 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
         }
         if (it == pipelines.end()) {
             @autoreleasepool {
+                if (game_list && listed_pipelines.insert(hash).second) {
+                    ListRecord('P', &own, sizeof(own));
+                }
                 if (!shader.uber_compatible && wait) {
                     id<MTLRenderPipelineState> state = BuildNowFor(shader.function, own);
                     pipelines.emplace(hash, Pipeline{state, false});

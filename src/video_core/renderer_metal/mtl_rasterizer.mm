@@ -12,6 +12,8 @@
 #include "common/literals.h"
 #include "common/logging/log.h"
 #include "common/math_util.h"
+#include "core/core.h"
+#include "core/loader/loader.h"
 #include "core/memory.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
@@ -759,6 +761,12 @@ bool RasterizerMetal::Draw(bool accelerate) {
 }
 
 void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
+    u64 program_id = 0;
+    if (Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id) !=
+        Loader::ResultStatus::Success) {
+        program_id = 0;
+    }
+    pipeline_cache.OpenGameList(program_id);
     pipeline_cache.FinishStartupWork(stop_loading);
 }
 
