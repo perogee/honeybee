@@ -605,6 +605,7 @@ std::vector<CGPoint> FringeOf(int family, CGFloat w, CGFloat top) {
 // ---------------------------------------------------------------------------------------------
 
 @interface MiiMaker () <UITableViewDataSource, UITableViewDelegate>
+- (void)startAt:(MiiPart)part;
 @end
 
 @implementation MiiMaker {
@@ -633,6 +634,10 @@ std::vector<CGPoint> FringeOf(int family, CGFloat w, CGFloat top) {
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     return UIInterfaceOrientationMaskPortrait;
+}
+
+- (void)startAt:(MiiPart)part {
+    _part = part;
 }
 
 - (void)viewDidLoad {
@@ -961,7 +966,9 @@ bool WelcomeShown() {
     return [NSUserDefaults.standardUserDefaults boolForKey:WelcomeKey];
 }
 
-UIViewController* MakeWelcome(void (^done)(void)) {
+namespace {
+
+UIViewController* MakeWelcomeAt(bool second, void (^done)(void)) {
     PortraitNavigation* const navigation = [[PortraitNavigation alloc] init];
     navigation.modalPresentationStyle = UIModalPresentationFullScreen;
     __weak PortraitNavigation* weak_navigation = navigation;
@@ -997,6 +1004,34 @@ UIViewController* MakeWelcome(void (^done)(void)) {
               buttons:@[ MakeWelcomeButton(@"Continue", true, ^{
                 [weak_navigation pushViewController:mii_page animated:YES];
               }) ]];
-    navigation.viewControllers = @[ first ];
+    navigation.viewControllers = second ? @[ first, mii_page ] : @[ first ];
+    return navigation;
+}
+
+} // namespace
+
+UIViewController* MakeWelcome(void (^done)(void)) {
+    return MakeWelcomeAt(false, done);
+}
+
+UIViewController* MakeMiiTestPage(NSString* page) {
+    if ([page hasPrefix:@"welcome"]) {
+        return MakeWelcomeAt([page isEqualToString:@"welcome2"], nil);
+    }
+    MiiMaker* const maker = [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii() done:nil];
+    for (int i = 0; i <= static_cast<int>(MiiPart::Mole); ++i) {
+        if ([page caseInsensitiveCompare:@(Honeybee::NameOf(static_cast<MiiPart>(i)))] ==
+            NSOrderedSame) {
+            [maker startAt:static_cast<MiiPart>(i)];
+        }
+    }
+    PortraitNavigation* const navigation =
+        [[PortraitNavigation alloc] initWithRootViewController:maker];
+    navigation.modalPresentationStyle = UIModalPresentationFullScreen;
+    if ([page isEqualToString:@"name"]) {
+        [navigation pushViewController:[[MiiNamePage alloc] initWithMii:Honeybee::GetOwnMii()
+                                                                   done:nil]
+                              animated:NO];
+    }
     return navigation;
 }

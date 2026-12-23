@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "honeybee/ios/diagnostics.h"
 #import "honeybee/ios/game_list_controller.h"
@@ -499,6 +500,7 @@ bool IsGame(NSString* name) {
     NSArray<NSString*>* _games;
     bool _askedOnline; ///< This time the app runs
     bool _autoplayed;
+    bool _openedMii;
 }
 
 - (void)viewDidLoad {
@@ -530,6 +532,22 @@ bool IsGame(NSString* name) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    // For pictures over the cable: HONEYBEE_OPEN_MII opens Settings ("settings") or a page of the
+    // welcome or the Mii maker (see MakeMiiTestPage).
+    const char* mii_page = getenv("HONEYBEE_OPEN_MII");
+    if (mii_page && *mii_page) {
+        if (!_openedMii && !self.presentedViewController) {
+            _openedMii = true;
+            if (std::string_view{mii_page} == "settings") {
+                [self openSettings];
+            } else {
+                [self presentViewController:MakeMiiTestPage(@(mii_page))
+                                   animated:NO
+                                 completion:nil];
+            }
+        }
+        return;
+    }
     // For tests over the cable: HONEYBEE_AUTOPLAY names a game in Games, which starts right away,
     // without the question about going online.
     const char* autoplay = getenv("HONEYBEE_AUTOPLAY");
