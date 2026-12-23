@@ -258,7 +258,7 @@ private:
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
     /// Then the lean ones: lit tiers and simple combiners (Libraries::TierUbershader).
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 16;
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 10;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);

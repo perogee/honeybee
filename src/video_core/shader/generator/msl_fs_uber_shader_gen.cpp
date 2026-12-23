@@ -644,11 +644,9 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         dot_product = max(float(dot(l.light_vector, l.normal)), 0.0);
     }
 
-#ifndef LIGHT_NO_CLAMP
     if (u_light[1].y != 0) {
         clamp_highlights = sign(dot_product);
     }
-#endif
 
     float spot_atten = 1.0;
 #ifdef EXP_NO_ATTEN
@@ -665,12 +663,10 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
     }
 
-#ifndef LIGHT_NO_GEO
     if ((flags & 12) != 0) {
         geo_factor = dot(half_vector, half_vector);
         geo_factor = geo_factor == 0.0 ? 0.0 : min(dot_product / geo_factor, 1.0);
     }
-#endif
 
     float d0_lut_value = 1.0;
 #ifndef EXP_NO_SPEC
@@ -678,11 +674,9 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
     }
     vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
-#ifndef LIGHT_NO_GEO
     if ((flags & 4) != 0) {
         specular_0 *= geo_factor;
     }
-#endif
 
     // Branches, not selects: a select may do both sides' table reads.
     refl_value.r = 1.0;
@@ -701,17 +695,13 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #endif
 
     float d1_lut_value = 1.0;
-#ifndef LIGHT_NO_D1
     if (u_lut[LUT_D1].x != 0) {
         d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
     }
-#endif
     vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
-#ifndef LIGHT_NO_GEO
     if ((flags & 8) != 0) {
         specular_1 *= geo_factor;
     }
-#endif
 #else
     vec3 specular_0 = vec3(0.0), specular_1 = vec3(0.0);
 #endif
@@ -1464,14 +1454,6 @@ u32 LightingTier(const GLSL::UberFSConfigData& config) {
         return 0;
     }
     if (config.light[2][1] != 0 || config.lut[3][0] != 0) { // Shadow or fresnel
-        return 3;
-    }
-    bool geo = false;
-    const s32 count = std::clamp(config.light[0][1], 0, 8);
-    for (s32 i = 0; i < count; ++i) {
-        geo |= (config.lights[i][3] & 12) != 0;
-    }
-    if (config.lut[1][0] != 0 || geo || config.light[1][1] != 0) { // D1, geometric, clamp
         return 2;
     }
     return 1;
@@ -1516,11 +1498,8 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     if (light_tier != 0) {
         out += "#define LIGHT_NO_BUMP\n#define LIGHT_NO_RGB\n#define NO_DOT3\n";
     }
-    if (light_tier == 1 || light_tier == 2) {
-        out += "#define LIGHT_NO_SHADOW\n#define LIGHT_NO_FRESNEL\n";
-    }
     if (light_tier == 1) {
-        out += "#define LIGHT_NO_D1\n#define LIGHT_NO_GEO\n#define LIGHT_NO_CLAMP\n";
+        out += "#define LIGHT_NO_SHADOW\n#define LIGHT_NO_FRESNEL\n";
     }
     if (simple_combiners) {
         out += "#define SIMPLE_COMBINERS\n#define NO_DOT3\n";

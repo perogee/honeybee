@@ -243,30 +243,35 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* bloom = std::getenv("HONEYBEE_METAL_BLOOM"); bloom && *bloom == '0') {
         use_bloom = false; // Every configuration compiles its own source
     }
-    if (const char* value = std::getenv("HONEYBEE_METAL_JELLY"); value && *value == '1') {
+    // On unless a switch is "0": Jelly (and its reading only the inputs a program uses), Queen,
+    // the lean lit and simple-combiner ubershaders.
+    const auto on_unless_zero = [](const char* name) {
+        const char* value = std::getenv(name);
+        return !(value && *value == '0');
+    };
+    if (on_unless_zero("HONEYBEE_METAL_JELLY")) {
         jelly = true;
-        const char* inputs = std::getenv("HONEYBEE_METAL_JELLY_INPUTS");
         const char* select = std::getenv("HONEYBEE_METAL_JELLY_SELECT");
-        jelly_inputs = inputs && *inputs == '1';
+        jelly_inputs = on_unless_zero("HONEYBEE_METAL_JELLY_INPUTS");
         jelly_select = select && *select == '1';
         LOG_INFO(Render, "Metal: Jelly on (inputs it reads only: {}, registers by switch: {})",
                  jelly_inputs, jelly_select);
     }
-    if (const char* value = std::getenv("HONEYBEE_METAL_QUEEN"); value && *value == '1') {
+    if (on_unless_zero("HONEYBEE_METAL_QUEEN")) {
         queen = true;
         if (const char* limit = std::getenv("HONEYBEE_METAL_QUEEN_LIMIT")) {
             queen_limit = static_cast<std::size_t>(std::clamp(std::atoi(limit), 1, 64));
         }
         LOG_INFO(Render, "Metal: Queen on ({} at a time)", queen_limit);
     }
-    if (const char* value = std::getenv("HONEYBEE_METAL_LEAN_LIGHTING"); value && *value == '1') {
-        light_tiers = 7;
+    if (on_unless_zero("HONEYBEE_METAL_LEAN_LIGHTING")) {
+        light_tiers = 3;
         if (const char* tiers = std::getenv("HONEYBEE_METAL_LIGHT_TIERS")) {
-            light_tiers = static_cast<u32>(std::atoi(tiers)) & 7;
+            light_tiers = static_cast<u32>(std::atoi(tiers)) & 3;
         }
-        LOG_INFO(Render, "Metal: lean lit ubershaders on (tiers {:03b})", light_tiers);
+        LOG_INFO(Render, "Metal: lean lit ubershaders on (tiers {:02b})", light_tiers);
     }
-    if (const char* value = std::getenv("HONEYBEE_METAL_LEAN_COMBINERS"); value && *value == '1') {
+    if (on_unless_zero("HONEYBEE_METAL_LEAN_COMBINERS")) {
         lean_combiners = true;
         LOG_INFO(Render, "Metal: simple-combiner ubershaders on");
     }
@@ -1485,7 +1490,7 @@ void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* des
 void PipelineCache::FinishStartupWork(const std::atomic_bool& stop) {
     static const u32 level = [] {
         const char* value = std::getenv("HONEYBEE_METAL_BOOT_WAIT");
-        return value && *value ? static_cast<u32>(std::atoi(value)) : 0u;
+        return value && *value ? static_cast<u32>(std::atoi(value)) : 2u;
     }();
     static const auto limit = std::chrono::milliseconds{[] {
         const char* value = std::getenv("HONEYBEE_METAL_BOOT_WAIT_MS");
@@ -1517,16 +1522,15 @@ u32 PipelineCache::LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, 
     namespace MSL = Pica::Shader::Generator::MSL;
     if (light_tiers && (variant == UberVariant::Lean || variant == UberVariant::Opaque)) {
         // A configuration of tier t fits tiers t to 3: the narrowest of those that's on.
-        for (u32 tier = MSL::LightingTier(config); tier != 0 && tier <= 3; ++tier) {
+        for (u32 tier = MSL::LightingTier(config); tier != 0 && tier <= 2; ++tier) {
             if ((light_tiers >> (tier - 1) & 1) != 0) {
                 return Libraries::TierUbershader(tier, variant == UberVariant::Opaque, self_blend);
             }
         }
     }
-    if (lean_combiners &&
-        (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) &&
-        MSL::UsesSimpleCombiners(config)) {
-        return Libraries::CombinerUbershader(variant == UberVariant::OpaqueUnlit, self_blend);
+    // (Only where pixels can be discarded: opaque unlit draws gained nothing.)
+    if (lean_combiners && variant == UberVariant::LeanUnlit && MSL::UsesSimpleCombiners(config)) {
+        return Libraries::CombinerUbershader(self_blend);
     }
     return 0;
 }
@@ -1536,16 +1540,14 @@ u32 PipelineCache::LeanBloom(Pica::Shader::Generator::GLSL::UberVariant variant,
     using Pica::Shader::Generator::GLSL::UberVariant;
     namespace MSL = Pica::Shader::Generator::MSL;
     if (light_tiers && (variant == UberVariant::Lean || variant == UberVariant::Opaque)) {
-        for (u32 tier = MSL::LightingTier(config); tier != 0 && tier <= 3; ++tier) {
+        for (u32 tier = MSL::LightingTier(config); tier != 0 && tier <= 2; ++tier) {
             if ((light_tiers >> (tier - 1) & 1) != 0) {
                 return Libraries::BloomTierLibrary(tier, variant == UberVariant::Opaque);
             }
         }
     }
-    if (lean_combiners &&
-        (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) &&
-        MSL::UsesSimpleCombiners(config)) {
-        return Libraries::BloomCombinerLibrary(variant == UberVariant::OpaqueUnlit);
+    if (lean_combiners && variant == UberVariant::LeanUnlit && MSL::UsesSimpleCombiners(config)) {
+        return Libraries::BloomCombinerLibrary();
     }
     return ~0u;
 }

@@ -39,21 +39,21 @@ inline Pica::Shader::Profile MakeProfile() {
 
 constexpr u32 NumVariants = static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count);
 /// Every variant with and without self-blending, then General without a depth output (both),
-/// then shadow rendering; then the lean lit tiers 1-3 (MSL::LightingTier), each Lean and Opaque
-/// with and without self-blending; then simple combiners (unlit Lean and Opaque, both).
+/// then shadow rendering; then the lean lit tiers 1-2 (MSL::LightingTier), each Lean and Opaque
+/// with and without self-blending; then simple combiners (unlit Lean, both).
 constexpr u32 ShadowUbershader = NumVariants * 2 + 2;
 constexpr u32 TierUbershaderBase = NumVariants * 2 + 3;
-constexpr u32 CombinerUbershaderBase = TierUbershaderBase + 12;
-constexpr u32 NumUbershaders = CombinerUbershaderBase + 4;
+constexpr u32 CombinerUbershaderBase = TierUbershaderBase + 8;
+constexpr u32 NumUbershaders = CombinerUbershaderBase + 2;
 
-/// The lean lit ubershader of a tier (1-3) for Lean (else Opaque), with or without self-blending.
+/// The lean lit ubershader of a tier (1-2) for Lean (else Opaque), with or without self-blending.
 constexpr u32 TierUbershader(u32 tier, bool opaque, bool self_blend) {
     return TierUbershaderBase + (tier - 1) * 4 + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
 }
 
-/// The simple-combiner ubershader for unlit Lean (else Opaque), with or without self-blending.
-constexpr u32 CombinerUbershader(bool opaque, bool self_blend) {
-    return CombinerUbershaderBase + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
+/// The simple-combiner ubershader for unlit Lean, with or without self-blending.
+constexpr u32 CombinerUbershader(bool self_blend) {
+    return CombinerUbershaderBase + (self_blend ? 1 : 0);
 }
 
 /// Whether an ubershader blends with what's there (needs a color target).
@@ -67,10 +67,9 @@ constexpr bool UbershaderSelfBlends(u32 index) {
 inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
     using Pica::Shader::Generator::GLSL::UberVariant;
     if (index >= CombinerUbershaderBase) {
-        const u32 sub = index - CombinerUbershaderBase;
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, sub >= 2 ? UberVariant::OpaqueUnlit : UberVariant::LeanUnlit, (sub & 1) != 0,
-            false, true, false, 0, true);
+            profile, UberVariant::LeanUnlit, index != CombinerUbershaderBase, false, true, false,
+            0, true);
     }
     if (index >= TierUbershaderBase) {
         const u32 sub = (index - TierUbershaderBase) % 4;
@@ -86,28 +85,26 @@ inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
 }
 
 /// Bloom's libraries: one per variant, configuration in function constants, no self-blending;
-/// then General with a depth output (W-buffer and gas fog); then the lean lit tiers 1-3, Lean
-/// and Opaque; then simple combiners, unlit Lean and Opaque.
+/// then General with a depth output (W-buffer and gas fog); then the lean lit tiers 1-2, Lean
+/// and Opaque; then simple combiners, unlit Lean.
 constexpr u32 BloomDepthLibrary = NumVariants;
 constexpr u32 BloomTierBase = NumVariants + 1;
-constexpr u32 BloomCombinerBase = BloomTierBase + 6;
-constexpr u32 NumBloomLibraries = BloomCombinerBase + 2;
+constexpr u32 BloomCombinerBase = BloomTierBase + 4;
+constexpr u32 NumBloomLibraries = BloomCombinerBase + 1;
 
 constexpr u32 BloomTierLibrary(u32 tier, bool opaque) {
     return BloomTierBase + (tier - 1) * 2 + (opaque ? 1 : 0);
 }
 
-constexpr u32 BloomCombinerLibrary(bool opaque) {
-    return BloomCombinerBase + (opaque ? 1 : 0);
+constexpr u32 BloomCombinerLibrary() {
+    return BloomCombinerBase;
 }
 
 inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 variant) {
     using Pica::Shader::Generator::GLSL::UberVariant;
     if (variant >= BloomCombinerBase) {
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile,
-            variant == BloomCombinerBase + 1 ? UberVariant::OpaqueUnlit : UberVariant::LeanUnlit,
-            false, true, true, false, 0, true);
+            profile, UberVariant::LeanUnlit, false, true, true, false, 0, true);
     }
     if (variant >= BloomTierBase) {
         const u32 sub = variant - BloomTierBase;

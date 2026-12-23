@@ -95,8 +95,7 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
                                        u32 light_tier = 0, bool simple_combiners = false);
 
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
-/// blue reflection tables, dot3 combiners); 3 with shadow or fresnel; 2 without them; 1 also
-/// without the second distribution table, geometric factors and clamped highlights.
+/// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.
 u32 LightingTier(const GLSL::UberFSConfigData& config);
 
 /// Whether the active combiner stages use only replace, modulate and add.
