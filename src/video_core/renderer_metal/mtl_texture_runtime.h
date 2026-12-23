@@ -65,7 +65,15 @@ public:
         return scheduler.RenderEncoder();
     }
 
+    /// The command buffer (tick) that last drew to the texture, 0 if none (for the slow log).
+    u64 LastDrawTick(id<MTLTexture> texture) const {
+        const auto it = draw_ticks.find((__bridge const void*)texture);
+        return it != draw_ticks.end() ? it->second : 0;
+    }
+
 private:
+    std::unordered_map<const void*, u64> draw_ticks;
+
     struct Targets {
         void* color = nullptr; ///< The textures, as keys
         void* depth = nullptr;

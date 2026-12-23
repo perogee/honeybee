@@ -315,6 +315,9 @@ private:
     /// HONEYBEE_METAL_LEAN_COMBINERS=1: unlit draws whose combiners only replace, modulate and add
     /// use ubershaders with just that.
     bool lean_combiners = false;
+    /// HONEYBEE_METAL_FS_DEFINES (measuring): defines put before every specialized fragment shader.
+    std::string fs_defines;
+    std::string FragmentSource(const Pica::Shader::FSConfig& config) const;
     bool UberEnabled(u32 index) const {
         if (index >= Libraries::CombinerUbershaderBase) {
             return lean_combiners;

@@ -84,6 +84,9 @@ struct Lv {
     LV3 half_direction;
     // The six lookup-table inputs, worked out once per light rather than once per table
     LF n_h, v_h, n_v, l_n, l_s, t_h;
+#ifdef LIGHT_INPUT_MASK
+    int input_mask;
+#endif
 };
 
 vec4 Texel(thread const St& s, int unit) {
@@ -541,12 +544,44 @@ float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
 }
 #endif // LUT_FILTERED
 
+#ifdef LIGHT_INPUT_MASK
+// Only the inputs the draw's tables use (measuring, HONEYBEE_METAL_UBER_DEFINES): bit n for input
+// n, from every table that's on (the same for all of the draw's pixels).
+int LightingInputMask(thread const Ctx& c) {
+    int mask = 0;
+    for (int t = 0; t < 7; ++t) {
+        if (u_lut[t].x != 0) {
+            mask |= 1 << (u_lut[t].z & 7);
+        }
+    }
+    return mask;
+}
+#define NEEDS_INPUT(n) ((l.input_mask & (1 << (n))) != 0)
+#else
+#define NEEDS_INPUT(n) true
+#endif
+
 void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
-    l.n_h = dot(l.normal, l.half_direction);
-    l.v_h = dot(l.view_direction, l.half_direction);
-    l.n_v = dot(l.normal, l.view_direction);
-    l.l_n = dot(l.light_vector, l.normal);
-    l.l_s = dot(l.light_vector, l.spot_dir);
+    l.n_h = 0.0;
+    l.v_h = 0.0;
+    l.n_v = 0.0;
+    l.l_n = 0.0;
+    l.l_s = 0.0;
+    if (NEEDS_INPUT(0)) {
+        l.n_h = dot(l.normal, l.half_direction);
+    }
+    if (NEEDS_INPUT(1)) {
+        l.v_h = dot(l.view_direction, l.half_direction);
+    }
+    if (NEEDS_INPUT(2)) {
+        l.n_v = dot(l.normal, l.view_direction);
+    }
+    if (NEEDS_INPUT(3)) {
+        l.l_n = dot(l.light_vector, l.normal);
+    }
+    if (NEEDS_INPUT(4)) {
+        l.l_s = dot(l.light_vector, l.spot_dir);
+    }
     l.t_h = 0.0;
 #ifndef LIGHT_NO_BUMP // (No tangent frame there)
     if (u_light[1].z == LIGHTING_CONFIG7) {
@@ -746,6 +781,9 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     float clamp_highlights = 1.0;
     float geo_factor = 1.0;
     Lv l;
+#ifdef LIGHT_INPUT_MASK
+    l.input_mask = LightingInputMask(c);
+#endif
     l.light_vector = LV3(0.0);
     l.spot_dir = LV3(0.0);
     l.half_direction = LV3(0.0);
@@ -1141,9 +1179,9 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , float3 bary [[barycentric_coord]]
 #endif
     , constant FSData& fs_data [[buffer(BINDING_FS_UNIFORMS)]]
-    , const device float2* lut_lf [[buffer(BINDING_LUT_LF)]]
-    , const device float2* lut_rg [[buffer(BINDING_LUT_RG)]]
-    , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
+    , LUT_SPACE float2* lut_lf [[buffer(BINDING_LUT_LF)]]
+    , LUT_SPACE float2* lut_rg [[buffer(BINDING_LUT_RG)]]
+    , LUT_SPACE float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
 #ifndef USE_CONSTANTS
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
     , constant UberLight* uber_lights [[buffer(BINDING_UBER_LIGHTS)]]

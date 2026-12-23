@@ -144,9 +144,9 @@ struct FragIn {
             out += ", float3 bary [[barycentric_coord]]";
         }
         out += fmt::format(", constant FSData& fs_data [[buffer({})]]", Binding::FSUniforms);
-        out += fmt::format(", const device float2* lut_lf [[buffer({})]]", Binding::LutLF);
-        out += fmt::format(", const device float2* lut_rg [[buffer({})]]", Binding::LutRG);
-        out += fmt::format(", const device float4* lut_rgba [[buffer({})]]", Binding::LutRGBA);
+        out += fmt::format(", LUT_SPACE float2* lut_lf [[buffer({})]]", Binding::LutLF);
+        out += fmt::format(", LUT_SPACE float2* lut_rg [[buffer({})]]", Binding::LutRG);
+        out += fmt::format(", LUT_SPACE float4* lut_rgba [[buffer({})]]", Binding::LutRGBA);
         switch (config.texture.texture0_type.Value()) {
         case TextureType::TextureCube:
             out += fmt::format(", texturecube<float> tex0 [[texture({})]]", Binding::TextureCube);

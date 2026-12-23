@@ -314,6 +314,28 @@ PipelineCache::PipelineCache(Device& device_)
                        : "unavailable",
                  petal_compilers.size());
     }
+    if (const char* defines = std::getenv("HONEYBEE_METAL_FS_DEFINES")) {
+        std::string list = defines;
+        for (std::size_t start = 0; start < list.size();) {
+            const std::size_t end = std::min(list.find(',', start), list.size());
+            if (end > start) {
+                fs_defines += "#define " + list.substr(start, end - start) + "\n";
+            }
+            start = end + 1;
+        }
+        LOG_WARNING(Render, "Metal: specialized fragment shaders with:\n{}", fs_defines);
+    }
+    if (const char* value = std::getenv("HONEYBEE_METAL_MAX_COMPILES"); value && *value == '1') {
+        // Asks Metal for more compiles at once, where the system has that setting.
+        NSObject* dev = (NSObject*)device.Get();
+        const SEL setter = NSSelectorFromString(@"setShouldMaximizeConcurrentCompilation:");
+        if ([dev respondsToSelector:setter]) {
+            [dev setValue:@YES forKey:@"shouldMaximizeConcurrentCompilation"];
+            LOG_INFO(Render, "Metal: asked for the most compiles at once");
+        } else {
+            LOG_INFO(Render, "Metal: this system has no setting for more compiles at once");
+        }
+    }
     {
         // How many compiles Metal says it runs at once (a property iOS may not have).
         NSObject* dev = (NSObject*)device.Get();
@@ -619,8 +641,7 @@ void PipelineCache::CollectFinished() {
         if (!function && it->second.bloom) {
             // Couldn't be specialized: its own source, then.
             it->second.bloom = false;
-            CompileInBackground(hash, Pica::Shader::Generator::MSL::GenerateFragmentShader(
-                                          it->second.config, profile));
+            CompileInBackground(hash, FragmentSource(it->second.config));
             continue;
         }
         it->second.compiling = false;
@@ -1004,7 +1025,7 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
         }
         if (!(shader.uber_compatible && force_ubershaders)) {
             const std::string source =
-                Pica::Shader::Generator::MSL::GenerateFragmentShader(config, profile);
+                FragmentSource(config);
             if (shader.uber_compatible) {
                 shader.compiling = true;
                 const auto variant = Pica::Shader::Generator::GLSL::GetUberVariant(
@@ -1516,6 +1537,10 @@ void PipelineCache::FinishStartupWork(const std::atomic_bool& stop) {
              ready ? "ready" : "time limit");
 }
 
+std::string PipelineCache::FragmentSource(const Pica::Shader::FSConfig& config) const {
+    return fs_defines + Pica::Shader::Generator::MSL::GenerateFragmentShader(config, profile);
+}
+
 u32 PipelineCache::LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
                             const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const {
     using Pica::Shader::Generator::GLSL::UberVariant;
@@ -1706,7 +1731,7 @@ id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
     if (!shader.function) {
         // A compile in the background may still finish later; it's then the same shader.
         shader.function = Compile(
-            Pica::Shader::Generator::MSL::GenerateFragmentShader(shader.config, profile), "fs_main");
+            FragmentSource(shader.config), "fs_main");
         shader.compiling = false;
         shader.failed = shader.function == nil;
         if (shader.failed) {
@@ -1828,7 +1853,7 @@ void PipelineCache::SelfTest(u32 count) {
         }
         const Pica::Shader::FSConfig config{regs};
         const std::string source =
-            Pica::Shader::Generator::MSL::GenerateFragmentShader(config, profile);
+            FragmentSource(config);
         const auto start = std::chrono::steady_clock::now();
         id<MTLFunction> function = Compile(source, "fs_main");
         const auto compiled = std::chrono::steady_clock::now();

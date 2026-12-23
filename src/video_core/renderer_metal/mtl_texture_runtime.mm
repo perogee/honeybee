@@ -186,6 +186,14 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, Scheduler::Wh
             pass.defaultRasterSampleCount = 1;
         }
         scheduler.BeginRender(pass, where);
+        if (SlowScope::Enabled()) {
+            for (id<MTLTexture> texture : {pass.colorAttachments[0].texture,
+                                           pass.depthAttachment.texture}) {
+                if (texture) {
+                    draw_ticks[(__bridge const void*)texture] = scheduler.CurrentTick();
+                }
+            }
+        }
     }
     current = targets;
     width = framebuffer->Width();
@@ -1083,7 +1091,24 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
                 destinationBytesPerImage:row * rect_height];
         }
     }
-    runtime->scheduler.Finish();
+    if (SlowScope::Enabled()) {
+        // Why a download waits: drawn to in the command buffer being recorded, or before.
+        const u64 drawn = runtime->render_manager.LastDrawTick(Texture(TextureKind::Base));
+        const u64 drawn_scaled = runtime->render_manager.LastDrawTick(Texture());
+        const u64 now = runtime->scheduler.CurrentTick();
+        const u64 gpu = runtime->scheduler.GpuTick();
+        const auto start = std::chrono::steady_clock::now();
+        runtime->scheduler.Finish();
+        LOG_INFO(Render,
+                 "Metal: download {}x{} level {} waited {:.1f} ms; drawn in tick {} (scaled {}), "
+                 "now {}, GPU done {}",
+                 rect_width, rect_height, download.texture_level,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                     .count(),
+                 drawn, drawn_scaled, now, gpu);
+    } else {
+        runtime->scheduler.Finish();
+    }
     if (traits.has_stencil) {
         // Back to interleaved D24S8, as Vulkan's depth_to_buffer shader writes it.
         u8* const data = staging.mapped.data();
