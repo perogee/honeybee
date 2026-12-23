@@ -1145,8 +1145,9 @@ id<MTLRenderPipelineState> PipelineCache::BuildNow(MTLRenderPipelineDescriptor* 
     return state;
 }
 
-void PipelineCache::QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_t start) {
-    if (!queen) {
+void PipelineCache::QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_t start,
+                                  bool urgent) {
+    if (!queen || urgent) {
         dispatch_async(BackgroundQueue(), start);
         return;
     }
@@ -1425,7 +1426,7 @@ void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey&
                                                      shared->petal_bases.emplace_back(base_hash,
                                                                                       state);
                                                    }];
-                    });
+                    }, prewarming.contains(hash));
                 }
             }
             return;
@@ -1497,7 +1498,7 @@ void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* des
                                        std::scoped_lock lock{shared->mutex};
                                        shared->pipelines.emplace_back(hash, state);
                                      }];
-    });
+    }, prewarming.contains(hash));
 }
 
 bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,

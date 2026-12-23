@@ -350,7 +350,9 @@ private:
     static u64 QueenId(u32 kind, u64 hash) {
         return hash ^ (u64{kind} * 0x9E3779B97F4A7C15ULL);
     }
-    void QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_t start);
+    /// urgent: straight to Metal, outside the queue (the startup set: the game's first draws need
+    /// it, and nothing else is waiting yet).
+    void QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_t start, bool urgent = false);
     void QueenDone(u32 kind, u64 hash);
     void QueenPump();
     double QueenScore(const QueenJob& job) const;
