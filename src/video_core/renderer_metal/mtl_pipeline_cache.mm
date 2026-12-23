@@ -418,7 +418,12 @@ void PipelineCache::CollectFinished() {
     }
     for (auto& [hash, state] : built) {
         pipelines.insert_or_assign(hash, Pipeline{state, false});
-        prewarming.erase(hash);
+        if (prewarming.erase(hash) && rest_prewarmed && prewarming.empty()) {
+            LOG_INFO(Render, "Metal: other targets' ubershader pipelines ready after {:.0f} ms",
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                               created)
+                         .count());
+        }
     }
     const auto interpreter = vertex_shaders.find(InterpreterHash);
     const bool have_interpreter =
@@ -456,9 +461,7 @@ void PipelineCache::Prewarm(const PipelineKey& key, u32 index) {
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     if (!pipelines.contains(hash)) {
         pipelines.emplace(hash, Pipeline{nil, true});
-        if (!rest_prewarmed) {
-            prewarming.insert(hash);
-        }
+        prewarming.insert(hash);
         BuildInBackground(hash, Describe(ubershaders[index], key));
     }
 }
@@ -471,16 +474,17 @@ void PipelineCache::PrewarmUberRest(u32 index, u64 vs_hash) {
     key.fs_hash = UberHashBase + index;
     key.write_mask = 0xF;
     key.vs_hash = vs_hash;
-    if (index % 2 == 1 && index != 1) {
-        // Self-blending (there's a color target), no depth: 16-bit and RGB8 targets, as for
-        // effects drawn into textures. Index 1 is General with a depth output.
+    if (index > 1) {
+        // 16-bit and RGB8 color targets without depth, as for effects drawn into textures, with
+        // and without self-blending. Indices 0 and 1 are General with a depth output.
         for (const auto color : {VideoCore::PixelFormat::RGB8, VideoCore::PixelFormat::RGB5A1,
                                  VideoCore::PixelFormat::RGB565, VideoCore::PixelFormat::RGBA4}) {
             key.color = color;
             key.depth = VideoCore::PixelFormat::Invalid;
             Prewarm(key, index);
         }
-    } else if (index % 2 == 0) {
+    }
+    if (index % 2 == 0) {
         // Depth alone (no color target, so no self-blending).
         key.color = VideoCore::PixelFormat::Invalid;
         key.depth = VideoCore::PixelFormat::D24S8;
