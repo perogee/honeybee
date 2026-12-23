@@ -833,14 +833,16 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
     using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
     textures.fill(nil);
 
-    Surface& null_surface = res_cache.GetSurface(VideoCore::NULL_SURFACE_ID);
+    // Not a reference to the surface: getting a texture's surface can add surfaces, which moves
+    // them all.
+    id<MTLTexture> null_texture = res_cache.GetSurface(VideoCore::NULL_SURFACE_ID).Texture();
     id<MTLSamplerState> null_sampler = res_cache.GetSampler(VideoCore::NULL_SAMPLER_ID).Handle();
     id<MTLTexture> color_attachment = framebuffer->Attachment(SurfaceType::Color);
 
     const auto pica_textures = regs.texturing.GetTextures();
     for (u32 index = 0; index < pica_textures.size(); ++index) {
         const auto& texture = pica_textures[index];
-        textures[index] = null_surface.Texture();
+        textures[index] = null_texture;
         samplers[index] = null_sampler;
         if (!texture.enabled) {
             continue;
