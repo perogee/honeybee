@@ -684,8 +684,18 @@ bool RasterizerMetal::Draw(bool accelerate) {
     [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRG];
     [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
     if (pipeline_cache.UsingUbershader()) {
-        VideoCore::Bump(VideoCore::g_perf_counters.uber_draws);
         const auto& uber = pipeline_cache.UberConfig();
+        auto& counters = VideoCore::g_perf_counters;
+        VideoCore::Bump(counters.uber_draws);
+        if (uber.light[0][0] != 0) {
+            VideoCore::Bump(counters.uber_lit_draws);
+        }
+        if (uber.tex[3] != 0) {
+            VideoCore::Bump(counters.uber_fog_draws);
+        }
+        if ((uber.tex2[3] & 8) != 0 && uber.tex2[2] != 0) {
+            VideoCore::Bump(counters.uber_proctex_draws);
+        }
         [encoder setFragmentBytes:&uber length:sizeof(uber) atIndex:Binding::UberConfig];
         const auto lights = SlotLights(fs_data, uber);
         [encoder setFragmentBytes:lights.data() length:sizeof(lights) atIndex:Binding::UberLights];

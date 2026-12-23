@@ -220,6 +220,9 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* log = std::getenv("HONEYBEE_METAL_UBER_LOG"); log && *log == '1') {
         uber_log = true;
     }
+    if (const char* order = std::getenv("HONEYBEE_METAL_VS_ORDER"); order && *order == '0') {
+        defer_vertex = false;
+    }
     if (const char* bloom = std::getenv("HONEYBEE_METAL_BLOOM"); bloom && *bloom == '0') {
         use_bloom = false; // Every configuration compiles its own source
     }
@@ -382,6 +385,9 @@ void PipelineCache::CollectFinished() {
         if (finished->shaders.empty() && finished->pipelines.empty() &&
             finished->ubershaders.empty() && finished->vertex_shaders.empty() &&
             finished->bloom_libraries.empty()) {
+            if (!deferred_vertex.empty()) {
+                StartDeferredVertex(); // (Those waiting a second by now)
+            }
             return;
         }
         shaders.swap(finished->shaders);
@@ -396,6 +402,13 @@ void PipelineCache::CollectFinished() {
     // Each background compile gives one shader back.
     compiles_in_flight -=
         std::min<std::size_t>(compiles_in_flight, shaders.size() + vertex.size());
+    fragment_jobs -= std::min(fragment_jobs, shaders.size());
+    for (const auto& entry : built) {
+        if (!prewarming.contains(entry.first) && !rest_in_flight.contains(entry.first) &&
+            draw_pipeline_jobs > 0) {
+            --draw_pipeline_jobs;
+        }
+    }
     if (!startup_logged && std::ranges::all_of(ubershaders, [](id f) { return f != nil; }) &&
         std::ranges::all_of(bloom_libraries, [](id l) { return l != nil; }) &&
         vertex_shaders[InterpreterHash].function) {
@@ -482,6 +495,9 @@ void PipelineCache::CollectFinished() {
     if (!rest_queue.empty()) {
         PumpUberRest();
     }
+    if (!deferred_vertex.empty()) {
+        StartDeferredVertex();
+    }
 }
 
 void PipelineCache::Prewarm(const PipelineKey& key, u32 index) {
@@ -539,6 +555,28 @@ void PipelineCache::QueueUberRest() {
     }
     rest_total = rest_queue.size();
     PumpUberRest();
+}
+
+bool PipelineCache::InterpreterReady() const {
+    const auto it = vertex_shaders.find(InterpreterHash);
+    return it != vertex_shaders.end() && it->second.function;
+}
+
+void PipelineCache::StartDeferredVertex() {
+    const auto now = std::chrono::steady_clock::now();
+    const bool all = fragment_jobs == 0 && draw_pipeline_jobs == 0;
+    std::size_t started = 0;
+    while (!deferred_vertex.empty() &&
+           (all || now - deferred_vertex.front().since >= std::chrono::seconds{1})) {
+        const DeferredVertex& vertex = deferred_vertex.front();
+        CompileInBackground(vertex.hash, vertex.source, true);
+        deferred_vertex.pop_front();
+        ++started;
+    }
+    if (started && SlowScope::Enabled()) {
+        LOG_INFO(Render, "Metal: {} vertex shaders start ({})", started,
+                 all ? "draws' shaders ready" : "waited a second");
+    }
 }
 
 void PipelineCache::PumpUberRest() {
@@ -622,6 +660,9 @@ void PipelineCache::LogReady(Started& started, u64 hash, const char* what) {
 
 void PipelineCache::CompileInBackground(u64 hash, const std::string& source, bool vertex) {
     ++compiles_in_flight;
+    if (!vertex) {
+        ++fragment_jobs;
+    }
     if (SlowScope::Enabled()) {
         (vertex ? started_vs : started_fs).insert_or_assign(hash, std::chrono::steady_clock::now());
     }
@@ -709,7 +750,12 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
             shader.failed = true;
         } else if (async_shaders) {
             shader.compiling = true;
-            CompileInBackground(hash, source, true);
+            if (defer_vertex && (fragment_jobs > 0 || draw_pipeline_jobs > 0) &&
+                InterpreterReady()) {
+                deferred_vertex.push_back({hash, source, std::chrono::steady_clock::now()});
+            } else {
+                CompileInBackground(hash, source, true);
+            }
         } else {
             shader.function = Compile(source, "vs_main");
             shader.failed = shader.function == nil;
@@ -804,6 +850,7 @@ void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shade
                                            id<MTLLibrary> library) {
     VideoCore::Bump(VideoCore::g_perf_counters.bloom_shaders);
     ++compiles_in_flight;
+    ++fragment_jobs;
     if (SlowScope::Enabled()) {
         started_fs.insert_or_assign(hash, std::chrono::steady_clock::now());
     }
@@ -896,6 +943,9 @@ id<MTLRenderPipelineState> PipelineCache::BuildNow(MTLRenderPipelineDescriptor* 
 }
 
 void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc) {
+    if (!prewarming.contains(hash) && !rest_in_flight.contains(hash)) {
+        ++draw_pipeline_jobs;
+    }
     if (SlowScope::Enabled()) {
         started_pipelines.insert_or_assign(hash, std::chrono::steady_clock::now());
     }
@@ -1104,7 +1154,10 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     } else if (shader.failed) {
         return nil;
     }
-    if (shader.uber_compatible) {
+    // With its own vertex shader but not yet its own pipeline: the interpreter's pipelines, made
+    // already, rather than ubershader pipelines for this vertex shader, made only to be replaced.
+    const bool own_vertex = key.vs_hash != 0 && key.vs_hash != InterpreterHash;
+    if (shader.uber_compatible && !(own_vertex && defer_vertex && InterpreterReady())) {
         if (id<MTLRenderPipelineState> state = GetUberPipeline(key, wait)) {
             using_ubershader = true;
             uber_config = shader.uber;

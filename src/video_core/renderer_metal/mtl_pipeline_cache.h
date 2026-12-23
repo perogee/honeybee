@@ -294,6 +294,21 @@ private:
     std::unordered_set<u64> rest_in_flight;
     std::size_t rest_total = 0;
     std::size_t compiles_in_flight = 0; ///< Shaders compiling or specializing in the background
+    /// A scene's new draws first: their fragment shaders and pipelines end ubershader draws (4x
+    /// the GPU time of their own shaders, 1/4 of a new scene's first frames). Its new vertex
+    /// programs, which the interpreter runs meanwhile at less cost, compile after those (or after
+    /// a second at most). HONEYBEE_METAL_VS_ORDER=0: all at once, as before.
+    bool defer_vertex = true;
+    std::size_t fragment_jobs = 0;      ///< Fragment shaders compiling or specializing
+    std::size_t draw_pipeline_jobs = 0; ///< Pipelines being made for draws (not prewarming)
+    struct DeferredVertex {
+        u64 hash;
+        std::string source;
+        std::chrono::steady_clock::time_point since;
+    };
+    std::deque<DeferredVertex> deferred_vertex;
+    bool InterpreterReady() const;
+    void StartDeferredVertex();
     bool async_shaders = false; ///< Vertex shaders compile in the background
     std::array<id<MTLFunction>, NumUberFunctions> ubershaders;
     /// Bloom: the ubershader with its configuration in function constants, by variant (without
