@@ -104,6 +104,8 @@ public:
                              id<MTLTexture> color, const VideoCore::TextureCopy& copy);
 
 private:
+    /// The pipelines below for every format a game can draw to.
+    void PrebuildPipelines();
     id<MTLRenderPipelineState> ColorBlitPipeline(MTLPixelFormat format);
     id<MTLRenderPipelineState> DepthBlitPipeline(MTLPixelFormat format);
     id<MTLRenderPipelineState> ClearPipeline(MTLPixelFormat format, bool is_depth);

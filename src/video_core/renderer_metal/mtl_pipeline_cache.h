@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -273,12 +274,17 @@ private:
 
     /// Starts the pipelines most draws will want with an ubershader and a vertex shader.
     void PrewarmUber(u32 index, u64 vs_hash);
-    /// Then the targets fewer draws use: other color formats, and depth alone. Each pipeline
-    /// takes Metal 70-220 ms to make, which a draw that needs it would otherwise wait for.
-    void PrewarmUberRest(u32 index, u64 vs_hash);
+    /// Then the targets fewer draws use: other color formats, with and without depth, and depth
+    /// alone. Each pipeline takes Metal 70-220 ms to make, which a draw that needs it would
+    /// otherwise wait for; they're made a few at a time (PumpUberRest).
+    void QueueUberRest();
+    void PumpUberRest();
     void Prewarm(const PipelineKey& key, u32 index);
     std::unordered_set<u64> prewarming; ///< The first ones, until they're made
     bool rest_prewarmed = false;
+    std::deque<std::pair<PipelineKey, u32>> rest_queue; ///< Key, ubershader index
+    std::unordered_set<u64> rest_in_flight;
+    std::size_t rest_total = 0;
     bool async_shaders = false; ///< Vertex shaders compile in the background
     std::array<id<MTLFunction>, NumUberFunctions> ubershaders;
     /// Bloom: the ubershader with its configuration in function constants, by variant (without

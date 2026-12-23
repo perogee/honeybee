@@ -418,8 +418,10 @@ void PipelineCache::CollectFinished() {
     }
     for (auto& [hash, state] : built) {
         pipelines.insert_or_assign(hash, Pipeline{state, false});
-        if (prewarming.erase(hash) && rest_prewarmed && prewarming.empty()) {
-            LOG_INFO(Render, "Metal: other targets' ubershader pipelines ready after {:.0f} ms",
+        prewarming.erase(hash);
+        if (rest_in_flight.erase(hash) && rest_in_flight.empty() && rest_queue.empty()) {
+            LOG_INFO(Render, "Metal: {} more ubershader pipelines ready after {:.0f} ms",
+                     rest_total,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                created)
                          .count());
@@ -448,12 +450,10 @@ void PipelineCache::CollectFinished() {
     }
     if (interpreter_prewarmed && !rest_prewarmed && prewarming.empty() && startup_logged) {
         rest_prewarmed = true;
-        for (u32 index = 0; index < NumUberFunctions; ++index) {
-            if (ubershaders[index]) {
-                PrewarmUberRest(index, 0);
-                PrewarmUberRest(index, InterpreterHash);
-            }
-        }
+        QueueUberRest();
+    }
+    if (!rest_queue.empty() && rest_in_flight.size() < 2) {
+        PumpUberRest();
     }
 }
 
@@ -462,33 +462,73 @@ void PipelineCache::Prewarm(const PipelineKey& key, u32 index) {
     if (!pipelines.contains(hash)) {
         pipelines.emplace(hash, Pipeline{nil, true});
         prewarming.insert(hash);
+        // (The first ones all at once: nothing draws before they're ready.)
         BuildInBackground(hash, Describe(ubershaders[index], key));
     }
 }
 
-void PipelineCache::PrewarmUberRest(u32 index, u64 vs_hash) {
-    if (index == ShadowUbershader) {
-        return;
-    }
-    PipelineKey key{};
-    key.fs_hash = UberHashBase + index;
-    key.write_mask = 0xF;
-    key.vs_hash = vs_hash;
-    if (index > 1) {
-        // 16-bit and RGB8 color targets without depth, as for effects drawn into textures, with
-        // and without self-blending. Indices 0 and 1 are General with a depth output.
-        for (const auto color : {VideoCore::PixelFormat::RGB8, VideoCore::PixelFormat::RGB5A1,
-                                 VideoCore::PixelFormat::RGB565, VideoCore::PixelFormat::RGBA4}) {
-            key.color = color;
-            key.depth = VideoCore::PixelFormat::Invalid;
-            Prewarm(key, index);
+void PipelineCache::QueueUberRest() {
+    // Most likely first: RGB565 (whole scenes, effects), depth alone, then the rarer formats; the
+    // smaller variants before General. Trivial (CPU) and interpreter vertices for each.
+    using VideoCore::PixelFormat;
+    struct Target {
+        PixelFormat color, depth;
+    };
+    static constexpr std::array<Target, 9> targets{{
+        {PixelFormat::RGB565, PixelFormat::Invalid},
+        {PixelFormat::RGB565, PixelFormat::D24S8},
+        {PixelFormat::Invalid, PixelFormat::D24S8},
+        {PixelFormat::RGBA4, PixelFormat::Invalid},
+        {PixelFormat::RGB5A1, PixelFormat::Invalid},
+        {PixelFormat::RGB8, PixelFormat::Invalid},
+        {PixelFormat::RGBA4, PixelFormat::D24S8},
+        {PixelFormat::RGB5A1, PixelFormat::D24S8},
+        {PixelFormat::RGB8, PixelFormat::D24S8},
+    }};
+    static constexpr std::array<u32, 12> indices{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1};
+    for (const Target& target : targets) {
+        for (const u32 index : indices) {
+            const bool color = target.color != PixelFormat::Invalid;
+            const bool depth = target.depth != PixelFormat::Invalid;
+            // Self-blending (odd) needs a color target; General with a depth output (0, 1) a
+            // depth buffer.
+            if ((index % 2 == 1 && !color) || (index < 2 && !depth) || !ubershaders[index]) {
+                continue;
+            }
+            for (const u64 vs_hash : {u64{0}, InterpreterHash}) {
+                PipelineKey key{};
+                key.fs_hash = UberHashBase + index;
+                key.write_mask = 0xF;
+                key.vs_hash = vs_hash;
+                key.color = target.color;
+                key.depth = target.depth;
+                const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+                if (!pipelines.contains(hash)) {
+                    pipelines.emplace(hash, Pipeline{nil, true});
+                    rest_queue.push_back({key, index});
+                }
+            }
         }
     }
-    if (index % 2 == 0) {
-        // Depth alone (no color target, so no self-blending).
-        key.color = VideoCore::PixelFormat::Invalid;
-        key.depth = VideoCore::PixelFormat::D24S8;
-        Prewarm(key, index);
+    rest_total = rest_queue.size();
+    PumpUberRest();
+}
+
+void PipelineCache::PumpUberRest() {
+    // A few at a time: a pipeline a draw needs now is made after the ones Metal already has.
+    constexpr std::size_t InFlight = 2;
+    while (rest_in_flight.size() < InFlight && !rest_queue.empty()) {
+        const auto [key, index] = rest_queue.front();
+        rest_queue.pop_front();
+        const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+        const auto it = pipelines.find(hash);
+        if (it != pipelines.end() && it->second.state) {
+            continue; // A draw needed it first.
+        }
+        rest_in_flight.insert(hash);
+        @autoreleasepool {
+            BuildInBackground(hash, Describe(ubershaders[index], key));
+        }
     }
 }
 

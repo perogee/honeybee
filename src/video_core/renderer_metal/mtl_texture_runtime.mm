@@ -289,6 +289,47 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
         id<MTLFunction> kernel = [library newFunctionWithName:@"d24s8_to_rgba8"];
         d24s8_to_rgba8 = [device.Get() newComputePipelineStateWithFunction:kernel error:&error];
     }
+    PrebuildPipelines();
+}
+
+void BlitHelper::PrebuildPipelines() {
+    // Made while the game loads: made at a draw or an upload, Metal's compiler may first finish
+    // the ubershader pipelines it's making in the background, hundreds of milliseconds.
+    using VideoCore::PixelFormat;
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<MTLPixelFormat> colors, depths;
+    const auto add = [](std::vector<MTLPixelFormat>& list, MTLPixelFormat format) {
+        if (format != MTLPixelFormatInvalid && std::ranges::find(list, format) == list.end()) {
+            list.push_back(format);
+        }
+    };
+    for (const auto format : {PixelFormat::RGBA8, PixelFormat::RGB8, PixelFormat::RGB5A1,
+                              PixelFormat::RGB565, PixelFormat::RGBA4}) {
+        add(colors, device.GetTraits(format).native);
+    }
+    for (const auto format : {PixelFormat::D16, PixelFormat::D24, PixelFormat::D24S8}) {
+        add(depths, device.GetTraits(format).native);
+    }
+    const auto has_stencil = [](MTLPixelFormat format) {
+        return format == MTLPixelFormatDepth32Float_Stencil8;
+    };
+    for (const MTLPixelFormat color : colors) {
+        ColorBlitPipeline(color);
+        ClearPipeline(color, false);
+        InPassClearPipeline(color, MTLPixelFormatInvalid, false, false);
+        for (const MTLPixelFormat depth : depths) {
+            InPassClearPipeline(color, depth, has_stencil(depth), false);
+            InPassClearPipeline(color, depth, has_stencil(depth), true);
+        }
+    }
+    for (const MTLPixelFormat depth : depths) {
+        DepthBlitPipeline(depth);
+        ClearPipeline(depth, true);
+        InPassClearPipeline(MTLPixelFormatInvalid, depth, has_stencil(depth), true);
+    }
+    LOG_INFO(Render, "Metal: {} helper pipelines made in {:.0f} ms", pipelines.size(),
+             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                 .count());
 }
 
 BlitHelper::~BlitHelper() {
