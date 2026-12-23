@@ -187,6 +187,16 @@ PipelineCache::PipelineCache(Device& device_)
         lut_filtered = true;
         uber_defines += "#define LUT_FILTERED\n";
     }
+    if (const char* texel = std::getenv("HONEYBEE_METAL_LUT_TEXEL");
+        texel && *texel == '1' && !lut_filtered) {
+        lut_texel = true;
+        uber_defines += "#define LUT_TEXEL\n";
+    }
+    if (const char* packed = std::getenv("HONEYBEE_METAL_LUT_PACKED");
+        packed && *packed == '1' && !lut_filtered && !lut_texel) {
+        lut_packed = true;
+        uber_defines += "#define LUT_PACKED\n";
+    }
     if (const char* light_half = std::getenv("HONEYBEE_METAL_LIGHT_HALF"); light_half && *light_half == '1') {
         uber_defines += "#define LIGHT_HALF\n";
     }

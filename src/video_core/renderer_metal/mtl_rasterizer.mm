@@ -97,17 +97,23 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
       texture_lf_buffer{device_, scheduler_, TextureBufferSize, "Lighting tables"} {
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
     scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) { bound_pass = ~0ULL; });
-    if (pipeline_cache.LutFiltered()) {
+    if (pipeline_cache.LutFiltered() || pipeline_cache.LutTexel() || pipeline_cache.LutPacked()) {
+        lut_texel = pipeline_cache.LutTexel();
+        lut_packed = pipeline_cache.LutPacked();
         @autoreleasepool {
+            const MTLPixelFormat format = lut_texel    ? MTLPixelFormatRG32Float
+                                          : lut_packed ? MTLPixelFormatR32Uint
+                                                       : MTLPixelFormatR16Unorm;
             MTLTextureDescriptor* desc = [MTLTextureDescriptor
-                texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm
+                texture2DDescriptorWithPixelFormat:format
                                              width:256
-                                            height:Pica::LightingRegs::NumLightingSampler * 2
+                                            height:Pica::LightingRegs::NumLightingSampler *
+                                                   (lut_texel || lut_packed ? 1 : 2)
                                          mipmapped:NO];
             desc.storageMode = MTLStorageModePrivate;
             desc.usage = MTLTextureUsageShaderRead;
             lut_texture = [device.Get() newTextureWithDescriptor:desc];
-            lut_texture.label = @"Lighting tables (filtered)";
+            lut_texture.label = lut_texel ? @"Lighting tables" : @"Lighting tables (filtered)";
         }
     }
 }
@@ -800,7 +806,7 @@ void RasterizerMetal::SyncAndUploadLUTsLF() {
     constexpr std::size_t max_size =
         sizeof(Common::Vec2f) * 256 * Pica::LightingRegs::NumLightingSampler +
         sizeof(Common::Vec2f) * 128 + // fog
-        sizeof(u16) * 512 * Pica::LightingRegs::NumLightingSampler; // filtered rows
+        sizeof(u16) * 512 * Pica::LightingRegs::NumLightingSampler; // filtered or packed rows
     std::array<std::pair<u32, u32>, Pica::LightingRegs::NumLightingSampler> rows; // offset, table
     u32 row_count = 0;
 
@@ -826,9 +832,20 @@ void RasterizerMetal::SyncAndUploadLUTsLF() {
         }
         fs_data.lighting_lut_offset[index / 4][index % 4] =
             static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
+        if (lut_texel) {
+            // The entries as they are: one texture row.
+            rows[row_count++] = {static_cast<u32>(offset + bytes_used), index};
+        }
         bytes_used += source_lut.size() * sizeof(Common::Vec2f);
 
-        if (lut_texture) {
+        if (lut_packed) {
+            u32* row = reinterpret_cast<u32*>(buffer + bytes_used);
+            for (u32 i = 0; i < 256; i++) {
+                row[i] = source_lut[i].raw & 0xFFFFFF;
+            }
+            rows[row_count++] = {static_cast<u32>(offset + bytes_used), index};
+            bytes_used += 256 * sizeof(u32);
+        } else if (lut_texture && !lut_texel) {
             u16* row = reinterpret_cast<u16*>(buffer + bytes_used);
             const auto unorm = [](float value) {
                 return static_cast<u16>(std::clamp(value, 0.0f, 1.0f) * 65535.0f + 0.5f);
@@ -856,16 +873,20 @@ void RasterizerMetal::SyncAndUploadLUTsLF() {
 
     if (row_count != 0) {
         id<MTLBlitCommandEncoder> blit = scheduler.BlitEncoder();
+        const u32 row_bytes = lut_texel    ? 256 * sizeof(Common::Vec2f)
+                              : lut_packed ? 256 * sizeof(u32)
+                                           : 256 * sizeof(u16);
+        const u32 height = lut_texel || lut_packed ? 1 : 2;
         for (u32 i = 0; i < row_count; ++i) {
             [blit copyFromBuffer:texture_lf_buffer.Handle()
                        sourceOffset:rows[i].first
-                  sourceBytesPerRow:256 * sizeof(u16)
-                sourceBytesPerImage:512 * sizeof(u16)
-                         sourceSize:MTLSizeMake(256, 2, 1)
+                  sourceBytesPerRow:row_bytes
+                sourceBytesPerImage:row_bytes * height
+                         sourceSize:MTLSizeMake(256, height, 1)
                           toTexture:lut_texture
                    destinationSlice:0
                    destinationLevel:0
-                  destinationOrigin:MTLOriginMake(0, rows[i].second * 2, 0)];
+                  destinationOrigin:MTLOriginMake(0, rows[i].second * height, 0)];
         }
     }
 }

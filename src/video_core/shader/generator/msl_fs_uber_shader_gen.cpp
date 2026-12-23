@@ -447,6 +447,70 @@ float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
 #endif
     return c.lut_tex.sample(lut_filter, float2(pos * 128.0 + 128.5, float(place * 2) + 1.5)).r;
 }
+#elif defined(LUT_PACKED)
+// HONEYBEE_METAL_LUT_PACKED=1: the 3DS's own 24-bit entries (12-bit value, 11-bit difference and
+// its sign) in a 32-bit integer texture, half the size; made into the same floats as the CPU's
+// division (value / 4095, difference / 2047): a multiply by the reciprocal and one fused
+// correction is exactly rounded for every entry (checked for all of them).
+int LutPlace(thread const Ctx& c, int sampler) {
+    return sampler;
+}
+
+float LutDivide(float x, float d, float r) {
+    float q = x * r;
+    return fma(fma(-q, d, x), r, q);
+}
+
+float LookupLightingLUT(thread const Ctx& c, int place, int index, float delta) {
+    uint raw = c.lut_tex.read(uint2(uint(index), uint(place))).r;
+#ifdef EXP_NO_LUT
+    return 0.5;
+#endif
+    float value = LutDivide(float(raw & 0xFFFu), 4095.0, as_type<float>(0x39800801u));
+    float diff = LutDivide(float((raw >> 12) & 0x7FFu), 2047.0, as_type<float>(0x3a001002u));
+    if ((raw & 0x800000u) != 0u) diff = -diff;
+    return value + diff * delta;
+}
+
+float LookupLightingLUTUnsigned(thread const Ctx& c, int place, float pos) {
+    int index = int(clamp(floor(pos * 256.0), 0.f, 255.f));
+    float delta = pos * 256.0 - float(index);
+    return LookupLightingLUT(c, place, index, delta);
+}
+
+float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
+    int index = int(clamp(floor(pos * 128.0), -128.f, 127.f));
+    float delta = pos * 128.0 - float(index);
+    if (index < 0) index += 256;
+    return LookupLightingLUT(c, place, index, delta);
+}
+#elif defined(LUT_TEXEL)
+// HONEYBEE_METAL_LUT_TEXEL=1: the same entries (value, difference) in a texture, one row per
+// table, read without filtering: exact, through the texture units instead of buffer loads.
+int LutPlace(thread const Ctx& c, int sampler) {
+    return sampler;
+}
+
+float LookupLightingLUT(thread const Ctx& c, int place, int index, float delta) {
+    vec2 entry = c.lut_tex.read(uint2(uint(index), uint(place))).rg;
+#ifdef EXP_NO_LUT
+    return 0.5;
+#endif
+    return entry.r + entry.g * delta;
+}
+
+float LookupLightingLUTUnsigned(thread const Ctx& c, int place, float pos) {
+    int index = int(clamp(floor(pos * 256.0), 0.f, 255.f));
+    float delta = pos * 256.0 - float(index);
+    return LookupLightingLUT(c, place, index, delta);
+}
+
+float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
+    int index = int(clamp(floor(pos * 128.0), -128.f, 127.f));
+    float delta = pos * 128.0 - float(index);
+    if (index < 0) index += 256;
+    return LookupLightingLUT(c, place, index, delta);
+}
 #else
 /// Where a lighting table starts in the table buffer.
 int LutPlace(thread const Ctx& c, int sampler) {
@@ -546,7 +610,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #define LIGHT_VEC(field) slot.field.xyz
 #define LIGHT_ATTEN_BIAS slot.atten.x
 #define LIGHT_ATTEN_SCALE slot.atten.y
-#ifdef LUT_FILTERED
+#ifdef LUT_TEX
 #define LIGHT_SP_PLACE (SAMPLER_SP + num)
 #define LIGHT_DA_PLACE (SAMPLER_DA + num)
 #else
@@ -1070,13 +1134,13 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , texture2d<uint, access::read_write> shadow_buffer
           [[texture(BINDING_SHADOW_BUFFER), raster_order_group(0)]]
 #endif
-#if defined(LUT_FILTERED) && !defined(UNLIT)
-    , texture2d<float> lut_tex [[texture(BINDING_LUT_TEXTURE)]]
+#if defined(LUT_TEX) && !defined(UNLIT)
+    , LUT_TEX_TYPE lut_tex [[texture(BINDING_LUT_TEXTURE)]]
 #endif
     ) {
     Ctx c;
     c.fs = &fs_data;
-#if defined(LUT_FILTERED) && !defined(UNLIT)
+#if defined(LUT_TEX) && !defined(UNLIT)
     c.lut_tex = lut_tex;
 #endif
 #ifndef USE_CONSTANTS
@@ -1324,6 +1388,9 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     std::string out;
     out.reserve(64 * 1024);
     out += Prelude;
+    out += "#if defined(LUT_FILTERED) || defined(LUT_TEXEL) || defined(LUT_PACKED)\n"
+           "#define LUT_TEX\n#endif\n#ifdef LUT_PACKED\n#define LUT_TEX_TYPE texture2d<uint>\n"
+           "#else\n#define LUT_TEX_TYPE texture2d<float>\n#endif\n";
     out += fmt::format("#define BINDING_FS_UNIFORMS {}\n#define BINDING_LUT_LF {}\n"
                        "#define BINDING_LUT_RG {}\n#define BINDING_LUT_RGBA {}\n"
                        "#define BINDING_UBER_CONFIG {}\n#define BINDING_UBER_LIGHTS {}\n"

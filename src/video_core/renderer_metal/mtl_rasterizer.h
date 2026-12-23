@@ -97,6 +97,8 @@ private:
     /// HONEYBEE_METAL_LUT_FILTERED=1: the lighting tables also in a texture, for the ubershaders
     /// and Bloom to read with the GPU's filtering. Two rows a table: unsigned, then signed order.
     id<MTLTexture> lut_texture;
+    bool lut_texel = false;  ///< lut_texture holds the exact entries (HONEYBEE_METAL_LUT_TEXEL=1)
+    bool lut_packed = false; ///< ... or the 3DS's own (HONEYBEE_METAL_LUT_PACKED=1)
 
     DrawState state{};
 

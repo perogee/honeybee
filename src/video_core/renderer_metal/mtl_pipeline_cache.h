@@ -174,6 +174,14 @@ public:
     bool LutFiltered() const {
         return lut_filtered;
     }
+    /// HONEYBEE_METAL_LUT_TEXEL=1: the same, exact: the entries unfiltered from a texture.
+    bool LutTexel() const {
+        return lut_texel;
+    }
+    /// HONEYBEE_METAL_LUT_PACKED=1: exact too, the 3DS's own 24-bit entries in an integer texture.
+    bool LutPacked() const {
+        return lut_packed;
+    }
 
     /// Whether GetPipeline gave the ubershader's pipeline, which needs UberConfig().
     bool UsingUbershader() const {
@@ -308,6 +316,8 @@ private:
     bool uber_log = false;     ///< HONEYBEE_METAL_UBER_LOG=1: logs each new ubershader draw setup
     bool timing_setups = false; ///< HONEYBEE_METAL_DRAW_TIMING=2: lit draws tagged by setup
     bool lut_filtered = false;
+    bool lut_texel = false;
+    bool lut_packed = false;
     std::unordered_set<u64> uber_logged;
     bool using_ubershader = false;
     u32 last_uber_index = 0;
