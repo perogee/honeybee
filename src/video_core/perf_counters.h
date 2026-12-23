@@ -198,6 +198,12 @@ struct PerfCounters {
     std::atomic<u64> swarm_tiled{0};
     std::atomic<u64> swarm_flushes{0};
     std::atomic<u64> swarm_snapshots{0};
+    std::atomic<u64> swarm_early_submits{0};
+    /// With HONEYBEE_METAL_LIGHT_STATS=1: lights of lit draws, those with no specular color, and
+    /// those with no color at all (what the shaders' zero skip leaves out).
+    std::atomic<u64> lit_lights{0};
+    std::atomic<u64> lit_lights_no_specular{0};
+    std::atomic<u64> lit_lights_dark{0};
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -302,6 +308,10 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(swarm_tiled);
     HONEYBEE_PERF_COUNTER(swarm_flushes);
     HONEYBEE_PERF_COUNTER(swarm_snapshots);
+    HONEYBEE_PERF_COUNTER(swarm_early_submits);
+    HONEYBEE_PERF_COUNTER(lit_lights);
+    HONEYBEE_PERF_COUNTER(lit_lights_no_specular);
+    HONEYBEE_PERF_COUNTER(lit_lights_dark);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }

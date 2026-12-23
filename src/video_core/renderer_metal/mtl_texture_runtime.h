@@ -151,6 +151,8 @@ public:
      * HONEYBEE_METAL_SWARM_TILE=1: a same-size copy out of the open pass's color target is done
      *   inside the pass, by a tile shader, without ending it.
      * HONEYBEE_METAL_SWARM_MERGE=1: depth-only draws stay in the open pass (RenderManager).
+     * HONEYBEE_METAL_SWARM_EARLY=1: after a copy into a texture that was read back to the CPU
+     *   before, the work so far goes to the GPU at once, so a readback that follows waits less.
      * HONEYBEE_METAL_SWARM_SNAPSHOT=1: any other copy out of the open pass's color target: a tile
      *   shader copies its pixels as they are into a scratch texture, inside the pass, and the copy
      *   itself (any size, filtered) is made from that later, like a waiting one.
@@ -163,6 +165,9 @@ public:
     }
     /// Whether a copy inside the open pass wrote the texture (a draw reading it ends the pass).
     bool TileWritten(id<MTLTexture> texture) const;
+    /// Early submit: a texture read back to the CPU, and a copy just written into one.
+    void MarkReadBack(id<MTLTexture> texture);
+    void AfterCopyInto(id<MTLTexture> texture);
 
     /// Fills a rectangle of a texture with a color, or a depth and stencil value.
     void Clear(id<MTLTexture> texture, u32 level, u32 slice, const Common::Rectangle<u32>& rect,
@@ -202,6 +207,8 @@ private:
     bool TileCopy(const PendingBlit& blit);
     bool Snapshot(const PendingBlit& blit);
     int swarm_snapshot = 0;
+    int swarm_early = 0;
+    std::unordered_set<const void*> read_back; ///< Textures read back to the CPU before
     std::vector<id<MTLTexture>> scratch_free;     ///< Snapshot textures not in use
     std::unordered_set<const void*> scratch_all; ///< Every snapshot texture
     bool Touches(id<MTLTexture> texture) const;

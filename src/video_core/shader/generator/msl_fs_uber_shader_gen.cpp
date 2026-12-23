@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <fmt/format.h>
@@ -545,8 +546,8 @@ float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
 #endif // LUT_FILTERED
 
 #ifdef LIGHT_INPUT_MASK
-// Only the inputs the draw's tables use (measuring, HONEYBEE_METAL_UBER_DEFINES): bit n for input
-// n, from every table that's on (the same for all of the draw's pixels).
+// Only the inputs the draw's tables use: bit n for input n, from every table that's on (the same
+// for all of the draw's pixels).
 int LightingInputMask(thread const Ctx& c) {
     int mask = 0;
     for (int t = 0; t < 7; ++t) {
@@ -683,6 +684,32 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         clamp_highlights = sign(dot_product);
     }
 
+#ifndef LIGHT_NO_FRESNEL
+    if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
+        float value = TABLE(LUT_FR, SAMPLER_FR);
+        if (u_light[1].w != 0) {
+            diffuse_sum.a = value;
+        }
+        if (u_light[2].x != 0) {
+            specular_sum.a = value;
+        }
+    }
+#endif
+
+#if defined(LIGHT_SKIP_ZERO) && !defined(EXP_NO_SPEC)
+    // Zero colors make a part add exactly nothing: its table reads are left out.
+    const bool has_specular = any(LIGHT_VEC(specular_0) != vec3(0.0)) ||
+                              any(LIGHT_VEC(specular_1) != vec3(0.0));
+    const bool has_diffuse = any(LIGHT_VEC(diffuse) != vec3(0.0)) ||
+                             any(LIGHT_VEC(ambient) != vec3(0.0));
+    if (!has_specular && !has_diffuse) {
+        return;
+    }
+#else
+    const bool has_specular = true;
+    const bool has_diffuse = true;
+#endif
+
     float spot_atten = 1.0;
 #ifdef EXP_NO_ATTEN
     flags &= ~3;
@@ -703,56 +730,6 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         geo_factor = geo_factor == 0.0 ? 0.0 : min(dot_product / geo_factor, 1.0);
     }
 
-    float d0_lut_value = 1.0;
-#ifndef EXP_NO_SPEC
-    if (u_lut[LUT_D0].x != 0) {
-        d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
-    }
-    vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
-    if ((flags & 4) != 0) {
-        specular_0 *= geo_factor;
-    }
-
-    // Branches, not selects: a select may do both sides' table reads.
-    refl_value.r = 1.0;
-    if (u_lut[LUT_RR].x != 0) {
-        refl_value.r = TABLE(LUT_RR, SAMPLER_RR);
-    }
-    refl_value.g = refl_value.r;
-    refl_value.b = refl_value.r;
-#ifndef LIGHT_NO_RGB // (Only the red table there, which stands for all three)
-    if (u_lut[LUT_RG].x != 0) {
-        refl_value.g = TABLE(LUT_RG, SAMPLER_RG);
-    }
-    if (u_lut[LUT_RB].x != 0) {
-        refl_value.b = TABLE(LUT_RB, SAMPLER_RB);
-    }
-#endif
-
-    float d1_lut_value = 1.0;
-    if (u_lut[LUT_D1].x != 0) {
-        d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
-    }
-    vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
-    if ((flags & 8) != 0) {
-        specular_1 *= geo_factor;
-    }
-#else
-    vec3 specular_0 = vec3(0.0), specular_1 = vec3(0.0);
-#endif
-
-#ifndef LIGHT_NO_FRESNEL
-    if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
-        float value = TABLE(LUT_FR, SAMPLER_FR);
-        if (u_light[1].w != 0) {
-            diffuse_sum.a = value;
-        }
-        if (u_light[2].x != 0) {
-            specular_sum.a = value;
-        }
-    }
-#endif
-
 #ifndef LIGHT_NO_SHADOW // (Shadow is 1 there)
     bool shadow_enable = (flags & 16) != 0;
     vec3 shadow_primary = (u_light[2].z != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
@@ -762,10 +739,50 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     const vec3 shadow_secondary = vec3(1.0);
 #endif
 
-    diffuse_sum.rgb += ((LIGHT_VEC(diffuse) * dot_product * shadow_primary) +
-                        LIGHT_VEC(ambient)) * dist_atten * spot_atten;
-    specular_sum.rgb += (specular_0 + specular_1) * clamp_highlights * dist_atten *
-                        spot_atten * shadow_secondary;
+    if (has_diffuse) {
+        diffuse_sum.rgb += ((LIGHT_VEC(diffuse) * dot_product * shadow_primary) +
+                            LIGHT_VEC(ambient)) * dist_atten * spot_atten;
+    }
+
+#ifndef EXP_NO_SPEC
+    if (has_specular) {
+        float d0_lut_value = 1.0;
+        if (u_lut[LUT_D0].x != 0) {
+            d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
+        }
+        vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
+        if ((flags & 4) != 0) {
+            specular_0 *= geo_factor;
+        }
+
+        // Branches, not selects: a select may do both sides' table reads.
+        refl_value.r = 1.0;
+        if (u_lut[LUT_RR].x != 0) {
+            refl_value.r = TABLE(LUT_RR, SAMPLER_RR);
+        }
+        refl_value.g = refl_value.r;
+        refl_value.b = refl_value.r;
+#ifndef LIGHT_NO_RGB // (Only the red table there, which stands for all three)
+        if (u_lut[LUT_RG].x != 0) {
+            refl_value.g = TABLE(LUT_RG, SAMPLER_RG);
+        }
+        if (u_lut[LUT_RB].x != 0) {
+            refl_value.b = TABLE(LUT_RB, SAMPLER_RB);
+        }
+#endif
+
+        float d1_lut_value = 1.0;
+        if (u_lut[LUT_D1].x != 0) {
+            d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
+        }
+        vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
+        if ((flags & 8) != 0) {
+            specular_1 *= geo_factor;
+        }
+        specular_sum.rgb += (specular_0 + specular_1) * clamp_highlights * dist_atten *
+                            spot_atten * shadow_secondary;
+    }
+#endif
 #undef LIGHT_VEC
 #undef LIGHT_ATTEN_BIAS
 #undef LIGHT_ATTEN_SCALE
@@ -1541,6 +1558,24 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     }
     if (simple_combiners) {
         out += "#define SIMPLE_COMBINERS\n#define NO_DOT3\n";
+    }
+    // Lighting works out only the table inputs the draw's tables use; HONEYBEE_METAL_LIGHT_INPUT_MASK=0
+    // leaves it out (the prebuilt libraries then don't match, and compile at startup).
+    static const bool input_mask = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_LIGHT_INPUT_MASK");
+        return !(value && *value == '0');
+    }();
+    if (input_mask) {
+        out += "#define LIGHT_INPUT_MASK\n";
+    }
+    // A light's table reads are left out where its colors make them count for nothing (zero
+    // times a table value adds zero); HONEYBEE_METAL_LIGHT_SKIP=0 leaves that out.
+    static const bool light_skip = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_LIGHT_SKIP");
+        return !(value && *value == '0');
+    }();
+    if (light_skip) {
+        out += "#define LIGHT_SKIP_ZERO\n";
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";

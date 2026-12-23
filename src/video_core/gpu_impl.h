@@ -82,7 +82,11 @@ struct GPU::Impl {
     // Last, so it stops before anything its work uses goes away.
     // HONEYBEE_PICA_THREAD=1 turns the thread on, HONEYBEE_PICA_LATE=1 runs it a frame late.
     std::unique_ptr<PicaThread> pica_thread =
-        std::make_unique<PicaThread>(std::getenv("HONEYBEE_PICA_THREAD") != nullptr,
+        // On unless HONEYBEE_PICA_THREAD=0.
+        std::make_unique<PicaThread>([] {
+                                         const char* value = std::getenv("HONEYBEE_PICA_THREAD");
+                                         return !(value && *value == '0');
+                                     }(),
                                      std::getenv("HONEYBEE_PICA_LATE") != nullptr);
 
     explicit Impl(Core::System& system, Frontend::EmuWindow& emu_window,

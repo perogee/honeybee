@@ -317,9 +317,13 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
     swarm_defer = swarm_switch("HONEYBEE_METAL_SWARM_DEFER");
     swarm_tile = swarm_switch("HONEYBEE_METAL_SWARM_TILE");
     swarm_snapshot = swarm_switch("HONEYBEE_METAL_SWARM_SNAPSHOT");
+    swarm_early = swarm_switch("HONEYBEE_METAL_SWARM_EARLY");
     if (swarm_skip || swarm_defer || swarm_tile) {
         LOG_INFO(Render, "Metal: Swarm on (skip {}, wait {}, in the pass {}, snapshots {})",
                  swarm_skip, swarm_defer, swarm_tile, swarm_snapshot);
+    }
+    if (swarm_early) {
+        LOG_INFO(Render, "Metal: Swarm sends the work early before readbacks");
     }
     if (swarm_defer || swarm_snapshot) {
         render_manager.before_new_pass = [this] {
@@ -750,6 +754,32 @@ kernel void tile_copy(imageblock<TileColor, imageblock_layout_implicit> block,
     return true;
 }
 
+void BlitHelper::MarkReadBack(id<MTLTexture> texture) {
+    if (swarm_early && texture) {
+        while (texture.parentTexture) {
+            texture = texture.parentTexture;
+        }
+        if (read_back.size() > 1024) {
+            read_back.clear();
+        }
+        read_back.insert((__bridge const void*)texture);
+    }
+}
+
+void BlitHelper::AfterCopyInto(id<MTLTexture> texture) {
+    if (!swarm_early || read_back.empty() || !texture) {
+        return;
+    }
+    while (texture.parentTexture) {
+        texture = texture.parentTexture;
+    }
+    if (read_back.contains((__bridge const void*)texture)) {
+        render_manager.EndRendering();
+        scheduler.Flush(); // The GPU starts on it while the CPU goes on
+        VideoCore::Bump(VideoCore::g_perf_counters.swarm_early_submits);
+    }
+}
+
 bool BlitHelper::Snapshot(const PendingBlit& blit) {
     if (tile_failed || !render_manager.Open()) {
         return false;
@@ -928,6 +958,7 @@ void BlitHelper::Execute(const PendingBlit& blit) {
     if (!scratch_all.empty() && scratch_all.contains((__bridge const void*)source)) {
         scratch_free.push_back(source); // Free again once the copy from it is encoded
     }
+    AfterCopyInto(dest);
     if (swarm_skip) {
         if (blits_done.size() > 4096) {
             blits_done.clear();
@@ -1174,6 +1205,7 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
                 destinationOrigin:MTLOriginMake(copy.dst_offset.x, copy.dst_offset.y, 0)];
         }
     }
+    blit_helper.AfterCopyInto(dest.Texture());
     return true;
 }
 
@@ -1428,6 +1460,8 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
     Scheduler& scheduler = runtime->scheduler;
     // Copies waiting to write this surface go first: they count as writes for the cache.
     runtime->blit_helper.FlushIfTouches(Texture(TextureKind::Base), Texture());
+    runtime->blit_helper.MarkReadBack(Texture(TextureKind::Base));
+    runtime->blit_helper.MarkReadBack(Texture());
     const std::array<u32, 6> key = {download.texture_level, download.texture_rect.left,
                                     download.texture_rect.bottom, download.texture_rect.right,
                                     download.texture_rect.top, static_cast<u32>(staging.size)};

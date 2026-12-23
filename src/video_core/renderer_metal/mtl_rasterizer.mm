@@ -563,6 +563,27 @@ bool RasterizerMetal::Draw(bool accelerate) {
         fs_config.framebuffer.no_depth_output.Assign(1);
     }
     pipeline_cache.UseFragmentShader(fs_config);
+    static const bool light_stats = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_LIGHT_STATS");
+        return value && *value == '1';
+    }();
+    if (light_stats && fs_config.lighting.enable) {
+        const auto& lighting = regs.lighting;
+        const auto zero = [](const Pica::LightingRegs::LightColor& color) {
+            return color.r == 0 && color.g == 0 && color.b == 0;
+        };
+        for (u32 i = 0; i <= lighting.max_light_index; ++i) {
+            const auto& light = lighting.light[lighting.light_enable.GetNum(i)];
+            const bool no_specular = zero(light.specular_0) && zero(light.specular_1);
+            VideoCore::Bump(counters.lit_lights);
+            if (no_specular) {
+                VideoCore::Bump(counters.lit_lights_no_specular);
+                if (zero(light.diffuse) && zero(light.ambient)) {
+                    VideoCore::Bump(counters.lit_lights_dark);
+                }
+            }
+        }
+    }
 
     SyncAndUploadLUTs();
     SyncAndUploadLUTsLF();
