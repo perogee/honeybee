@@ -448,6 +448,7 @@ id<MTLRenderPipelineState> BlitHelper::InPassClearPipeline(MTLPixelFormat color,
 void BlitHelper::DrawClear(id<MTLRenderCommandEncoder> encoder, MTLPixelFormat color_format,
                            MTLPixelFormat depth_format, bool pass_stencil, u32 pass_width,
                            u32 pass_height, u32 width, u32 height, const Scheduler::Clear& clear) {
+    SlowScope slow{"BlitHelper::DrawClear"};
     const Common::Rectangle<u32> rect =
         clear.whole ? Common::Rectangle<u32>{0, 0, width, height}
                     : Common::Rectangle<u32>{clear.rect[0], clear.rect[1], clear.rect[2],
@@ -491,6 +492,7 @@ void BlitHelper::DrawClear(id<MTLRenderCommandEncoder> encoder, MTLPixelFormat c
 void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
                       const Common::Rectangle<u32>& src_rect, id<MTLTexture> dest, u32 dst_level,
                       u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear) {
+    SlowScope slow{"BlitHelper::Blit"};
     render_manager.EndRendering();
     @autoreleasepool {
         const MTLPixelFormat format = dest.pixelFormat;
@@ -564,6 +566,7 @@ void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
 void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
                        const Common::Rectangle<u32>& rect, const VideoCore::ClearValue& value,
                        bool is_depth, bool has_stencil) {
+    SlowScope slow{"BlitHelper::Clear"};
     @autoreleasepool {
         const u32 width = std::max<u32>(static_cast<u32>(texture.width) >> level, 1);
         const u32 height = std::max<u32>(static_cast<u32>(texture.height) >> level, 1);
@@ -1096,6 +1099,7 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
 }
 
 void Surface::ScaleUp(u32 new_scale) {
+    SlowScope slow{"Surface::ScaleUp"};
     if (res_scale == new_scale || new_scale == 1) {
         return;
     }
@@ -1123,6 +1127,7 @@ u32 Surface::GetInternalBytesPerPixel() const {
 }
 
 void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
+    SlowScope slow{"Surface::BlitScale"};
     id<MTLTexture> source = Texture(up_scale ? TextureKind::Base : TextureKind::Scaled);
     id<MTLTexture> dest = Texture(up_scale ? TextureKind::Scaled : TextureKind::Base);
     if (!source || !dest) {

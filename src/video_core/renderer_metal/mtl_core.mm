@@ -268,6 +268,7 @@ Scheduler::~Scheduler() {
 }
 
 id<MTLCommandBuffer> Scheduler::CommandBuffer() {
+    SlowScope slow{"Scheduler::CommandBuffer"};
     if (!command_buffer) {
         @autoreleasepool {
             command_buffer = [device.Queue() commandBuffer];
@@ -436,6 +437,7 @@ id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder(Where where) {
 }
 
 id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass, Where where) {
+    SlowScope slow{"Scheduler::BeginRender"};
     VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
     End("new targets", where);
     if (pass_log) {

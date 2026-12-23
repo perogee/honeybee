@@ -51,11 +51,17 @@ inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
         (index & 1) != 0, false, depth_output, index == ShadowUbershader);
 }
 
-/// Bloom's libraries: one per variant, configuration in function constants, no self-blending.
+/// Bloom's libraries: one per variant, configuration in function constants, no self-blending;
+/// then General with a depth output (W-buffer and gas fog).
+constexpr u32 NumBloomLibraries = NumVariants + 1;
+constexpr u32 BloomDepthLibrary = NumVariants;
+
 inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 variant) {
     using Pica::Shader::Generator::GLSL::UberVariant;
+    const bool depth_output = variant == BloomDepthLibrary;
     return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-        profile, static_cast<UberVariant>(variant), false, true, false);
+        profile, depth_output ? UberVariant::General : static_cast<UberVariant>(variant), false,
+        true, depth_output);
 }
 
 struct Library {
@@ -72,7 +78,7 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
     for (u32 i = 0; i < NumUbershaders; ++i) {
         out.push_back({"uber_" + std::to_string(i), Ubershader(profile, i)});
     }
-    for (u32 v = 0; v < NumVariants; ++v) {
+    for (u32 v = 0; v < NumBloomLibraries; ++v) {
         out.push_back({"bloom_" + std::to_string(v), BloomLibrary(profile, v)});
     }
     return out;

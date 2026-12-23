@@ -285,11 +285,12 @@ private:
     std::deque<std::pair<PipelineKey, u32>> rest_queue; ///< Key, ubershader index
     std::unordered_set<u64> rest_in_flight;
     std::size_t rest_total = 0;
+    std::size_t compiles_in_flight = 0; ///< Shaders compiling or specializing in the background
     bool async_shaders = false; ///< Vertex shaders compile in the background
     std::array<id<MTLFunction>, NumUberFunctions> ubershaders;
     /// Bloom: the ubershader with its configuration in function constants, by variant (without
     /// self-blending). A configuration's own shader is this specialized, not compiled.
-    std::array<id<MTLLibrary>, NumUbershaders / 2> bloom_libraries;
+    std::array<id<MTLLibrary>, Libraries::NumBloomLibraries> bloom_libraries;
     bool use_bloom = true;
     bool startup_logged = false;
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();

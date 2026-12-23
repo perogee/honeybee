@@ -294,7 +294,7 @@ id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* na
 
 void PipelineCache::StartUbershaders() {
     using Pica::Shader::Generator::GLSL::UberVariant;
-    for (u32 variant = 0; variant < NumUbershaders / 2 && use_bloom; ++variant) {
+    for (u32 variant = 0; variant < Libraries::NumBloomLibraries && use_bloom; ++variant) {
         const std::string source = uber_defines + Libraries::BloomLibrary(profile, variant);
         if (id<MTLLibrary> library = Prebuilt(fmt::format("bloom_{}", variant), source)) {
             std::scoped_lock lock{finished->mutex};
@@ -383,6 +383,9 @@ void PipelineCache::CollectFinished() {
     for (auto& [variant, library] : libraries) {
         bloom_libraries[variant] = library;
     }
+    // Each background compile gives one shader back.
+    compiles_in_flight -=
+        std::min<std::size_t>(compiles_in_flight, shaders.size() + vertex.size());
     if (!startup_logged && std::ranges::all_of(ubershaders, [](id f) { return f != nil; }) &&
         std::ranges::all_of(bloom_libraries, [](id l) { return l != nil; }) &&
         vertex_shaders[InterpreterHash].function) {
@@ -452,7 +455,7 @@ void PipelineCache::CollectFinished() {
         rest_prewarmed = true;
         QueueUberRest();
     }
-    if (!rest_queue.empty() && rest_in_flight.size() < 2) {
+    if (!rest_queue.empty()) {
         PumpUberRest();
     }
 }
@@ -516,8 +519,10 @@ void PipelineCache::QueueUberRest() {
 
 void PipelineCache::PumpUberRest() {
     // A few at a time: a pipeline a draw needs now is made after the ones Metal already has.
+    // None while the game's own shaders compile: those end ubershader draws, which cost far more
+    // GPU time.
     constexpr std::size_t InFlight = 2;
-    while (rest_in_flight.size() < InFlight && !rest_queue.empty()) {
+    while (compiles_in_flight == 0 && rest_in_flight.size() < InFlight && !rest_queue.empty()) {
         const auto [key, index] = rest_queue.front();
         rest_queue.pop_front();
         const u64 hash = Common::ComputeHash64(&key, sizeof(key));
@@ -543,13 +548,21 @@ void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
         Prewarm(key, index);
         return;
     }
-    for (const auto depth : {VideoCore::PixelFormat::D24S8, VideoCore::PixelFormat::Invalid}) {
+    // And RGB565 without depth, which games draw effects into right as they start (Luigi's
+    // Mansion and MGS3D waited 100-400 ms for these).
+    struct Target {
+        VideoCore::PixelFormat color, depth;
+    };
+    for (const auto [color, depth] :
+         {Target{VideoCore::PixelFormat::RGBA8, VideoCore::PixelFormat::D24S8},
+          Target{VideoCore::PixelFormat::RGBA8, VideoCore::PixelFormat::Invalid},
+          Target{VideoCore::PixelFormat::RGB565, VideoCore::PixelFormat::Invalid}}) {
         if (index < 2 && depth == VideoCore::PixelFormat::Invalid) {
             continue; // General with a depth output: never used without a depth buffer
         }
         PipelineKey key{};
         key.fs_hash = UberHashBase + index;
-        key.color = VideoCore::PixelFormat::RGBA8;
+        key.color = color;
         key.depth = depth;
         key.write_mask = 0xF;
         key.vs_hash = vs_hash;
@@ -569,6 +582,7 @@ const Pica::Shader::Generator::PicaVSConfig* PipelineCache::UseVertexInterpreter
 }
 
 void PipelineCache::CompileInBackground(u64 hash, const std::string& source, bool vertex) {
+    ++compiles_in_flight;
     std::shared_ptr<Finished> shared = finished;
     @autoreleasepool {
         id<MTLDevice> dev = device.Get();
@@ -719,13 +733,14 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 shader.compiling = true;
                 const auto variant = Pica::Shader::Generator::GLSL::GetUberVariant(
                     shader.uber, profile, false);
-                id<MTLLibrary> library = bloom_libraries[static_cast<u32>(variant)];
                 const bool general_depth =
                     variant == Pica::Shader::Generator::GLSL::UberVariant::General &&
                     NeedsDepthOutput(shader.uber) && !config.framebuffer.no_depth_output;
+                id<MTLLibrary> library =
+                    bloom_libraries[general_depth ? Libraries::BloomDepthLibrary
+                                                  : static_cast<u32>(variant)];
                 // Bloom's libraries have no shadow rendering.
-                if (library && !shader.reads_destination && !general_depth &&
-                    !config.framebuffer.shadow_rendering) {
+                if (library && !shader.reads_destination && !config.framebuffer.shadow_rendering) {
                     shader.bloom = true;
                     SpecializeInBackground(hash, shader, library);
                 } else {
@@ -746,6 +761,7 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
 void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shader,
                                            id<MTLLibrary> library) {
     VideoCore::Bump(VideoCore::g_perf_counters.bloom_shaders);
+    ++compiles_in_flight;
     std::array<u32, sizeof(shader.uber) / sizeof(u32)> words{};
     std::memcpy(words.data(), &shader.uber, sizeof(shader.uber));
     std::shared_ptr<Finished> shared = finished;
