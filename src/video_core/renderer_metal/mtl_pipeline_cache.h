@@ -271,7 +271,7 @@ private:
     void CompileInBackground(u64 hash, const std::string& source, bool vertex = false);
     MTLRenderPipelineDescriptor* Describe(id<MTLFunction> fragment, const PipelineKey& key);
     id<MTLRenderPipelineState> BuildNow(MTLRenderPipelineDescriptor* desc);
-    void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc);
+    void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc, u64 owner = 0);
     /// A draw's pipeline in the background (Petal's way when it's on); it arrives like
     /// BuildInBackground's.
     void Build(u64 hash, id<MTLFunction> fragment, const PipelineKey& key);
@@ -304,6 +304,34 @@ private:
     /// HONEYBEE_METAL_LEAN_LIGHTING=1: lit draws without bump/tangent maps, shadow or fresnel
     /// (most of them) use lean lit ubershaders and Bloom libraries without that code.
     bool lean_lighting = false;
+    /**
+     * Queen (HONEYBEE_METAL_QUEEN=1): background compiles and pipeline builds wait in one queue and
+     * go to Metal a few at a time (HONEYBEE_METAL_QUEEN_LIMIT, default 8), the one worth the most
+     * GPU time first: a lit configuration the ubershader draws often before an unlit one, before
+     * a vertex program the interpreter covers, before prewarming. Otherwise each goes to Metal the
+     * moment a draw asks, in Metal's order.
+     */
+    bool queen = false;
+    std::size_t queen_limit = 8;
+    enum QueenKind : u32 { QueenFragment, QueenVertex, QueenPipeline, QueenPetalBase };
+    struct QueenJob {
+        u32 kind;
+        u64 hash;
+        u64 owner; ///< The fragment shader (or vertex program) it serves; 0 if none
+        dispatch_block_t start;
+        std::chrono::steady_clock::time_point since;
+    };
+    std::vector<QueenJob> queen_queue;
+    std::unordered_set<u64> queen_running;
+    std::unordered_map<u64, u32> queen_draws;    ///< Ubershader draws by fragment shader
+    std::unordered_map<u64, u32> queen_vs_draws; ///< Interpreter draws by vertex program
+    static u64 QueenId(u32 kind, u64 hash) {
+        return hash ^ (u64{kind} * 0x9E3779B97F4A7C15ULL);
+    }
+    void QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_t start);
+    void QueenDone(u32 kind, u64 hash);
+    void QueenPump();
+    double QueenScore(const QueenJob& job) const;
     bool jelly = false;
     bool jelly_inputs = false; ///< HONEYBEE_METAL_JELLY_INPUTS=1: only the inputs it reads
     bool jelly_select = false; ///< HONEYBEE_METAL_JELLY_SELECT=1: registers out of memory

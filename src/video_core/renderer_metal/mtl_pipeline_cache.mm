@@ -251,6 +251,13 @@ PipelineCache::PipelineCache(Device& device_)
         LOG_INFO(Render, "Metal: Jelly on (inputs it reads only: {}, registers by switch: {})",
                  jelly_inputs, jelly_select);
     }
+    if (const char* value = std::getenv("HONEYBEE_METAL_QUEEN"); value && *value == '1') {
+        queen = true;
+        if (const char* limit = std::getenv("HONEYBEE_METAL_QUEEN_LIMIT")) {
+            queen_limit = static_cast<std::size_t>(std::clamp(std::atoi(limit), 1, 64));
+        }
+        LOG_INFO(Render, "Metal: Queen on ({} at a time)", queen_limit);
+    }
     if (const char* value = std::getenv("HONEYBEE_METAL_LEAN_LIGHTING"); value && *value == '1') {
         lean_lighting = true;
         LOG_INFO(Render, "Metal: lean lit ubershaders on");
@@ -504,6 +511,20 @@ void PipelineCache::CollectFinished() {
     }
     for (const FunctionSource& source : new_sources) {
         Register(source.function, source.library, source.name, source.constants);
+    }
+    if (queen) {
+        for (const auto& entry : shaders) {
+            QueenDone(QueenFragment, entry.first);
+        }
+        for (const auto& entry : vertex) {
+            QueenDone(QueenVertex, entry.first);
+        }
+        for (const auto& entry : built) {
+            QueenDone(QueenPipeline, entry.first);
+        }
+        for (const auto& entry : bases) {
+            QueenDone(QueenPetalBase, entry.first);
+        }
     }
     for (auto& [base_hash, state] : bases) {
         const auto it = petal_bases.find(base_hash);
@@ -785,6 +806,9 @@ const Pica::Shader::Generator::PicaVSConfig* PipelineCache::UseVertexInterpreter
     }
     current_vs = InterpreterHash;
     current_layout = 0;
+    if (queen) {
+        ++queen_vs_draws[vs_config->Hash()];
+    }
     return &*vs_config;
 }
 
@@ -816,7 +840,7 @@ void PipelineCache::CompileInBackground(u64 hash, const std::string& source, boo
         id<MTLDevice> dev = device.Get();
         NSString* text = @(source.c_str());
         MTLCompileOptions* options = CompileOptions();
-        dispatch_async(BackgroundQueue(), ^{
+        QueenDispatch(vertex ? QueenVertex : QueenFragment, hash, hash, ^{
           [dev newLibraryWithSource:text
                                    options:options
                          completionHandler:^(id<MTLLibrary> library, NSError* error) {
@@ -1029,7 +1053,7 @@ void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shade
         MTLFunctionDescriptor* desc = [MTLFunctionDescriptor functionDescriptor];
         desc.name = @"fs_uber";
         desc.constantValues = values;
-        dispatch_async(BackgroundQueue(), ^{
+        QueenDispatch(QueenFragment, hash, hash, ^{
           [library newFunctionWithDescriptor:desc
                          completionHandler:^(id<MTLFunction> function, NSError* error) {
                            if (!function) {
@@ -1107,6 +1131,74 @@ id<MTLRenderPipelineState> PipelineCache::BuildNow(MTLRenderPipelineDescriptor* 
         LOG_ERROR(Render, "Metal: pipeline failed: {}", error.localizedDescription.UTF8String);
     }
     return state;
+}
+
+void PipelineCache::QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_t start) {
+    if (!queen) {
+        dispatch_async(BackgroundQueue(), start);
+        return;
+    }
+    queen_queue.push_back({kind, hash, owner, start, std::chrono::steady_clock::now()});
+    QueenPump();
+}
+
+void PipelineCache::QueenDone(u32 kind, u64 hash) {
+    if (queen && queen_running.erase(QueenId(kind, hash))) {
+        QueenPump();
+    }
+}
+
+double PipelineCache::QueenScore(const QueenJob& job) const {
+    // Waiting raises a job slowly, so nothing waits forever.
+    const double age = std::chrono::duration<double>(std::chrono::steady_clock::now() - job.since)
+                           .count() *
+                       100.0;
+    if ((job.kind == QueenPipeline || job.kind == QueenPetalBase) &&
+        (prewarming.contains(job.hash) || rest_in_flight.contains(job.hash))) {
+        return 1.0 + age; // Prewarming: nothing draws with it yet
+    }
+    if (job.kind == QueenVertex) {
+        const auto it = queen_vs_draws.find(job.owner);
+        return 300.0 * (1.0 + (it != queen_vs_draws.end() ? it->second : 0)) + age;
+    }
+    if (job.owner >= UberHashBase && job.owner < UberHashBase + 0x100) {
+        return 1500.0 + age; // An ubershader's pipeline: ends blending in the shader
+    }
+    const auto shader = fragment_shaders.find(job.owner);
+    const bool lit = shader != fragment_shaders.end() && shader->second.config.lighting.enable;
+    const auto draws = queen_draws.find(job.owner);
+    return 1000.0 * (lit ? 4.0 : 1.0) * (1.0 + (draws != queen_draws.end() ? draws->second : 0)) +
+           age;
+}
+
+void PipelineCache::QueenPump() {
+    static constexpr std::array<const char*, 4> names{"fragment shader", "vertex shader",
+                                                      "pipeline", "Petal pipeline"};
+    while (queen_running.size() < queen_limit && !queen_queue.empty()) {
+        std::size_t best = 0;
+        double best_score = -1.0;
+        for (std::size_t i = 0; i < queen_queue.size(); ++i) {
+            const double score = QueenScore(queen_queue[i]);
+            if (score > best_score) {
+                best = i;
+                best_score = score;
+            }
+        }
+        QueenJob job = std::move(queen_queue[best]);
+        queen_queue[best] = std::move(queen_queue.back());
+        queen_queue.pop_back();
+        queen_running.insert(QueenId(job.kind, job.hash));
+        if (SlowScope::Enabled()) {
+            LOG_INFO(Render, "Queen: starts {} {:016x} (score {:.0f}, waited {:.0f} ms, {} queued, "
+                             "{} running)",
+                     names[job.kind], job.hash, best_score,
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                               job.since)
+                         .count(),
+                     queen_queue.size(), queen_running.size());
+        }
+        dispatch_async(BackgroundQueue(), job.start);
+    }
 }
 
 void PipelineCache::CountDrawPipeline(u64 hash) {
@@ -1227,7 +1319,8 @@ void PipelineCache::PetalSpecialize(const PetalBase& base, const PetalWaiter& wa
 
 void PipelineCache::PetalFallback(const PetalWaiter& waiter) {
     @autoreleasepool {
-        BuildInBackground(waiter.hash, Describe(LegacyFunction(waiter.fragment), waiter.key));
+        BuildInBackground(waiter.hash, Describe(LegacyFunction(waiter.fragment), waiter.key),
+                          waiter.key.fs_hash);
     }
 }
 
@@ -1291,7 +1384,7 @@ void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey&
                     base.desc = desc;
                     std::shared_ptr<Finished> shared = finished;
                     id<MTL4Compiler> compiler = NextPetalCompiler();
-                    dispatch_async(BackgroundQueue(), ^{
+                    QueenDispatch(QueenPetalBase, base_hash, key.fs_hash, ^{
                       [compiler newRenderPipelineStateWithDescriptor:desc
                                                  compilerTaskOptions:nil
                                                    completionHandler:^(
@@ -1316,7 +1409,7 @@ void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey&
         }
     }
     @autoreleasepool {
-        BuildInBackground(hash, Describe(LegacyFunction(fragment), key));
+        BuildInBackground(hash, Describe(LegacyFunction(fragment), key), key.fs_hash);
     }
 }
 
@@ -1366,10 +1459,10 @@ id<MTLRenderPipelineState> PipelineCache::BuildNowFor(id<MTLFunction> fragment,
     }
 }
 
-void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc) {
+void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc, u64 owner) {
     std::shared_ptr<Finished> shared = finished;
     id<MTLDevice> dev = device.Get();
-    dispatch_async(BackgroundQueue(), ^{
+    QueenDispatch(QueenPipeline, hash, owner, ^{
       [dev newRenderPipelineStateWithDescriptor:desc
                                      completionHandler:^(id<MTLRenderPipelineState> state,
                                                          NSError* error) {
@@ -1583,6 +1676,9 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     if (shader.uber_compatible && !(own_vertex && defer_vertex && InterpreterReady())) {
         if (id<MTLRenderPipelineState> state = GetUberPipeline(key, wait)) {
             using_ubershader = true;
+            if (queen) {
+                ++queen_draws[current_hash];
+            }
             uber_config = shader.uber;
             uber_config.fb2[2] = self_blend_state;
             return state;
