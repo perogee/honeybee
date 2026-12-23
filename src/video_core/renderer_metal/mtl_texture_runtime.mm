@@ -146,7 +146,7 @@ MTLTextureUsage UsageFor(const FormatTraits& traits, PixelFormat format) {
 
 RenderManager::RenderManager(Scheduler& scheduler_) : scheduler{scheduler_} {
     scheduler.SetOnEndRender([this] { open = false; });
-    if (const char* value = std::getenv("HONEYBEE_METAL_SWARM_MERGE"); value && *value == '1') {
+    if (const char* value = std::getenv("HONEYBEE_METAL_SWARM_MERGE"); !(value && *value == '0')) {
         merge_depth = true;
         LOG_INFO(Render, "Metal: Swarm keeps depth-only draws in the open pass");
     }
@@ -311,7 +311,7 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
     : device{device_}, scheduler{scheduler_}, render_manager{render_manager_} {
     const auto swarm_switch = [](const char* name) {
         const char* value = std::getenv(name);
-        return value && *value ? std::atoi(value) : 0;
+        return value && *value ? std::atoi(value) : 1;
     };
     swarm_skip = swarm_switch("HONEYBEE_METAL_SWARM_SKIP");
     swarm_defer = swarm_switch("HONEYBEE_METAL_SWARM_DEFER");
@@ -1455,7 +1455,7 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
     // any difference: a write the counts missed).
     static const int cache_mode = [] {
         const char* value = std::getenv("HONEYBEE_METAL_DOWNLOAD_CACHE");
-        return value && *value ? std::atoi(value) : 0;
+        return value && *value ? std::atoi(value) : 1;
     }();
     Scheduler& scheduler = runtime->scheduler;
     // Copies waiting to write this surface go first: they count as writes for the cache.

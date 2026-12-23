@@ -34,10 +34,11 @@ public:
                         Scheduler::Where where = Scheduler::Where::current());
 
     /**
-     * HONEYBEE_METAL_SWARM_MERGE=1: a draw to a depth buffer alone, when the open pass draws to
-     * that depth buffer and a color target of the same size, stays in the open pass with color
-     * writes off (its pipeline is made for the pass's color format), instead of a pass of its
-     * own. Each switch between the two otherwise stores and loads both targets in full.
+     * Swarm merge (HONEYBEE_METAL_SWARM_MERGE=0 turns it off): a draw to a depth buffer alone,
+     * when the open pass draws to that depth buffer and a color target of the same size, stays in
+     * the open pass with color writes off (its pipeline is made for the pass's color format),
+     * instead of a pass of its own. Each switch between the two otherwise stores and loads both
+     * targets in full.
      * Decide before choosing the pipeline; then BeginRendering(framebuffer, true).
      */
     bool MergesDepthOnly(const Framebuffer* framebuffer) const;
@@ -143,17 +144,18 @@ public:
               Scheduler::Where where = Scheduler::Where::current());
 
     /**
-     * Swarm, for the copies above, so they break the open pass as seldom as they can:
-     * HONEYBEE_METAL_SWARM_SKIP=1: a copy whose source and destination nothing wrote to since it
+     * Swarm, for the copies above, so they break the open pass as seldom as they can. All on by
+     * default; =0 turns one off:
+     * HONEYBEE_METAL_SWARM_SKIP: a copy whose source and destination nothing wrote to since it
      *   last ran is left out (the destination holds its result already).
-     * HONEYBEE_METAL_SWARM_DEFER=1: copies wait until something uses their textures, or a new pass
+     * HONEYBEE_METAL_SWARM_DEFER: copies wait until something uses their textures, or a new pass
      *   begins anyway, and then go out in order.
-     * HONEYBEE_METAL_SWARM_TILE=1: a same-size copy out of the open pass's color target is done
+     * HONEYBEE_METAL_SWARM_TILE: a same-size copy out of the open pass's color target is done
      *   inside the pass, by a tile shader, without ending it.
-     * HONEYBEE_METAL_SWARM_MERGE=1: depth-only draws stay in the open pass (RenderManager).
-     * HONEYBEE_METAL_SWARM_EARLY=1: after a copy into a texture that was read back to the CPU
+     * HONEYBEE_METAL_SWARM_MERGE: depth-only draws stay in the open pass (RenderManager).
+     * HONEYBEE_METAL_SWARM_EARLY: after a copy into a texture that was read back to the CPU
      *   before, the work so far goes to the GPU at once, so a readback that follows waits less.
-     * HONEYBEE_METAL_SWARM_SNAPSHOT=1: any other copy out of the open pass's color target: a tile
+     * HONEYBEE_METAL_SWARM_SNAPSHOT: any other copy out of the open pass's color target: a tile
      *   shader copies its pixels as they are into a scratch texture, inside the pass, and the copy
      *   itself (any size, filtered) is made from that later, like a waiting one.
      */
