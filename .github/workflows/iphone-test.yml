@@ -133,6 +133,7 @@ jobs:
           mkdir -p out/Payload
           cp -R "$(find build/bin -name Honeybee.app -maxdepth 3 | head -1)" out/Payload/
           if [ -d "$RUNNER_TEMP/metal" ]; then cp -R "$RUNNER_TEMP/metal" out/Payload/Honeybee.app/metal; fi
+          if [ -d dist/metal_lists ]; then cp -R dist/metal_lists out/Payload/Honeybee.app/metal_lists; fi
           plutil -lint out/Payload/Honeybee.app/Info.plist
           codesign --force --sign - out/Payload/Honeybee.app
           ls -la out/Payload/Honeybee.app

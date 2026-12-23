@@ -394,6 +394,10 @@ private:
     void AddVertexShader(u64 hash, const std::string& source);
     u64 AddVertexLayout(const VertexLayout& layout);
     void BuildForeseen();
+    /// Queues a list's records; partial: fragment configurations and pipelines without a vertex
+    /// program only (a list from another build, or one shipped with the app). Returns how far the
+    /// whole records go.
+    std::size_t ReadList(const std::vector<u8>& data, bool partial, std::array<u32, 4>& counts);
     bool jelly = false;
     bool jelly_inputs = false; ///< HONEYBEE_METAL_JELLY_INPUTS=1: only the inputs it reads
     bool jelly_select = false; ///< HONEYBEE_METAL_JELLY_SELECT=1: registers out of memory

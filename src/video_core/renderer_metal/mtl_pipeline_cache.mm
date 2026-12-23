@@ -1319,35 +1319,27 @@ void PipelineCache::ListRecord(u8 type, const void* data, std::size_t size, cons
     std::fflush(game_list);
 }
 
-void PipelineCache::OpenGameList(u64 program_id) {
-    static const bool enabled = [] {
-        const char* value = std::getenv("HONEYBEE_METAL_GAME_LIST");
-        return value && *value == '1';
-    }();
-    if (!enabled || game_list || program_id == 0) {
-        return;
+namespace {
+
+/// A game list's header. A list from another build still gives its fragment configurations and
+/// pipelines without a vertex program (made from those at runtime): only the vertex programs'
+/// source is the build's own.
+struct GameListHeader {
+    char magic[4];
+    u32 version;
+    u64 config_hash;
+    u64 build_hash; ///< 0 in a list shipped with the app
+    u32 key_size;
+    u32 layout_size;
+
+    bool SameLayout(const GameListHeader& other) const {
+        return std::memcmp(magic, other.magic, 4) == 0 && version == other.version &&
+               config_hash == other.config_hash && key_size == other.key_size &&
+               layout_size == other.layout_size;
     }
-    const std::string dir = FileUtil::GetUserPath(FileUtil::UserPath::ShaderDir) + "metal_lists/";
-    FileUtil::CreateFullPath(dir);
-    const std::string path = fmt::format("{}{:016X}.list", dir, program_id);
-    // The file is only good for the same build and settings that made it.
-    struct Header {
-        char magic[4];
-        u32 version;
-        u64 config_hash;
-        u64 build_hash;
-        u32 key_size;
-        u32 layout_size;
-    };
-    const u64 settings = Common::ComputeHash64(fs_defines.data(), fs_defines.size()) ^
-                         (u64{profile.enable_accurate_mul} << 1) ^ (u64{use_ubershaders} << 2);
-    const Header header{{'H', 'B', 'G', 'L'},
-                        1,
-                        Pica::Shader::FSConfig::StructHash(),
-                        Common::ComputeHash64(Common::g_scm_rev, std::strlen(Common::g_scm_rev)) ^
-                            settings,
-                        sizeof(PipelineKey),
-                        sizeof(VertexLayout)};
+};
+
+std::vector<u8> ReadWholeFile(const std::string& path) {
     std::vector<u8> data;
     if (std::FILE* in = std::fopen(path.c_str(), "rb")) {
         std::fseek(in, 0, SEEK_END);
@@ -1356,70 +1348,155 @@ void PipelineCache::OpenGameList(u64 program_id) {
         data.resize(std::fread(data.data(), 1, data.size(), in));
         std::fclose(in);
     }
-    const bool usable =
-        data.size() >= sizeof(Header) && std::memcmp(data.data(), &header, sizeof(Header)) == 0;
-    u32 counts[4]{};
-    std::size_t good = sizeof(Header);
-    if (usable) {
-        game_list_loading = true;
-        std::size_t at = sizeof(Header);
-        while (at + 5 <= data.size()) {
-            const u8 type = data[at];
-            u32 size;
-            std::memcpy(&size, &data[at + 1], 4);
-            const u8* body = &data[at + 5];
-            if (at + 5 + size > data.size()) {
-                break; // Cut short when the app stopped
+    return data;
+}
+
+} // Anonymous namespace
+
+std::size_t PipelineCache::ReadList(const std::vector<u8>& data, bool partial,
+                                    std::array<u32, 4>& counts) {
+    game_list_loading = true;
+    std::size_t at = sizeof(GameListHeader);
+    std::size_t good = at;
+    while (at + 5 <= data.size()) {
+        const u8 type = data[at];
+        u32 size;
+        std::memcpy(&size, &data[at + 1], 4);
+        const u8* body = &data[at + 5];
+        if (at + 5 + size > data.size()) {
+            break; // Cut short when the app stopped
+        }
+        if (type == 'F' && size == sizeof(Pica::Shader::FSConfig)) {
+            alignas(Pica::Shader::FSConfig) std::array<u8, sizeof(Pica::Shader::FSConfig)> raw;
+            std::memcpy(raw.data(), body, size);
+            const auto& config = *reinterpret_cast<const Pica::Shader::FSConfig*>(raw.data());
+            const u64 hash = config.Hash();
+            if (!fragment_shaders.contains(hash)) {
+                AddFragmentShader(config, hash);
+                ++counts[0];
             }
-            if (type == 'F' && size == sizeof(Pica::Shader::FSConfig)) {
-                alignas(Pica::Shader::FSConfig) std::array<u8, sizeof(Pica::Shader::FSConfig)> raw;
-                std::memcpy(raw.data(), body, size);
-                const auto& config = *reinterpret_cast<const Pica::Shader::FSConfig*>(raw.data());
-                const u64 hash = config.Hash();
-                if (!fragment_shaders.contains(hash)) {
-                    AddFragmentShader(config, hash);
-                    ++counts[0];
-                }
-            } else if (type == 'V' && size > 8) {
+        } else if (type == 'V' && size > 8) {
+            if (!partial) {
                 u64 hash;
                 std::memcpy(&hash, body, 8);
-                AddVertexShader(hash, std::string(reinterpret_cast<const char*>(body + 8), size - 8));
+                AddVertexShader(hash,
+                                std::string(reinterpret_cast<const char*>(body + 8), size - 8));
                 ++counts[1];
-            } else if (type == 'L' && size == sizeof(VertexLayout)) {
+            }
+        } else if (type == 'L' && size == sizeof(VertexLayout)) {
+            if (!partial) {
                 VertexLayout layout;
                 std::memcpy(&layout, body, size);
                 AddVertexLayout(layout);
                 ++counts[2];
-            } else if (type == 'P' && size == sizeof(PipelineKey)) {
-                PipelineKey key;
-                std::memcpy(&key, body, size);
-                if (listed_pipelines.insert(Common::ComputeHash64(&key, sizeof(key))).second) {
-                    foreseen_pipelines.push_back(key);
-                    ++counts[3];
-                }
-            } else {
-                break;
             }
-            at += 5 + size;
-            good = at;
+        } else if (type == 'P' && size == sizeof(PipelineKey)) {
+            PipelineKey key;
+            std::memcpy(&key, body, size);
+            // A vertex program on the GPU has a layout; the interpreter and the CPU path don't.
+            if ((!partial || key.layout_hash == 0) &&
+                listed_pipelines.insert(Common::ComputeHash64(&key, sizeof(key))).second) {
+                foreseen_pipelines.push_back(key);
+                ++counts[3];
+            }
+        } else {
+            break;
         }
-        game_list_loading = false;
+        at += 5 + size;
+        good = at;
     }
-    // Written again from what was read (anything after a record cut short is dropped), or new.
+    game_list_loading = false;
+    return good;
+}
+
+void PipelineCache::OpenGameList(u64 program_id) {
+    static const bool enabled = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_GAME_LIST");
+        return value && *value == '1';
+    }();
+    // HONEYBEE_METAL_BUNDLED_LISTS=1: also the list shipped with the app for the game, if any
+    // (metal_lists in the app; tools/metal-lists/bundle.py makes one from a player's list).
+    static const bool bundled = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_BUNDLED_LISTS");
+        return value && *value == '1';
+    }();
+    if ((!enabled && !bundled) || game_list || program_id == 0) {
+        return;
+    }
+    const std::string name = fmt::format("{:016X}.list", program_id);
+    const u64 settings = Common::ComputeHash64(fs_defines.data(), fs_defines.size()) ^
+                         (u64{profile.enable_accurate_mul} << 1) ^ (u64{use_ubershaders} << 2);
+    const GameListHeader header{{'H', 'B', 'G', 'L'},
+                                1,
+                                Pica::Shader::FSConfig::StructHash(),
+                                Common::ComputeHash64(Common::g_scm_rev,
+                                                      std::strlen(Common::g_scm_rev)) ^
+                                    settings,
+                                sizeof(PipelineKey),
+                                sizeof(VertexLayout)};
+    const auto header_of = [](const std::vector<u8>& data) {
+        GameListHeader read{};
+        if (data.size() >= sizeof(GameListHeader)) {
+            std::memcpy(&read, data.data(), sizeof(read));
+        }
+        return read;
+    };
+    std::array<u32, 4> counts{};
+    if (bundled) {
+        std::string path;
+        @autoreleasepool {
+            path = [[[[NSBundle mainBundle].resourcePath
+                stringByAppendingPathComponent:@"metal_lists"]
+                stringByAppendingPathComponent:@(name.c_str())] UTF8String];
+        }
+        const std::vector<u8> data = ReadWholeFile(path);
+        if (!data.empty() && header_of(data).SameLayout(header)) {
+            ReadList(data, true, counts);
+            LOG_INFO(Render, "Metal: shipped list for {}: {} fragment shaders, {} pipelines",
+                     name, counts[0], counts[3]);
+        }
+    }
+    if (!enabled) {
+        return;
+    }
+    const std::string dir = FileUtil::GetUserPath(FileUtil::UserPath::ShaderDir) + "metal_lists/";
+    FileUtil::CreateFullPath(dir);
+    const std::string path = dir + name;
+    const std::vector<u8> data = ReadWholeFile(path);
+    const GameListHeader read = header_of(data);
+    const bool same_layout = read.SameLayout(header);
+    const bool same_build = same_layout && read.build_hash == header.build_hash;
+    counts = {};
+    std::size_t good = sizeof(GameListHeader);
+    if (same_layout) {
+        good = ReadList(data, !same_build, counts);
+    }
+    // Written again from what was read (anything after a record cut short is dropped; from
+    // another build, only the records that still hold), or new.
     game_list = std::fopen(path.c_str(), "wb");
     if (game_list) {
-        if (usable) {
-            std::fwrite(data.data(), 1, good, game_list);
-        } else {
-            std::fwrite(&header, sizeof(header), 1, game_list);
+        std::fwrite(&header, sizeof(header), 1, game_list);
+        if (same_build) {
+            std::fwrite(data.data() + sizeof(header), 1, good - sizeof(header), game_list);
         }
         std::fflush(game_list);
+        if (same_layout && !same_build) {
+            // What was kept goes back in, as this build's.
+            for (const auto& [hash, shader] : fragment_shaders) {
+                if (foreseen.contains(hash)) {
+                    ListRecord('F', &shader.config, sizeof(shader.config));
+                }
+            }
+            for (const PipelineKey& key : foreseen_pipelines) {
+                ListRecord('P', &key, sizeof(key));
+            }
+        }
     }
     LOG_INFO(Render,
-             "Metal: game list {:016X}: {} fragment shaders, {} vertex programs, {} layouts, "
+             "Metal: game list {}: {} fragment shaders, {} vertex programs, {} layouts, "
              "{} pipelines to build ahead{}",
-             program_id, counts[0], counts[1], counts[2], counts[3],
-             usable || data.empty() ? "" : " (old list dropped)");
+             name, counts[0], counts[1], counts[2], counts[3],
+             same_build || data.empty() ? "" : " (from another build: shaders and pipelines only)");
 }
 
 void PipelineCache::BuildForeseen() {
