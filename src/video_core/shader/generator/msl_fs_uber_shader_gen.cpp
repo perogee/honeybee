@@ -547,10 +547,12 @@ void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
     l.l_n = dot(l.light_vector, l.normal);
     l.l_s = dot(l.light_vector, l.spot_dir);
     l.t_h = 0.0;
+#ifndef SIMPLE_LIGHTING // (No tangent frame there)
     if (u_light[1].z == LIGHTING_CONFIG7) {
         LV3 half_angle_proj = l.half_direction - l.normal * dot(l.normal, l.half_direction);
         l.t_h = dot(half_angle_proj, l.tangent);
     }
+#endif
 }
 
 float LightingLutInput(thread const Ctx& c, thread const Lv& l, int input_type) {
@@ -701,6 +703,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     vec3 specular_0 = vec3(0.0), specular_1 = vec3(0.0);
 #endif
 
+#ifndef SIMPLE_LIGHTING // (No fresnel table and no shadow there: shadow is 1)
     if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
         float value = TABLE(LUT_FR, SAMPLER_FR);
         if (u_light[1].w != 0) {
@@ -714,6 +717,10 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     bool shadow_enable = (flags & 16) != 0;
     vec3 shadow_primary = (u_light[2].z != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
     vec3 shadow_secondary = (u_light[2].w != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
+#else
+    const vec3 shadow_primary = vec3(1.0);
+    const vec3 shadow_secondary = vec3(1.0);
+#endif
 
     diffuse_sum.rgb += ((LIGHT_VEC(diffuse) * dot_product * shadow_primary) +
                         LIGHT_VEC(ambient)) * dist_atten * spot_atten;
@@ -738,10 +745,10 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     l.spot_dir = LV3(0.0);
     l.half_direction = LV3(0.0);
 
-    int bump_mode = u_light[0].z;
-    int bump_selector = u_light[0].w;
     vec3 surface_normal = vec3(0.0, 0.0, 1.0);
     vec3 surface_tangent = vec3(1.0, 0.0, 0.0);
+#ifndef SIMPLE_LIGHTING // (No bump or tangent map there)
+    int bump_mode = u_light[0].z;
     if (bump_mode == 1) {
         surface_normal = 2.0 * bump_texel.rgb - 1.0;
         if (u_light[1].x != 0) {
@@ -752,20 +759,27 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     } else if (bump_mode == 2) {
         surface_tangent = 2.0 * bump_texel.rgb - 1.0;
     }
+#endif
 
     // As the specialized shaders: the quaternions of the triangle's corners, corrected from the
     // pixel's place in it.
     vec4 normalized_normquat = normalize(CorrectQuaternion(normquat, c.m_bary));
     l.normal = LV3(quaternion_rotate(normalized_normquat, surface_normal));
+#ifndef SIMPLE_LIGHTING
     l.tangent = LV3(quaternion_rotate(normalized_normquat, surface_tangent));
+#else
+    l.tangent = LV3(0.0);
+#endif
 
     vec4 shadow = vec4(1.0);
+#ifndef SIMPLE_LIGHTING
     if (u_light[2].y != 0) {
         shadow = shadow_texel;
         if (u_light[3].x != 0) {
             shadow = vec4(1.0) - shadow;
         }
     }
+#endif
 
     l.view_direction = LV3(normalize(view));
 
@@ -809,6 +823,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 #endif
 #undef APPLY_LIGHT
 
+#ifndef SIMPLE_LIGHTING
     if (u_light[3].y != 0) {
         if (u_light[1].w != 0) {
             diffuse_sum.a *= shadow.a;
@@ -817,6 +832,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
             specular_sum.a *= shadow.a;
         }
     }
+#endif
 
     diffuse_sum.rgb += lighting_global_ambient;
     s.primary_fragment_color = clamp(diffuse_sum, vec4(0.0), vec4(1.0));
@@ -1227,6 +1243,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     if (u_light[0].x != 0) {
         vec4 bump_texel = vec4(0.0);
         vec4 shadow_texel = vec4(0.0);
+#ifndef SIMPLE_LIGHTING
         if (u_light[0].z != 0) {
             TEXCOORD_DERIVATIVES
             const int unit = u_light[0].w & 3;
@@ -1237,6 +1254,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
             const int unit = u_light[3].z & 3;
             shadow_texel = SAMPLE_UNIT(unit);
         }
+#endif
         ComputeLighting(c, s, bump_texel, shadow_texel);
     }
 #endif
@@ -1381,9 +1399,17 @@ std::string ConstantConfig() {
 
 } // Anonymous namespace
 
+bool UsesSimpleLighting(const GLSL::UberFSConfigData& config) {
+    return config.light[0][0] != 0 && // Lit
+           config.light[0][2] == 0 && // No bump or tangent map
+           config.light[1][2] != 8 && // Not LIGHTING_CONFIG7 (tangent frame)
+           config.light[2][1] == 0 && // No shadow
+           config.lut[3][0] == 0;     // No fresnel table
+}
+
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
-                                       bool shadow) {
+                                       bool shadow, bool simple_lighting) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
@@ -1416,6 +1442,9 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
         out += "#define LEAN\n";
     } else if (depth_output) {
         out += "#define DEPTH_OUTPUT\n";
+    }
+    if (simple_lighting) {
+        out += "#define SIMPLE_LIGHTING\n";
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";

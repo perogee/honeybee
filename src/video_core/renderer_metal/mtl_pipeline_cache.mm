@@ -251,11 +251,18 @@ PipelineCache::PipelineCache(Device& device_)
         LOG_INFO(Render, "Metal: Jelly on (inputs it reads only: {}, registers by switch: {})",
                  jelly_inputs, jelly_select);
     }
+    if (const char* value = std::getenv("HONEYBEE_METAL_LEAN_LIGHTING"); value && *value == '1') {
+        lean_lighting = true;
+        LOG_INFO(Render, "Metal: lean lit ubershaders on");
+    }
     if (const char* value = std::getenv("HONEYBEE_METAL_INTERP_ALWAYS"); value && *value == '1') {
         interpreter_always = true;
     }
-    if (const char* value = std::getenv("HONEYBEE_METAL_PETAL");
-        value && (*value == '1' || *value == '2')) {
+    // Petal for ubershader pipelines by default (Dark Moon: startup queue done at 4.5 s instead
+    // of 7.1, pictures identical); HONEYBEE_METAL_PETAL=0 off, =2 for every pipeline.
+    const char* petal_env = std::getenv("HONEYBEE_METAL_PETAL");
+    const char petal_choice = petal_env && *petal_env ? *petal_env : '1';
+    if (petal_choice == '1' || petal_choice == '2') {
         u32 count = 4;
         if (const char* compilers = std::getenv("HONEYBEE_METAL_PETAL_COMPILERS")) {
             count = std::clamp(std::atoi(compilers), 1, 16);
@@ -281,7 +288,7 @@ PipelineCache::PipelineCache(Device& device_)
                           error ? error.localizedDescription.UTF8String : "");
             }
         }
-        petal_mode = petal ? static_cast<u32>(*value - '0') : 0;
+        petal_mode = petal ? static_cast<u32>(petal_choice - '0') : 0;
         LOG_INFO(Render, "Metal: Petal {} ({} compilers)",
                  petal ? (petal_mode == 1 ? "for ubershaders" : "for every pipeline")
                        : "unavailable",
@@ -602,7 +609,7 @@ void PipelineCache::CollectFinished() {
         interpreter != vertex_shaders.end() && interpreter->second.function;
     for (auto& [index, function] : ubers) {
         ubershaders[index] = function;
-        if (!function) {
+        if (!function || (index >= Libraries::SimpleUbershaderBase && !lean_lighting)) {
             continue;
         }
         PrewarmUber(index, 0);
@@ -613,7 +620,7 @@ void PipelineCache::CollectFinished() {
     if (have_interpreter && !interpreter_prewarmed) {
         interpreter_prewarmed = true;
         for (u32 index = 0; index < NumUberFunctions; ++index) {
-            if (ubershaders[index]) {
+            if (ubershaders[index] && (index < Libraries::SimpleUbershaderBase || lean_lighting)) {
                 PrewarmUber(index, InterpreterHash);
             }
         }
@@ -658,14 +665,22 @@ void PipelineCache::QueueUberRest() {
         {PixelFormat::RGB5A1, PixelFormat::D24S8},
         {PixelFormat::RGB8, PixelFormat::D24S8},
     }};
-    static constexpr std::array<u32, 12> indices{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1};
+    std::vector<u32> indices{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1};
+    if (lean_lighting) {
+        for (u32 i = 0; i < 4; ++i) {
+            indices.push_back(Libraries::SimpleUbershaderBase + i);
+        }
+    }
     for (const Target& target : targets) {
         for (const u32 index : indices) {
             const bool color = target.color != PixelFormat::Invalid;
             const bool depth = target.depth != PixelFormat::Invalid;
-            // Self-blending (odd) needs a color target; General with a depth output (0, 1) a
-            // depth buffer.
-            if ((index % 2 == 1 && !color) || (index < 2 && !depth) || !ubershaders[index]) {
+            const bool self_blend = index >= Libraries::SimpleUbershaderBase
+                                        ? ((index - Libraries::SimpleUbershaderBase) & 1) != 0
+                                        : index % 2 == 1;
+            // Self-blending needs a color target; General with a depth output (0, 1) a depth
+            // buffer.
+            if ((self_blend && !color) || (index < 2 && !depth) || !ubershaders[index]) {
                 continue;
             }
             for (const u64 vs_hash : {u64{0}, InterpreterHash}) {
@@ -961,9 +976,16 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 const bool general_depth =
                     variant == Pica::Shader::Generator::GLSL::UberVariant::General &&
                     NeedsDepthOutput(shader.uber) && !config.framebuffer.no_depth_output;
-                id<MTLLibrary> library =
-                    bloom_libraries[general_depth ? Libraries::BloomDepthLibrary
-                                                  : static_cast<u32>(variant)];
+                using Pica::Shader::Generator::GLSL::UberVariant;
+                u32 bloom_index = general_depth ? Libraries::BloomDepthLibrary
+                                                : static_cast<u32>(variant);
+                if (lean_lighting &&
+                    (variant == UberVariant::Lean || variant == UberVariant::Opaque) &&
+                    Pica::Shader::Generator::MSL::UsesSimpleLighting(shader.uber)) {
+                    bloom_index = variant == UberVariant::Opaque ? Libraries::BloomSimpleOpaque
+                                                                 : Libraries::BloomSimpleLean;
+                }
+                id<MTLLibrary> library = bloom_libraries[bloom_index];
                 // Bloom's libraries have no shadow rendering.
                 if (library && !shader.reads_destination && !config.framebuffer.shadow_rendering) {
                     shader.bloom = true;
@@ -1376,6 +1398,12 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     if (variant == Pica::Shader::Generator::GLSL::UberVariant::General &&
         (key.depth == VideoCore::PixelFormat::Invalid || !NeedsDepthOutput(current->uber))) {
         index = NumUbershaders + (self_blend ? 1 : 0);
+    }
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    if (lean_lighting && !uber_general &&
+        (variant == UberVariant::Lean || variant == UberVariant::Opaque) &&
+        Pica::Shader::Generator::MSL::UsesSimpleLighting(current->uber)) {
+        index = Libraries::SimpleUbershader(variant == UberVariant::Opaque, self_blend);
     }
     if (key.shadow) {
         index = ShadowUbershader;

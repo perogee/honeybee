@@ -39,12 +39,25 @@ inline Pica::Shader::Profile MakeProfile() {
 
 constexpr u32 NumVariants = static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count);
 /// Every variant with and without self-blending, then General without a depth output (both),
-/// then shadow rendering.
-constexpr u32 NumUbershaders = NumVariants * 2 + 3;
+/// then shadow rendering, then the lean lit ones (SIMPLE_LIGHTING): Lean and Opaque, with and
+/// without self-blending.
 constexpr u32 ShadowUbershader = NumVariants * 2 + 2;
+constexpr u32 SimpleUbershaderBase = NumVariants * 2 + 3;
+constexpr u32 NumUbershaders = SimpleUbershaderBase + 4;
+
+/// The lean lit ubershader for Lean (else Opaque), with or without self-blending.
+constexpr u32 SimpleUbershader(bool opaque, bool self_blend) {
+    return SimpleUbershaderBase + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
+}
 
 inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
     using Pica::Shader::Generator::GLSL::UberVariant;
+    if (index >= SimpleUbershaderBase) {
+        const u32 simple = index - SimpleUbershaderBase;
+        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, simple >= 2 ? UberVariant::Opaque : UberVariant::Lean, (simple & 1) != 0,
+            false, true, false, true);
+    }
     const bool depth_output = index < NumVariants * 2;
     return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
         profile, depth_output ? static_cast<UberVariant>(index / 2) : UberVariant::General,
@@ -52,12 +65,19 @@ inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
 }
 
 /// Bloom's libraries: one per variant, configuration in function constants, no self-blending;
-/// then General with a depth output (W-buffer and gas fog).
-constexpr u32 NumBloomLibraries = NumVariants + 1;
+/// then General with a depth output (W-buffer and gas fog); then the lean lit Lean and Opaque.
 constexpr u32 BloomDepthLibrary = NumVariants;
+constexpr u32 BloomSimpleLean = NumVariants + 1;
+constexpr u32 BloomSimpleOpaque = NumVariants + 2;
+constexpr u32 NumBloomLibraries = NumVariants + 3;
 
 inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 variant) {
     using Pica::Shader::Generator::GLSL::UberVariant;
+    if (variant == BloomSimpleLean || variant == BloomSimpleOpaque) {
+        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, variant == BloomSimpleOpaque ? UberVariant::Opaque : UberVariant::Lean,
+            false, true, true, false, true);
+    }
     const bool depth_output = variant == BloomDepthLibrary;
     return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
         profile, depth_output ? UberVariant::General : static_cast<UberVariant>(variant), false,

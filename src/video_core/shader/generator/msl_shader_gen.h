@@ -91,6 +91,11 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
 /// @param shadow The General ubershader for shadow rendering, which writes no color.
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
-                                       bool depth_output = true, bool shadow = false);
+                                       bool depth_output = true, bool shadow = false,
+                                       bool simple_lighting = false);
+
+/// Whether a lit configuration fits the lean lit ubershaders (SIMPLE_LIGHTING): no bump or
+/// tangent map, no tangent-frame lighting, no shadow, no fresnel table.
+bool UsesSimpleLighting(const GLSL::UberFSConfigData& config);
 
 } // namespace Pica::Shader::Generator::MSL

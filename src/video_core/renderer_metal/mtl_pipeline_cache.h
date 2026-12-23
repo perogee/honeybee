@@ -256,7 +256,8 @@ private:
         static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count) * 2;
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3;
+    /// Then the four lean lit ubershaders (Libraries::SimpleUbershader).
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 4;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);
@@ -288,7 +289,7 @@ private:
      * specialization of it (under a millisecond instead of 50-130 ms).
      */
     bool petal = false;
-    /// HONEYBEE_METAL_PETAL=1: ubershader pipelines only; 2: every pipeline.
+    /// 1 (default): ubershader pipelines only; 2: every pipeline (HONEYBEE_METAL_PETAL).
     u32 petal_mode = 0;
     id<MTL4Compiler> petal_compiler; ///< For pipelines made now
     /// HONEYBEE_METAL_PETAL_COMPILERS=n (default 4): background compiles take turns among these
@@ -300,6 +301,9 @@ private:
     }
     /// HONEYBEE_METAL_JELLY=1: the vertex interpreter runs programs decoded once on the CPU
     /// (GLSL::DecodeJellyProgram) instead of decoding every instruction for every vertex.
+    /// HONEYBEE_METAL_LEAN_LIGHTING=1: lit draws without bump/tangent maps, shadow or fresnel
+    /// (most of them) use lean lit ubershaders and Bloom libraries without that code.
+    bool lean_lighting = false;
     bool jelly = false;
     bool jelly_inputs = false; ///< HONEYBEE_METAL_JELLY_INPUTS=1: only the inputs it reads
     bool jelly_select = false; ///< HONEYBEE_METAL_JELLY_SELECT=1: registers out of memory
