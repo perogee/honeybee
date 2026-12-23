@@ -92,7 +92,7 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
                                        bool depth_output = true, bool shadow = false,
-                                       bool simple_lighting = false);
+                                       bool simple_lighting = false, int split = 0);
 
 /// Whether a lit configuration fits the lean lit ubershaders (SIMPLE_LIGHTING): no bump or
 /// tangent map, no tangent-frame lighting, no shadow, no fresnel table.

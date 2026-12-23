@@ -251,6 +251,10 @@ PipelineCache::PipelineCache(Device& device_)
         LOG_INFO(Render, "Metal: Jelly on (inputs it reads only: {}, registers by switch: {})",
                  jelly_inputs, jelly_select);
     }
+    split_stages = Libraries::SplitStages();
+    if (split_stages) {
+        LOG_INFO(Render, "Metal: split stages on (measuring only)");
+    }
     if (const char* value = std::getenv("HONEYBEE_METAL_QUEEN"); value && *value == '1') {
         queen = true;
         if (const char* limit = std::getenv("HONEYBEE_METAL_QUEEN_LIMIT")) {
@@ -294,6 +298,9 @@ PipelineCache::PipelineCache(Device& device_)
                 LOG_ERROR(Render, "Metal: no Metal 4 compiler for Petal: {}",
                           error ? error.localizedDescription.UTF8String : "");
             }
+        }
+        if (Libraries::SplitStages()) {
+            petal = false; // Split stages add targets Petal's pipelines don't describe
         }
         petal_mode = petal ? static_cast<u32>(petal_choice - '0') : 0;
         LOG_INFO(Render, "Metal: Petal {} ({} compilers)",
@@ -630,7 +637,7 @@ void PipelineCache::CollectFinished() {
         interpreter != vertex_shaders.end() && interpreter->second.function;
     for (auto& [index, function] : ubers) {
         ubershaders[index] = function;
-        if (!function || (index >= Libraries::SimpleUbershaderBase && !lean_lighting)) {
+        if (!function || !UberEnabled(index)) {
             continue;
         }
         PrewarmUber(index, 0);
@@ -641,7 +648,7 @@ void PipelineCache::CollectFinished() {
     if (have_interpreter && !interpreter_prewarmed) {
         interpreter_prewarmed = true;
         for (u32 index = 0; index < NumUberFunctions; ++index) {
-            if (ubershaders[index] && (index < Libraries::SimpleUbershaderBase || lean_lighting)) {
+            if (ubershaders[index] && UberEnabled(index)) {
                 PrewarmUber(index, InterpreterHash);
             }
         }
@@ -687,18 +694,17 @@ void PipelineCache::QueueUberRest() {
         {PixelFormat::RGB8, PixelFormat::D24S8},
     }};
     std::vector<u32> indices{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1};
-    if (lean_lighting) {
-        for (u32 i = 0; i < 4; ++i) {
-            indices.push_back(Libraries::SimpleUbershaderBase + i);
+    for (u32 index = Libraries::SimpleUbershaderBase; index < Libraries::NumUbershaders;
+         ++index) {
+        if (UberEnabled(index)) {
+            indices.push_back(index);
         }
     }
     for (const Target& target : targets) {
         for (const u32 index : indices) {
             const bool color = target.color != PixelFormat::Invalid;
             const bool depth = target.depth != PixelFormat::Invalid;
-            const bool self_blend = index >= Libraries::SimpleUbershaderBase
-                                        ? ((index - Libraries::SimpleUbershaderBase) & 1) != 0
-                                        : index % 2 == 1;
+            const bool self_blend = Libraries::UbershaderSelfBlends(index);
             // Self-blending needs a color target; General with a depth output (0, 1) a depth
             // buffer.
             if ((self_blend && !color) || (index < 2 && !depth) || !ubershaders[index]) {
@@ -1098,11 +1104,21 @@ MTLRenderPipelineDescriptor* PipelineCache::Describe(id<MTLFunction> fragment,
     desc.fragmentFunction = fragment;
     desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     desc.rasterSampleCount = 1;
+    const bool split_light = key.fs_hash == UberHashBase + Libraries::SplitLightUbershader ||
+                             key.fs_hash == UberHashBase + Libraries::SplitLightSimpleUbershader;
+    if (split_stages && !key.shadow) {
+        // Every game pass has the split stages' two targets; only the first step writes them.
+        for (u32 i = 1; i <= 2; ++i) {
+            desc.colorAttachments[i].pixelFormat = MTLPixelFormatRGBA32Float;
+            desc.colorAttachments[i].writeMask =
+                split_light ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
+        }
+    }
     if (!key.shadow && key.color != VideoCore::PixelFormat::Invalid) {
         MTLRenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
         color.pixelFormat = device.GetTraits(key.color).native;
-        color.writeMask = WriteMask(key.write_mask);
-        if (key.blend_enable) {
+        color.writeMask = split_light ? MTLColorWriteMaskNone : WriteMask(key.write_mask);
+        if (key.blend_enable && !split_light) {
             color.blendingEnabled = YES;
             color.rgbBlendOperation = BlendOperation(key.color_eq);
             color.alphaBlendOperation = BlendOperation(key.alpha_eq);
@@ -1498,6 +1514,10 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
         Pica::Shader::Generator::MSL::UsesSimpleLighting(current->uber)) {
         index = Libraries::SimpleUbershader(variant == UberVariant::Opaque, self_blend);
     }
+    if (split_stages && !uber_general && !key.shadow &&
+        (variant == UberVariant::Lean || variant == UberVariant::Opaque)) {
+        index = Libraries::SplitTevUbershader(variant == UberVariant::Opaque, self_blend);
+    }
     if (key.shadow) {
         index = ShadowUbershader;
     }
@@ -1606,6 +1626,38 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
     }
 }
 
+id<MTLRenderPipelineState> PipelineCache::PrepareSplit(const PipelineKey& key) {
+    const bool simple = lean_lighting &&
+                        Pica::Shader::Generator::MSL::UsesSimpleLighting(current->uber);
+    const u32 index =
+        simple ? Libraries::SplitLightSimpleUbershader : Libraries::SplitLightUbershader;
+    // The same key as the queued ones (QueueUberRest), so those are found.
+    PipelineKey light{};
+    light.fs_hash = UberHashBase + index;
+    light.write_mask = 0xF;
+    light.vs_hash = key.vs_hash;
+    light.layout_hash = key.layout_hash;
+    light.color = key.color;
+    light.depth = key.depth;
+    const u64 hash = Common::ComputeHash64(&light, sizeof(light));
+    if (const auto it = pipelines.find(hash); it != pipelines.end() && it->second.state) {
+        return it->second.state;
+    }
+    if (!ubershaders[index]) {
+        return nil;
+    }
+    @autoreleasepool {
+        const auto start = std::chrono::steady_clock::now();
+        id<MTLRenderPipelineState> state = BuildNowFor(ubershaders[index], light);
+        LOG_INFO(Render, "Metal: waited {:.1f} ms for a split lighting pipeline",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                           start)
+                     .count());
+        pipelines.insert_or_assign(hash, Pipeline{state, false});
+        return state;
+    }
+}
+
 id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
     const auto start = std::chrono::steady_clock::now();
     FragmentShader& shader = *current;
@@ -1639,6 +1691,7 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     SlowScope slow{"GetPipeline"};
     CollectFinished();
     using_ubershader = false;
+    split_light_state = nil;
     key.vs_hash = current_vs;
     key.layout_hash = current_layout;
     if (!current || !vertex_function) {
@@ -1676,6 +1729,12 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     if (shader.uber_compatible && !(own_vertex && defer_vertex && InterpreterReady())) {
         if (id<MTLRenderPipelineState> state = GetUberPipeline(key, wait)) {
             using_ubershader = true;
+            if (split_stages && last_uber_index >= Libraries::SplitTevBase) {
+                split_light_state = PrepareSplit(key);
+                if (!split_light_state) {
+                    return nil; // The second step can't draw without the first
+                }
+            }
             if (queen) {
                 ++queen_draws[current_hash];
             }

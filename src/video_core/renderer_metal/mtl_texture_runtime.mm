@@ -11,6 +11,7 @@
 #include "common/literals.h"
 #include "video_core/custom_textures/material.h"
 #include "video_core/perf_counters.h"
+#include "video_core/renderer_metal/mtl_libraries.h"
 #include "video_core/rasterizer_cache/utils.h"
 #include "video_core/renderer_metal/mtl_texture_runtime.h"
 
@@ -177,6 +178,32 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, Scheduler::Wh
                 pass.stencilAttachment.level = framebuffer->depth_level;
                 pass.stencilAttachment.loadAction = MTLLoadActionLoad;
                 pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            }
+        }
+        if (Libraries::SplitStages() && !framebuffer->shadow_rendering) {
+            id<MTLTexture> any = framebuffer->Attachment(SurfaceType::Color);
+            if (!any) {
+                any = framebuffer->Attachment(SurfaceType::DepthStencil);
+            }
+            if (any && (framebuffer->Width() > split_width ||
+                        framebuffer->Height() > split_height || !split_targets[0])) {
+                split_width = std::max(split_width, framebuffer->Width());
+                split_height = std::max(split_height, framebuffer->Height());
+                MTLTextureDescriptor* desc = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                 width:split_width
+                                                height:split_height
+                                             mipmapped:NO];
+                desc.storageMode = MTLStorageModeMemoryless;
+                desc.usage = MTLTextureUsageRenderTarget;
+                for (auto& target : split_targets) {
+                    target = [any.device newTextureWithDescriptor:desc];
+                }
+            }
+            for (u32 i = 0; i < 2; ++i) {
+                pass.colorAttachments[i + 1].texture = split_targets[i];
+                pass.colorAttachments[i + 1].loadAction = MTLLoadActionDontCare;
+                pass.colorAttachments[i + 1].storeAction = MTLStoreActionDontCare;
             }
         }
         // The smallest of the attachments, as a Vulkan framebuffer.
@@ -429,6 +456,12 @@ id<MTLRenderPipelineState> BlitHelper::InPassClearPipeline(MTLPixelFormat color,
             desc.colorAttachments[0].pixelFormat = color;
             desc.colorAttachments[0].writeMask =
                 is_depth ? MTLColorWriteMaskNone : MTLColorWriteMaskAll;
+        }
+        if (Libraries::SplitStages()) { // Game passes have split stages' targets too
+            for (u32 i = 1; i <= 2; ++i) {
+                desc.colorAttachments[i].pixelFormat = MTLPixelFormatRGBA32Float;
+                desc.colorAttachments[i].writeMask = MTLColorWriteMaskNone;
+            }
         }
         desc.depthAttachmentPixelFormat = depth;
         if (stencil) {

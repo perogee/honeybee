@@ -1104,12 +1104,20 @@ struct FragIn {
     float3 i_view [[user(vw)]];
 };
 
+#ifdef SPLIT_LIGHT
+// Split stages, first step (measuring only): the lighting, kept in tile memory for the second.
+struct FragOut {
+    float4 split_primary [[color(1)]];
+    float4 split_secondary [[color(2)]];
+};
+#else
 struct FragOut {
     float4 color [[color(0)]];
 #ifdef DEPTH_OUTPUT
     float depth [[depth(any)]];
 #endif
 };
+#endif
 
 // Shadow rendering writes the shadow map in raster order instead of a color.
 #ifdef SHADOW_RENDERING
@@ -1145,6 +1153,10 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #endif
 #ifdef SELF_BLEND
     , float4 dest_color_in [[color(0)]]
+#endif
+#ifdef SPLIT_TEV
+    , float4 split_primary_in [[color(1)]]
+    , float4 split_secondary_in [[color(2)]]
 #endif
 #ifdef SHADOW_RENDERING
     , texture2d<uint, access::read_write> shadow_buffer
@@ -1239,7 +1251,11 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     // Lighting first, with only the bump map's and shadow's texels: texture colors held through
     // the light loop left the GPU fewer pixels in flight (a fifth of a lit draw's time).
-#if !defined(UNLIT) && !defined(EXP_NO_LIGHTING)
+#if defined(SPLIT_TEV)
+    // Split stages, second step: the lighting the first step left in tile memory.
+    s.primary_fragment_color = split_primary_in;
+    s.secondary_fragment_color = split_secondary_in;
+#elif !defined(UNLIT) && !defined(EXP_NO_LIGHTING)
     if (u_light[0].x != 0) {
         vec4 bump_texel = vec4(0.0);
         vec4 shadow_texel = vec4(0.0);
@@ -1257,7 +1273,13 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #endif
         ComputeLighting(c, s, bump_texel, shadow_texel);
     }
+#ifdef SPLIT_LIGHT
+    frag_out.split_primary = s.primary_fragment_color;
+    frag_out.split_secondary = s.secondary_fragment_color;
+    RETURN_OUT;
 #endif
+#endif
+#ifndef SPLIT_LIGHT // (The first split step ends above)
 
     TEXCOORD_DERIVATIVES
     s.texel0 = SAMPLE_UNIT(0);
@@ -1332,6 +1354,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #endif
     frag_out.color = color;
     RETURN_OUT;
+#endif
 }
 )";
 
@@ -1409,7 +1432,7 @@ bool UsesSimpleLighting(const GLSL::UberFSConfigData& config) {
 
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
-                                       bool shadow, bool simple_lighting) {
+                                       bool shadow, bool simple_lighting, int split) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
@@ -1445,6 +1468,11 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     }
     if (simple_lighting) {
         out += "#define SIMPLE_LIGHTING\n";
+    }
+    if (split == 1) {
+        out += "#define SPLIT_LIGHT\n";
+    } else if (split == 2) {
+        out += "#define SPLIT_TEV\n";
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";
