@@ -146,6 +146,73 @@ MTLTextureUsage UsageFor(const FormatTraits& traits, PixelFormat format) {
 
 RenderManager::RenderManager(Scheduler& scheduler_) : scheduler{scheduler_} {
     scheduler.SetOnEndRender([this] { open = false; });
+    if (const char* value = std::getenv("HONEYBEE_METAL_MERGE_DEPTH"); value && *value == '1') {
+        merge_depth = true;
+        LOG_INFO(Render, "Metal: depth-only draws stay in the open pass");
+    }
+}
+
+bool RenderManager::MergesDepthOnly(const Framebuffer* framebuffer) const {
+    using VideoCore::SurfaceType;
+    if (!merge_depth || !open || !scheduler.RenderEncoder() || !current.color ||
+        current.shadow || framebuffer->shadow_rendering ||
+        framebuffer->Attachment(SurfaceType::Color) != nil) {
+        return false;
+    }
+    id<MTLTexture> depth = framebuffer->Attachment(SurfaceType::DepthStencil);
+    const bool stencil = depth != nil && framebuffer->HasStencil();
+    return depth != nil && (__bridge void*)depth == current.depth &&
+           framebuffer->depth_level == current.depth_level && stencil == current.stencil &&
+           framebuffer->Width() == width && framebuffer->Height() == height &&
+           open_color != nil && (__bridge void*)open_color == current.color;
+}
+
+void RenderManager::BeginRendering(const Framebuffer* framebuffer, bool merged,
+                                   Scheduler::Where where) {
+    if (!merged) {
+        BeginRendering(framebuffer, where);
+        return;
+    }
+    using VideoCore::SurfaceType;
+    id<MTLTexture> depth = framebuffer->Attachment(SurfaceType::DepthStencil);
+    if (open && scheduler.RenderEncoder() && (__bridge void*)depth == current.depth &&
+        (__bridge void*)open_color == current.color) {
+        return; // The open pass goes on, color writes off in the pipeline
+    }
+    // Something ended the pass after the pipeline was chosen: the same targets again.
+    if (before_new_pass) {
+        before_new_pass();
+    }
+    ++begins;
+    @autoreleasepool {
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = open_color;
+        pass.colorAttachments[0].level = current.color_level;
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        pass.depthAttachment.texture = depth;
+        pass.depthAttachment.level = framebuffer->depth_level;
+        pass.depthAttachment.loadAction = MTLLoadActionLoad;
+        pass.depthAttachment.storeAction = MTLStoreActionStore;
+        if (framebuffer->HasStencil()) {
+            pass.stencilAttachment.texture = depth;
+            pass.stencilAttachment.level = framebuffer->depth_level;
+            pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+            pass.stencilAttachment.storeAction = MTLStoreActionStore;
+        }
+        pass.renderTargetWidth = framebuffer->Width();
+        pass.renderTargetHeight = framebuffer->Height();
+        scheduler.BeginRender(pass, where);
+    }
+    current.depth = (__bridge void*)depth;
+    current.depth_level = framebuffer->depth_level;
+    current.color = (__bridge void*)open_color;
+    current.shadow = false;
+    current.stencil = framebuffer->HasStencil();
+    width = framebuffer->Width();
+    height = framebuffer->Height();
+    open = true;
+    ++pass_number;
 }
 
 void RenderManager::BeginRendering(const Framebuffer* framebuffer, Scheduler::Where where) {
@@ -206,6 +273,10 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, Scheduler::Wh
     height = framebuffer->Height();
     open = true;
     ++pass_number;
+    if (merge_depth) {
+        open_color = framebuffer->Attachment(SurfaceType::Color);
+        open_color_format = framebuffer->Format(SurfaceType::Color);
+    }
 }
 
 bool RenderManager::Attached(id<MTLTexture> texture, u32 level, bool is_depth) const {

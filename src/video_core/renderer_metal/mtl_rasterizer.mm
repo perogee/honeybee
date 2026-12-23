@@ -577,6 +577,21 @@ bool RasterizerMetal::Draw(bool accelerate) {
     pipeline_cache.SetBlendState(pipeline_key, merger.alphablend_enable
                                                    ? Pica::FramebufferRegs::LogicOp::Copy
                                                    : merger.logic_op.Value());
+    // A depth-only draw kept in the open color and depth pass: color writes off.
+    const bool merged = render_manager.merge_depth && !shadow_rendering &&
+                        !pipeline_cache.CurrentReadsDestination() &&
+                        render_manager.MergesDepthOnly(framebuffer);
+    if (merged) {
+        pipeline_key.color = render_manager.MergedColorFormat();
+        pipeline_key.write_mask = 0;
+        pipeline_key.blend_enable = 0;
+        pipeline_key.color_eq = {};
+        pipeline_key.alpha_eq = {};
+        pipeline_key.src_color = {};
+        pipeline_key.dst_color = {};
+        pipeline_key.src_alpha = {};
+        pipeline_key.dst_alpha = {};
+    }
     id<MTLRenderPipelineState> pipeline = pipeline_cache.GetPipeline(pipeline_key);
     if (!pipeline) {
         lap.Lap(counters.metal_shader_ns);
@@ -645,7 +660,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
             break;
         }
     }
-    render_manager.BeginRendering(framebuffer);
+    render_manager.BeginRendering(framebuffer, merged);
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
     const bool new_pass = bound_pass != render_manager.PassNumber();
     if (new_pass) {

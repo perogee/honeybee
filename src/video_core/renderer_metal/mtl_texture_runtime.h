@@ -32,6 +32,22 @@ public:
     void BeginRendering(const Framebuffer* framebuffer,
                         Scheduler::Where where = Scheduler::Where::current());
 
+    /**
+     * HONEYBEE_METAL_MERGE_DEPTH=1: a draw to a depth buffer alone, when the open pass draws to
+     * that depth buffer and a color target of the same size, stays in the open pass with color
+     * writes off (its pipeline is made for the pass's color format), instead of a pass of its
+     * own. Each switch between the two otherwise stores and loads both targets in full.
+     * Decide before choosing the pipeline; then BeginRendering(framebuffer, true).
+     */
+    bool MergesDepthOnly(const Framebuffer* framebuffer) const;
+    void BeginRendering(const Framebuffer* framebuffer, bool merged,
+                        Scheduler::Where where = Scheduler::Where::current());
+    /// The format of the color target a merged draw keeps (that of the last pass with color).
+    VideoCore::PixelFormat MergedColorFormat() const {
+        return open_color_format;
+    }
+    bool merge_depth = false;
+
     /// Ends the render encoder if one is open.
     void EndRendering(Scheduler::Where where = Scheduler::Where::current());
 
@@ -109,6 +125,8 @@ private:
     bool open = false;
     u64 pass_number = 0;
     u64 begins = 0;
+    id<MTLTexture> open_color = nil; ///< Kept for a merged draw whose pass something ended
+    VideoCore::PixelFormat open_color_format = VideoCore::PixelFormat::Invalid;
 };
 
 /// Draws and computes for the texture runtime: scaled copies, clears, format conversions.

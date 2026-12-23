@@ -275,6 +275,11 @@ public:
     /// for that while the game loads, at most 15 s (HONEYBEE_METAL_BOOT_WAIT_MS).
     void FinishStartupWork(const std::atomic_bool& stop);
 
+    /// Whether the current fragment shader reads what's in the color target.
+    bool CurrentReadsDestination() const {
+        return current_reads_destination;
+    }
+
     /**
      * The game list (HONEYBEE_METAL_GAME_LIST=1): every fragment configuration, vertex program,
      * vertex layout and pipeline the game used goes in a file for the game (by program id); the
