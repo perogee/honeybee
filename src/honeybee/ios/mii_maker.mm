@@ -3,11 +3,14 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
+#import <SceneKit/SceneKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #import "honeybee/ios/mii_maker.h"
+#include "honeybee/mii_head.h"
 
 using Honeybee::MiiLook;
 using Honeybee::MiiPart;
@@ -22,407 +25,211 @@ UIColor* Honey() {
     return [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
 }
 
-constexpr int SkinColors[][3] = {{255, 211, 173}, {255, 182, 107}, {222, 121, 66},
-                                 {255, 170, 140}, {173, 81, 41},   {99, 44, 24}};
-constexpr int HairColors[][3] = {{30, 26, 24},   {64, 32, 16},   {92, 24, 10},   {124, 58, 20},
-                                 {120, 120, 128}, {78, 62, 16}, {136, 88, 24}, {208, 160, 74}};
-constexpr int EyeColors[][3] = {{0, 0, 0},     {108, 112, 112}, {102, 60, 44},
-                                {96, 94, 48},  {70, 84, 168},   {56, 112, 88}};
-constexpr int MouthColors[][3] = {
-    {216, 82, 8}, {240, 12, 8}, {245, 72, 72}, {240, 154, 116}, {140, 80, 64}};
-constexpr int GlassesColors[][3] = {{0, 0, 0},    {96, 56, 16}, {168, 16, 8},
-                                    {16, 40, 168}, {160, 120, 0}, {120, 120, 112}};
 constexpr int FavoriteColors[][3] = {{210, 30, 20}, {255, 110, 25}, {255, 216, 32}, {120, 210, 32},
                                      {0, 120, 48},  {10, 72, 180},  {60, 170, 222}, {245, 90, 125},
                                      {115, 40, 173}, {72, 56, 24},  {224, 224, 224}, {24, 24, 20}};
 
-struct Palette {
-    const int (*colors)[3];
-    int count;
-};
-
-template <std::size_t N>
-constexpr Palette PaletteFrom(const int (&colors)[N][3]) {
-    return {colors, static_cast<int>(N)};
-}
-
-Palette PaletteOf(int MiiLook::*value) {
-    if (value == &MiiLook::skin_color) {
-        return PaletteFrom(SkinColors);
-    }
-    if (value == &MiiLook::eye_color) {
-        return PaletteFrom(EyeColors);
+/// How many colors a setting chooses from
+int ColorCount(int MiiLook::*value) {
+    if (value == &MiiLook::skin_color || value == &MiiLook::eye_color ||
+        value == &MiiLook::glasses_color) {
+        return 6;
     }
     if (value == &MiiLook::mouth_color) {
-        return PaletteFrom(MouthColors);
-    }
-    if (value == &MiiLook::glasses_color) {
-        return PaletteFrom(GlassesColors);
+        return 5;
     }
     if (value == &MiiLook::favorite_color) {
-        return PaletteFrom(FavoriteColors);
+        return 12;
     }
-    return PaletteFrom(HairColors);
+    return 8;
 }
 
-UIColor* ColorIn(Palette palette, int index, CGFloat darker = 1) {
-    const int* const rgb = palette.colors[std::clamp(index, 0, palette.count - 1)];
-    return [UIColor colorWithRed:rgb[0] / 255.0 * darker
-                           green:rgb[1] / 255.0 * darker
-                            blue:rgb[2] / 255.0 * darker
-                           alpha:1];
-}
-
-constexpr CGFloat Degrees = M_PI / 180;
-
-UIBezierPath* Ellipse(CGFloat x, CGFloat y, CGFloat rx, CGFloat ry) {
-    return [UIBezierPath bezierPathWithOvalInRect:CGRectMake(x - rx, y - ry, 2 * rx, 2 * ry)];
-}
-
-/// Draws `draw` around a point, turned, and mirrored for the left side.
-void DrawAt(CGFloat x, CGFloat y, CGFloat turn, bool mirrored, void (^draw)(void)) {
-    CGContextRef const context = UIGraphicsGetCurrentContext();
-    CGContextSaveGState(context);
-    CGContextTranslateCTM(context, x, y);
-    if (mirrored) {
-        CGContextScaleCTM(context, -1, 1);
+UIColor* ColorOf(int MiiLook::*value, int index) {
+    std::array<std::uint8_t, 3> rgb;
+    if (value == &MiiLook::favorite_color) {
+        const int* const c = FavoriteColors[std::clamp(index, 0, 11)];
+        rgb = {static_cast<std::uint8_t>(c[0]), static_cast<std::uint8_t>(c[1]),
+               static_cast<std::uint8_t>(c[2])};
+    } else if (value == &MiiLook::skin_color) {
+        rgb = Honeybee::MiiSkinColor(index);
+    } else if (value == &MiiLook::eye_color) {
+        rgb = Honeybee::MiiEyeColor(index);
+    } else if (value == &MiiLook::mouth_color) {
+        rgb = Honeybee::MiiLipColor(index);
+    } else if (value == &MiiLook::glasses_color) {
+        rgb = Honeybee::MiiGlassesColor(index);
+    } else {
+        rgb = Honeybee::MiiHairColor(index);
     }
-    CGContextRotateCTM(context, turn);
-    draw();
-    CGContextRestoreGState(context);
+    return [UIColor colorWithRed:rgb[0] / 255.0 green:rgb[1] / 255.0 blue:rgb[2] / 255.0 alpha:1];
 }
 
-/// A shape's bottom edge, from right to left
-std::vector<CGPoint> FringeOf(int family, CGFloat w, CGFloat top) {
-    switch (family) {
-    case 0: // Straight bangs
-        return {{50 + w + 2, top + 18}, {50 - w - 2, top + 18}};
-    case 1: // Parted
-        return {{50 + w + 2, top + 22}, {50 + 4, top + 12}, {50 - w - 2, top + 16}};
-    case 2: // Spiky
-        return {{50 + w + 2, top + 20}, {50 + w * 0.6, top + 14}, {50 + w * 0.3, top + 21},
-                {50, top + 13},         {50 - w * 0.3, top + 21}, {50 - w * 0.6, top + 14},
-                {50 - w - 2, top + 20}};
-    case 3: // Swept back
-        return {{50 + w + 2, top + 22}, {50, top + 8}, {50 - w - 2, top + 22}};
-    default: // Short
-        return {{50 + w + 2, top + 12}, {50 - w - 2, top + 12}};
+UIImage* ImageOf(const Honeybee::MiiImage& image) {
+    NSData* const data = [NSData dataWithBytes:image.rgba.data() length:image.rgba.size()];
+    CGDataProviderRef const provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef const space = CGColorSpaceCreateDeviceRGB();
+    CGImageRef const picture =
+        CGImageCreate(image.width, image.height, 8, 32, image.width * 4, space,
+                      kCGBitmapByteOrderDefault | kCGImageAlphaLast, provider, nullptr, false,
+                      kCGRenderingIntentDefault);
+    UIImage* const result = [UIImage imageWithCGImage:picture];
+    CGImageRelease(picture);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    return result;
+}
+
+// Mii Maker's light, measured from its pictures: a soft light from the upper left, a shine that
+// pales the skin, and a little light around the edges. The color is the part's own.
+NSString* const Shading = @"#pragma arguments\n"
+                           "float3 ambient;\n"
+                           "float3 diffuse;\n"
+                           "float3 shine;\n"
+                           "float shine_power;\n"
+                           "float3 rim;\n"
+                           "#pragma body\n"
+                           "float3 n = normalize(_surface.normal);\n"
+                           "float3 l = normalize(float3(-0.55, 0.2, 0.81));\n"
+                           "float3 h = normalize(l + float3(0.0, 0.0, 1.0));\n"
+                           "float3 base = _surface.diffuse.rgb;\n"
+                           "float3 c = base * (ambient + diffuse * max(dot(n, l), 0.0)) +\n"
+                           "    shine * pow(max(dot(n, h), 0.0), shine_power) +\n"
+                           "    rim * pow(1.0 - saturate(n.z), 2.0);\n"
+                           "_output.color = float4(c, 1.0);\n";
+
+SCNVector3 Vector(float x, float y, float z) {
+    return SCNVector3Make(x, y, z);
+}
+
+SCNNode* NodeOf(const Honeybee::MiiMesh& mesh, const std::vector<Honeybee::MiiImage>& images) {
+    const auto& shape = mesh.shape;
+    std::vector<SCNVector3> positions;
+    std::vector<SCNVector3> normals;
+    std::vector<CGPoint> uvs;
+    for (std::size_t i = 0; i < shape.positions.size(); ++i) {
+        const auto& p = shape.positions[i];
+        positions.push_back(Vector(p[0], p[1], p[2]));
+        const auto n = i < shape.normals.size() ? shape.normals[i]
+                                                : Honeybee::MiiParts::Vec3{0, 0, 1};
+        normals.push_back(Vector(n[0], n[1], n[2]));
+        // Pictures are stored top row first.
+        const auto uv = i < shape.uvs.size() ? shape.uvs[i] : Honeybee::MiiParts::Vec2{0, 0};
+        uvs.push_back(CGPointMake(uv[0], 1 - uv[1]));
     }
+    NSMutableArray<SCNGeometrySource*>* const sources = [NSMutableArray array];
+    [sources addObject:[SCNGeometrySource geometrySourceWithVertices:positions.data()
+                                                               count:positions.size()]];
+    [sources addObject:[SCNGeometrySource geometrySourceWithNormals:normals.data()
+                                                              count:normals.size()]];
+    [sources addObject:[SCNGeometrySource geometrySourceWithTextureCoordinates:uvs.data()
+                                                                         count:uvs.size()]];
+    NSData* const indices = [NSData dataWithBytes:shape.triangles.data()
+                                           length:shape.triangles.size() * sizeof(std::uint16_t)];
+    SCNGeometryElement* const element =
+        [SCNGeometryElement geometryElementWithData:indices
+                                      primitiveType:SCNGeometryPrimitiveTypeTriangles
+                                     primitiveCount:shape.triangles.size() / 3
+                                      bytesPerIndex:sizeof(std::uint16_t)];
+    SCNGeometry* const geometry = [SCNGeometry geometryWithSources:sources elements:@[ element ]];
+    SCNMaterial* const material = [SCNMaterial material];
+    material.lightingModelName = SCNLightingModelConstant;
+    SCNNode* const node = [SCNNode nodeWithGeometry:geometry];
+    if (mesh.look == Honeybee::MiiMesh::Look::Picture && mesh.image >= 0 &&
+        mesh.image < static_cast<int>(images.size())) {
+        material.diffuse.contents = ImageOf(images[mesh.image]);
+        material.diffuse.wrapS = SCNWrapModeClamp;
+        material.diffuse.wrapT = SCNWrapModeClamp;
+        material.transparencyMode = SCNTransparencyModeAOne;
+        material.blendMode = SCNBlendModeAlpha;
+        material.writesToDepthBuffer = NO;
+        node.renderingOrder = 10;
+    } else {
+        material.diffuse.contents = [UIColor colorWithRed:mesh.color[0]
+                                                    green:mesh.color[1]
+                                                     blue:mesh.color[2]
+                                                    alpha:1];
+        material.shaderModifiers = @{SCNShaderModifierEntryPointFragment : Shading};
+        const bool hair = mesh.look == Honeybee::MiiMesh::Look::Hair;
+        const auto set = [&](NSString* key, float x, float y, float z) {
+            [material setValue:[NSValue valueWithSCNVector3:Vector(x, y, z)] forKey:key];
+        };
+        if (hair) {
+            set(@"ambient", 0.86f, 0.86f, 0.75f);
+            set(@"diffuse", 0.09f, 0.28f, 0.36f);
+            set(@"shine", 0.31f, 0.28f, 0.29f);
+            [material setValue:@16.0f forKey:@"shine_power"];
+            set(@"rim", 0.055f, 0.047f, 0.043f);
+        } else {
+            set(@"ambient", 0.925f, 0.913f, 0.89f);
+            set(@"diffuse", 0.083f, 0.067f, 0.058f);
+            set(@"shine", -0.016f, 0.243f, 0.29f);
+            [material setValue:@8.0f forKey:@"shine_power"];
+            set(@"rim", 0.016f, 0.016f, 0.063f);
+        }
+    }
+    geometry.materials = @[ material ];
+    return node;
 }
 
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
 
-@implementation MiiFaceView
+@implementation MiiFaceView {
+    SCNView* _scene_view;
+    UIImageView* _placeholder;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     self.backgroundColor = UIColor.clearColor;
-    self.contentMode = UIViewContentModeRedraw;
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = @"Mii";
+    _scene_view = [[SCNView alloc] initWithFrame:self.bounds];
+    _scene_view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _scene_view.backgroundColor = UIColor.clearColor;
+    _scene_view.antialiasingMode = SCNAntialiasingModeMultisampling4X;
+    [self addSubview:_scene_view];
+    _placeholder = [[UIImageView alloc]
+        initWithImage:[UIImage systemImageNamed:@"person.crop.circle.fill"]];
+    _placeholder.frame = self.bounds;
+    _placeholder.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _placeholder.contentMode = UIViewContentModeScaleAspectFit;
+    _placeholder.tintColor = UIColor.tertiaryLabelColor;
+    [self addSubview:_placeholder];
     return self;
 }
 
 - (void)setLook:(Honeybee::MiiLook)look {
     _look = look;
-    [self setNeedsDisplay];
-}
-
-// In a square of 100 by 100.
-- (void)drawRect:(CGRect)rect {
-    CGContextRef const context = UIGraphicsGetCurrentContext();
-    const CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
-    CGContextTranslateCTM(context, (self.bounds.size.width - side) / 2,
-                          (self.bounds.size.height - side) / 2);
-    CGContextScaleCTM(context, side / 100, side / 100);
-    const MiiLook m = _look;
-
-    const CGFloat tall = (m.height - 64) / 64.0;
-    const CGFloat wide = (m.width - 64) / 64.0;
-    const CGFloat hy = 46 - tall * 3; // Taller ones stand higher.
-    UIColor* const skin = ColorIn(PaletteFrom(SkinColors), m.skin_color);
-    UIColor* const shade = ColorIn(PaletteFrom(SkinColors), m.skin_color, 0.75);
-    UIColor* const hair = ColorIn(PaletteFrom(HairColors), m.hair_color);
-
-    // Body
-    const CGFloat body = 22 + wide * 7;
-    UIBezierPath* const shirt = [UIBezierPath bezierPath];
-    [shirt moveToPoint:CGPointMake(50 - body, 100)];
-    [shirt addCurveToPoint:CGPointMake(50, hy + 34)
-             controlPoint1:CGPointMake(50 - body, hy + 40)
-             controlPoint2:CGPointMake(50 - body * 0.5, hy + 34)];
-    [shirt addCurveToPoint:CGPointMake(50 + body, 100)
-             controlPoint1:CGPointMake(50 + body * 0.5, hy + 34)
-             controlPoint2:CGPointMake(50 + body, hy + 40)];
-    [shirt closePath];
-    [ColorIn(PaletteFrom(FavoriteColors), m.favorite_color) setFill];
-    [shirt fill];
-    [skin setFill];
-    [[UIBezierPath bezierPathWithRect:CGRectMake(45, hy + 22, 10, 13)] fill];
-
-    // Head
-    const CGFloat w = 24 + (m.face_type % 4) * 1.2;
-    const CGFloat chin = 27 + (m.face_type / 4) * 2.5;
-    const CGFloat round = 0.35 + (m.face_type % 3) * 0.2;
-    const int family = m.hair_style % 5;
-    const int length = m.hair_style / 33;
-    if (length >= 2) { // Long hair behind the head
-        [hair setFill];
-        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(50 - w - 4, hy - 20, 2 * w + 8,
-                                                            24 + length * 9)
-                                    cornerRadius:8] fill];
+    const auto head = Honeybee::BuildMiiHead(look);
+    _placeholder.hidden = head.has_value();
+    _scene_view.hidden = !head.has_value();
+    if (!head) {
+        _scene_view.scene = nil;
+        return;
     }
-    [skin setFill];
-    [Ellipse(50 - w, hy + 2, 3.5, 6) fill];
-    [Ellipse(50 + w, hy + 2, 3.5, 6) fill];
-    UIBezierPath* const head = [UIBezierPath bezierPath];
-    [head moveToPoint:CGPointMake(50 - w, hy)];
-    [head addCurveToPoint:CGPointMake(50, hy - 27)
-            controlPoint1:CGPointMake(50 - w, hy - 15)
-            controlPoint2:CGPointMake(50 - w * 0.55, hy - 27)];
-    [head addCurveToPoint:CGPointMake(50 + w, hy)
-            controlPoint1:CGPointMake(50 + w * 0.55, hy - 27)
-            controlPoint2:CGPointMake(50 + w, hy - 15)];
-    [head addCurveToPoint:CGPointMake(50, hy + chin)
-            controlPoint1:CGPointMake(50 + w, hy + chin * round)
-            controlPoint2:CGPointMake(50 + w * round, hy + chin)];
-    [head addCurveToPoint:CGPointMake(50 - w, hy)
-            controlPoint1:CGPointMake(50 - w * round, hy + chin)
-            controlPoint2:CGPointMake(50 - w, hy + chin * round)];
-    [head closePath];
-    [head fill];
-
-    const CGFloat ey = hy - 6 + (m.eye_y - 12) * 1.0;
-    const CGFloat my = hy + 13 + (m.mouth_y - 13) * 0.8;
-    const CGFloat ny = hy + 3 + (m.nose_y - 9) * 0.8;
-
-    if (m.makeup > 0) {
-        [[UIColor colorWithRed:1 green:0.45 blue:0.5 alpha:0.35] setFill];
-        [Ellipse(50 - w + 7, hy + 8, 4, 2.5) fill];
-        [Ellipse(50 + w - 7, hy + 8, 4, 2.5) fill];
+    SCNScene* const scene = [SCNScene scene];
+    for (const auto& mesh : head->meshes) {
+        [scene.rootNode addChildNode:NodeOf(mesh, head->images)];
     }
-    if (m.wrinkles > 0) {
-        [shade setStroke];
-        for (const CGFloat side : {-1.0, 1.0}) {
-            UIBezierPath* const line = [UIBezierPath bezierPath];
-            [line moveToPoint:CGPointMake(50 + side * 8, ey + 6)];
-            [line addQuadCurveToPoint:CGPointMake(50 + side * 14, ey + 6)
-                         controlPoint:CGPointMake(50 + side * 11, ey + 7.5)];
-            line.lineWidth = 0.6;
-            [line stroke];
-        }
-    }
-
-    // Beard, below the mouth
-    if (m.beard_type > 0) {
-        CGContextSaveGState(context);
-        [head addClip];
-        UIColor* const beard = ColorIn(PaletteFrom(HairColors), m.beard_color);
-        [[beard colorWithAlphaComponent:m.beard_type == 4 ? 0.35 : 1] setFill];
-        const CGFloat from = m.beard_type == 1 ? my + 3 : my - 4;
-        const CGFloat half = m.beard_type == 2 ? 7 : w + 2;
-        [[UIBezierPath bezierPathWithRect:CGRectMake(50 - half, from, 2 * half, 40)] fill];
-        if (m.beard_type == 5) {
-            [[UIBezierPath bezierPathWithRect:CGRectMake(50 - w - 2, hy - 4, 5, 30)] fill];
-            [[UIBezierPath bezierPathWithRect:CGRectMake(50 + w - 3, hy - 4, 5, 30)] fill];
-        }
-        CGContextRestoreGState(context);
-    }
-
-    // Hair in front
-    CGContextSaveGState(context);
-    if (m.hair_flip) {
-        CGContextTranslateCTM(context, 100, 0);
-        CGContextScaleCTM(context, -1, 1);
-    }
-    const CGFloat top = hy - 30;
-    const CGFloat sides = family == 4 ? -6 : length * 4.0;
-    UIBezierPath* const cap = [UIBezierPath bezierPath];
-    [cap moveToPoint:CGPointMake(50 - w - 2, hy + sides)];
-    [cap addCurveToPoint:CGPointMake(50, top)
-           controlPoint1:CGPointMake(50 - w - 3, top + 10)
-           controlPoint2:CGPointMake(50 - w * 0.6, top)];
-    [cap addCurveToPoint:CGPointMake(50 + w + 2, hy + sides)
-           controlPoint1:CGPointMake(50 + w * 0.6, top)
-           controlPoint2:CGPointMake(50 + w + 3, top + 10)];
-    for (const CGPoint point : FringeOf(family, w, top)) {
-        [cap addLineToPoint:point];
-    }
-    [cap closePath];
-    [hair setFill];
-    [cap fill];
-    CGContextRestoreGState(context);
-
-    // Eyebrows
-    UIColor* const brow = ColorIn(PaletteFrom(HairColors), m.brow_color);
-    const CGFloat by = ey - 7 + (m.brow_y - 10) * 0.8;
-    const CGFloat bx = 7 + m.brow_x * 1.0;
-    const CGFloat brow_length = 3.5 + m.brow_scale * 0.5;
-    const CGFloat arch = (m.brow_style % 4 == 1) ? 2.0 : 0.6;
-    const CGFloat thick = (m.brow_style % 4 == 3 ? 0.7 : 1.1) + m.brow_aspect * 0.3;
-    for (const bool left : {true, false}) {
-        DrawAt(50 + (left ? -bx : bx), by, (m.brow_rotate - 6) * 5 * Degrees, left, ^{
-          UIBezierPath* const line = [UIBezierPath bezierPath];
-          [line moveToPoint:CGPointMake(-brow_length, 0)];
-          [line addQuadCurveToPoint:CGPointMake(brow_length, 0)
-                       controlPoint:CGPointMake(0, -arch)];
-          line.lineWidth = thick;
-          line.lineCapStyle = kCGLineCapRound;
-          [brow setStroke];
-          [line stroke];
-        });
-    }
-
-    // Eyes
-    UIColor* const iris = ColorIn(PaletteFrom(EyeColors), m.eye_color);
-    const CGFloat ex = 7 + m.eye_x * 1.0;
-    const CGFloat rx = 2.8 + m.eye_scale * 0.45;
-    const CGFloat ry = rx * (0.55 + m.eye_aspect * 0.1);
-    const int eye_kind = m.eye_type % 5;
-    for (const bool left : {true, false}) {
-        DrawAt(50 + (left ? -ex : ex), ey, (4 - m.eye_rotate) * 4 * Degrees, left, ^{
-          if (eye_kind == 3) { // Closed
-              UIBezierPath* const line = [UIBezierPath bezierPath];
-              [line moveToPoint:CGPointMake(-rx, 0)];
-              [line addQuadCurveToPoint:CGPointMake(rx, 0) controlPoint:CGPointMake(0, ry)];
-              line.lineWidth = 1;
-              line.lineCapStyle = kCGLineCapRound;
-              [UIColor.blackColor setStroke];
-              [line stroke];
-              return;
-          }
-          UIBezierPath* const white = Ellipse(0, 0, rx, eye_kind == 1 ? ry * 0.7 : ry);
-          [UIColor.whiteColor setFill];
-          [white fill];
-          CGContextRef const inner = UIGraphicsGetCurrentContext();
-          CGContextSaveGState(inner);
-          [white addClip];
-          const CGFloat size = eye_kind == 2 ? ry : ry * 0.8;
-          [iris setFill];
-          [Ellipse(rx * 0.15, 0, size, size) fill];
-          [UIColor.blackColor setFill];
-          [Ellipse(rx * 0.15, 0, size * 0.45, size * 0.45) fill];
-          [UIColor.whiteColor setFill];
-          [Ellipse(rx * 0.15 - size * 0.35, -size * 0.35, size * 0.2, size * 0.2) fill];
-          CGContextRestoreGState(inner);
-          white.lineWidth = 0.6;
-          [[UIColor colorWithWhite:0.15 alpha:1] setStroke];
-          [white stroke];
-        });
-    }
-
-    // Nose
-    const CGFloat nose = 1.5 + m.nose_scale * 0.35;
-    UIBezierPath* const nose_line = [UIBezierPath bezierPath];
-    switch (m.nose_type % 3) {
-    case 0:
-        [nose_line moveToPoint:CGPointMake(50 - nose, ny)];
-        [nose_line addQuadCurveToPoint:CGPointMake(50 + nose, ny)
-                          controlPoint:CGPointMake(50, ny + nose)];
-        break;
-    case 1:
-        [nose_line moveToPoint:CGPointMake(50, ny - nose * 2)];
-        [nose_line addLineToPoint:CGPointMake(50 + nose * 0.6, ny)];
-        [nose_line addLineToPoint:CGPointMake(50 - nose * 0.4, ny)];
-        break;
-    default:
-        [nose_line appendPath:Ellipse(50 - nose * 0.6, ny, nose * 0.35, nose * 0.3)];
-        [nose_line appendPath:Ellipse(50 + nose * 0.6, ny, nose * 0.35, nose * 0.3)];
-        break;
-    }
-    nose_line.lineWidth = 0.8;
-    nose_line.lineCapStyle = kCGLineCapRound;
-    nose_line.lineJoinStyle = kCGLineJoinRound;
-    [shade setStroke];
-    [nose_line stroke];
-
-    // Mouth
-    UIColor* const lips = ColorIn(PaletteFrom(MouthColors), m.mouth_color);
-    const CGFloat mw = 3.5 + m.mouth_scale * 0.8;
-    const CGFloat mh = mw * (0.2 + m.mouth_aspect * 0.07);
-    UIBezierPath* const mouth = [UIBezierPath bezierPath];
-    switch (m.mouth_type % 4) {
-    case 1: // Flat
-        [mouth moveToPoint:CGPointMake(50 - mw, my)];
-        [mouth addLineToPoint:CGPointMake(50 + mw, my)];
-        mouth.lineWidth = 1.2;
-        mouth.lineCapStyle = kCGLineCapRound;
-        [lips setStroke];
-        [mouth stroke];
-        break;
-    case 2: // Open
-        [mouth appendPath:Ellipse(50, my, mw * 0.6, mh * 1.2 + 0.8)];
-        [[UIColor colorWithRed:0.45 green:0.08 blue:0.08 alpha:1] setFill];
-        [mouth fill];
-        mouth.lineWidth = 0.8;
-        [lips setStroke];
-        [mouth stroke];
-        break;
-    default: // Smiles, the last with teeth
-        [mouth moveToPoint:CGPointMake(50 - mw, my)];
-        [mouth addCurveToPoint:CGPointMake(50 + mw, my)
-                 controlPoint1:CGPointMake(50 - mw * 0.5, my + mh * 2 + 1)
-                 controlPoint2:CGPointMake(50 + mw * 0.5, my + mh * 2 + 1)];
-        [mouth addCurveToPoint:CGPointMake(50 - mw, my)
-                 controlPoint1:CGPointMake(50 + mw * 0.5, my + mh * 0.5)
-                 controlPoint2:CGPointMake(50 - mw * 0.5, my + mh * 0.5)];
-        [mouth closePath];
-        [(m.mouth_type % 4 == 3 ? UIColor.whiteColor : lips) setFill];
-        [mouth fill];
-        mouth.lineWidth = 0.7;
-        [lips setStroke];
-        [mouth stroke];
-        break;
-    }
-
-    // Mustache
-    if (m.mustache_type > 0) {
-        const CGFloat sy = (ny + my) / 2 + (m.mustache_y - 10) * 0.3;
-        const CGFloat sw = 2.5 + m.mustache_scale * 0.5;
-        UIBezierPath* const mustache = [UIBezierPath bezierPath];
-        [mustache moveToPoint:CGPointMake(50, sy - 1)];
-        [mustache addQuadCurveToPoint:CGPointMake(50 + sw * 1.4, sy + (m.mustache_type % 2) * 2)
-                         controlPoint:CGPointMake(50 + sw, sy - 2)];
-        [mustache addQuadCurveToPoint:CGPointMake(50, sy + 1.2)
-                         controlPoint:CGPointMake(50 + sw, sy + 1.5)];
-        [mustache addQuadCurveToPoint:CGPointMake(50 - sw * 1.4, sy + (m.mustache_type % 2) * 2)
-                         controlPoint:CGPointMake(50 - sw, sy + 1.5)];
-        [mustache addQuadCurveToPoint:CGPointMake(50, sy - 1)
-                         controlPoint:CGPointMake(50 - sw, sy - 2)];
-        [ColorIn(PaletteFrom(HairColors), m.beard_color) setFill];
-        [mustache fill];
-    }
-
-    // Glasses
-    if (m.glasses_type > 0) {
-        UIColor* const frame = ColorIn(PaletteFrom(GlassesColors), m.glasses_color);
-        const CGFloat gy = ey + (m.glasses_y - 10) * 0.8;
-        const CGFloat gr = 4 + m.glasses_scale * 0.6;
-        UIBezierPath* const lenses = [UIBezierPath bezierPath];
-        for (const CGFloat side : {-1.0, 1.0}) {
-            const CGRect box = CGRectMake(50 + side * ex - gr, gy - gr * 0.8, 2 * gr, 1.6 * gr);
-            [lenses appendPath:m.glasses_type % 3 == 1
-                                   ? [UIBezierPath bezierPathWithRoundedRect:box cornerRadius:1.5]
-                                   : [UIBezierPath bezierPathWithOvalInRect:box]];
-        }
-        if (m.glasses_type >= 6) { // Sunglasses
-            [[UIColor colorWithWhite:0.05 alpha:0.7] setFill];
-            [lenses fill];
-        }
-        [lenses moveToPoint:CGPointMake(50 - ex + gr, gy)];
-        [lenses addLineToPoint:CGPointMake(50 + ex - gr, gy)];
-        lenses.lineWidth = 0.9;
-        [frame setStroke];
-        [lenses stroke];
-    }
-
-    if (m.mole_type) {
-        const CGFloat r = 0.5 + m.mole_scale * 0.15;
-        [[UIColor colorWithRed:0.25 green:0.15 blue:0.1 alpha:1] setFill];
-        [Ellipse(50 + (m.mole_x - 8) * 2.0, hy - 20 + m.mole_y * 1.2, r, r) fill];
-    }
+    // Like Mii Maker's pictures: from the front, almost level, the head filling the height.
+    constexpr float Tilt = 0.056f;
+    constexpr float Middle = 36.5f;
+    constexpr float Distance = 200;
+    SCNCamera* const camera = [SCNCamera camera];
+    camera.usesOrthographicProjection = YES;
+    camera.orthographicScale = 45;
+    camera.zNear = 1;
+    camera.zFar = 400;
+    SCNNode* const eye = [SCNNode node];
+    eye.camera = camera;
+    eye.position = Vector(0, Middle + Distance * std::sin(Tilt), Distance * std::cos(Tilt));
+    eye.eulerAngles = Vector(-Tilt, 0, 0);
+    [scene.rootNode addChildNode:eye];
+    _scene_view.scene = scene;
+    _scene_view.pointOfView = eye;
 }
 
 @end
@@ -848,7 +655,7 @@ std::vector<CGPoint> FringeOf(int family, CGFloat w, CGFloat top) {
 
 /// Colors to choose from, six to a row
 - (UIView*)swatchesFor:(const MiiSetting*)setting {
-    const Palette palette = PaletteOf(setting->value);
+    const int count = ColorCount(setting->value);
     UIStackView* const rows = [[UIStackView alloc] init];
     rows.axis = UILayoutConstraintAxisVertical;
     rows.spacing = 8;
@@ -856,14 +663,14 @@ std::vector<CGPoint> FringeOf(int family, CGFloat w, CGFloat top) {
     NSMutableArray<UIButton*>* const all = [NSMutableArray array];
     __weak MiiMaker* weak_self = self;
     UIStackView* row = nil;
-    for (int i = 0; i < palette.count; ++i) {
+    for (int i = 0; i < count; ++i) {
         if (i % 6 == 0) {
             row = [[UIStackView alloc] init];
             row.spacing = 10;
             [rows addArrangedSubview:row];
         }
         UIButton* const swatch = [UIButton buttonWithType:UIButtonTypeCustom];
-        swatch.backgroundColor = ColorIn(palette, i);
+        swatch.backgroundColor = ColorOf(setting->value, i);
         swatch.layer.cornerRadius = 16;
         swatch.layer.borderColor = Honey().CGColor;
         swatch.layer.borderWidth = i == _mii.*(setting->value) ? 3 : 0;

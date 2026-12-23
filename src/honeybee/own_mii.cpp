@@ -12,6 +12,7 @@
 #include "core/core.h"
 #include "core/hle/mii.h"
 #include "core/hle/service/cfg/cfg.h"
+#include "honeybee/mii_parts.h"
 #include "honeybee/own_mii.h"
 
 namespace Honeybee {
@@ -344,6 +345,8 @@ std::string ImportMiiData(const std::string& path) {
     if (!out.IsOpen() || out.WriteBytes(data.data(), data.size()) != data.size()) {
         return "The Mii data couldn't be saved.";
     }
+    out.Close();
+    MiiParts::Forget();
     return {};
 }
 

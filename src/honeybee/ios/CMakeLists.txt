@@ -71,6 +71,7 @@ target_link_libraries(honeybee PRIVATE
     "-framework Metal"
     "-framework PhotosUI"
     "-framework QuartzCore"
+    "-framework SceneKit"
     "-framework UIKit"
     "-framework UniformTypeIdentifiers"
 )
