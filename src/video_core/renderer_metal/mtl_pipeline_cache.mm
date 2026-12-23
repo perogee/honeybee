@@ -405,6 +405,20 @@ void PipelineCache::CollectFinished() {
                                                            created)
                      .count());
     }
+    if (SlowScope::Enabled()) {
+        for (const auto& entry : vertex) {
+            LogReady(started_vs, entry.first, "vertex shader");
+        }
+        for (const auto& entry : shaders) {
+            LogReady(started_fs, entry.first, "fragment shader");
+        }
+        for (const auto& entry : built) {
+            LogReady(started_pipelines, entry.first,
+                     rest_in_flight.contains(entry.first)  ? "queued ubershader pipeline"
+                     : prewarming.contains(entry.first)    ? "startup ubershader pipeline"
+                                                           : "pipeline");
+        }
+    }
     for (auto& [hash, function] : vertex) {
         const auto it = vertex_shaders.find(hash);
         if (it != vertex_shaders.end()) {
@@ -591,8 +605,26 @@ const Pica::Shader::Generator::PicaVSConfig* PipelineCache::UseVertexInterpreter
     return &*vs_config;
 }
 
+void PipelineCache::LogReady(Started& started, u64 hash, const char* what) {
+    const auto it = started.find(hash);
+    if (it == started.end()) {
+        return;
+    }
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - it->second)
+            .count();
+    started.erase(it);
+    LOG_INFO(Render,
+             "Metal ready: {} {:016x} after {:.0f} ms ({} vertex, {} fragment, {} pipelines "
+             "still in flight)",
+             what, hash, ms, started_vs.size(), started_fs.size(), started_pipelines.size());
+}
+
 void PipelineCache::CompileInBackground(u64 hash, const std::string& source, bool vertex) {
     ++compiles_in_flight;
+    if (SlowScope::Enabled()) {
+        (vertex ? started_vs : started_fs).insert_or_assign(hash, std::chrono::steady_clock::now());
+    }
     std::shared_ptr<Finished> shared = finished;
     @autoreleasepool {
         id<MTLDevice> dev = device.Get();
@@ -772,6 +804,9 @@ void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shade
                                            id<MTLLibrary> library) {
     VideoCore::Bump(VideoCore::g_perf_counters.bloom_shaders);
     ++compiles_in_flight;
+    if (SlowScope::Enabled()) {
+        started_fs.insert_or_assign(hash, std::chrono::steady_clock::now());
+    }
     std::array<u32, sizeof(shader.uber) / sizeof(u32)> words{};
     std::memcpy(words.data(), &shader.uber, sizeof(shader.uber));
     std::shared_ptr<Finished> shared = finished;
@@ -861,6 +896,9 @@ id<MTLRenderPipelineState> PipelineCache::BuildNow(MTLRenderPipelineDescriptor* 
 }
 
 void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc) {
+    if (SlowScope::Enabled()) {
+        started_pipelines.insert_or_assign(hash, std::chrono::steady_clock::now());
+    }
     std::shared_ptr<Finished> shared = finished;
     id<MTLDevice> dev = device.Get();
     dispatch_async(BackgroundQueue(), ^{

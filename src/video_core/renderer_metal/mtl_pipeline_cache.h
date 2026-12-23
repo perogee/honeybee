@@ -302,6 +302,13 @@ private:
     bool use_bloom = true;
     bool startup_logged = false;
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
+    /// HONEYBEE_METAL_SLOW_LOG=1: when each background compile and build began, to log how long
+    /// it took and what else was waiting
+    using Started = std::unordered_map<u64, std::chrono::steady_clock::time_point>;
+    Started started_fs;
+    Started started_vs;
+    Started started_pipelines;
+    void LogReady(Started& started, u64 hash, const char* what);
 
     /// Makes the shader for a configuration from the Bloom library, in the background.
     void SpecializeInBackground(u64 hash, const FragmentShader& shader, id<MTLLibrary> library);
