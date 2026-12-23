@@ -499,8 +499,13 @@ void BlitHelper::DrawClear(id<MTLRenderCommandEncoder> encoder, MTLPixelFormat c
 
 void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
                       const Common::Rectangle<u32>& src_rect, id<MTLTexture> dest, u32 dst_level,
-                      u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear) {
+                      u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear,
+                      Scheduler::Where where) {
     SlowScope slow{"BlitHelper::Blit"};
+    if (scheduler.PassLogOn()) {
+        scheduler.NoteBlit(source, dest, src_rect.GetWidth(), src_rect.GetHeight(),
+                           dst_rect.GetWidth(), dst_rect.GetHeight(), where);
+    }
     render_manager.EndRendering();
     @autoreleasepool {
         const MTLPixelFormat format = dest.pixelFormat;

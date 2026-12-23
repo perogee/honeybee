@@ -227,6 +227,13 @@ public:
     }
     bool quiet_marks = false;
 
+    /// With HONEYBEE_METAL_PASS_LOG=1: counts a blit (what it copies, and from where it's called).
+    bool PassLogOn() const {
+        return pass_log != nullptr;
+    }
+    void NoteBlit(id<MTLTexture> source, id<MTLTexture> dest, u32 src_w, u32 src_h, u32 dst_w,
+                  u32 dst_h, Where where);
+
     /// Whether a texture (or the texture a view is of) has a clear waiting.
     bool ClearPending(id<MTLTexture> texture) const {
         if (pending_clears.empty() || !texture) {

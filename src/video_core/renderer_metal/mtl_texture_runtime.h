@@ -101,7 +101,8 @@ public:
     /// Copies a rectangle of one texture to a rectangle of another of any size, filtered.
     void Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
               const Common::Rectangle<u32>& src_rect, id<MTLTexture> dest, u32 dst_level,
-              u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear);
+              u32 dst_slice, const Common::Rectangle<u32>& dst_rect, bool linear,
+              Scheduler::Where where = Scheduler::Where::current());
 
     /// Fills a rectangle of a texture with a color, or a depth and stencil value.
     void Clear(id<MTLTexture> texture, u32 level, u32 slice, const Common::Rectangle<u32>& rect,

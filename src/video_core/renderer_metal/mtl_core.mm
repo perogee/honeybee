@@ -190,6 +190,8 @@ struct Scheduler::PassLog {
     u64 clear_passes = 0; ///< Passes of their own for a clear (not in passes)
     u64 resumes = 0;      ///< Passes back on the targets of the pass before last (A, B, A)
     u64 repeats = 0;      ///< Passes on the same targets as the last (A, A)
+    std::unordered_map<std::string, u64> kinds; ///< Targets' sizes, loads and stores -> passes
+    std::unordered_map<std::string, u64> blits; ///< What a blit copies, from where -> blits
     u32 frames = 0;
     std::array<std::array<const void*, 3>, 2> targets{}; ///< Color, its level, depth: last two
 
@@ -199,6 +201,20 @@ struct Scheduler::PassLog {
             (__bridge const void*)pass.colorAttachments[0].texture,
             reinterpret_cast<const void*>(pass.colorAttachments[0].level),
             (__bridge const void*)pass.depthAttachment.texture};
+        static constexpr std::array<const char*, 4> loads{"keep", "load", "clear", "?"};
+        static constexpr std::array<const char*, 6> stores{"drop", "store", "resolve", "s+r",
+                                                           "unknown", "?"};
+        const auto describe = [&](MTLRenderPassAttachmentDescriptor* a) -> std::string {
+            if (!a.texture) {
+                return "-";
+            }
+            return fmt::format("{}x{} f{} {}/{}", a.texture.width >> a.level,
+                               a.texture.height >> a.level, static_cast<u32>(a.texture.pixelFormat),
+                               loads[std::min<u32>(static_cast<u32>(a.loadAction), 3)],
+                               stores[std::min<u32>(static_cast<u32>(a.storeAction), 5)]);
+        };
+        ++kinds[fmt::format("color {} | depth {}", describe(pass.colorAttachments[0]),
+                            describe(pass.depthAttachment))];
         if (now == targets[0]) {
             ++repeats;
         } else if (now == targets[1]) {
@@ -234,6 +250,22 @@ struct Scheduler::PassLog {
             LOG_INFO(Render, "Metal passes: {:6.2f} per frame  {}", double(sorted[i].second) / frames,
                      sorted[i].first);
         }
+        std::vector<std::pair<std::string, u64>> by_kind(kinds.begin(), kinds.end());
+        std::sort(by_kind.begin(), by_kind.end(),
+                  [](const auto& a, const auto& b) { return a.second > b.second; });
+        for (std::size_t i = 0; i < std::min<std::size_t>(by_kind.size(), 12); ++i) {
+            LOG_INFO(Render, "Metal pass targets: {:6.2f} per frame  {}",
+                     double(by_kind[i].second) / frames, by_kind[i].first);
+        }
+        std::vector<std::pair<std::string, u64>> by_blit(blits.begin(), blits.end());
+        std::sort(by_blit.begin(), by_blit.end(),
+                  [](const auto& a, const auto& b) { return a.second > b.second; });
+        for (std::size_t i = 0; i < std::min<std::size_t>(by_blit.size(), 12); ++i) {
+            LOG_INFO(Render, "Metal blits: {:6.2f} per frame  {}", double(by_blit[i].second) / frames,
+                     by_blit[i].first);
+        }
+        kinds.clear();
+        blits.clear();
         ends.clear();
         passes = clear_passes = resumes = repeats = 0;
         frames = 0;
@@ -436,6 +468,17 @@ id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder(Where where) {
         }
     }
     return compute_encoder;
+}
+
+void Scheduler::NoteBlit(id<MTLTexture> source, id<MTLTexture> dest, u32 src_w, u32 src_h,
+                         u32 dst_w, u32 dst_h, Where where) {
+    if (!pass_log) {
+        return;
+    }
+    ++pass_log->blits[fmt::format("{}: {}x{} f{} ({}x{}) -> {}x{} f{} ({}x{})",
+                                  PassLog::Name("from", where), source.width, source.height,
+                                  static_cast<u32>(source.pixelFormat), src_w, src_h, dest.width,
+                                  dest.height, static_cast<u32>(dest.pixelFormat), dst_w, dst_h)];
 }
 
 id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass, Where where) {
