@@ -331,6 +331,7 @@ void Scheduler::End(const char* why, const Where& where) {
 }
 
 void Scheduler::ClearLater(const Clear& clear) {
+    MarkWritten(clear.texture);
     if (clear.whole) {
         // What was to be cleared before is cleared again.
         std::erase_if(pending_clears,
@@ -400,6 +401,7 @@ std::vector<Scheduler::Clear> Scheduler::EncodePendingClears(MTLRenderPassDescri
                 pass.colorAttachments[0].storeAction = MTLStoreActionStore;
                 pass.colorAttachments[0].clearColor = clear.color;
             }
+            MarkWritten(clear.texture);
             id<MTLRenderCommandEncoder> encoder =
                 [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
             if (!clear.whole && clear_drawer) {
@@ -443,6 +445,11 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
     if (pass_log) {
         pass_log->Begin(pass);
     }
+    for (u32 i = 0; i < 4; ++i) {
+        MarkWritten(pass.colorAttachments[i].texture);
+    }
+    MarkWritten(pass.depthAttachment.texture);
+    MarkWritten(pass.stencilAttachment.texture);
     const std::vector<Clear> in_pass = EncodePendingClears(pass);
     if (timer) {
         if (!samples) {

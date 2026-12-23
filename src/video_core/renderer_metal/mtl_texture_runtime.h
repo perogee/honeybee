@@ -257,6 +257,12 @@ private:
     std::array<id<MTLTexture>, static_cast<u32>(TextureKind::Num)> textures{};
     id<MTLTexture> storage_view;
     id<MTLTexture> stencil_view;
+    /// The last download (HONEYBEE_METAL_DOWNLOAD_CACHE): its bytes, where they came from, and the
+    /// textures' write counts then (Scheduler::WriteCount).
+    std::vector<u8> download_cache;
+    std::array<u32, 6> download_key{};
+    u64 download_count = 0;
+    bool download_cached = false;
     TextureKind current = TextureKind::Base;
 };
 

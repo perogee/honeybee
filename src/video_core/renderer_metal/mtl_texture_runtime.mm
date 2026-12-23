@@ -660,6 +660,7 @@ void BlitHelper::ConvertD24S8ToRGBA8(id<MTLTexture> depth_stencil, id<MTLTexture
                                      id<MTLTexture> color, const VideoCore::TextureCopy& copy) {
     render_manager.EndRendering();
     @autoreleasepool {
+        scheduler.MarkWritten(color);
         id<MTLComputeCommandEncoder> encoder = scheduler.ComputeEncoder();
         const std::array<s32, 8> info = {
             static_cast<s32>(copy.src_offset.x), static_cast<s32>(copy.src_offset.y),
@@ -727,6 +728,7 @@ VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
 bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
                                  const VideoCore::TextureCopy& copy) {
     SlowScope slow{"Reinterpret"};
+    scheduler.MarkWritten(dest.Texture());
     const PixelFormat src_format = source.pixel_format;
     const PixelFormat dst_format = dest.pixel_format;
     ASSERT_MSG(src_format != dst_format, "Reinterpretation with the same format is invalid");
@@ -788,6 +790,7 @@ bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
 bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
                                   std::span<const VideoCore::TextureCopy> copies) {
     SlowScope slow{"CopyTextures"};
+    scheduler.MarkWritten(dest.Texture());
     render_manager.EndRendering();
     @autoreleasepool {
         id<MTLBlitCommandEncoder> blit = scheduler.BlitEncoder();
@@ -823,6 +826,7 @@ void TextureRuntime::GenerateMipmaps(Surface& surface) {
     }
     render_manager.EndRendering();
     @autoreleasepool {
+        scheduler.MarkWritten(surface.Texture());
         [scheduler.BlitEncoder() generateMipmapsForTexture:surface.Texture()];
     }
 }
@@ -925,6 +929,7 @@ id<MTLTexture> Surface::CopyTexture() {
     }
     runtime->render_manager.EndRendering();
     @autoreleasepool {
+        runtime->scheduler.MarkWritten(copy);
         [runtime->scheduler.BlitEncoder() copyFromTexture:texture toTexture:copy];
     }
     return copy;
@@ -933,6 +938,7 @@ id<MTLTexture> Surface::CopyTexture() {
 void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
                      const VideoCore::StagingData& staging) {
     SlowScope slow{"Surface::Upload"};
+    runtime->scheduler.MarkWritten(Texture(TextureKind::Base));
     runtime->render_manager.EndRendering();
     const auto rect = upload.texture_rect;
     const u32 rect_width = rect.GetWidth();
@@ -1018,6 +1024,7 @@ void Surface::UploadCustom(const VideoCore::Material* mat, u32 level) {
             // Compressed rows count blocks of 4 pixels.
             const u32 row = compressed ? size / std::max<u32>((mat_height + 3) / 4, 1)
                                        : mat_width * 4;
+            runtime->scheduler.MarkWritten(Texture(kind));
             [runtime->scheduler.BlitEncoder() copyFromBuffer:runtime->upload_buffer.Handle()
                                                  sourceOffset:mapping.offset
                                             sourceBytesPerRow:row
@@ -1037,6 +1044,32 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
                        const VideoCore::StagingData& staging) {
     SlowScope slow{"Surface::Download"};
     VideoCore::Bump(VideoCore::g_perf_counters.surface_downloads);
+    // HONEYBEE_METAL_DOWNLOAD_CACHE=1: a surface nothing wrote to since its last download gives
+    // the same bytes again without waiting for the GPU; =2 downloads anyway and compares (logs
+    // any difference: a write the counts missed).
+    static const int cache_mode = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_DOWNLOAD_CACHE");
+        return value && *value ? std::atoi(value) : 0;
+    }();
+    Scheduler& scheduler = runtime->scheduler;
+    const std::array<u32, 6> key = {download.texture_level, download.texture_rect.left,
+                                    download.texture_rect.bottom, download.texture_rect.right,
+                                    download.texture_rect.top, static_cast<u32>(staging.size)};
+    const u64 count = std::max(scheduler.WriteCount(Texture(TextureKind::Base)),
+                               scheduler.WriteCount(Texture()));
+    const bool cacheable = cache_mode != 0 && !scheduler.ClearPending(Texture(TextureKind::Base)) &&
+                           !scheduler.ClearPending(Texture());
+    const bool hit = cacheable && download_cached && download_key == key &&
+                     download_count == count && download_cache.size() == staging.size;
+    if (hit && cache_mode == 1) {
+        std::memcpy(staging.mapped.data(), download_cache.data(), download_cache.size());
+        runtime->download_buffer.Commit(staging.size);
+        if (SlowScope::Enabled()) {
+            LOG_INFO(Render, "Metal: download {}x{} from the cache", download.texture_rect.GetWidth(),
+                     download.texture_rect.GetHeight());
+        }
+        return;
+    }
     runtime->render_manager.EndRendering();
     if (res_scale != 1) {
         const VideoCore::TextureBlit blit = {
@@ -1045,7 +1078,9 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
             .src_rect = download.texture_rect * res_scale,
             .dst_rect = download.texture_rect,
         };
+        scheduler.quiet_marks = true; // The scaled copy's contents, nothing new
         BlitScale(blit, false);
+        scheduler.quiet_marks = false;
     }
     const auto rect = download.texture_rect;
     const u32 rect_width = rect.GetWidth();
@@ -1119,6 +1154,16 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
             const u32 value = data[pixels * 4 + i] | (d24 << 8);
             std::memcpy(data + i * 4, &value, 4);
         }
+    }
+    if (cacheable) {
+        if (hit && std::memcmp(download_cache.data(), staging.mapped.data(), staging.size) != 0) {
+            LOG_ERROR(Render, "Metal: download cache was stale for {}x{} (a missed write)",
+                      rect_width, rect_height);
+        }
+        download_cache.assign(staging.mapped.begin(), staging.mapped.end());
+        download_key = key;
+        download_count = count;
+        download_cached = true;
     }
     runtime->download_buffer.Commit(staging.size);
 }

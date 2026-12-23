@@ -325,17 +325,6 @@ PipelineCache::PipelineCache(Device& device_)
         }
         LOG_WARNING(Render, "Metal: specialized fragment shaders with:\n{}", fs_defines);
     }
-    if (const char* value = std::getenv("HONEYBEE_METAL_MAX_COMPILES"); value && *value == '1') {
-        // Asks Metal for more compiles at once, where the system has that setting.
-        NSObject* dev = (NSObject*)device.Get();
-        const SEL setter = NSSelectorFromString(@"setShouldMaximizeConcurrentCompilation:");
-        if ([dev respondsToSelector:setter]) {
-            [dev setValue:@YES forKey:@"shouldMaximizeConcurrentCompilation"];
-            LOG_INFO(Render, "Metal: asked for the most compiles at once");
-        } else {
-            LOG_INFO(Render, "Metal: this system has no setting for more compiles at once");
-        }
-    }
     {
         // How many compiles Metal says it runs at once (a property iOS may not have).
         NSObject* dev = (NSObject*)device.Get();

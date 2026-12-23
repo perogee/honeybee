@@ -839,6 +839,7 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
     }
     if (framebuffer->shadow_rendering) {
         textures[Binding::ShadowBuffer] = framebuffer->ShadowTexture();
+        scheduler.MarkWritten(textures[Binding::ShadowBuffer]); // Shadow rendering writes it
     }
 }
 

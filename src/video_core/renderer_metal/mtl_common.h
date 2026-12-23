@@ -21,6 +21,7 @@
 #include <source_location>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "common/common_types.h"
 #include "common/logging/log.h"
@@ -199,6 +200,33 @@ public:
      */
     void ClearLater(const Clear& clear);
 
+    /**
+     * Counts what writes to textures (a view counts for the texture it is of): render passes,
+     * clears, copies, uploads, conversions, shadow rendering. A texture's count unchanged since a
+     * download means its contents are too (Surface::Download's cache). Marks are dropped while
+     * Quiet is on (a download's own downscale changes nothing the game sees).
+     */
+    void MarkWritten(id<MTLTexture> texture) {
+        if (!texture || quiet_marks) {
+            return;
+        }
+        while (texture.parentTexture) {
+            texture = texture.parentTexture;
+        }
+        write_counts[(__bridge const void*)texture] = ++write_serial;
+    }
+    u64 WriteCount(id<MTLTexture> texture) const {
+        if (!texture) {
+            return 0;
+        }
+        while (texture.parentTexture) {
+            texture = texture.parentTexture;
+        }
+        const auto it = write_counts.find((__bridge const void*)texture);
+        return it != write_counts.end() ? it->second : 0;
+    }
+    bool quiet_marks = false;
+
     /// Whether a texture (or the texture a view is of) has a clear waiting.
     bool ClearPending(id<MTLTexture> texture) const {
         if (pending_clears.empty() || !texture) {
@@ -256,6 +284,8 @@ private:
     std::vector<u32> sample_tags;       ///< One per timed pass, 4 samples each
 
     u64 current_tick = 1;
+    std::unordered_map<const void*, u64> write_counts;
+    u64 write_serial = 0;
     std::atomic<u64> gpu_tick{0};
 };
 

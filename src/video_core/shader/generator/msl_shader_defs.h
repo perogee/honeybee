@@ -106,14 +106,6 @@ struct UberLight {
     int4 info;    // x: spot table place, y: distance table place, z: the tables' two-sided flag
 };
 
-// The tables' address space: LUT_CONSTANT (measuring, HONEYBEE_METAL_FS_DEFINES and _UBER_DEFINES)
-// reads them through the constant cache instead.
-#ifdef LUT_CONSTANT
-#define LUT_SPACE constant
-#else
-#define LUT_SPACE const device
-#endif
-
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
 struct Ctx {
     constant FSData* fs;
@@ -122,9 +114,9 @@ struct Ctx {
 #if defined(LUT_TEX) && !defined(UNLIT)
     LUT_TEX_TYPE lut_tex;         // Ubershader only, HONEYBEE_METAL_LUT_FILTERED/TEXEL/PACKED=1
 #endif
-    LUT_SPACE float2* lut_lf;
-    LUT_SPACE float2* lut_rg;
-    LUT_SPACE float4* lut_rgba;
+    const device float2* lut_lf;
+    const device float2* lut_rg;
+    const device float4* lut_rgba;
     float4 m_frag_coord;
     float4 m_primary_color;
     float2 m_texcoord0;
@@ -180,10 +172,10 @@ struct Ctx {
 #define texture_buffer_lut_rgba (c.lut_rgba)
 
 // Texel buffers of two and four floats, read like GLSL's texelFetch.
-float4 texelFetch(LUT_SPACE float2* buffer, int index) {
+float4 texelFetch(const device float2* buffer, int index) {
     return float4(buffer[index], 0.0, 1.0);
 }
-float4 texelFetch(LUT_SPACE float4* buffer, int index) {
+float4 texelFetch(const device float4* buffer, int index) {
     return buffer[index];
 }
 )";
