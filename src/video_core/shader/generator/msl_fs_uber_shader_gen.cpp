@@ -1282,11 +1282,9 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #else
     float depth = -gl_FragCoord.z * depth_scale + depth_offset;
 #endif
-#ifndef LEAN
-    if (u_fb.z != 0) {
+    if (u_fb.z != 0) { // W-buffer (fog reads the depth too)
         depth = (-gl_FragCoord.z * depth_scale + depth_offset) / gl_FragCoord.w;
     }
-#endif
 
     // Every texture unit the configuration uses, in uniform control flow.
     int texel_mask = u_tex2.w;
@@ -1391,6 +1389,8 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #ifdef DEPTH_OUTPUT
     frag_out.depth = depth;
 #endif
+#elif defined(DEPTH_OUTPUT)
+    frag_out.depth = depth; // A lean one for the W-buffer
 #endif
     s.combiner_output = byteround(s.combiner_output);
     vec4 color = s.combiner_output;
@@ -1547,7 +1547,8 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     }
     if (variant != UberVariant::General) {
         out += "#define LEAN\n";
-    } else if (depth_output) {
+    }
+    if (depth_output) {
         out += "#define DEPTH_OUTPUT\n";
     }
     if (light_tier != 0) {

@@ -40,11 +40,13 @@ inline Pica::Shader::Profile MakeProfile() {
 constexpr u32 NumVariants = static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count);
 /// Every variant with and without self-blending, then General without a depth output (both),
 /// then shadow rendering; then the lean lit tiers 1-2 (MSL::LightingTier), each Lean and Opaque
-/// with and without self-blending; then simple combiners (unlit Lean, both).
+/// with and without self-blending; then simple combiners (unlit Lean, both); then the lean lit
+/// tiers again with a depth output, for the W-buffer.
 constexpr u32 ShadowUbershader = NumVariants * 2 + 2;
 constexpr u32 TierUbershaderBase = NumVariants * 2 + 3;
 constexpr u32 CombinerUbershaderBase = TierUbershaderBase + 8;
-constexpr u32 NumUbershaders = CombinerUbershaderBase + 2;
+constexpr u32 DepthTierUbershaderBase = CombinerUbershaderBase + 2;
+constexpr u32 NumUbershaders = DepthTierUbershaderBase + 8;
 
 /// The lean lit ubershader of a tier (1-2) for Lean (else Opaque), with or without self-blending.
 constexpr u32 TierUbershader(u32 tier, bool opaque, bool self_blend) {
@@ -54,6 +56,16 @@ constexpr u32 TierUbershader(u32 tier, bool opaque, bool self_blend) {
 /// The simple-combiner ubershader for unlit Lean, with or without self-blending.
 constexpr u32 CombinerUbershader(bool self_blend) {
     return CombinerUbershaderBase + (self_blend ? 1 : 0);
+}
+
+/// The lean lit ubershader of a tier that writes the depth (for the W-buffer).
+constexpr u32 DepthTierUbershader(u32 tier, bool opaque, bool self_blend) {
+    return DepthTierUbershaderBase + (tier - 1) * 4 + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
+}
+
+/// Whether an ubershader writes the depth (and so needs a depth buffer).
+constexpr bool UbershaderWritesDepth(u32 index) {
+    return index < 2 || index >= DepthTierUbershaderBase;
 }
 
 /// Whether an ubershader blends with what's there (needs a color target).
@@ -66,22 +78,25 @@ constexpr bool UbershaderSelfBlends(u32 index) {
 
 inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
     using Pica::Shader::Generator::GLSL::UberVariant;
-    if (index >= CombinerUbershaderBase) {
+    if (index >= CombinerUbershaderBase && index < DepthTierUbershaderBase) {
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, UberVariant::LeanUnlit, index != CombinerUbershaderBase, false, true, false,
+            profile, UberVariant::LeanUnlit, index != CombinerUbershaderBase, false, false, false,
             0, true);
     }
     if (index >= TierUbershaderBase) {
-        const u32 sub = (index - TierUbershaderBase) % 4;
-        const u32 tier = (index - TierUbershaderBase) / 4 + 1;
+        const bool depth = index >= DepthTierUbershaderBase;
+        const u32 offset = index - (depth ? DepthTierUbershaderBase : TierUbershaderBase);
+        const u32 sub = offset % 4;
+        const u32 tier = offset / 4 + 1;
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
             profile, sub >= 2 ? UberVariant::Opaque : UberVariant::Lean, (sub & 1) != 0, false,
-            true, false, tier);
+            depth, false, tier);
     }
-    const bool depth_output = index < NumVariants * 2;
+    // Of the variants with a depth output, only General writes it.
+    const bool variant = index < NumVariants * 2;
     return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-        profile, depth_output ? static_cast<UberVariant>(index / 2) : UberVariant::General,
-        (index & 1) != 0, false, depth_output, index == ShadowUbershader);
+        profile, variant ? static_cast<UberVariant>(index / 2) : UberVariant::General,
+        (index & 1) != 0, false, index < 2, index == ShadowUbershader);
 }
 
 /// Bloom's libraries: one per variant, configuration in function constants, no self-blending;
@@ -104,12 +119,12 @@ inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 varian
     using Pica::Shader::Generator::GLSL::UberVariant;
     if (variant >= BloomCombinerBase) {
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, UberVariant::LeanUnlit, false, true, true, false, 0, true);
+            profile, UberVariant::LeanUnlit, false, true, false, false, 0, true);
     }
     if (variant >= BloomTierBase) {
         const u32 sub = variant - BloomTierBase;
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, (sub & 1) != 0 ? UberVariant::Opaque : UberVariant::Lean, false, true, true,
+            profile, (sub & 1) != 0 ? UberVariant::Opaque : UberVariant::Lean, false, true, false,
             false, sub / 2 + 1);
     }
     const bool depth_output = variant == BloomDepthLibrary;

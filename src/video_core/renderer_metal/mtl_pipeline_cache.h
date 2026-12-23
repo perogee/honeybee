@@ -257,8 +257,9 @@ private:
         static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count) * 2;
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
-    /// Then the lean ones: lit tiers and simple combiners (Libraries::TierUbershader).
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 10;
+    /// Then the lean ones: lit tiers, simple combiners, lit tiers writing the depth
+    /// (Libraries::TierUbershader).
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 18;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);
@@ -337,10 +338,17 @@ private:
     /// HONEYBEE_METAL_LEAN_COMBINERS=1: unlit draws whose combiners only replace, modulate and add
     /// use ubershaders with just that.
     bool lean_combiners = false;
+    /// HONEYBEE_METAL_LEAN_WBUFFER=1: W-buffered lit draws use the lean lit tiers (those writing
+    /// the depth where there's a depth buffer) instead of General.
+    bool lean_wbuffer = false;
     /// HONEYBEE_METAL_FS_DEFINES (measuring): defines put before every specialized fragment shader.
     std::string fs_defines;
     std::string FragmentSource(const Pica::Shader::FSConfig& config) const;
     bool UberEnabled(u32 index) const {
+        if (index >= Libraries::DepthTierUbershaderBase) {
+            return lean_wbuffer &&
+                   (light_tiers >> ((index - Libraries::DepthTierUbershaderBase) / 4) & 1) != 0;
+        }
         if (index >= Libraries::CombinerUbershaderBase) {
             return lean_combiners;
         }
@@ -349,6 +357,9 @@ private:
         }
         return true;
     }
+    /// The narrowest lean lit ubershader writing the depth that fits a W-buffered draw (else 0).
+    u32 DepthTierUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
+                      const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const;
     /// The narrowest lean ubershader (else 0) or Bloom library (else ~0) that fits.
     u32 LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
                  const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const;

@@ -286,6 +286,11 @@ PipelineCache::PipelineCache(Device& device_)
             light_tiers = static_cast<u32>(std::atoi(tiers)) & 3;
         }
         LOG_INFO(Render, "Metal: lean lit ubershaders on (tiers {:02b})", light_tiers);
+        if (const char* wbuffer = std::getenv("HONEYBEE_METAL_LEAN_WBUFFER");
+            wbuffer && *wbuffer == '1') {
+            lean_wbuffer = true;
+            LOG_INFO(Render, "Metal: W-buffered lit draws use the lean lit ubershaders");
+        }
     }
     if (on_unless_zero("HONEYBEE_METAL_LEAN_COMBINERS")) {
         lean_combiners = true;
@@ -745,7 +750,8 @@ void PipelineCache::QueueUberRest() {
             const bool self_blend = Libraries::UbershaderSelfBlends(index);
             // Self-blending needs a color target; General with a depth output (0, 1) a depth
             // buffer.
-            if ((self_blend && !color) || (index < 2 && !depth) || !ubershaders[index]) {
+            if ((self_blend && !color) || (Libraries::UbershaderWritesDepth(index) && !depth) ||
+                !ubershaders[index]) {
                 continue;
             }
             for (const u64 vs_hash : {u64{0}, InterpreterHash}) {
@@ -829,8 +835,8 @@ void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
          {Target{VideoCore::PixelFormat::RGBA8, VideoCore::PixelFormat::D24S8},
           Target{VideoCore::PixelFormat::RGBA8, VideoCore::PixelFormat::Invalid},
           Target{VideoCore::PixelFormat::RGB565, VideoCore::PixelFormat::Invalid}}) {
-        if (index < 2 && depth == VideoCore::PixelFormat::Invalid) {
-            continue; // General with a depth output: never used without a depth buffer
+        if (Libraries::UbershaderWritesDepth(index) && depth == VideoCore::PixelFormat::Invalid) {
+            continue; // Writes the depth: never used without a depth buffer
         }
         PipelineKey key{};
         key.fs_hash = UberHashBase + index;
@@ -1861,6 +1867,23 @@ std::string PipelineCache::FragmentSource(const Pica::Shader::FSConfig& config) 
     return fs_defines + Pica::Shader::Generator::MSL::GenerateFragmentShader(config, profile);
 }
 
+u32 PipelineCache::DepthTierUber(
+    Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
+    const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    if (variant != UberVariant::Lean && variant != UberVariant::Opaque) {
+        return 0;
+    }
+    for (u32 tier = Pica::Shader::Generator::MSL::LightingTier(config); tier != 0 && tier <= 2;
+         ++tier) {
+        if ((light_tiers >> (tier - 1) & 1) != 0) {
+            return Libraries::DepthTierUbershader(tier, variant == UberVariant::Opaque,
+                                                  self_blend);
+        }
+    }
+    return 0;
+}
+
 u32 PipelineCache::LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
                             const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const {
     using Pica::Shader::Generator::GLSL::UberVariant;
@@ -1903,10 +1926,28 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     // Without a color attachment there's nothing to blend with.
     const bool self_blend = !fixed_blend && uber_self_blend &&
                             key.color != VideoCore::PixelFormat::Invalid && !key.shadow;
+    using Pica::Shader::Generator::GLSL::UberVariant;
     auto variant =
         Pica::Shader::Generator::GLSL::GetUberVariant(current->uber, profile, self_blend);
     if (uber_general && key.depth != VideoCore::PixelFormat::Invalid) {
-        variant = Pica::Shader::Generator::GLSL::UberVariant::General;
+        variant = UberVariant::General;
+    }
+    // The W-buffer alone made it General: a lean one works out that depth too, and the lean lit
+    // tiers have versions that write it.
+    u32 depth_tier = 0;
+    if (lean && lean_wbuffer && !uber_general && !key.shadow && variant == UberVariant::General &&
+        current->uber.fb[2] != 0) {
+        auto plain = current->uber;
+        plain.fb[2] = 0;
+        const auto lean_variant =
+            Pica::Shader::Generator::GLSL::GetUberVariant(plain, profile, self_blend);
+        if (lean_variant != UberVariant::General) {
+            if (key.depth == VideoCore::PixelFormat::Invalid) {
+                variant = lean_variant;
+            } else {
+                depth_tier = DepthTierUber(lean_variant, self_blend, current->uber);
+            }
+        }
     }
     u32 index = static_cast<u32>(variant) * 2 + (self_blend ? 1 : 0);
     if (variant == Pica::Shader::Generator::GLSL::UberVariant::General &&
@@ -1917,6 +1958,9 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
         if (const u32 lean_index = LeanUber(variant, self_blend, current->uber)) {
             index = lean_index;
         }
+    }
+    if (depth_tier != 0) {
+        index = depth_tier;
     }
     if (key.shadow) {
         index = ShadowUbershader;
@@ -2213,7 +2257,7 @@ void PipelineCache::SelfTest(u32 count) {
         for (u32 flags = 0; flags < 4; ++flags) {
             const std::string source = Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
                 profile, static_cast<Pica::Shader::Generator::GLSL::UberVariant>(variant),
-                (flags & 1) != 0, (flags & 2) != 0);
+                (flags & 1) != 0, (flags & 2) != 0, variant == 0);
             const auto start = std::chrono::steady_clock::now();
             id<MTLLibrary> library = CompileLibrary(source);
             uber_ms += std::chrono::duration<double, std::milli>(
