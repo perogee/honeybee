@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <unordered_map>
+#include <vector>
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_metal/mtl_pipeline_cache.h"
 #include "video_core/renderer_metal/mtl_texture_runtime.h"
@@ -99,6 +101,8 @@ private:
     id<MTLTexture> lut_texture;
     bool lut_texel = false;  ///< lut_texture holds the exact entries (HONEYBEE_METAL_LUT_TEXEL=1)
     bool lut_packed = false; ///< ... or the 3DS's own (HONEYBEE_METAL_LUT_PACKED=1)
+    /// Jelly's decoded vertex programs, by configuration and length
+    std::unordered_map<u64, std::vector<u32>> jelly_programs;
 
     DrawState state{};
 

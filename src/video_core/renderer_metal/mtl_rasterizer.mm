@@ -279,12 +279,27 @@ bool RasterizerMetal::UseVertexInterpreter(const VertexLayout& layout) {
             .size = attribute.size,
         };
     }
-    constexpr u32 reserve = GLSL::VSInterpreterData::MaxWords * sizeof(u32);
-    const auto mapping = vertex_buffer.Map(reserve, 4);
+    std::span<const u32> jelly;
+    if (pipeline_cache.Jelly()) {
+        // Decoded once per program (and length).
+        const u32 code_length = GLSL::InterpreterCodeLength(pica.vs_setup, *config);
+        const u64 key = config->Hash() ^ (u64{code_length} << 48);
+        auto it = jelly_programs.find(key);
+        if (it == jelly_programs.end()) {
+            it = jelly_programs.emplace(key, GLSL::DecodeJellyProgram(pica.vs_setup, code_length))
+                     .first;
+        }
+        jelly = it->second;
+    }
+    const u32 max_words =
+        jelly.empty() ? GLSL::VSInterpreterData::MaxWords
+                      : GLSL::VSInterpreterData::CodeBase + static_cast<u32>(jelly.size()) +
+                            GLSL::VSInterpreterData::AttributeWords;
+    // Jelly reads an instruction as one uint4.
+    const auto mapping = vertex_buffer.Map(max_words * sizeof(u32), jelly.empty() ? 4 : 16);
     const u32 words = GLSL::PackVertexInterpreterData(
         pica.vs_setup, *config, 0, pipeline_cache.AccurateMul(),
-        std::span<u32>(reinterpret_cast<u32*>(mapping.data), GLSL::VSInterpreterData::MaxWords),
-        attributes);
+        std::span<u32>(reinterpret_cast<u32*>(mapping.data), max_words), attributes, jelly);
     vertex_buffer.Commit(words * sizeof(u32));
     accelerated.interp_offset = mapping.offset;
     accelerated.interpreter = true;

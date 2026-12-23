@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 #include "common/common_types.h"
 
 // High precision may or may not be supported in GLES3. If it isn't, use medium precision instead.
@@ -60,6 +61,9 @@ struct VSInterpreterData {
     static constexpr u32 CodeBase = SwizzleBase + SwizzleWords;
     static constexpr u32 AttributeWords = 2 * 16; ///< Two per input register, after the code
     static constexpr u32 MaxWords = CodeBase + 4096 + AttributeWords;
+    /// Jelly (the Metal interpreter's decoded programs): four words per instruction.
+    static constexpr u32 JellyWords = 4;
+    static constexpr u32 JellyMaxWords = CodeBase + 4096 * JellyWords + AttributeWords;
 };
 
 /// Where the vertex interpreter finds an input register's data in the vertex buffer.
@@ -93,7 +97,21 @@ std::string_view VertexInterpreterCode();
  */
 u32 PackVertexInterpreterData(const Pica::ShaderSetup& setup, const PicaVSConfig& config,
                               u32 zero_w_mask, bool accurate_mul, std::span<u32> out,
-                              std::span<const VSInterpreterAttribute> attributes = {});
+                              std::span<const VSInterpreterAttribute> attributes = {},
+                              std::span<const u32> jelly = {});
+
+/// How many instructions of the program the vertex interpreter is given.
+u32 InterpreterCodeLength(const Pica::ShaderSetup& setup, const PicaVSConfig& config);
+
+/**
+ * Jelly: the program decoded once on the CPU, VSInterpreterData::JellyWords words per instruction,
+ * for the Metal interpreter's ExecJelly (passed to PackVertexInterpreterData in place of the
+ * code). Word 0: opcode (inverted forms folded into their plain ones, MAD and MADI 0x38, CMP
+ * 0x2E) | destination << 6 | write mask << 11 | 1 << 15 if a scope can end after it. Words 1-3:
+ * sources (register | address index << 7 | selector << 9 | negate << 17 | 1 << 18 if that's
+ * neither swizzled nor negated); word 3 is the raw instruction for CMP and flow control.
+ */
+std::vector<u32> DecodeJellyProgram(const Pica::ShaderSetup& setup, u32 code_length);
 
 /**
  * Generates the geometry interpreter: a vertex shader that runs a draw's PICA vertex program and

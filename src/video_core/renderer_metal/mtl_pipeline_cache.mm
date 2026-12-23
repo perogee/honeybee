@@ -147,6 +147,7 @@ PipelineCache::PipelineCache(Device& device_)
         const std::string trivial = Pica::Shader::Generator::MSL::GenerateTrivialVertexShader();
         if (id<MTLLibrary> library = Prebuilt("vs_trivial", trivial)) {
             vertex_function = [library newFunctionWithName:@"vs_main"];
+            Register(vertex_function, library, @"vs_main");
         }
         if (!vertex_function) {
             vertex_function = Compile(trivial, "vs_main");
@@ -220,11 +221,31 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* log = std::getenv("HONEYBEE_METAL_UBER_LOG"); log && *log == '1') {
         uber_log = true;
     }
-    if (const char* order = std::getenv("HONEYBEE_METAL_VS_ORDER"); order && *order == '0') {
-        defer_vertex = false;
+    if (const char* order = std::getenv("HONEYBEE_METAL_VS_ORDER"); order && *order == '1') {
+        defer_vertex = true;
     }
     if (const char* bloom = std::getenv("HONEYBEE_METAL_BLOOM"); bloom && *bloom == '0') {
         use_bloom = false; // Every configuration compiles its own source
+    }
+    if (const char* value = std::getenv("HONEYBEE_METAL_JELLY"); value && *value == '1') {
+        jelly = true;
+        LOG_INFO(Render, "Metal: Jelly on");
+    }
+    if (const char* value = std::getenv("HONEYBEE_METAL_INTERP_ALWAYS"); value && *value == '1') {
+        interpreter_always = true;
+    }
+    if (const char* value = std::getenv("HONEYBEE_METAL_PETAL"); value && *value == '1') {
+        if ([device.Get() supportsFamily:MTLGPUFamilyMetal4]) {
+            NSError* error = nil;
+            petal_compiler = [device.Get() newCompilerWithDescriptor:[MTL4CompilerDescriptor new]
+                                                               error:&error];
+            petal = petal_compiler != nil;
+            if (!petal) {
+                LOG_ERROR(Render, "Metal: no Metal 4 compiler for Petal: {}",
+                          error ? error.localizedDescription.UTF8String : "");
+            }
+        }
+        LOG_INFO(Render, "Metal: Petal {}", petal ? "on" : "unavailable");
     }
     async_shaders = use_ubershaders;
     if (use_ubershaders) {
@@ -301,7 +322,17 @@ id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* na
                       error.localizedDescription.UTF8String);
             return nil;
         }
-        return [library newFunctionWithName:@(name)];
+        id<MTLFunction> function = [library newFunctionWithName:@(name)];
+        Register(function, library, @(name));
+        return function;
+    }
+}
+
+void PipelineCache::Register(id<MTLFunction> function, id<MTLLibrary> library, NSString* name,
+                             MTLFunctionConstantValues* constants) {
+    if (function && library) {
+        sources.insert_or_assign((__bridge const void*)function,
+                                 FunctionSource{function, library, name, constants});
     }
 }
 
@@ -335,9 +366,11 @@ void PipelineCache::StartUbershaders() {
         }
     }
     vertex_shaders[InterpreterHash].compiling = true;
-    const std::string interpreter = Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader();
-    id<MTLLibrary> interpreter_library = Prebuilt("vs_interpreter", interpreter);
+    const std::string interpreter =
+        Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(jelly);
+    id<MTLLibrary> interpreter_library = Prebuilt(jelly ? "vs_jelly" : "vs_interpreter", interpreter);
     if (id<MTLFunction> function = [interpreter_library newFunctionWithName:@"vs_main"]) {
+        Register(function, interpreter_library, @"vs_main");
         std::scoped_lock lock{finished->mutex};
         finished->vertex_shaders.emplace_back(InterpreterHash, function);
     } else {
@@ -347,6 +380,7 @@ void PipelineCache::StartUbershaders() {
         const std::string source = uber_defines + Libraries::Ubershader(profile, index);
         id<MTLLibrary> library = Prebuilt(fmt::format("uber_{}", index), source);
         if (id<MTLFunction> function = [library newFunctionWithName:@"fs_uber"]) {
+            Register(function, library, @"fs_uber");
             std::scoped_lock lock{finished->mutex};
             finished->ubershaders.emplace_back(index, function);
             continue;
@@ -368,6 +402,9 @@ void PipelineCache::StartUbershaders() {
                      }
                      std::scoped_lock lock{shared->mutex};
                      shared->ubershaders.emplace_back(index, function);
+                     if (function) {
+                         shared->sources.push_back({function, library, @"fs_uber", nil});
+                     }
                    }];
             });
         }
@@ -380,11 +417,16 @@ void PipelineCache::CollectFinished() {
     decltype(Finished::ubershaders) ubers;
     decltype(Finished::vertex_shaders) vertex;
     decltype(Finished::bloom_libraries) libraries;
+    decltype(Finished::sources) new_sources;
+    decltype(Finished::petal_bases) bases;
+    decltype(Finished::petal_retries) retries;
+    decltype(Finished::petal_retry_functions) retry_functions;
     {
         std::scoped_lock lock{finished->mutex};
         if (finished->shaders.empty() && finished->pipelines.empty() &&
             finished->ubershaders.empty() && finished->vertex_shaders.empty() &&
-            finished->bloom_libraries.empty()) {
+            finished->bloom_libraries.empty() && finished->petal_bases.empty() &&
+            finished->petal_retries.empty()) {
             if (!deferred_vertex.empty()) {
                 StartDeferredVertex(); // (Those waiting a second by now)
             }
@@ -395,6 +437,41 @@ void PipelineCache::CollectFinished() {
         ubers.swap(finished->ubershaders);
         vertex.swap(finished->vertex_shaders);
         libraries.swap(finished->bloom_libraries);
+        new_sources.swap(finished->sources);
+        bases.swap(finished->petal_bases);
+        retries.swap(finished->petal_retries);
+        retry_functions.swap(finished->petal_retry_functions);
+    }
+    for (const FunctionSource& source : new_sources) {
+        Register(source.function, source.library, source.name, source.constants);
+    }
+    for (auto& [base_hash, state] : bases) {
+        const auto it = petal_bases.find(base_hash);
+        if (it == petal_bases.end()) {
+            continue;
+        }
+        PetalBase& base = it->second;
+        base.building = false;
+        if (!base.state) {
+            base.state = state;
+        }
+        base.failed = base.state == nil;
+        std::vector<PetalWaiter> waiting;
+        waiting.swap(base.waiting);
+        for (const PetalWaiter& waiter : waiting) {
+            if (base.failed) {
+                PetalFallback(waiter);
+            } else if (!waiter.key.shadow && waiter.key.color != VideoCore::PixelFormat::Invalid) {
+                PetalSpecialize(base, waiter);
+            } else {
+                // No color output: the open pipeline is the draw's own (picked up next time).
+                std::scoped_lock lock{finished->mutex};
+                finished->pipelines.emplace_back(waiter.hash, base.state);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < retries.size(); ++i) {
+        PetalFallback(PetalWaiter{retries[i].first, retries[i].second, retry_functions[i]});
     }
     for (auto& [variant, library] : libraries) {
         bloom_libraries[variant] = library;
@@ -506,7 +583,7 @@ void PipelineCache::Prewarm(const PipelineKey& key, u32 index) {
         pipelines.emplace(hash, Pipeline{nil, true});
         prewarming.insert(hash);
         // (The first ones all at once: nothing draws before they're ready.)
-        BuildInBackground(hash, Describe(ubershaders[index], key));
+        Build(hash, ubershaders[index], key);
     }
 }
 
@@ -594,7 +671,7 @@ void PipelineCache::PumpUberRest() {
         }
         rest_in_flight.insert(hash);
         @autoreleasepool {
-            BuildInBackground(hash, Describe(ubershaders[index], key));
+            Build(hash, ubershaders[index], key);
         }
     }
 }
@@ -686,6 +763,10 @@ void PipelineCache::CompileInBackground(u64 hash, const std::string& source, boo
                            std::scoped_lock lock{shared->mutex};
                            (vertex ? shared->vertex_shaders : shared->shaders)
                                .emplace_back(hash, function);
+                           if (function) {
+                               shared->sources.push_back(
+                                   {function, library, vertex ? @"vs_main" : @"fs_main", nil});
+                           }
                          }];
         });
     }
@@ -728,6 +809,9 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
         attribute.size = layout.attributes[i].size;
     }
     vs_config = config;
+    if (interpreter_always && async_shaders) {
+        return false; // For picture checks of the interpreter
+    }
     const u64 hash = config.Hash();
     auto [it, is_new] = vertex_shaders.try_emplace(hash);
     VertexShader& shader = it->second;
@@ -830,7 +914,12 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
                 // Bloom's libraries have no shadow rendering.
                 if (library && !shader.reads_destination && !config.framebuffer.shadow_rendering) {
                     shader.bloom = true;
-                    SpecializeInBackground(hash, shader, library);
+                    if (petal) {
+                        shader.function = PetalBloomHandle(shader, library);
+                        shader.compiling = false;
+                    } else {
+                        SpecializeInBackground(hash, shader, library);
+                    }
                 } else {
                     CompileInBackground(hash, source);
                 }
@@ -874,6 +963,9 @@ void PipelineCache::SpecializeInBackground(u64 hash, const FragmentShader& shade
                            }
                            std::scoped_lock lock{shared->mutex};
                            shared->shaders.emplace_back(hash, function);
+                           if (function) {
+                               shared->sources.push_back({function, library, @"fs_uber", values});
+                           }
                          }];
         });
     }
@@ -942,13 +1034,261 @@ id<MTLRenderPipelineState> PipelineCache::BuildNow(MTLRenderPipelineDescriptor* 
     return state;
 }
 
-void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc) {
+void PipelineCache::CountDrawPipeline(u64 hash) {
     if (!prewarming.contains(hash) && !rest_in_flight.contains(hash)) {
         ++draw_pipeline_jobs;
     }
     if (SlowScope::Enabled()) {
         started_pipelines.insert_or_assign(hash, std::chrono::steady_clock::now());
     }
+}
+
+MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragment,
+                                                           const PipelineKey& key, u64& base_hash,
+                                                           bool& color) {
+    id<MTLFunction> vertex = vertex_function;
+    MTLVertexDescriptor* layout = vertex_descriptor;
+    if (key.vs_hash != 0) {
+        vertex = vertex_shaders.at(key.vs_hash).function;
+        layout = key.layout_hash ? vertex_layouts.at(key.layout_hash) : nil;
+    }
+    const auto fs = sources.find((__bridge const void*)fragment);
+    const auto vs = sources.find((__bridge const void*)vertex);
+    if (!fragment || !vertex || fs == sources.end() || vs == sources.end()) {
+        return nil;
+    }
+    const auto function_descriptor = [](const FunctionSource& source) -> MTL4FunctionDescriptor* {
+        MTL4LibraryFunctionDescriptor* named = [MTL4LibraryFunctionDescriptor new];
+        named.library = source.library;
+        named.name = source.name;
+        if (!source.constants) {
+            return named;
+        }
+        MTL4SpecializedFunctionDescriptor* specialized = [MTL4SpecializedFunctionDescriptor new];
+        specialized.functionDescriptor = named;
+        specialized.constantValues = source.constants;
+        return specialized;
+    };
+    color = !key.shadow && key.color != VideoCore::PixelFormat::Invalid;
+    struct {
+        const void* fragment;
+        const void* vertex;
+        const void* layout;
+        u64 color;
+    } base_key{(__bridge const void*)fragment, (__bridge const void*)vertex,
+               (__bridge const void*)layout, color ? 1u : 0u};
+    base_hash = Common::ComputeHash64(&base_key, sizeof(base_key));
+
+    MTL4RenderPipelineDescriptor* desc = [MTL4RenderPipelineDescriptor new];
+    desc.vertexFunctionDescriptor = function_descriptor(vs->second);
+    desc.fragmentFunctionDescriptor = function_descriptor(fs->second);
+    desc.vertexDescriptor = layout;
+    desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+    desc.rasterSampleCount = 1;
+    MTL4RenderPipelineColorAttachmentDescriptor* attachment = desc.colorAttachments[0];
+    if (color) {
+        attachment.pixelFormat = MTLPixelFormatUnspecialized;
+        attachment.writeMask = MTLColorWriteMaskUnspecialized;
+        attachment.blendingState = MTL4BlendStateUnspecialized;
+    } else {
+        attachment.pixelFormat = MTLPixelFormatInvalid;
+    }
+    return desc;
+}
+
+void PipelineCache::SetPetalOutput(MTL4RenderPipelineDescriptor* desc, const PipelineKey& key) {
+    MTL4RenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
+    color.pixelFormat = device.GetTraits(key.color).native;
+    color.writeMask = WriteMask(key.write_mask);
+    if (key.blend_enable) {
+        color.blendingState = MTL4BlendStateEnabled;
+        color.rgbBlendOperation = BlendOperation(key.color_eq);
+        color.alphaBlendOperation = BlendOperation(key.alpha_eq);
+        color.sourceRGBBlendFactor = BlendFactor(key.src_color);
+        color.destinationRGBBlendFactor = BlendFactor(key.dst_color);
+        color.sourceAlphaBlendFactor = BlendFactor(key.src_alpha);
+        color.destinationAlphaBlendFactor = BlendFactor(key.dst_alpha);
+    } else {
+        color.blendingState = MTL4BlendStateDisabled;
+    }
+}
+
+void PipelineCache::PetalSpecialize(const PetalBase& base, const PetalWaiter& waiter) {
+    MTL4RenderPipelineDescriptor* desc = [base.desc copy];
+    SetPetalOutput(desc, waiter.key);
+    std::shared_ptr<Finished> shared = finished;
+    id<MTL4Compiler> compiler = petal_compiler;
+    id<MTLRenderPipelineState> open = base.state;
+    id<MTLFunction> fragment = waiter.fragment;
+    const u64 hash = waiter.hash;
+    const PipelineKey key = waiter.key;
+    dispatch_async(BackgroundQueue(), ^{
+      [compiler newRenderPipelineStateBySpecializationWithDescriptor:desc
+                                                            pipeline:open
+                                                   completionHandler:^(
+                                                       id<MTLRenderPipelineState> state,
+                                                       NSError* error) {
+                                                     std::scoped_lock lock{shared->mutex};
+                                                     if (state) {
+                                                         shared->pipelines.emplace_back(hash,
+                                                                                        state);
+                                                         return;
+                                                     }
+                                                     LOG_ERROR(
+                                                         Render,
+                                                         "Metal: Petal couldn't specialize: {}",
+                                                         error ? error.localizedDescription
+                                                                     .UTF8String
+                                                               : "");
+                                                     shared->petal_retries.emplace_back(hash, key);
+                                                     shared->petal_retry_functions.push_back(
+                                                         fragment);
+                                                   }];
+    });
+}
+
+void PipelineCache::PetalFallback(const PetalWaiter& waiter) {
+    @autoreleasepool {
+        BuildInBackground(waiter.hash, Describe(LegacyFunction(waiter.fragment), waiter.key));
+    }
+}
+
+id<MTLFunction> PipelineCache::PetalBloomHandle(const FragmentShader& shader,
+                                                id<MTLLibrary> library) {
+    VideoCore::Bump(VideoCore::g_perf_counters.bloom_shaders);
+    std::array<u32, sizeof(shader.uber) / sizeof(u32)> words{};
+    std::memcpy(words.data(), &shader.uber, sizeof(shader.uber));
+    MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
+    [values setConstantValues:words.data()
+                         type:MTLDataTypeUInt
+                    withRange:NSMakeRange(0, words.size())];
+    // Only ever looked up (DescribePetal, LegacyFunction), never given to Metal.
+    id<MTLFunction> handle = (id<MTLFunction>)[NSObject new];
+    Register(handle, library, @"fs_uber", values);
+    petal_legacy.emplace((__bridge const void*)handle, nil);
+    return handle;
+}
+
+id<MTLFunction> PipelineCache::LegacyFunction(id<MTLFunction> fragment) {
+    const auto it = petal_legacy.find((__bridge const void*)fragment);
+    if (it == petal_legacy.end()) {
+        return fragment;
+    }
+    if (!it->second) {
+        SlowScope slow{"Petal stand-in specialized"};
+        const FunctionSource& source = sources.at((__bridge const void*)fragment);
+        NSError* error = nil;
+        it->second = [source.library newFunctionWithName:source.name
+                                          constantValues:source.constants
+                                                   error:&error];
+        if (!it->second) {
+            LOG_ERROR(Render, "Metal: Bloom shader failed: {}",
+                      error ? error.localizedDescription.UTF8String : "");
+        }
+    }
+    return it->second;
+}
+
+void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey& key) {
+    CountDrawPipeline(hash);
+    if (petal) {
+        u64 base_hash = 0;
+        bool color = false;
+        if (MTL4RenderPipelineDescriptor* desc = DescribePetal(fragment, key, base_hash, color)) {
+            const PetalWaiter waiter{hash, key, fragment};
+            PetalBase& base = petal_bases[base_hash];
+            if (base.failed) {
+                PetalFallback(waiter);
+            } else if (base.state) {
+                if (color) {
+                    PetalSpecialize(base, waiter);
+                } else {
+                    std::scoped_lock lock{finished->mutex};
+                    finished->pipelines.emplace_back(hash, base.state);
+                }
+            } else {
+                base.waiting.push_back(waiter);
+                if (!base.building) {
+                    base.building = true;
+                    base.desc = desc;
+                    std::shared_ptr<Finished> shared = finished;
+                    id<MTL4Compiler> compiler = petal_compiler;
+                    dispatch_async(BackgroundQueue(), ^{
+                      [compiler newRenderPipelineStateWithDescriptor:desc
+                                                 compilerTaskOptions:nil
+                                                   completionHandler:^(
+                                                       id<MTLRenderPipelineState> state,
+                                                       NSError* error) {
+                                                     if (!state) {
+                                                         LOG_ERROR(Render,
+                                                                   "Metal: Petal pipeline "
+                                                                   "failed: {}",
+                                                                   error ? error.localizedDescription
+                                                                               .UTF8String
+                                                                         : "");
+                                                     }
+                                                     std::scoped_lock lock{shared->mutex};
+                                                     shared->petal_bases.emplace_back(base_hash,
+                                                                                      state);
+                                                   }];
+                    });
+                }
+            }
+            return;
+        }
+    }
+    @autoreleasepool {
+        BuildInBackground(hash, Describe(LegacyFunction(fragment), key));
+    }
+}
+
+id<MTLRenderPipelineState> PipelineCache::BuildNowFor(id<MTLFunction> fragment,
+                                                      const PipelineKey& key) {
+    if (petal) {
+        SlowScope slow{"Petal BuildNow"};
+        u64 base_hash = 0;
+        bool color = false;
+        if (MTL4RenderPipelineDescriptor* desc = DescribePetal(fragment, key, base_hash, color)) {
+            PetalBase& base = petal_bases[base_hash];
+            if (!base.state && !base.failed) {
+                NSError* error = nil;
+                base.state = [petal_compiler newRenderPipelineStateWithDescriptor:desc
+                                                              compilerTaskOptions:nil
+                                                                            error:&error];
+                if (!base.desc) {
+                    base.desc = desc;
+                }
+                if (!base.state) {
+                    LOG_ERROR(Render, "Metal: Petal pipeline failed: {}",
+                              error ? error.localizedDescription.UTF8String : "");
+                    base.failed = !base.building;
+                }
+            }
+            if (base.state) {
+                if (!color) {
+                    return base.state;
+                }
+                MTL4RenderPipelineDescriptor* variant = [base.desc copy];
+                SetPetalOutput(variant, key);
+                NSError* error = nil;
+                id<MTLRenderPipelineState> state =
+                    [petal_compiler newRenderPipelineStateBySpecializationWithDescriptor:variant
+                                                                                pipeline:base.state
+                                                                                   error:&error];
+                if (state) {
+                    return state;
+                }
+                LOG_ERROR(Render, "Metal: Petal couldn't specialize: {}",
+                          error ? error.localizedDescription.UTF8String : "");
+            }
+        }
+    }
+    @autoreleasepool {
+        return BuildNow(Describe(LegacyFunction(fragment), key));
+    }
+}
+
+void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc) {
     std::shared_ptr<Finished> shared = finished;
     id<MTLDevice> dev = device.Get();
     dispatch_async(BackgroundQueue(), ^{
@@ -1053,7 +1393,7 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
         if (it == pipelines.end()) {
             @autoreleasepool {
                 pipelines.insert_or_assign(hash, Pipeline{nil, true});
-                BuildInBackground(hash, Describe(function, uber_key));
+                Build(hash, function, uber_key);
             }
         }
         // Meanwhile (or if it failed), the shader blends.
@@ -1074,12 +1414,12 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
     @autoreleasepool {
         if (!wait) {
             pipelines.insert_or_assign(hash, Pipeline{nil, true});
-            BuildInBackground(hash, Describe(function, uber_key));
+            Build(hash, function, uber_key);
             return nil;
         }
         // Its first draw with these formats: made now (far quicker than compiling a shader).
         const auto start = std::chrono::steady_clock::now();
-        id<MTLRenderPipelineState> state = BuildNow(Describe(function, uber_key));
+        id<MTLRenderPipelineState> state = BuildNowFor(function, uber_key);
         LOG_INFO(Render, "Metal: waited {:.1f} ms for an ubershader pipeline",
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                            start)
@@ -1105,7 +1445,7 @@ id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
     key.fs_hash = current_hash;
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     @autoreleasepool {
-        id<MTLRenderPipelineState> state = BuildNow(Describe(shader.function, key));
+        id<MTLRenderPipelineState> state = BuildNowFor(shader.function, key);
         pipelines.insert_or_assign(hash, Pipeline{state, false});
         if (use_ubershaders) {
             LOG_INFO(Render, "Metal: waited {:.1f} ms for shader {:016x}",
@@ -1141,14 +1481,13 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
         }
         if (it == pipelines.end()) {
             @autoreleasepool {
-                MTLRenderPipelineDescriptor* desc = Describe(shader.function, own);
                 if (!shader.uber_compatible && wait) {
-                    id<MTLRenderPipelineState> state = BuildNow(desc);
+                    id<MTLRenderPipelineState> state = BuildNowFor(shader.function, own);
                     pipelines.emplace(hash, Pipeline{state, false});
                     return state;
                 }
                 pipelines.emplace(hash, Pipeline{nil, true});
-                BuildInBackground(hash, desc);
+                Build(hash, shader.function, own);
             }
         }
     } else if (shader.failed) {

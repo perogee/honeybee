@@ -1032,13 +1032,101 @@ u32 PackInterpreterProgram(const ShaderSetup& setup, std::span<u32> out) {
     return total;
 }
 
+u32 InterpreterCodeLength(const ShaderSetup& setup, const PicaVSConfig& config) {
+    return std::min(std::max(setup.GetBiggestProgramSize(), config.state.main_offset + 1),
+                    MAX_PROGRAM_CODE_LENGTH);
+}
+
+std::vector<u32> DecodeJellyProgram(const ShaderSetup& setup, u32 code_length) {
+    const auto& code = setup.GetProgramCode();
+    const auto& swizzles = setup.GetSwizzleData();
+    std::vector<u32> out(code_length * VSInterpreterData::JellyWords, 0u);
+    // Where a scope can end: right before these instructions (as ExecShader compares old_pc + 1).
+    std::vector<bool> scope_end(code_length + 1, false);
+    const auto mark = [&](u32 pc) {
+        if (pc <= code_length) {
+            scope_end[pc] = true;
+        }
+    };
+    const auto source = [](u32 reg, u32 address_index, u32 selector, bool negate) {
+        const bool plain = selector == 0x1B && !negate;
+        return (reg & 0x7F) | (address_index & 3) << 7 | (selector & 0xFF) << 9 |
+               (negate ? 1u : 0u) << 17 | (plain ? 1u : 0u) << 18;
+    };
+    for (u32 pc = 0; pc < code_length; ++pc) {
+        const u32 instr = code[pc];
+        const u32 opcode = instr >> 26;
+        u32* word = &out[pc * VSInterpreterData::JellyWords];
+        if (opcode < 0x20) {
+            const bool inverted = opcode >= 0x18;
+            const u32 swizzle = swizzles[instr & 0x7F];
+            const u32 address_index = (instr >> 19) & 3;
+            const u32 src1_reg = inverted ? ((instr >> 14) & 0x1F) : ((instr >> 12) & 0x7F);
+            const u32 src2_reg = inverted ? ((instr >> 7) & 0x7F) : ((instr >> 7) & 0x1F);
+            u32 op = opcode;
+            if (opcode == 0x18) {
+                op = 0x03; // DPHI -> DPH
+            } else if (opcode == 0x1A) {
+                op = 0x09; // SGEI -> SGE
+            } else if (opcode == 0x1B) {
+                op = 0x0A; // SLTI -> SLT
+            }
+            word[0] = op | ((instr >> 21) & 0x1F) << 6 | (swizzle & 0xF) << 11;
+            word[1] = source(src1_reg, inverted ? 0 : address_index, (swizzle >> 5) & 0xFF,
+                             (swizzle & 0x10) != 0);
+            word[2] = source(src2_reg, inverted ? address_index : 0, (swizzle >> 14) & 0xFF,
+                             (swizzle & 0x2000) != 0);
+        } else if (opcode >= 0x30) {
+            const bool inverted = opcode < 0x38;
+            const u32 swizzle = swizzles[instr & 0x1F];
+            const u32 address_index = (instr >> 22) & 3;
+            const u32 src2_reg = inverted ? ((instr >> 12) & 0x1F) : ((instr >> 10) & 0x7F);
+            const u32 src3_reg = inverted ? ((instr >> 5) & 0x7F) : ((instr >> 5) & 0x1F);
+            word[0] = 0x38 | ((instr >> 24) & 0x1F) << 6 | (swizzle & 0xF) << 11;
+            word[1] = source((instr >> 17) & 0x1F, 0, (swizzle >> 5) & 0xFF, (swizzle & 0x10) != 0);
+            word[2] = source(src2_reg, inverted ? 0 : address_index, (swizzle >> 14) & 0xFF,
+                             (swizzle & 0x2000) != 0);
+            word[3] = source(src3_reg, inverted ? address_index : 0, (swizzle >> 23) & 0xFF,
+                             (swizzle & 0x400000) != 0);
+        } else if (opcode == 0x2E || opcode == 0x2F) {
+            const u32 swizzle = swizzles[instr & 0x7F];
+            word[0] = 0x2E;
+            word[1] = source((instr >> 12) & 0x7F, (instr >> 19) & 3, (swizzle >> 5) & 0xFF,
+                             (swizzle & 0x10) != 0);
+            word[2] = source((instr >> 7) & 0x1F, 0, (swizzle >> 14) & 0xFF,
+                             (swizzle & 0x2000) != 0);
+            word[3] = instr;
+        } else {
+            word[0] = opcode;
+            word[3] = instr;
+            const u32 num_instructions = instr & 0xFF;
+            const u32 dest_offset = (instr >> 10) & 0xFFF;
+            if (opcode == 0x24 || opcode == 0x25 || opcode == 0x26) {
+                mark(dest_offset + num_instructions); // CALL end
+            } else if (opcode == 0x27 || opcode == 0x28) {
+                mark(dest_offset); // IF's else
+            } else if (opcode == 0x29) {
+                mark(dest_offset + 1); // LOOP end
+            }
+        }
+    }
+    for (u32 pc = 0; pc < code_length; ++pc) {
+        if (scope_end[pc + 1]) {
+            out[pc * VSInterpreterData::JellyWords] |= 1u << 15;
+        }
+    }
+    return out;
+}
+
 u32 PackVertexInterpreterData(const ShaderSetup& setup, const PicaVSConfig& config, u32 zero_w_mask,
                               bool accurate_mul, std::span<u32> out,
-                              std::span<const VSInterpreterAttribute> attributes) {
+                              std::span<const VSInterpreterAttribute> attributes,
+                              std::span<const u32> jelly) {
     const auto& state = config.state;
-    const u32 code_length = std::min(std::max(setup.GetBiggestProgramSize(), state.main_offset + 1),
-                                     MAX_PROGRAM_CODE_LENGTH);
-    const u32 code_end = VSInterpreterData::CodeBase + code_length;
+    const u32 code_length = InterpreterCodeLength(setup, config);
+    ASSERT(jelly.empty() || jelly.size() == code_length * VSInterpreterData::JellyWords);
+    const u32 code_end =
+        VSInterpreterData::CodeBase + (jelly.empty() ? code_length : static_cast<u32>(jelly.size()));
     const u32 total = code_end + static_cast<u32>(attributes.size()) * 2;
     ASSERT(out.size() >= total);
     std::fill_n(out.begin(), VSInterpreterData::SwizzleBase, 0u);
@@ -1069,8 +1157,12 @@ u32 PackVertexInterpreterData(const ShaderSetup& setup, const PicaVSConfig& conf
     }
     std::memcpy(&out[VSInterpreterData::SwizzleBase], setup.GetSwizzleData().data(),
                 VSInterpreterData::SwizzleWords * sizeof(u32));
-    std::memcpy(&out[VSInterpreterData::CodeBase], setup.GetProgramCode().data(),
-                code_length * sizeof(u32));
+    if (jelly.empty()) {
+        std::memcpy(&out[VSInterpreterData::CodeBase], setup.GetProgramCode().data(),
+                    code_length * sizeof(u32));
+    } else {
+        std::memcpy(&out[VSInterpreterData::CodeBase], jelly.data(), jelly.size() * sizeof(u32));
+    }
     return total;
 }
 

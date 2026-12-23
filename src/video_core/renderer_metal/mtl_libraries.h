@@ -75,6 +75,8 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
     out.push_back({"vs_trivial", Pica::Shader::Generator::MSL::GenerateTrivialVertexShader()});
     out.push_back(
         {"vs_interpreter", Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader()});
+    out.push_back(
+        {"vs_jelly", Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(true)});
     for (u32 i = 0; i < NumUbershaders; ++i) {
         out.push_back({"uber_" + std::to_string(i), Ubershader(profile, i)});
     }

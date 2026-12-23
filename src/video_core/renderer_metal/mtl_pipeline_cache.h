@@ -122,6 +122,11 @@ public:
         return profile.enable_accurate_mul != 0;
     }
 
+    /// Whether the interpreter wants decoded programs (Jelly).
+    bool Jelly() const {
+        return jelly;
+    }
+
     /// Selects the vertex shader for vertices the CPU has processed.
     void UseTrivialVertexShader() {
         current_vs = 0;
@@ -214,6 +219,15 @@ private:
         bool building = false;
     };
 
+    /// Where a function came from, for Petal's pipeline descriptors (which name functions by
+    /// library, name and constants rather than taking the function).
+    struct FunctionSource {
+        id<MTLFunction> function; ///< Kept, so its address isn't reused
+        id<MTLLibrary> library;
+        NSString* name;
+        MTLFunctionConstantValues* constants; ///< Bloom's configuration; nil otherwise
+    };
+
     /// What Metal's compiler threads hand back, picked up on the GPU thread.
     struct Finished {
         std::mutex mutex;
@@ -222,6 +236,11 @@ private:
         std::vector<std::pair<u32, id<MTLFunction>>> ubershaders;
         std::vector<std::pair<u64, id<MTLFunction>>> vertex_shaders; ///< nil: failed
         std::vector<std::pair<u32, id<MTLLibrary>>> bloom_libraries;
+        std::vector<FunctionSource> sources;
+        std::vector<std::pair<u64, id<MTLRenderPipelineState>>> petal_bases; ///< nil: failed
+        /// Pipelines Petal couldn't specialize: made the usual way instead.
+        std::vector<std::pair<u64, PipelineKey>> petal_retries;
+        std::vector<id<MTLFunction>> petal_retry_functions;
     };
 
     struct VertexShader {
@@ -249,6 +268,55 @@ private:
     MTLRenderPipelineDescriptor* Describe(id<MTLFunction> fragment, const PipelineKey& key);
     id<MTLRenderPipelineState> BuildNow(MTLRenderPipelineDescriptor* desc);
     void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc);
+    /// A draw's pipeline in the background (Petal's way when it's on); it arrives like
+    /// BuildInBackground's.
+    void Build(u64 hash, id<MTLFunction> fragment, const PipelineKey& key);
+    /// The same, made now.
+    id<MTLRenderPipelineState> BuildNowFor(id<MTLFunction> fragment, const PipelineKey& key);
+
+    void Register(id<MTLFunction> function, id<MTLLibrary> library, NSString* name,
+                  MTLFunctionConstantValues* constants = nil);
+    std::unordered_map<const void*, FunctionSource> sources;
+
+    /**
+     * Petal (HONEYBEE_METAL_PETAL=1, Metal 4): a pipeline is compiled once per fragment function,
+     * vertex function and vertex layout with its color output left open (format, blending, write
+     * mask; Metal 4 pipelines have no depth format), then each draw's output setup is a
+     * specialization of it (under a millisecond instead of 50-130 ms).
+     */
+    bool petal = false;
+    id<MTL4Compiler> petal_compiler;
+    /// HONEYBEE_METAL_JELLY=1: the vertex interpreter runs programs decoded once on the CPU
+    /// (GLSL::DecodeJellyProgram) instead of decoding every instruction for every vertex.
+    bool jelly = false;
+    /// HONEYBEE_METAL_INTERP_ALWAYS=1: no vertex program compiles, the interpreter draws all.
+    bool interpreter_always = false;
+    struct PetalWaiter {
+        u64 hash;
+        PipelineKey key;
+        id<MTLFunction> fragment;
+    };
+    struct PetalBase {
+        id<MTLRenderPipelineState> state;
+        MTL4RenderPipelineDescriptor* desc;
+        bool building = false;
+        bool failed = false;
+        std::vector<PetalWaiter> waiting;
+    };
+    std::unordered_map<u64, PetalBase> petal_bases;
+    /// Petal's open pipeline for a draw, with its hash; nil if a function's source is unknown.
+    MTL4RenderPipelineDescriptor* DescribePetal(id<MTLFunction> fragment, const PipelineKey& key,
+                                                u64& base_hash, bool& color);
+    void SetPetalOutput(MTL4RenderPipelineDescriptor* desc, const PipelineKey& key);
+    void PetalSpecialize(const PetalBase& base, const PetalWaiter& waiter);
+    void PetalFallback(const PetalWaiter& waiter);
+    /// With Petal, a Bloom configuration isn't specialized on its own: its pipeline's compile
+    /// does that. Until then its "function" is a stand-in naming library and constants.
+    id<MTLFunction> PetalBloomHandle(const FragmentShader& shader, id<MTLLibrary> library);
+    /// A real function for the usual pipeline path (a stand-in specialized now).
+    id<MTLFunction> LegacyFunction(id<MTLFunction> fragment);
+    std::unordered_map<const void*, id<MTLFunction>> petal_legacy; ///< Stand-in -> specialized
+    void CountDrawPipeline(u64 hash);
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
     /// @param fixed_blend The pipeline blends and masks (fixed function), not the shader.
     bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function,
@@ -294,11 +362,11 @@ private:
     std::unordered_set<u64> rest_in_flight;
     std::size_t rest_total = 0;
     std::size_t compiles_in_flight = 0; ///< Shaders compiling or specializing in the background
-    /// A scene's new draws first: their fragment shaders and pipelines end ubershader draws (4x
-    /// the GPU time of their own shaders, 1/4 of a new scene's first frames). Its new vertex
-    /// programs, which the interpreter runs meanwhile at less cost, compile after those (or after
-    /// a second at most). HONEYBEE_METAL_VS_ORDER=0: all at once, as before.
-    bool defer_vertex = true;
+    /// HONEYBEE_METAL_VS_ORDER=1: a scene's new vertex programs compile after its fragment
+    /// shaders and pipelines (or after a second at most), the interpreter covering them meanwhile.
+    /// Off: on Dark Moon it halved ubershader draws but only cheap unlit ones, and the longer
+    /// interpreter stretch doubled the frames over 40 ms.
+    bool defer_vertex = false;
     std::size_t fragment_jobs = 0;      ///< Fragment shaders compiling or specializing
     std::size_t draw_pipeline_jobs = 0; ///< Pipelines being made for draws (not prewarming)
     struct DeferredVertex {

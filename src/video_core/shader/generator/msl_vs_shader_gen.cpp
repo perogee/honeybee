@@ -167,6 +167,229 @@ vec4 FetchAttribute(uint reg, uint vtx) {
 }
 )";
 
+/// Jelly: ExecShader over the program GLSL::DecodeJellyProgram decoded on the CPU (one 16-byte
+/// read per instruction, no field or swizzle decoding, scopes checked only where one can end).
+/// The arithmetic is ExecShader's, so the results are the same.
+constexpr std::string_view JellyCode = R"(
+vec4 JellySource(uint s) {
+    vec4 value = ReadSource(s & 0x7Fu, (s >> 7) & 3u);
+    if ((s & 0x40000u) != 0u) {
+        return value;
+    }
+    return Swizzle(value, (s >> 9) & 0xFFu, (s & 0x20000u) != 0u);
+}
+
+void ExecJelly() {
+    uint if_else[8];
+    uint if_end[8];
+    uint if_top = 0u, if_count = 0u;
+    uint call_end[4];
+    uint call_return[4];
+    uint call_top = 0u, call_count = 0u;
+    uint loop_entry[4];
+    uint loop_end[4];
+    uint loop_left[4];
+    uint loop_increment[4];
+    uint loop_top = 0u, loop_count = 0u;
+
+    device const uint4* code = (device const uint4*)(interp_data + CODE_BASE);
+    uint pc = EntryPoint();
+    uint code_length = CodeLength();
+    for (uint step = 0u; step < MAX_STEPS; ++step) {
+        uint old_pc = pc;
+        bool is_break = false;
+        if (pc >= code_length) {
+            break; // Treated as END.
+        }
+        uint4 d = code[pc];
+        uint opcode = d.x & 0x3Fu;
+        if (opcode < 0x20u || opcode == 0x38u) {
+            uint dest = (d.x >> 6) & 0x1Fu;
+            bvec4 mask = DestMask((d.x >> 11) & 0xFu);
+            vec4 src1 = JellySource(d.y);
+            vec4 src2 = JellySource(d.z);
+            switch (opcode) {
+            case 0x38u: // MAD, MADI
+                WriteDest(dest, mask, PicaMul(src1, src2) + JellySource(d.w));
+                break;
+            case 0x00u: // ADD
+                WriteDest(dest, mask, src1 + src2);
+                break;
+            case 0x01u: // DP3
+                WriteDest(dest, mask, vec4(accurate_mul ? dot(sanitize_mul(src1, src2).xyz, vec3(1.0))
+                                                        : dot(src1.xyz, src2.xyz)));
+                break;
+            case 0x02u: // DP4
+                WriteDest(dest, mask, vec4(accurate_mul ? dot(sanitize_mul(src1, src2), vec4(1.0))
+                                                        : dot(src1, src2)));
+                break;
+            case 0x03u: // DPH, DPHI
+                WriteDest(dest, mask,
+                          vec4(accurate_mul ? dot(sanitize_mul(vec4(src1.xyz, 1.0), src2), vec4(1.0))
+                                            : dot(src1, src2)));
+                break;
+            case 0x05u: // EX2
+                WriteDest(dest, mask, vec4(exp2(src1.x)));
+                break;
+            case 0x06u: // LG2
+                WriteDest(dest, mask, vec4(log2(src1.x)));
+                break;
+            case 0x08u: // MUL
+                WriteDest(dest, mask, PicaMul(src1, src2));
+                break;
+            case 0x09u: // SGE, SGEI
+                WriteDest(dest, mask, vec4(greaterThanEqual(src1, src2)));
+                break;
+            case 0x0Au: // SLT, SLTI
+                WriteDest(dest, mask, vec4(lessThan(src1, src2)));
+                break;
+            case 0x0Bu: // FLR
+                WriteDest(dest, mask, floor(src1));
+                break;
+            case 0x0Cu: // MAX
+                WriteDest(dest, mask, accurate_mul ? mix(src2, src1, greaterThan(src1, src2))
+                                                   : max(src1, src2));
+                break;
+            case 0x0Du: // MIN
+                WriteDest(dest, mask, accurate_mul ? mix(src2, src1, lessThan(src1, src2))
+                                                   : min(src1, src2));
+                break;
+            case 0x0Eu: // RCP
+                if (accurate_mul || src1.x != 0.0) {
+                    WriteDest(dest, mask, vec4(1.0 / src1.x));
+                }
+                break;
+            case 0x0Fu: // RSQ
+                if (accurate_mul || src1.x > 0.0) {
+                    WriteDest(dest, mask, vec4(inversesqrt(src1.x)));
+                }
+                break;
+            case 0x12u: // MOVA
+                if (mask.x) {
+                    address_registers.x = int(src1.x);
+                }
+                if (mask.y) {
+                    address_registers.y = int(src1.y);
+                }
+                break;
+            case 0x13u: // MOV
+                WriteDest(dest, mask, src1);
+                break;
+            default:
+                break;
+            }
+        } else if (opcode == 0x2Eu) {
+            // CMP
+            vec4 src1 = JellySource(d.y);
+            vec4 src2 = JellySource(d.z);
+            uint op_x = (d.w >> 24) & 7u;
+            uint op_y = (d.w >> 21) & 7u;
+            if (op_x < 6u && op_y < 6u) {
+                cond_code = bvec2(Compare(op_x, src1.x, src2.x), Compare(op_y, src1.y, src2.y));
+            }
+        } else {
+            // Flow control.
+            uint instr = d.w;
+            uint num_instructions = instr & 0xFFu;
+            uint dest_offset = (instr >> 10) & 0xFFFu;
+            bool taken = false;
+            switch (opcode) {
+            case 0x22u: // END
+                return;
+            case 0x2Cu: // JMPC
+                if (EvaluateCondition(instr)) {
+                    pc = dest_offset - 1u;
+                }
+                break;
+            case 0x2Du: // JMPU
+                if (BoolUniform(instr) == ((num_instructions & 1u) == 0u)) {
+                    pc = dest_offset - 1u;
+                }
+                break;
+            case 0x24u: // CALL
+            case 0x25u: // CALLC
+            case 0x26u: // CALLU
+                taken = opcode == 0x24u || (opcode == 0x25u ? EvaluateCondition(instr)
+                                                             : BoolUniform(instr));
+                if (taken) {
+                    call_top = (call_top + 1u) & 3u;
+                    call_count = min(call_count + 1u, 4u);
+                    call_end[call_top] = dest_offset + num_instructions;
+                    call_return[call_top] = pc + 1u;
+                    pc = dest_offset - 1u;
+                }
+                break;
+            case 0x27u: // IFU
+            case 0x28u: // IFC
+                taken = opcode == 0x27u ? BoolUniform(instr) : EvaluateCondition(instr);
+                if (taken) {
+                    if_top = (if_top + 1u) & 7u;
+                    if_count = min(if_count + 1u, 8u);
+                    if_else[if_top] = dest_offset;
+                    if_end[if_top] = dest_offset + num_instructions;
+                } else {
+                    pc = dest_offset - 1u;
+                }
+                break;
+            case 0x29u: { // LOOP
+                uvec4 param = IntUniform((instr >> 22) & 3u);
+                address_registers.z = int(param.y);
+                loop_top = (loop_top + 1u) & 3u;
+                loop_count = min(loop_count + 1u, 4u);
+                loop_entry[loop_top] = pc + 1u;
+                loop_end[loop_top] = dest_offset + 1u;
+                loop_left[loop_top] = param.x;
+                loop_increment[loop_top] = param.z;
+                break;
+            }
+            case 0x20u: // BREAK
+                is_break = true;
+                break;
+            case 0x23u: // BREAKC
+                is_break = EvaluateCondition(instr);
+                break;
+            default: // NOP
+                break;
+            }
+        }
+
+        ++pc;
+        if ((d.x & 0x8000u) == 0u && !is_break) {
+            continue; // No scope ends here.
+        }
+        // Scopes close in the order CALL -> IF -> LOOP, like in the CPU interpreter.
+        uint next_pc = old_pc + 1u;
+        for (uint i = 0u; i < 4u; ++i) {
+            if (call_count == 0u || call_end[call_top] != next_pc) {
+                break;
+            }
+            if (i < 3u) {
+                pc = call_return[call_top];
+                next_pc = pc;
+            }
+            call_top = (call_top - 1u) & 3u;
+            --call_count;
+        }
+        if (if_count != 0u && if_else[if_top] == old_pc + 1u) {
+            pc = if_end[if_top];
+            if_top = (if_top - 1u) & 7u;
+            --if_count;
+        }
+        if (loop_count != 0u && (loop_end[loop_top] == old_pc + 1u || is_break)) {
+            address_registers.z += int(loop_increment[loop_top]);
+            if (!is_break && loop_left[loop_top] != 0u) {
+                --loop_left[loop_top];
+                pc = loop_entry[loop_top];
+            } else {
+                pc = loop_end[loop_top];
+                loop_top = (loop_top - 1u) & 3u;
+                --loop_count;
+            }
+        }
+    }
+}
+)";
+
 /// Writes out the PICA's outputs (vtx_pos and the semantics) like the trivial vertex shader.
 std::string VertexOutputs(const std::function<std::string(VSOutputAttributes::Semantic)>& semantic) {
     const auto vector = [&](std::initializer_list<VSOutputAttributes::Semantic> slots) {
@@ -227,7 +450,7 @@ std::string ReplaceOnce(std::string text, std::string_view from, std::string_vie
 
 } // Anonymous namespace
 
-std::string GenerateVertexInterpreterShader() {
+std::string GenerateVertexInterpreterShader(bool jelly) {
     // GLSL's interpreter core, made to fit in a struct and Metal's rules.
     std::string core{GLSL::VertexInterpreterCode()};
     core = ReplaceOnce(core, "const uint MAX_STEPS = 65536u;\n", "");
@@ -241,6 +464,9 @@ std::string GenerateVertexInterpreterShader() {
     out += "struct Interpreter {\n";
     out += InterpreterAccess;
     out += core;
+    if (jelly) {
+        out += JellyCode;
+    }
     out += "};\n\n";
     out += fmt::format(
         "vertex VertOut vs_main(uint vertex_index [[vertex_id]], "
@@ -263,8 +489,8 @@ std::string GenerateVertexInterpreterShader() {
     }
     p.cond_code = bool2(false);
     p.address_registers = int3(0);
-    p.ExecShader();
 )";
+    out += jelly ? "    p.ExecJelly();\n" : "    p.ExecShader();\n";
     out += VertexOutputs([](VSOutputAttributes::Semantic slot) {
         return fmt::format("p.Semantic({}u)", static_cast<u32>(slot));
     });
