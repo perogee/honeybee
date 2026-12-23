@@ -3,10 +3,12 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <utility>
 #include <vector>
 #include "bad_word_list.app.romfs.h"
+#include "common/alignment.h"
 #include "common/archives.h"
 #include "common/common_types.h"
 #include "common/file_util.h"
@@ -20,6 +22,7 @@
 #include "core/file_sys/errors.h"
 #include "core/file_sys/ivfc_archive.h"
 #include "core/file_sys/ncch_container.h"
+#include "core/hle/mii.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/fs/archive.h"
 #include "core/loader/loader.h"
@@ -32,6 +35,37 @@ SERIALIZE_EXPORT_IMPL(FileSys::NCCHFile)
 SERIALIZE_EXPORT_IMPL(FileSys::ArchiveFactory_NCCH)
 
 namespace FileSys {
+
+namespace {
+
+/**
+ * The Mii data's CFL_Res.dat that the player gave Honeybee (from their own 3DS), put in a RomFS
+ * the way the open source replacement is: same header, with the size of this file. Empty if there
+ * is none.
+ */
+std::vector<u8> LoadImportedMiiData() {
+    const std::string path = Mii::GetImportedMiiPartsPath();
+    FileUtil::IOFile file(path, "rb");
+    if (!file.IsOpen() || file.GetSize() == 0) {
+        return {};
+    }
+    // The replacement's RomFS has one file, CFL_Res.dat, whose data starts at 0x90.
+    constexpr std::size_t DataOffset = 0x90;
+    constexpr std::size_t SizeField = 0x58 + 0x10; // In the file's metadata
+    const std::size_t size = static_cast<std::size_t>(file.GetSize());
+    std::vector<u8> romfs(Common::AlignUp(DataOffset + size, 16));
+    std::copy_n(std::begin(MII_DATA), DataOffset, romfs.begin());
+    const u64 size64 = size;
+    std::memcpy(romfs.data() + SizeField, &size64, sizeof(size64));
+    if (file.ReadBytes(romfs.data() + DataOffset, size) != size) {
+        return {};
+    }
+    LOG_INFO(Service_FS, "Using the Mii data from {}", path);
+    return romfs;
+}
+
+} // namespace
+
 
 struct NCCHArchivePath {
     u64_le tid;
@@ -172,9 +206,13 @@ ResultVal<std::unique_ptr<FileBackend>> NCCHArchive::OpenFile(const Path& path, 
         std::vector<u8> archive_data;
         if (high == shared_data_archive) {
             if (low == mii_data) {
-                LOG_WARNING(Service_FS,
-                            "Mii data file missing. Loading open source replacement from memory");
-                archive_data = std::vector<u8>(std::begin(MII_DATA), std::end(MII_DATA));
+                archive_data = LoadImportedMiiData();
+                if (archive_data.empty()) {
+                    LOG_WARNING(
+                        Service_FS,
+                        "Mii data file missing. Loading open source replacement from memory");
+                    archive_data = std::vector<u8>(std::begin(MII_DATA), std::end(MII_DATA));
+                }
             } else if (low == region_manifest) {
                 LOG_WARNING(
                     Service_FS,

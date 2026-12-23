@@ -242,6 +242,9 @@ static_assert(std::is_trivially_copyable_v<ChecksummedMiiData>,
 /// The Mii that's there before the player makes one
 MiiData MakeStandInMii();
 
+/// Where Honeybee keeps the Mii parts (CFL_Res.dat) the player imported from their own 3DS
+std::string GetImportedMiiPartsPath();
+
 /// The player's own Mii, saved like a .3dsmii file (with its checksum) in the system data folder
 std::string GetOwnMiiPath();
 std::optional<MiiData> LoadOwnMii();

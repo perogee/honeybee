@@ -62,6 +62,10 @@ MiiData MakeStandInMii() {
     return mii_data;
 }
 
+std::string GetImportedMiiPartsPath() {
+    return FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir) + "CFL_Res.dat";
+}
+
 std::string GetOwnMiiPath() {
     return FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir) + "mii.3dsmii";
 }
