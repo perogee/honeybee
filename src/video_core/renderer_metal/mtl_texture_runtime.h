@@ -5,6 +5,7 @@
 #pragma once
 
 #include <unordered_map>
+#include <unordered_set>
 #include <fmt/format.h>
 #include "video_core/rasterizer_cache/framebuffer_base.h"
 #include "video_core/rasterizer_cache/rasterizer_cache_base.h"
@@ -150,6 +151,9 @@ public:
      * HONEYBEE_METAL_SWARM_TILE=1: a same-size copy out of the open pass's color target is done
      *   inside the pass, by a tile shader, without ending it.
      * HONEYBEE_METAL_SWARM_MERGE=1: depth-only draws stay in the open pass (RenderManager).
+     * HONEYBEE_METAL_SWARM_SNAPSHOT=1: any other copy out of the open pass's color target: a tile
+     *   shader copies its pixels as they are into a scratch texture, inside the pass, and the copy
+     *   itself (any size, filtered) is made from that later, like a waiting one.
      */
     void FlushPending();
     /// Sends the waiting copies first if they read or write either texture.
@@ -196,6 +200,10 @@ private:
     };
     void Execute(const PendingBlit& blit);
     bool TileCopy(const PendingBlit& blit);
+    bool Snapshot(const PendingBlit& blit);
+    int swarm_snapshot = 0;
+    std::vector<id<MTLTexture>> scratch_free;     ///< Snapshot textures not in use
+    std::unordered_set<const void*> scratch_all; ///< Every snapshot texture
     bool Touches(id<MTLTexture> texture) const;
     int swarm_skip = 0;
     int swarm_defer = 0;

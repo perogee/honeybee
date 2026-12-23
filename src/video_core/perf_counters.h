@@ -197,6 +197,7 @@ struct PerfCounters {
     std::atomic<u64> swarm_deferred{0};
     std::atomic<u64> swarm_tiled{0};
     std::atomic<u64> swarm_flushes{0};
+    std::atomic<u64> swarm_snapshots{0};
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -300,6 +301,7 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(swarm_deferred);
     HONEYBEE_PERF_COUNTER(swarm_tiled);
     HONEYBEE_PERF_COUNTER(swarm_flushes);
+    HONEYBEE_PERF_COUNTER(swarm_snapshots);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }

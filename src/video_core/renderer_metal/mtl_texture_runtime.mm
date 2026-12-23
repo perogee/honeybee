@@ -316,11 +316,12 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
     swarm_skip = swarm_switch("HONEYBEE_METAL_SWARM_SKIP");
     swarm_defer = swarm_switch("HONEYBEE_METAL_SWARM_DEFER");
     swarm_tile = swarm_switch("HONEYBEE_METAL_SWARM_TILE");
+    swarm_snapshot = swarm_switch("HONEYBEE_METAL_SWARM_SNAPSHOT");
     if (swarm_skip || swarm_defer || swarm_tile) {
-        LOG_INFO(Render, "Metal: Swarm on (skip {}, wait {}, in the pass {})", swarm_skip,
-                 swarm_defer, swarm_tile);
+        LOG_INFO(Render, "Metal: Swarm on (skip {}, wait {}, in the pass {}, snapshots {})",
+                 swarm_skip, swarm_defer, swarm_tile, swarm_snapshot);
     }
-    if (swarm_defer) {
+    if (swarm_defer || swarm_snapshot) {
         render_manager.before_new_pass = [this] {
             if (!pending.empty()) {
                 FlushPending();
@@ -608,6 +609,10 @@ void BlitHelper::Blit(id<MTLTexture> source, u32 src_level, u32 src_slice,
         VideoCore::Bump(VideoCore::g_perf_counters.swarm_tiled);
         return;
     }
+    if (swarm_snapshot && !Touches(source) && !Touches(dest) && Snapshot(blit)) {
+        VideoCore::Bump(VideoCore::g_perf_counters.swarm_snapshots);
+        return;
+    }
     if (swarm_defer) {
         pending.push_back(blit);
         VideoCore::Bump(VideoCore::g_perf_counters.swarm_deferred);
@@ -745,6 +750,66 @@ kernel void tile_copy(imageblock<TileColor, imageblock_layout_implicit> block,
     return true;
 }
 
+bool BlitHelper::Snapshot(const PendingBlit& blit) {
+    if (tile_failed || !render_manager.Open()) {
+        return false;
+    }
+    id<MTLTexture> source = blit.source;
+    const auto& s = blit.src_rect;
+    if (source != render_manager.ColorTarget() || blit.src_level != render_manager.ColorLevel() ||
+        blit.src_slice != 0 || source.pixelFormat != MTLPixelFormatRGBA8Unorm ||
+        source.parentTexture || s.bottom >= s.top || s.right > render_manager.Width() ||
+        s.top > render_manager.Height()) {
+        return false;
+    }
+    // The scratch texture is the size of the source level and holds the pixels where they were,
+    // so the copy from it samples exactly as from the source; one pixel around the rectangle
+    // too, for filtering at its edges.
+    const u32 width = std::max<u32>(static_cast<u32>(source.width) >> blit.src_level, 1);
+    const u32 height = std::max<u32>(static_cast<u32>(source.height) >> blit.src_level, 1);
+    if (render_manager.Width() != width || render_manager.Height() != height) {
+        return false; // Pixels outside the pass could be sampled, and only the pass is in tiles
+    }
+    id<MTLTexture> scratch = nil;
+    for (std::size_t i = 0; i < scratch_free.size(); ++i) {
+        if (scratch_free[i].width == width && scratch_free[i].height == height) {
+            scratch = scratch_free[i];
+            scratch_free.erase(scratch_free.begin() + static_cast<std::ptrdiff_t>(i));
+            break;
+        }
+    }
+    if (!scratch) {
+        @autoreleasepool {
+            MTLTextureDescriptor* desc =
+                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                   width:width
+                                                                  height:height
+                                                               mipmapped:NO];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            scratch = [device.Get() newTextureWithDescriptor:desc];
+            scratch.label = @"Swarm snapshot";
+        }
+        if (!scratch) {
+            return false;
+        }
+        scratch_all.insert((__bridge const void*)scratch);
+    }
+    Common::Rectangle<u32> region = s;
+    region.left = region.left > 0 ? region.left - 1 : 0;
+    region.bottom = region.bottom > 0 ? region.bottom - 1 : 0;
+    region.right = std::min(region.right + 1, render_manager.Width());
+    region.top = std::min(region.top + 1, render_manager.Height());
+    const PendingBlit grab{source, blit.src_level, 0, region, scratch, 0, 0, region, false};
+    if (!TileCopy(grab)) {
+        scratch_free.push_back(scratch);
+        return false;
+    }
+    pending.push_back({scratch, 0, 0, s, blit.dest, blit.dst_level, blit.dst_slice, blit.dst_rect,
+                       blit.linear});
+    return true;
+}
+
 void BlitHelper::Execute(const PendingBlit& blit) {
     id<MTLTexture> source = blit.source;
     id<MTLTexture> dest = blit.dest;
@@ -786,6 +851,7 @@ void BlitHelper::Execute(const PendingBlit& blit) {
         const auto it = blits_done.find(key);
         if (it != blits_done.end() && source_count != 0 && dest_count != 0 &&
             it->second.source_count == source_count && it->second.dest_count == dest_count &&
+            !scratch_all.contains((__bridge const void*)source) &&
             !scheduler.ClearPending(source) && !scheduler.ClearPending(dest)) {
             VideoCore::Bump(VideoCore::g_perf_counters.swarm_skipped);
             return;
@@ -858,6 +924,9 @@ void BlitHelper::Execute(const PendingBlit& blit) {
         }
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         scheduler.EndEncoding();
+    }
+    if (!scratch_all.empty() && scratch_all.contains((__bridge const void*)source)) {
+        scratch_free.push_back(source); // Free again once the copy from it is encoded
     }
     if (swarm_skip) {
         if (blits_done.size() > 4096) {
