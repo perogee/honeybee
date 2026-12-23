@@ -64,6 +64,11 @@ inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 varian
         true, depth_output);
 }
 
+/// The name of Jelly's interpreter library for its options.
+inline std::string JellyLibrary(bool inputs, bool select) {
+    return std::string{"vs_jelly"} + (inputs ? "_i" : "") + (select ? "_s" : "");
+}
+
 struct Library {
     std::string name;
     std::string source;
@@ -75,8 +80,13 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
     out.push_back({"vs_trivial", Pica::Shader::Generator::MSL::GenerateTrivialVertexShader()});
     out.push_back(
         {"vs_interpreter", Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader()});
-    out.push_back(
-        {"vs_jelly", Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(true)});
+    for (const bool inputs : {false, true}) {
+        for (const bool select : {false, true}) {
+            out.push_back({JellyLibrary(inputs, select),
+                           Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(
+                               true, inputs, select)});
+        }
+    }
     for (u32 i = 0; i < NumUbershaders; ++i) {
         out.push_back({"uber_" + std::to_string(i), Ubershader(profile, i)});
     }

@@ -280,16 +280,24 @@ bool RasterizerMetal::UseVertexInterpreter(const VertexLayout& layout) {
         };
     }
     std::span<const u32> jelly;
+    u32 jelly_inputs = 0xFFFF;
     if (pipeline_cache.Jelly()) {
         // Decoded once per program (and length).
         const u32 code_length = GLSL::InterpreterCodeLength(pica.vs_setup, *config);
         const u64 key = config->Hash() ^ (u64{code_length} << 48);
         auto it = jelly_programs.find(key);
         if (it == jelly_programs.end()) {
-            it = jelly_programs.emplace(key, GLSL::DecodeJellyProgram(pica.vs_setup, code_length))
-                     .first;
+            JellyProgram program;
+            program.code = GLSL::DecodeJellyProgram(pica.vs_setup, code_length);
+            program.inputs = GLSL::JellyInputMask(program.code);
+            if (SlowScope::Enabled()) {
+                LOG_INFO(Render, "Metal: Jelly program {:016x}: {} instructions, {} inputs read",
+                         key, code_length, std::popcount(program.inputs));
+            }
+            it = jelly_programs.emplace(key, std::move(program)).first;
         }
-        jelly = it->second;
+        jelly = it->second.code;
+        jelly_inputs = it->second.inputs;
     }
     const u32 max_words =
         jelly.empty() ? GLSL::VSInterpreterData::MaxWords
@@ -300,6 +308,9 @@ bool RasterizerMetal::UseVertexInterpreter(const VertexLayout& layout) {
     const u32 words = GLSL::PackVertexInterpreterData(
         pica.vs_setup, *config, 0, pipeline_cache.AccurateMul(),
         std::span<u32>(reinterpret_cast<u32*>(mapping.data), max_words), attributes, jelly);
+    if (pipeline_cache.JellyInputs()) {
+        reinterpret_cast<u32*>(mapping.data)[GLSL::JellyInputMaskWord] = jelly_inputs;
+    }
     vertex_buffer.Commit(words * sizeof(u32));
     accelerated.interp_offset = mapping.offset;
     accelerated.interpreter = true;

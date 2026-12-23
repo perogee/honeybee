@@ -113,6 +113,13 @@ u32 InterpreterCodeLength(const Pica::ShaderSetup& setup, const PicaVSConfig& co
  */
 std::vector<u32> DecodeJellyProgram(const Pica::ShaderSetup& setup, u32 code_length);
 
+/// The input registers a decoded program can read (bit per register): the others needn't be
+/// fetched. Relative addressing only reaches uniforms, so this is exact.
+u32 JellyInputMask(std::span<const u32> decoded);
+
+/// Word of VSInterpreterData where Jelly's input mask goes (the header's last free word).
+constexpr u32 JellyInputMaskWord = 15;
+
 /**
  * Generates the geometry interpreter: a vertex shader that runs a draw's PICA vertex program and
  * then its PICA geometry program, and outputs one corner of one of the triangles that one emits.

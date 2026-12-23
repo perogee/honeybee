@@ -102,7 +102,11 @@ private:
     bool lut_texel = false;  ///< lut_texture holds the exact entries (HONEYBEE_METAL_LUT_TEXEL=1)
     bool lut_packed = false; ///< ... or the 3DS's own (HONEYBEE_METAL_LUT_PACKED=1)
     /// Jelly's decoded vertex programs, by configuration and length
-    std::unordered_map<u64, std::vector<u32>> jelly_programs;
+    struct JellyProgram {
+        std::vector<u32> code;
+        u32 inputs = 0xFFFF; ///< Input registers it reads
+    };
+    std::unordered_map<u64, JellyProgram> jelly_programs;
 
     DrawState state{};
 

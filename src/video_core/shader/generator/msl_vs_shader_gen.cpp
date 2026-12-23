@@ -171,8 +171,15 @@ vec4 FetchAttribute(uint reg, uint vtx) {
 /// read per instruction, no field or swizzle decoding, scopes checked only where one can end).
 /// The arithmetic is ExecShader's, so the results are the same.
 constexpr std::string_view JellyCode = R"(
+#ifdef JELLY_SELECT
+#define JELLY_READ JellyRead
+#define JELLY_WRITE JellyWrite
+#else
+#define JELLY_READ ReadSource
+#define JELLY_WRITE WriteDest
+#endif
 vec4 JellySource(uint s) {
-    vec4 value = ReadSource(s & 0x7Fu, (s >> 7) & 3u);
+    vec4 value = JELLY_READ(s & 0x7Fu, (s >> 7) & 3u);
     if ((s & 0x40000u) != 0u) {
         return value;
     }
@@ -210,58 +217,58 @@ void ExecJelly() {
             vec4 src2 = JellySource(d.z);
             switch (opcode) {
             case 0x38u: // MAD, MADI
-                WriteDest(dest, mask, PicaMul(src1, src2) + JellySource(d.w));
+                JELLY_WRITE(dest, mask, PicaMul(src1, src2) + JellySource(d.w));
                 break;
             case 0x00u: // ADD
-                WriteDest(dest, mask, src1 + src2);
+                JELLY_WRITE(dest, mask, src1 + src2);
                 break;
             case 0x01u: // DP3
-                WriteDest(dest, mask, vec4(accurate_mul ? dot(sanitize_mul(src1, src2).xyz, vec3(1.0))
+                JELLY_WRITE(dest, mask, vec4(accurate_mul ? dot(sanitize_mul(src1, src2).xyz, vec3(1.0))
                                                         : dot(src1.xyz, src2.xyz)));
                 break;
             case 0x02u: // DP4
-                WriteDest(dest, mask, vec4(accurate_mul ? dot(sanitize_mul(src1, src2), vec4(1.0))
+                JELLY_WRITE(dest, mask, vec4(accurate_mul ? dot(sanitize_mul(src1, src2), vec4(1.0))
                                                         : dot(src1, src2)));
                 break;
             case 0x03u: // DPH, DPHI
-                WriteDest(dest, mask,
+                JELLY_WRITE(dest, mask,
                           vec4(accurate_mul ? dot(sanitize_mul(vec4(src1.xyz, 1.0), src2), vec4(1.0))
                                             : dot(src1, src2)));
                 break;
             case 0x05u: // EX2
-                WriteDest(dest, mask, vec4(exp2(src1.x)));
+                JELLY_WRITE(dest, mask, vec4(exp2(src1.x)));
                 break;
             case 0x06u: // LG2
-                WriteDest(dest, mask, vec4(log2(src1.x)));
+                JELLY_WRITE(dest, mask, vec4(log2(src1.x)));
                 break;
             case 0x08u: // MUL
-                WriteDest(dest, mask, PicaMul(src1, src2));
+                JELLY_WRITE(dest, mask, PicaMul(src1, src2));
                 break;
             case 0x09u: // SGE, SGEI
-                WriteDest(dest, mask, vec4(greaterThanEqual(src1, src2)));
+                JELLY_WRITE(dest, mask, vec4(greaterThanEqual(src1, src2)));
                 break;
             case 0x0Au: // SLT, SLTI
-                WriteDest(dest, mask, vec4(lessThan(src1, src2)));
+                JELLY_WRITE(dest, mask, vec4(lessThan(src1, src2)));
                 break;
             case 0x0Bu: // FLR
-                WriteDest(dest, mask, floor(src1));
+                JELLY_WRITE(dest, mask, floor(src1));
                 break;
             case 0x0Cu: // MAX
-                WriteDest(dest, mask, accurate_mul ? mix(src2, src1, greaterThan(src1, src2))
+                JELLY_WRITE(dest, mask, accurate_mul ? mix(src2, src1, greaterThan(src1, src2))
                                                    : max(src1, src2));
                 break;
             case 0x0Du: // MIN
-                WriteDest(dest, mask, accurate_mul ? mix(src2, src1, lessThan(src1, src2))
+                JELLY_WRITE(dest, mask, accurate_mul ? mix(src2, src1, lessThan(src1, src2))
                                                    : min(src1, src2));
                 break;
             case 0x0Eu: // RCP
                 if (accurate_mul || src1.x != 0.0) {
-                    WriteDest(dest, mask, vec4(1.0 / src1.x));
+                    JELLY_WRITE(dest, mask, vec4(1.0 / src1.x));
                 }
                 break;
             case 0x0Fu: // RSQ
                 if (accurate_mul || src1.x > 0.0) {
-                    WriteDest(dest, mask, vec4(inversesqrt(src1.x)));
+                    JELLY_WRITE(dest, mask, vec4(inversesqrt(src1.x)));
                 }
                 break;
             case 0x12u: // MOVA
@@ -273,7 +280,7 @@ void ExecJelly() {
                 }
                 break;
             case 0x13u: // MOV
-                WriteDest(dest, mask, src1);
+                JELLY_WRITE(dest, mask, src1);
                 break;
             default:
                 break;
@@ -390,6 +397,45 @@ void ExecJelly() {
 }
 )";
 
+/// Jelly's registers as separate variables (JELLY_SELECT): a GPU can't index its registers by a
+/// number known only when the shader runs, so arrays indexed that way live in memory. The
+/// register number is the same for every vertex of a draw (they all run the same instruction),
+/// so a switch over it costs a jump, not a trip to memory.
+std::string JellySelectCode() {
+    std::string out = "#define JELLY_SELECT\n";
+    for (const char* bank : {"ji", "jt", "jo"}) {
+        for (u32 i = 0; i < 16; ++i) {
+            out += fmt::format("vec4 {}{};\n", bank, i);
+        }
+    }
+    out += "vec4 JellyRead(uint reg, uint address_index) {\n    switch (reg) {\n";
+    for (u32 i = 0; i < 16; ++i) {
+        out += fmt::format("    case {}u: return ji{};\n", i, i);
+    }
+    for (u32 i = 0; i < 16; ++i) {
+        out += fmt::format("    case {}u: return jt{};\n", i + 16, i);
+    }
+    out += "    default: return ReadSource(reg, address_index);\n    }\n}\n";
+    out += "void JellyWrite(uint dest, bvec4 mask, vec4 value) {\n"
+           "    if (dest < 0x10u) {\n        switch (OutputAttribute(dest)) {\n";
+    for (u32 i = 0; i < 16; ++i) {
+        out += fmt::format("        case {}u: jo{} = mix(jo{}, value, mask); break;\n", i, i, i);
+    }
+    out += "        default: break;\n        }\n    } else if (dest < 0x20u) {\n"
+           "        switch (dest - 0x10u) {\n";
+    for (u32 i = 0; i < 16; ++i) {
+        out += fmt::format("        case {}u: jt{} = mix(jt{}, value, mask); break;\n", i, i, i);
+    }
+    out += "        default: break;\n        }\n    }\n}\n";
+    out += "float JellySemantic(uint slot) {\n    uint source = SemanticSource(slot);\n"
+           "    vec4 value = vec4(0.0, 0.0, 0.0, 1.0);\n    switch (source >> 2) {\n";
+    for (u32 i = 0; i < 16; ++i) {
+        out += fmt::format("    case {}u: value = jo{}; break;\n", i, i);
+    }
+    out += "    default: return 1.0;\n    }\n    return value[source & 3u];\n}\n";
+    return out;
+}
+
 /// Writes out the PICA's outputs (vtx_pos and the semantics) like the trivial vertex shader.
 std::string VertexOutputs(const std::function<std::string(VSOutputAttributes::Semantic)>& semantic) {
     const auto vector = [&](std::initializer_list<VSOutputAttributes::Semantic> slots) {
@@ -450,7 +496,9 @@ std::string ReplaceOnce(std::string text, std::string_view from, std::string_vie
 
 } // Anonymous namespace
 
-std::string GenerateVertexInterpreterShader(bool jelly) {
+std::string GenerateVertexInterpreterShader(bool jelly, bool jelly_inputs, bool jelly_select) {
+    jelly_inputs = jelly_inputs && jelly;
+    jelly_select = jelly_select && jelly;
     // GLSL's interpreter core, made to fit in a struct and Metal's rules.
     std::string core{GLSL::VertexInterpreterCode()};
     core = ReplaceOnce(core, "const uint MAX_STEPS = 65536u;\n", "");
@@ -464,6 +512,9 @@ std::string GenerateVertexInterpreterShader(bool jelly) {
     out += "struct Interpreter {\n";
     out += InterpreterAccess;
     out += core;
+    if (jelly_select) {
+        out += JellySelectCode();
+    }
     if (jelly) {
         out += JellyCode;
     }
@@ -479,20 +530,37 @@ std::string GenerateVertexInterpreterShader(bool jelly) {
     p.pica_uniforms = &pica;
     p.accurate_mul = (interp[1] & 1u) != 0u;
     uint zero_w = interp[2];
-    for (uint i = 0u; i < 16u; ++i) {
-        p.reg_in[i] = p.FetchAttribute(i, vertex_index);
+)";
+    // Jelly's input mask: inputs the program never reads aren't fetched.
+    out += fmt::format("    uint used_inputs = {};\n",
+                       jelly_inputs ? fmt::format("interp[{}]", GLSL::JellyInputMaskWord)
+                                    : std::string{"0xFFFFu"});
+    if (jelly_select) {
+        for (u32 i = 0; i < 16; ++i) {
+            out += fmt::format(
+                "    p.ji{0} = ((used_inputs >> {0}u) & 1u) != 0u ? p.FetchAttribute({0}u, "
+                "vertex_index) : vec4(0.0, 0.0, 0.0, 1.0);\n"
+                "    if (((zero_w >> {0}u) & 1u) != 0u) {{ p.ji{0}.w = 0.0; }}\n"
+                "    p.jt{0} = vec4(0.0, 0.0, 0.0, 1.0);\n    p.jo{0} = vec4(0.0, 0.0, 0.0, 1.0);\n",
+                i);
+        }
+    } else {
+        out += R"(    for (uint i = 0u; i < 16u; ++i) {
+        p.reg_in[i] = ((used_inputs >> i) & 1u) != 0u ? p.FetchAttribute(i, vertex_index)
+                                                       : vec4(0.0, 0.0, 0.0, 1.0);
         if (((zero_w >> i) & 1u) != 0u) {
             p.reg_in[i].w = 0.0;
         }
         p.reg_tmp[i] = vec4(0.0, 0.0, 0.0, 1.0);
         p.out_attr[i] = vec4(0.0, 0.0, 0.0, 1.0);
     }
-    p.cond_code = bool2(false);
-    p.address_registers = int3(0);
 )";
+    }
+    out += "    p.cond_code = bool2(false);\n    p.address_registers = int3(0);\n";
     out += jelly ? "    p.ExecJelly();\n" : "    p.ExecShader();\n";
-    out += VertexOutputs([](VSOutputAttributes::Semantic slot) {
-        return fmt::format("p.Semantic({}u)", static_cast<u32>(slot));
+    out += VertexOutputs([jelly_select](VSOutputAttributes::Semantic slot) {
+        return fmt::format("p.{}({}u)", jelly_select ? "JellySemantic" : "Semantic",
+                           static_cast<u32>(slot));
     });
     out += "}\n";
     return out;

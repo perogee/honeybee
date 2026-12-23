@@ -62,7 +62,10 @@ std::string GenerateVertexShader(const Pica::ShaderSetup& setup, const PicaVSCon
  * from buffer VertexData. It draws while a program's own shader compiles.
  */
 /// The vertex interpreter; with jelly, it runs programs decoded by GLSL::DecodeJellyProgram.
-std::string GenerateVertexInterpreterShader(bool jelly = false);
+/// jelly_inputs: fetches only the inputs the program reads (mask in GLSL::JellyInputMaskWord);
+/// jelly_select: registers as variables chosen by switches instead of arrays in memory.
+std::string GenerateVertexInterpreterShader(bool jelly = false, bool jelly_inputs = false,
+                                            bool jelly_select = false);
 
 /// Whether the fragment shader reads the color already in the framebuffer.
 bool ReadsDestination(const FSConfig& config, const Profile& profile);

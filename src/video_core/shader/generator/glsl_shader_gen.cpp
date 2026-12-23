@@ -1118,6 +1118,28 @@ std::vector<u32> DecodeJellyProgram(const ShaderSetup& setup, u32 code_length) {
     return out;
 }
 
+u32 JellyInputMask(std::span<const u32> decoded) {
+    u32 mask = 0;
+    const auto add = [&mask](u32 source) {
+        const u32 reg = source & 0x7F;
+        if (reg < 0x10) {
+            mask |= 1u << reg;
+        }
+    };
+    for (std::size_t i = 0; i + 3 < decoded.size(); i += VSInterpreterData::JellyWords) {
+        const u32 op = decoded[i] & 0x3F;
+        if (op < 0x20 || op == 0x2E) {
+            add(decoded[i + 1]);
+            add(decoded[i + 2]);
+        } else if (op == 0x38) {
+            add(decoded[i + 1]);
+            add(decoded[i + 2]);
+            add(decoded[i + 3]);
+        }
+    }
+    return mask;
+}
+
 u32 PackVertexInterpreterData(const ShaderSetup& setup, const PicaVSConfig& config, u32 zero_w_mask,
                               bool accurate_mul, std::span<u32> out,
                               std::span<const VSInterpreterAttribute> attributes,

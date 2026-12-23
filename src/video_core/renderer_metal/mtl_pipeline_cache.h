@@ -126,6 +126,9 @@ public:
     bool Jelly() const {
         return jelly;
     }
+    bool JellyInputs() const {
+        return jelly && jelly_inputs;
+    }
 
     /// Selects the vertex shader for vertices the CPU has processed.
     void UseTrivialVertexShader() {
@@ -298,6 +301,8 @@ private:
     /// HONEYBEE_METAL_JELLY=1: the vertex interpreter runs programs decoded once on the CPU
     /// (GLSL::DecodeJellyProgram) instead of decoding every instruction for every vertex.
     bool jelly = false;
+    bool jelly_inputs = false; ///< HONEYBEE_METAL_JELLY_INPUTS=1: only the inputs it reads
+    bool jelly_select = false; ///< HONEYBEE_METAL_JELLY_SELECT=1: registers out of memory
     /// HONEYBEE_METAL_INTERP_ALWAYS=1: no vertex program compiles, the interpreter draws all.
     bool interpreter_always = false;
     struct PetalWaiter {

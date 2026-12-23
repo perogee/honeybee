@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <string_view>
 #include <cstring>
 #include <random>
 #include <fmt/format.h>
@@ -38,8 +39,22 @@ constexpr u64 InterpreterHash = 0x494E5452'50000001ULL;
 
 /// Where background compiles are started from: Metal's calls that take a completion handler can
 /// still block their caller while its compiler is busy, and the drawing thread must never wait.
+/// HONEYBEE_METAL_COMPILE_QOS=utility or background: compiles at a lower priority, which iOS
+/// tends to run on the efficiency cores (Metal's compiler service takes the priority it's asked
+/// with), leaving the performance cores to the emulation.
+qos_class_t CompileQos() {
+    static const qos_class_t qos = [] {
+        const char* value = std::getenv("HONEYBEE_METAL_COMPILE_QOS");
+        const std::string_view name = value ? value : "";
+        return name == "utility"      ? QOS_CLASS_UTILITY
+               : name == "background" ? QOS_CLASS_BACKGROUND
+                                      : QOS_CLASS_USER_INITIATED;
+    }();
+    return qos;
+}
+
 dispatch_queue_t BackgroundQueue() {
-    static dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    static dispatch_queue_t queue = dispatch_get_global_queue(CompileQos(), 0);
     return queue;
 }
 
@@ -229,7 +244,12 @@ PipelineCache::PipelineCache(Device& device_)
     }
     if (const char* value = std::getenv("HONEYBEE_METAL_JELLY"); value && *value == '1') {
         jelly = true;
-        LOG_INFO(Render, "Metal: Jelly on");
+        const char* inputs = std::getenv("HONEYBEE_METAL_JELLY_INPUTS");
+        const char* select = std::getenv("HONEYBEE_METAL_JELLY_SELECT");
+        jelly_inputs = inputs && *inputs == '1';
+        jelly_select = select && *select == '1';
+        LOG_INFO(Render, "Metal: Jelly on (inputs it reads only: {}, registers by switch: {})",
+                 jelly_inputs, jelly_select);
     }
     if (const char* value = std::getenv("HONEYBEE_METAL_INTERP_ALWAYS"); value && *value == '1') {
         interpreter_always = true;
@@ -266,6 +286,17 @@ PipelineCache::PipelineCache(Device& device_)
                  petal ? (petal_mode == 1 ? "for ubershaders" : "for every pipeline")
                        : "unavailable",
                  petal_compilers.size());
+    }
+    {
+        // How many compiles Metal says it runs at once (a property iOS may not have).
+        NSObject* dev = (NSObject*)device.Get();
+        const SEL count = NSSelectorFromString(@"maximumConcurrentCompilationTaskCount");
+        const long tasks =
+            [dev respondsToSelector:count] ? [[dev valueForKey:@"maximumConcurrentCompilationTaskCount"]
+                                                 longValue]
+                                           : -1;
+        LOG_INFO(Render, "Metal: compiles at priority {}, Metal runs {} at once (-1: not said)",
+                 static_cast<int>(CompileQos()), tasks);
     }
     async_shaders = use_ubershaders;
     if (use_ubershaders) {
@@ -386,9 +417,11 @@ void PipelineCache::StartUbershaders() {
         }
     }
     vertex_shaders[InterpreterHash].compiling = true;
-    const std::string interpreter =
-        Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(jelly);
-    id<MTLLibrary> interpreter_library = Prebuilt(jelly ? "vs_jelly" : "vs_interpreter", interpreter);
+    const std::string interpreter = Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader(
+        jelly, jelly_inputs, jelly_select);
+    id<MTLLibrary> interpreter_library =
+        Prebuilt(jelly ? Libraries::JellyLibrary(jelly_inputs, jelly_select) : "vs_interpreter",
+                 interpreter);
     if (id<MTLFunction> function = [interpreter_library newFunctionWithName:@"vs_main"]) {
         Register(function, interpreter_library, @"vs_main");
         std::scoped_lock lock{finished->mutex};
