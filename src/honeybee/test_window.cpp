@@ -21,6 +21,7 @@
 #include <windows.h>
 #include "honeybee/cell_input.h"
 #include "honeybee/honeycomb.h"
+#include "honeybee/own_mii.h"
 #include "honeybee/session.h"
 
 namespace {
@@ -214,6 +215,11 @@ int main(int argc, char** argv) {
     ShowWindow(window, SW_SHOWNOACTIVATE);
 
     Honeybee::Initialize(argv[1]);
+    // HONEYBEE_IMPORT_MII=<file> imports Mii data first, as the app's Choose File does.
+    if (const char* mii_data = std::getenv("HONEYBEE_IMPORT_MII"); mii_data && *mii_data) {
+        const std::string error = Honeybee::ImportMiiData(mii_data);
+        std::printf("Mii data: %s\n", error.empty() ? "imported" : error.c_str());
+    }
     Printer printer;
     Honeybee::CellInput input;
     std::size_t current = 0;

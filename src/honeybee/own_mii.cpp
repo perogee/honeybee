@@ -4,6 +4,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <optional>
+#include <string_view>
+#include "common/file_util.h"
 #include "common/string_util.h"
 #include "core/core.h"
 #include "core/hle/mii.h"
@@ -148,6 +152,66 @@ u32 NewMiiId() {
     return 0x80000000u | (static_cast<u32>(std::max<s64>(now - Since2010, 0) / 2) & 0x0FFFFFFFu);
 }
 
+/// How CFL_Res.dat starts
+constexpr u8 MiiDataMagic[] = {0x14, 0x00, 0x09, 0x05};
+/// Smaller ones are stand-ins without the real shapes.
+constexpr std::size_t MinMiiDataSize = 256 * 1024;
+
+u32 Read32(const std::vector<u8>& data, std::size_t at) {
+    u32 value;
+    std::memcpy(&value, data.data() + at, sizeof(value));
+    return value;
+}
+
+u64 Read64(const std::vector<u8>& data, std::size_t at) {
+    u64 value;
+    std::memcpy(&value, data.data() + at, sizeof(value));
+    return value;
+}
+
+/**
+ * Finds CFL_Res.dat in a decrypted RomFS somewhere in the data (a title's .app, .cxi or .cia): by
+ * its name in the RomFS's file table, whose header says where the files' data starts.
+ */
+std::optional<std::vector<u8>> FindInRomFS(const std::vector<u8>& data) {
+    static const std::u16string name = u"CFL_Res.dat";
+    const std::string_view bytes{reinterpret_cast<const char*>(name.data()),
+                                 name.size() * sizeof(char16_t)};
+    const std::string_view all{reinterpret_cast<const char*>(data.data()), data.size()};
+    for (std::size_t found = all.find(bytes); found != std::string_view::npos;
+         found = all.find(bytes, found + 1)) {
+        // A file's entry: parent, sibling, data offset, data size, hash sibling, name length.
+        if (found < 0x20) {
+            continue;
+        }
+        const std::size_t entry = found - 0x20;
+        const u64 offset = Read64(data, entry + 8);
+        const u64 size = Read64(data, entry + 16);
+        if (Read32(data, entry + 28) != bytes.size()) {
+            continue;
+        }
+        // The RomFS header (0x28 bytes, starting with its size) is before the file table.
+        for (std::size_t header = entry & ~std::size_t{3};
+             header + 0x100000 > entry && header >= 4; header -= 4) {
+            // Its first table (the directories' hash table) always comes right after it.
+            if (Read32(data, header) != 0x28 || Read32(data, header + 4) != 0x28) {
+                continue;
+            }
+            const u32 table = Read32(data, header + 0x1C);
+            const u32 table_size = Read32(data, header + 0x20);
+            const u32 data_offset = Read32(data, header + 0x24);
+            if (header + table > entry || entry >= header + table + table_size) {
+                continue;
+            }
+            const u64 start = header + data_offset + offset;
+            if (data_offset >= table + table_size && start + size <= data.size()) {
+                return std::vector<u8>(data.begin() + start, data.begin() + start + size);
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 const std::vector<MiiSetting>& GetMiiSettings() {
@@ -248,6 +312,43 @@ bool SaveOwnMii(const MiiLook& mii) {
         data.mii_options.allow_copying.Assign(1);
     }
     return Mii::SaveOwnMii(data);
+}
+
+std::string ImportMiiData(const std::string& path) {
+    FileUtil::IOFile file(path, "rb");
+    if (!file.IsOpen()) {
+        return "The file couldn't be opened.";
+    }
+    std::vector<u8> data(static_cast<std::size_t>(file.GetSize()));
+    if (data.empty() || file.ReadBytes(data.data(), data.size()) != data.size()) {
+        return "The file couldn't be read.";
+    }
+    const auto is_mii_data = [](const std::vector<u8>& bytes) {
+        return bytes.size() >= sizeof(MiiDataMagic) &&
+               std::equal(std::begin(MiiDataMagic), std::end(MiiDataMagic), bytes.begin());
+    };
+    if (!is_mii_data(data)) {
+        const auto found = FindInRomFS(data);
+        if (!found || !is_mii_data(*found)) {
+            return "That file has no Mii data. It's CFL_Res.dat, from the Mii data title "
+                   "0004009B00010202 of a 3DS (decrypted).";
+        }
+        data = *found;
+    }
+    if (data.size() < MinMiiDataSize) {
+        return "That's a stand-in without the real Mii parts.";
+    }
+    const std::string target = Mii::GetImportedMiiPartsPath();
+    FileUtil::CreateFullPath(target);
+    FileUtil::IOFile out(target, "wb");
+    if (!out.IsOpen() || out.WriteBytes(data.data(), data.size()) != data.size()) {
+        return "The Mii data couldn't be saved.";
+    }
+    return {};
+}
+
+bool HasMiiData() {
+    return FileUtil::Exists(Mii::GetImportedMiiPartsPath());
 }
 
 void ApplyMiiToProfile() {

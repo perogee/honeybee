@@ -18,6 +18,12 @@
 - (instancetype)initWithMii:(const Honeybee::MiiLook&)mii done:(void (^)(void))done;
 @end
 
+/// Asks for the player's Mii data (CFL_Res.dat from their 3DS) and imports it. `done` gets
+/// whether it was.
+void ChooseMiiData(UIViewController* from, void (^done)(bool imported));
+/// The name and birthday alone, for those without Mii data
+UIViewController* MakeMiiNamePage(void (^done)(void));
+
 /// The pages shown the first time Honeybee starts, which end with the Mii maker
 UIViewController* MakeWelcome(void (^done)(void));
 /// Whether they were shown

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/runtime.h>
 #import "honeybee/ios/mii_maker.h"
 
 using Honeybee::MiiLook;
@@ -989,14 +991,23 @@ UIViewController* MakeWelcomeAt(bool second, void (^done)(void)) {
         initWithTitle:@"Let's see your Mii!"
               picture:face
               buttons:@[
-                  MakeWelcomeButton(@"Make My Mii", true,
+                  MakeWelcomeButton(
+                      @"Choose Mii Data", true,
+                      ^{
+                        ChooseMiiData(weak_navigation, ^(bool imported) {
+                          if (!imported) {
+                              return;
+                          }
+                          MiiMaker* const maker =
+                              [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii() done:finish];
+                          [weak_navigation pushViewController:maker animated:YES];
+                        });
+                      }),
+                  MakeWelcomeButton(@"Skip", false,
                                     ^{
-                                      MiiMaker* const maker =
-                                          [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
-                                                                   done:finish];
-                                      [weak_navigation pushViewController:maker animated:YES];
+                                      [weak_navigation pushViewController:MakeMiiNamePage(finish)
+                                                                 animated:YES];
                                     }),
-                  MakeWelcomeButton(@"Skip", false, finish),
               ]];
 
     UIImageView* const hexagon =
@@ -1017,6 +1028,61 @@ UIViewController* MakeWelcomeAt(bool second, void (^done)(void)) {
 
 UIViewController* MakeWelcome(void (^done)(void)) {
     return MakeWelcomeAt(false, done);
+}
+
+UIViewController* MakeMiiNamePage(void (^done)(void)) {
+    return [[MiiNamePage alloc] initWithMii:Honeybee::GetOwnMii() done:done];
+}
+
+/// Answers the file picker. It's kept alive by the picker it answers.
+@interface MiiDataPicker : NSObject <UIDocumentPickerDelegate>
+@property(nonatomic, weak) UIViewController* from;
+@property(nonatomic, copy) void (^done)(bool imported);
+@end
+
+@implementation MiiDataPicker
+
+- (void)documentPicker:(UIDocumentPickerViewController*)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+    NSURL* const url = urls.firstObject;
+    const BOOL scoped = [url startAccessingSecurityScopedResource];
+    const std::string error =
+        url ? Honeybee::ImportMiiData(url.fileSystemRepresentation) : std::string{};
+    if (scoped) {
+        [url stopAccessingSecurityScopedResource];
+    }
+    if (error.empty()) {
+        self.done(true);
+        return;
+    }
+    UIAlertController* const alert =
+        [UIAlertController alertControllerWithTitle:nil
+                                            message:@(error.c_str())
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [self.from presentViewController:alert animated:YES completion:nil];
+    self.done(false);
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller {
+    self.done(false);
+}
+
+@end
+
+void ChooseMiiData(UIViewController* from, void (^done)(bool imported)) {
+    UIDocumentPickerViewController* const picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeData ]
+                                                                    asCopy:YES];
+    MiiDataPicker* const answer = [[MiiDataPicker alloc] init];
+    answer.from = from;
+    answer.done = done;
+    picker.delegate = answer;
+    static char key;
+    objc_setAssociatedObject(picker, &key, answer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [from presentViewController:picker animated:YES completion:nil];
 }
 
 UIViewController* MakeMiiTestPage(NSString* page) {

@@ -97,6 +97,15 @@ bool SaveOwnMii(const MiiLook& mii);
 /// The stand-in, as a start for a new one
 MiiLook GetStandInMii();
 
+/**
+ * Takes the Mii data (the shapes and pictures that Miis are made of) from a file of the player's:
+ * CFL_Res.dat itself, or a decrypted dump of the Mii data title (0004009B00010202) that has it.
+ * Games then draw Miis with it. Returns why it couldn't, or an empty string.
+ */
+std::string ImportMiiData(const std::string& path);
+/// Whether Mii data was imported
+bool HasMiiData();
+
 /// Gives the running game's 3DS the Mii's name and birthday, if a Mii was made. Not while a
 /// recording plays.
 void ApplyMiiToProfile();

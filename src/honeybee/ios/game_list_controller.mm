@@ -454,6 +454,20 @@ bool IsGame(NSString* name) {
 
 @implementation AppSettings
 
+/// The Mii maker needs the Mii data; without it, only the name and birthday can be changed.
+- (void)editMii {
+    __weak AppSettings* weak_self = self;
+    void (^const back)(void) = ^{
+      [weak_self.navigationController popToViewController:weak_self animated:YES];
+    };
+    UIViewController* const page =
+        Honeybee::HasMiiData()
+            ? static_cast<UIViewController*>([[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
+                                                                      done:back])
+            : MakeMiiNamePage(back);
+    [self.navigationController pushViewController:page animated:YES];
+}
+
 - (instancetype)init {
     self = [super init];
     self.title = @"Settings";
@@ -468,14 +482,18 @@ bool IsGame(NSString* name) {
     [self addRowTo:mii
               cell:edit
             tapped:^{
-              MiiMaker* const maker =
-                  [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
-                                           done:^{
-                                             [weak_self.navigationController
-                                                 popToViewController:weak_self
-                                                            animated:YES];
-                                           }];
-              [weak_self.navigationController pushViewController:maker animated:YES];
+              [weak_self editMii];
+            }];
+    UITableViewCell* const data =
+        [self cellWithText:@"Mii Data" detail:Honeybee::HasMiiData() ? @"Imported" : @"None"];
+    [self addRowTo:mii
+              cell:data
+            tapped:^{
+              if (AppSettings* const settings = weak_self) {
+                  ChooseMiiData(settings, ^(bool imported) {
+                    [weak_self rebuild];
+                  });
+              }
             }];
 
     RowsSection* const online = [self
