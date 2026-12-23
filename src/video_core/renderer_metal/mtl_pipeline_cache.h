@@ -316,6 +316,7 @@ private:
     bool split_stages = false;
     id<MTLRenderPipelineState> split_light_state = nil;
     id<MTLRenderPipelineState> PrepareSplit(const PipelineKey& key);
+    static bool IsSplitLight(const PipelineKey& key);
     bool UberEnabled(u32 index) const {
         if (index >= Libraries::SplitLightUbershader) {
             return split_stages;

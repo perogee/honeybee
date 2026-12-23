@@ -299,9 +299,6 @@ PipelineCache::PipelineCache(Device& device_)
                           error ? error.localizedDescription.UTF8String : "");
             }
         }
-        if (Libraries::SplitStages()) {
-            petal = false; // Split stages add targets Petal's pipelines don't describe
-        }
         petal_mode = petal ? static_cast<u32>(petal_choice - '0') : 0;
         LOG_INFO(Render, "Metal: Petal {} ({} compilers)",
                  petal ? (petal_mode == 1 ? "for ubershaders" : "for every pipeline")
@@ -1104,8 +1101,7 @@ MTLRenderPipelineDescriptor* PipelineCache::Describe(id<MTLFunction> fragment,
     desc.fragmentFunction = fragment;
     desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     desc.rasterSampleCount = 1;
-    const bool split_light = key.fs_hash == UberHashBase + Libraries::SplitLightUbershader ||
-                             key.fs_hash == UberHashBase + Libraries::SplitLightSimpleUbershader;
+    const bool split_light = IsSplitLight(key);
     if (split_stages && !key.shadow) {
         // Every game pass has the split stages' two targets; only the first step writes them.
         for (u32 i = 1; i <= 2; ++i) {
@@ -1262,7 +1258,7 @@ MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragm
         const void* layout;
         u64 color;
     } base_key{(__bridge const void*)fragment, (__bridge const void*)vertex,
-               (__bridge const void*)layout, color ? 1u : 0u};
+               (__bridge const void*)layout, (color ? 1u : 0u) | (key.shadow ? 2u : 0u)};
     base_hash = Common::ComputeHash64(&base_key, sizeof(base_key));
 
     MTL4RenderPipelineDescriptor* desc = [MTL4RenderPipelineDescriptor new];
@@ -1279,14 +1275,25 @@ MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragm
     } else {
         attachment.pixelFormat = MTLPixelFormatInvalid;
     }
+    if (split_stages && !key.shadow) {
+        // Every game pass has the split stages' two targets; only the lighting step writes them.
+        const bool split_light = IsSplitLight(key);
+        for (u32 i = 1; i <= 2; ++i) {
+            desc.colorAttachments[i].pixelFormat = MTLPixelFormatRGBA32Float;
+            desc.colorAttachments[i].writeMask =
+                split_light ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
+            desc.colorAttachments[i].blendingState = MTL4BlendStateDisabled;
+        }
+    }
     return desc;
 }
 
 void PipelineCache::SetPetalOutput(MTL4RenderPipelineDescriptor* desc, const PipelineKey& key) {
     MTL4RenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
     color.pixelFormat = device.GetTraits(key.color).native;
-    color.writeMask = WriteMask(key.write_mask);
-    if (key.blend_enable) {
+    const bool split_light = IsSplitLight(key);
+    color.writeMask = split_light ? MTLColorWriteMaskNone : WriteMask(key.write_mask);
+    if (key.blend_enable && !split_light) {
         color.blendingState = MTL4BlendStateEnabled;
         color.rgbBlendOperation = BlendOperation(key.color_eq);
         color.alphaBlendOperation = BlendOperation(key.alpha_eq);
@@ -1624,6 +1631,11 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
         pipelines.insert_or_assign(hash, Pipeline{state, false});
         return state;
     }
+}
+
+bool PipelineCache::IsSplitLight(const PipelineKey& key) {
+    return key.fs_hash == UberHashBase + Libraries::SplitLightUbershader ||
+           key.fs_hash == UberHashBase + Libraries::SplitLightSimpleUbershader;
 }
 
 id<MTLRenderPipelineState> PipelineCache::PrepareSplit(const PipelineKey& key) {
