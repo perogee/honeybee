@@ -14,6 +14,8 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <source_location>
@@ -64,6 +66,44 @@ private:
     std::array<FormatTraits, VideoCore::PIXEL_FORMAT_COUNT> format_table{};
     std::array<FormatTraits, 10> custom_table{};
     FormatTraits null_traits{};
+};
+
+/**
+ * HONEYBEE_METAL_SLOW_LOG=1: logs any of these scopes that keeps the CPU 10 ms or more, to find
+ * what a stall is. Nested ones each log. Off, it's one check.
+ */
+class SlowScope {
+public:
+    explicit SlowScope(const char* what_) : what{what_} {
+        if (Enabled()) {
+            start = std::chrono::steady_clock::now();
+        }
+    }
+    ~SlowScope() {
+        if (!Enabled()) {
+            return;
+        }
+        const double ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - start)
+                              .count();
+        if (ms >= 10.0) {
+            LOG_INFO(Render, "Metal slow: {} took {:.1f} ms", what, ms);
+        }
+    }
+    SlowScope(const SlowScope&) = delete;
+    SlowScope& operator=(const SlowScope&) = delete;
+
+    static bool Enabled() {
+        static const bool on = [] {
+            const char* value = std::getenv("HONEYBEE_METAL_SLOW_LOG");
+            return value && *value == '1';
+        }();
+        return on;
+    }
+
+private:
+    const char* what;
+    std::chrono::steady_clock::time_point start{};
 };
 
 /**

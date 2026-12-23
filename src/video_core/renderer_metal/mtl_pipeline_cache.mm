@@ -276,6 +276,7 @@ MTLCompileOptions* PipelineCache::CompileOptions() {
 }
 
 id<MTLFunction> PipelineCache::Compile(const std::string& source, const char* name) {
+    SlowScope slow{"Compile"};
     @autoreleasepool {
         MTLCompileOptions* options = CompileOptions();
         NSError* error = nil;
@@ -513,6 +514,7 @@ void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
 }
 
 const Pica::Shader::Generator::PicaVSConfig* PipelineCache::UseVertexInterpreter() {
+    SlowScope slow{"UseVertexInterpreter"};
     const auto it = vertex_shaders.find(InterpreterHash);
     if (it == vertex_shaders.end() || !it->second.function || !vs_config) {
         return nullptr;
@@ -571,6 +573,7 @@ MTLVertexFormat VertexFormat(u8 type, u8 size) {
 bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
                                                 Pica::ShaderSetup& setup,
                                                 const VertexLayout& layout) {
+    SlowScope slow{"UseProgrammableVertexShader"};
     using Pica::Shader::Generator::AttribLoadFlags;
     using Format = Pica::PipelineRegs::VertexAttributeFormat;
     CollectFinished();
@@ -646,6 +649,7 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
 }
 
 void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
+    SlowScope slow{"UseFragmentShader"};
     CollectFinished();
     const u64 hash = config.Hash();
     if (current && hash == current_hash && current->config == config) {
@@ -776,6 +780,7 @@ MTLRenderPipelineDescriptor* PipelineCache::Describe(id<MTLFunction> fragment,
 }
 
 id<MTLRenderPipelineState> PipelineCache::BuildNow(MTLRenderPipelineDescriptor* desc) {
+    SlowScope slow{"BuildNow"};
     NSError* error = nil;
     id<MTLRenderPipelineState> state =
         [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
@@ -956,6 +961,7 @@ id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
 }
 
 id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
+    SlowScope slow{"GetPipeline"};
     CollectFinished();
     using_ubershader = false;
     key.vs_hash = current_vs;

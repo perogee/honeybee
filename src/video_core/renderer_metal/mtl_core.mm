@@ -539,6 +539,7 @@ StreamBuffer::StreamBuffer(Device& device, Scheduler& scheduler_, u32 size, std:
 StreamBuffer::~StreamBuffer() = default;
 
 StreamBuffer::Mapping StreamBuffer::Map(u32 size, u32 alignment) {
+    SlowScope slow{"StreamBuffer::Map"};
     ASSERT_MSG(size <= total_size, "Stream buffer request too big");
     u32 offset = alignment > 1 ? Common::AlignUp(cursor, alignment) : cursor;
     bool invalidate = false;

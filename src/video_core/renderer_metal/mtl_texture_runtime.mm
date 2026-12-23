@@ -674,6 +674,7 @@ VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
 
 bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
                                  const VideoCore::TextureCopy& copy) {
+    SlowScope slow{"Reinterpret"};
     const PixelFormat src_format = source.pixel_format;
     const PixelFormat dst_format = dest.pixel_format;
     ASSERT_MSG(src_format != dst_format, "Reinterpretation with the same format is invalid");
@@ -724,6 +725,7 @@ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
 }
 
 bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClear& clear) {
+    SlowScope slow{"ClearTexture"};
     const bool is_depth = surface.type == SurfaceType::Depth ||
                           surface.type == SurfaceType::DepthStencil;
     blit_helper.Clear(surface.Texture(), clear.texture_level, clear.texture_layer,
@@ -733,6 +735,7 @@ bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
 
 bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
                                   std::span<const VideoCore::TextureCopy> copies) {
+    SlowScope slow{"CopyTextures"};
     render_manager.EndRendering();
     @autoreleasepool {
         id<MTLBlitCommandEncoder> blit = scheduler.BlitEncoder();
@@ -753,6 +756,7 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
 
 bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
                                   const VideoCore::TextureBlit& blit) {
+    SlowScope slow{"BlitTextures"};
     const bool is_depth = source.Traits().is_depth;
     blit_helper.Blit(source.Texture(), blit.src_level, blit.src_layer, blit.src_rect,
                      dest.Texture(), blit.dst_level, blit.dst_layer, blit.dst_rect, !is_depth);
@@ -760,6 +764,7 @@ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
 }
 
 void TextureRuntime::GenerateMipmaps(Surface& surface) {
+    SlowScope slow{"GenerateMipmaps"};
     if (VideoCore::IsCustomFormatCompressed(surface.custom_format)) {
         LOG_ERROR(Render, "Generating mipmaps for compressed formats unsupported!");
         return;
@@ -800,6 +805,7 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
                  const VideoCore::SurfaceFlagBits& initial_flag_bits)
     : SurfaceBase{params, initial_flag_bits}, runtime{&runtime_},
       traits{runtime_.GetDevice().GetTraits(pixel_format)} {
+    SlowScope slow{"Surface (new)"};
     if (pixel_format == PixelFormat::Invalid || traits.native == MTLPixelFormatInvalid) {
         return;
     }
@@ -874,6 +880,7 @@ id<MTLTexture> Surface::CopyTexture() {
 
 void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
                      const VideoCore::StagingData& staging) {
+    SlowScope slow{"Surface::Upload"};
     runtime->render_manager.EndRendering();
     const auto rect = upload.texture_rect;
     const u32 rect_width = rect.GetWidth();
@@ -976,6 +983,7 @@ void Surface::UploadCustom(const VideoCore::Material* mat, u32 level) {
 
 void Surface::Download(const VideoCore::BufferTextureCopy& download,
                        const VideoCore::StagingData& staging) {
+    SlowScope slow{"Surface::Download"};
     VideoCore::Bump(VideoCore::g_perf_counters.surface_downloads);
     runtime->render_manager.EndRendering();
     if (res_scale != 1) {

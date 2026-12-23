@@ -464,6 +464,7 @@ void RasterizerMetal::SetupIndices(const VertexArrayInfo& info, bool is_indexed)
 }
 
 bool RasterizerMetal::Draw(bool accelerate) {
+    SlowScope slow{"Draw"};
     VideoCore::Bump(VideoCore::g_perf_counters.draws);
     auto& counters = VideoCore::g_perf_counters;
     VideoCore::PerfLap lap;
@@ -716,6 +717,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
 }
 
 void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
+    SlowScope slow{"SyncTextureUnits"};
     using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
     textures.fill(nil);
 
@@ -869,6 +871,7 @@ void RasterizerMetal::SyncAndUploadLUTsLF() {
 }
 
 void RasterizerMetal::SyncAndUploadLUTs() {
+    SlowScope slow{"SyncAndUploadLUTs"};
     const auto& proctex = pica.proctex;
     constexpr std::size_t max_size = sizeof(Common::Vec2f) * 128 * 3 + // noise, color, alpha
                                      sizeof(Common::Vec4f) * 256 +     // proctex
@@ -957,18 +960,21 @@ void RasterizerMetal::ClearAll(bool flush) {
 }
 
 bool RasterizerMetal::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
+    SlowScope slow{"AccelerateDisplayTransfer"};
     VideoCore::CheckGpuOwner("AccelerateDisplayTransfer");
     VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_transfer_calls_ns};
     return res_cache.AccelerateDisplayTransfer(config);
 }
 
 bool RasterizerMetal::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
+    SlowScope slow{"AccelerateTextureCopy"};
     VideoCore::CheckGpuOwner("AccelerateTextureCopy");
     VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_transfer_calls_ns};
     return res_cache.AccelerateTextureCopy(config);
 }
 
 bool RasterizerMetal::AccelerateFill(const Pica::MemoryFillConfig& config) {
+    SlowScope slow{"AccelerateFill"};
     VideoCore::CheckGpuOwner("AccelerateFill");
     VideoCore::ScopedPerfTimerNs whole_call{VideoCore::g_perf_counters.metal_transfer_calls_ns};
     return res_cache.AccelerateFill(config);
