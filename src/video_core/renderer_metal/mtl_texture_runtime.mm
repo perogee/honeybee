@@ -146,9 +146,9 @@ MTLTextureUsage UsageFor(const FormatTraits& traits, PixelFormat format) {
 
 RenderManager::RenderManager(Scheduler& scheduler_) : scheduler{scheduler_} {
     scheduler.SetOnEndRender([this] { open = false; });
-    if (const char* value = std::getenv("HONEYBEE_METAL_MERGE_DEPTH"); value && *value == '1') {
+    if (const char* value = std::getenv("HONEYBEE_METAL_SWARM_MERGE"); value && *value == '1') {
         merge_depth = true;
-        LOG_INFO(Render, "Metal: depth-only draws stay in the open pass");
+        LOG_INFO(Render, "Metal: Swarm keeps depth-only draws in the open pass");
     }
 }
 

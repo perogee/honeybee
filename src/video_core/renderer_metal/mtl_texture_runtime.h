@@ -33,7 +33,7 @@ public:
                         Scheduler::Where where = Scheduler::Where::current());
 
     /**
-     * HONEYBEE_METAL_MERGE_DEPTH=1: a draw to a depth buffer alone, when the open pass draws to
+     * HONEYBEE_METAL_SWARM_MERGE=1: a draw to a depth buffer alone, when the open pass draws to
      * that depth buffer and a color target of the same size, stays in the open pass with color
      * writes off (its pipeline is made for the pass's color format), instead of a pass of its
      * own. Each switch between the two otherwise stores and loads both targets in full.
@@ -149,6 +149,7 @@ public:
      *   begins anyway, and then go out in order.
      * HONEYBEE_METAL_SWARM_TILE=1: a same-size copy out of the open pass's color target is done
      *   inside the pass, by a tile shader, without ending it.
+     * HONEYBEE_METAL_SWARM_MERGE=1: depth-only draws stay in the open pass (RenderManager).
      */
     void FlushPending();
     /// Sends the waiting copies first if they read or write either texture.
