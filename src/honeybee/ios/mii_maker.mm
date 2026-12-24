@@ -13,7 +13,6 @@
 #import "honeybee/ios/mii_maker.h"
 #include "honeybee/mii_head.h"
 #include "honeybee/mii_parts.h"
-#include "honeybee/session.h"
 
 using Honeybee::MiiLook;
 using Honeybee::MiiPart;
@@ -183,6 +182,12 @@ SCNScene* SceneOf(const Honeybee::MiiHead& head, float middle, float scale, SCNN
     [scene.rootNode addChildNode:eye];
     *eye_out = eye;
     return scene;
+}
+
+/// The whole head, or nil without the parts
+SCNScene* FaceScene(const MiiLook& look, SCNNode** eye) {
+    const auto head = Honeybee::BuildMiiHead(look);
+    return head ? SceneOf(*head, FullMiddle, FullScale, eye) : nil;
 }
 
 /// The settings chosen from pictures, and the part of the head their pictures show
@@ -381,6 +386,8 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 @implementation MiiFaceView {
     SCNView* _scene_view;
     UIImageView* _placeholder;
+    bool _building;
+    bool _changed; // Since the one that's being built
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -406,15 +413,43 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 
 - (void)setLook:(Honeybee::MiiLook)look {
     _look = look;
-    const auto head = Honeybee::BuildMiiHead(look);
-    _placeholder.hidden = head.has_value();
-    _scene_view.hidden = !head.has_value();
-    if (!head) {
-        _scene_view.scene = nil;
+    if (!_scene_view.scene) {
+        SCNNode* eye = nil;
+        SCNScene* const scene = FaceScene(look, &eye);
+        [self show:scene from:eye];
         return;
     }
-    SCNNode* eye = nil;
-    _scene_view.scene = SceneOf(*head, FullMiddle, FullScale, &eye);
+    _changed = true;
+    [self build];
+}
+
+// Away from the main thread, so sliders stay smooth. Skips to the latest look.
+- (void)build {
+    if (_building || !_changed) {
+        return;
+    }
+    _building = true;
+    _changed = false;
+    const MiiLook look = _look;
+    static dispatch_queue_t const queue = dispatch_queue_create(
+        "honeybee.mii.face", dispatch_queue_attr_make_with_qos_class(
+                                 DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    dispatch_async(queue, ^{
+      SCNNode* eye = nil;
+      SCNScene* const scene = FaceScene(look, &eye);
+      SCNNode* const from = eye;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        self->_building = false;
+        [self show:scene from:from];
+        [self build];
+      });
+    });
+}
+
+- (void)show:(SCNScene*)scene from:(SCNNode*)eye {
+    _placeholder.hidden = scene != nil;
+    _scene_view.hidden = scene == nil;
+    _scene_view.scene = scene;
     _scene_view.pointOfView = eye;
 }
 
@@ -622,6 +657,7 @@ void MarkSwatch(UIView* swatch, bool chosen) {
     CFTimeInterval _tour_last;
     std::vector<double> _tour_gaps;
     double _tour_work;
+    NSMutableString* _tour_text;
 }
 
 - (instancetype)initWithMii:(const MiiLook&)mii done:(void (^)(void))done {
@@ -740,10 +776,11 @@ void MarkSwatch(UIView* swatch, bool chosen) {
     _face.look = _mii;
 }
 
-// For measuring over the cable (HONEYBEE_OPEN_MII=tour): goes through the parts by itself, and logs
-// how even the frames are while a part opens, its pictures are picked and scrolled, and a slider is
+// For measuring over the cable (HONEYBEE_OPEN_MII=tour): goes through the parts by itself, and
+// writes to mii_tour.txt how even the frames are while a part opens, its pictures are picked and scrolled, and a slider is
 // dragged.
 - (void)startTour {
+    _tour_text = [NSMutableString string];
     CADisplayLink* const link = [CADisplayLink displayLinkWithTarget:self
                                                             selector:@selector(tourFrame:)];
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -769,18 +806,22 @@ void MarkSwatch(UIView* swatch, bool chosen) {
         const double usual = link.duration * 1000;
         const auto late = std::count_if(_tour_gaps.begin(), _tour_gaps.end(),
                                         [usual](double gap) { return gap > usual * 1.5; });
-        Honeybee::Log([NSString stringWithFormat:@"Mii tour: %s %s: worst %.1f ms, %d late of %d, "
-                                                  "longest work %.1f ms",
-                                                 Honeybee::NameOf(static_cast<MiiPart>(last / 4)),
-                                                 Steps[last % 4], worst, static_cast<int>(late),
-                                                 static_cast<int>(_tour_gaps.size()), _tour_work]
-                          .UTF8String);
+        [_tour_text appendFormat:@"%s %s: worst %.1f ms, %d late of %d, "
+                                  "longest work %.1f ms\n",
+                                 Honeybee::NameOf(static_cast<MiiPart>(last / 4)), Steps[last % 4],
+                                 worst, static_cast<int>(late),
+                                 static_cast<int>(_tour_gaps.size()), _tour_work];
         _tour_gaps.clear();
         _tour_work = 0;
     }
     const int part = step / 4;
     if (part > static_cast<int>(MiiPart::Mole)) {
-        Honeybee::Log("Mii tour: done");
+        NSString* const documents = NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        [_tour_text writeToFile:[documents stringByAppendingPathComponent:@"Honeybee/mii_tour.txt"]
+                     atomically:YES
+                       encoding:NSUTF8StringEncoding
+                          error:nil];
         [link invalidate];
         return;
     }
