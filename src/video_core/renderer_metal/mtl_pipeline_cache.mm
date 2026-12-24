@@ -169,6 +169,9 @@ PipelineCache::PipelineCache(Device& device_)
     }
 
     use_ubershaders = Settings::values.use_ubershaders.GetValue();
+    if (const char* sync = std::getenv("HONEYBEE_METAL_SYNC"); sync && *sync == '1') {
+        use_ubershaders = false; // Every draw with its own shader: exact pictures
+    }
     if ([device.Get() supportsFamily:MTLGPUFamilyMetal4]) {
         NSError* error = nil;
         const auto make = [&] {

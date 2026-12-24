@@ -546,6 +546,17 @@ bool IsGame(NSString* name) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    // For tests over the cable: HONEYBEE_AUTOPLAY names a game in Games, which starts right away,
+    // without the question about going online.
+    static bool autoplayed = false;
+    const char* autoplay = getenv("HONEYBEE_AUTOPLAY");
+    if (autoplay && *autoplay) {
+        if (!autoplayed && !self.presentedViewController) {
+            autoplayed = true;
+            [self play:@(autoplay) edit:false];
+        }
+        return;
+    }
     if (!WelcomeShown() && !self.presentedViewController) {
         [self presentViewController:MakeWelcome(nil) animated:YES completion:nil];
         return; // The online question comes when it's closed.
