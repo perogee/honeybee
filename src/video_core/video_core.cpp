@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include "common/logging/log.h"
@@ -37,7 +38,11 @@ namespace {
 // The frame log. Only the emulation thread touches it, and RestartPerfLog only while no game runs.
 std::FILE* g_perf_file = nullptr;
 bool g_perf_opened = false;
-std::string g_perf_path;
+/// For tests: HONEYBEE_PERF_LOG=<file> writes the frame log without a log folder.
+std::string g_perf_path = [] {
+    const char* path = std::getenv("HONEYBEE_PERF_LOG");
+    return std::string{path ? path : ""};
+}();
 u64 g_perf_frame = 0;
 std::chrono::steady_clock::time_point g_perf_last_time;
 std::vector<u64> g_perf_last;

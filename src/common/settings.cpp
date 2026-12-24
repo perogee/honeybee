@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdlib>
 #include <string_view>
 #include <utility>
 #include "audio_core/dsp_interface.h"
@@ -187,7 +188,9 @@ void SetConfiguringGlobal(bool is_global) {
 }
 
 float Volume() {
-    if (values.audio_muted) {
+    // HONEYBEE_MUTE=1 silences test runs on a PC. The game still sees its volume setting.
+    static const bool muted_for_tests = std::getenv("HONEYBEE_MUTE") != nullptr;
+    if (values.audio_muted || muted_for_tests) {
         return 0.0f;
     }
     return values.volume.GetValue();

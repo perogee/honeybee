@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <condition_variable>
 #include <exception>
 #include <fstream>
@@ -204,6 +205,11 @@ public:
 
     void Execute(const Frontend::KeyboardConfig& config_) override {
         SoftwareKeyboard::Execute(config_);
+        // For replays: answers at once with this text, so the game sees the same moment in every run.
+        if (const char* text = std::getenv("HONEYBEE_SWKBD_TEXT"); text && *text) {
+            Answer(text, true);
+            return;
+        }
         listener.OnKeyboard({config.hint_text, config.max_text_length,
                              config.button_config == Frontend::ButtonConfig::Dual ||
                                  config.button_config == Frontend::ButtonConfig::Triple});
@@ -677,9 +683,20 @@ std::string Run(const Options& options, Listener& listener) {
     }
     system.RegisterSoftwareKeyboard(g_keyboard);
 
+    // For tests: plays recorded input, which also fixes the clock, so runs can be compared.
+    const char* movie = std::getenv("HONEYBEE_MOVIE");
+    if (movie && *movie) {
+        // A movie plays on the kind of 3DS it was recorded on: HONEYBEE_MOVIE_NEW3DS=1 for a New 3DS.
+        const char* new_3ds = std::getenv("HONEYBEE_MOVIE_NEW3DS");
+        Settings::values.is_new_3ds = new_3ds && *new_3ds == '1';
+        system.Movie().PrepareForPlayback(movie);
+    }
     if (const auto status = system.Load(*g_window, options.path);
         status != Core::System::ResultStatus::Success) {
         return Describe(status);
+    }
+    if (movie && *movie) {
+        system.Movie().StartPlayback(movie);
     }
     GiveMiiToSystem();
 
