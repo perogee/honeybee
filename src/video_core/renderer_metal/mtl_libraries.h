@@ -18,7 +18,7 @@
  */
 namespace Metal::Libraries {
 
-/// What MoltenVK told the Vulkan backend about these GPUs, so both draw the same.
+/// What these GPUs can do.
 inline Pica::Shader::Profile MakeProfile() {
     return Pica::Shader::Profile{
         .has_separable_shaders = true,

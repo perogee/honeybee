@@ -246,9 +246,6 @@ if (ENABLE_VULKAN)
         shader/generator/spv_fs_shader_gen.h
     )
     target_link_libraries(video_core PRIVATE vulkan-headers vma sirit SPIRV glslang)
-    if (IOS AND NOT ENABLE_LIBRETRO)
-        target_compile_definitions(video_core PRIVATE HONEYBEE_STATIC_MOLTENVK)
-    endif()
 endif()
 
 if(ENABLE_SDL2)

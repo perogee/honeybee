@@ -583,7 +583,7 @@ vec4 secondary_fragment_color = vec4(0.0);
         }
 
         // The quaternions of a triangle's corners, corrected from the pixel's place in it (Metal
-        // gives that place, but not the corners' values), as on MoltenVK.
+        // gives that place, but not the corners' values).
         out += "vec4 normalized_normquat = normalize(CorrectQuaternion(normquat, c.m_bary));\n";
         out += "vec3 normal = quaternion_rotate(normalized_normquat, surface_normal);\n"
                "vec3 tangent = quaternion_rotate(normalized_normquat, surface_tangent);\n";

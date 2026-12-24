@@ -10,7 +10,6 @@
 #include "common/settings.h"
 #include "core/frontend/emu_window.h"
 #include "video_core/custom_textures/custom_format.h"
-#include "video_core/perf_counters.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 
@@ -716,46 +715,9 @@ bool Instance::CreateDevice() {
     graphics_queue = device->getQueue(queue_family_index, 0);
     present_queue = device->getQueue(queue_family_index, 0);
 
-    if (driver_id == vk::DriverIdKHR::eMoltenvk && VideoCore::PerfLogEnabled()) {
-        get_performance_statistics = VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr(
-            *instance, "vkGetPerformanceStatisticsMVK");
-    }
-
     CreateAllocator();
     return true;
 #endif
-}
-
-void Instance::CollectCompileTimes() const {
-    if (!get_performance_statistics) {
-        return;
-    }
-    // The start of MVKPerformanceStatistics in MoltenVK's private API, in milliseconds. MoltenVK
-    // fills in as much as fits.
-    struct Tracker {
-        u32 count;
-        double latest;
-        double previous;
-        double average;
-        double minimum;
-        double maximum;
-    };
-    enum { SpirvToMsl = 1, MslCompile = 2, FunctionSpecialization = 8, PipelineCompile = 9 };
-    using Function = VkResult(VKAPI_PTR*)(VkDevice, std::array<Tracker, 11>*, std::size_t*);
-
-    std::array<Tracker, 11> trackers{};
-    std::size_t size = sizeof(trackers);
-    reinterpret_cast<Function>(get_performance_statistics)(*device, &trackers, &size);
-
-    const auto store = [&](std::atomic<u64>& counter, u32 index) {
-        counter = static_cast<u64>(trackers[index].average * trackers[index].count * 1000.0);
-    };
-    auto& counters = VideoCore::g_perf_counters;
-    store(counters.metal_translate_us, SpirvToMsl);
-    store(counters.metal_source_us, MslCompile);
-    store(counters.metal_constants_us, FunctionSpecialization);
-    store(counters.metal_gpu_code_us, PipelineCompile);
-    counters.metal_sources = trackers[MslCompile].count;
 }
 
 void Instance::CreateAllocator() {

@@ -1,6 +1,6 @@
-# Builds the iPhone app, with MoltenVK patched for Honeybee (externals/moltenvk), and publishes it
-# as a release that AltStore, SideStore and LiveContainer can install and update. It starts from the
-# Actions tab, or when something is pushed to the branch "build".
+# Builds the iPhone app and publishes it as a release that AltStore, SideStore and LiveContainer can
+# install and update. It starts from the Actions tab, or when something is pushed to the branch
+# "build".
 name: iPhone app
 
 on:
@@ -31,40 +31,15 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_SLOPPINESS: time_macros
     steps:
-      # 1.0.0 was run 27; every build after it counts up the last number. For 1.1 or 2.0, change
-      # the start and the run it counts from.
+      # 1.0.0 was run 27, and one run since then made no release. Every other build counts up the
+      # last number. For 1.1 or 2.0, change the start and the run it counts from.
       - name: Version
-        run: echo "VERSION=1.0.$(( ${{ github.run_number }} - 27 ))" >> "$GITHUB_ENV"
+        run: echo "VERSION=1.0.$(( ${{ github.run_number }} - 28 ))" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v6
         with:
           submodules: recursive
           persist-credentials: false
-
-      # Only built again when a patch or the version changes. Both caches are saved right away, so
-      # a later error doesn't throw the work away.
-      - id: moltenvk
-        uses: actions/cache/restore@v5
-        with:
-          path: moltenvk
-          key: moltenvk-1.4.1-${{ hashFiles('externals/moltenvk/*.patch') }}
-      - name: Build MoltenVK with the patches
-        if: steps.moltenvk.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch v1.4.1 https://github.com/KhronosGroup/MoltenVK.git "$RUNNER_TEMP/mvk"
-          cd "$RUNNER_TEMP/mvk"
-          git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/framebuffer-fetch.patch"
-          git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/parallel-compile.patch"
-          ./fetchDependencies --ios
-          make ios
-          mkdir -p "$GITHUB_WORKSPACE/moltenvk"
-          find Package -name libMoltenVK.a
-          cp "$(find Package/Release/MoltenVK/static -path '*ios-arm64/*' -name libMoltenVK.a | head -1)" "$GITHUB_WORKSPACE/moltenvk/"
-      - uses: actions/cache/save@v5
-        if: steps.moltenvk.outputs.cache-hit != 'true'
-        with:
-          path: moltenvk
-          key: ${{ steps.moltenvk.outputs.cache-primary-key }}
 
       - uses: actions/cache/restore@v5
         with:
@@ -87,8 +62,6 @@ jobs:
           -DIOS=ON
           -DENABLE_HONEYBEE_APP=ON
           -DHONEYBEE_VERSION=$VERSION
-          -DUSE_SYSTEM_MOLTENVK=ON
-          -DMOLTENVK_LIBRARY=$GITHUB_WORKSPACE/moltenvk/libMoltenVK.a
           -DENABLE_QT=OFF
           -DENABLE_SDL2=OFF
           -DENABLE_OPENAL=OFF

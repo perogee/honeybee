@@ -161,7 +161,7 @@ void StartDiagnostics(NSString* log_dir) {
                                                   error:nil];
 
     strlcpy(g_crash_path, Rotate(@"crash.txt").fileSystemRepresentation, sizeof(g_crash_path));
-    // MoltenVK reports problems here.
+    // Metal and iOS report problems here.
     std::freopen(Rotate(@"driver.txt").fileSystemRepresentation, "w", stderr);
     std::setvbuf(stderr, nullptr, _IOLBF, 0);
     // Each game writes its own (StartGameLogs).

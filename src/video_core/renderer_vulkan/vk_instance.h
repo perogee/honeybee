@@ -151,9 +151,8 @@ public:
 
     /**
      * Returns true when a fragment shader can read the pixel it is about to write, in drawing
-     * order, as an input attachment (VK_EXT_rasterization_order_attachment_access). Metal can do
-     * it, but MoltenVK needs use_framebuffer_fetch_subpasses turned on and the extension
-     * reported. Only looked for when the ubershader needs it to do its own blending.
+     * order, as an input attachment (VK_EXT_rasterization_order_attachment_access). Only looked
+     * for when the ubershader needs it to do its own blending.
      */
     bool IsAttachmentFetchSupported() const {
         return attachment_fetch;
@@ -236,9 +235,6 @@ public:
     vk::DriverId GetDriverID() const {
         return driver_id;
     }
-
-    /// Updates the counters of Metal's compile times, if the driver is MoltenVK.
-    void CollectCompileTimes() const;
 
     /// Returns the current driver version provided in Vulkan-formatted version numbers.
     u32 GetDriverVersion() const {
@@ -363,7 +359,6 @@ protected:
     vk::PhysicalDeviceProperties properties;
     vk::PhysicalDeviceFeatures features;
     vk::DriverIdKHR driver_id;
-    PFN_vkVoidFunction get_performance_statistics{}; ///< vkGetPerformanceStatisticsMVK
     DebugCallback debug_callback;
     std::string vendor_name;
     VmaAllocator allocator{};
