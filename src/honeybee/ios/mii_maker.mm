@@ -241,6 +241,12 @@ UIImage* PictureOf(const MiiLook& look, const PictureSetting& setting, CGFloat s
 
 constexpr CGFloat ChoiceSize = 64;
 
+/// A honey ring on the chosen color; a thin one on the others, for colors as dark as the card
+void MarkSwatch(UIView* swatch, bool chosen) {
+    swatch.layer.borderColor = chosen ? Honey().CGColor : UIColor.systemGray3Color.CGColor;
+    swatch.layer.borderWidth = chosen ? 3 : 1;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -857,14 +863,13 @@ constexpr CGFloat ChoiceSize = 64;
         UIButton* const swatch = [UIButton buttonWithType:UIButtonTypeCustom];
         swatch.backgroundColor = ColorOf(setting->value, i);
         swatch.layer.cornerRadius = 16;
-        swatch.layer.borderColor = Honey().CGColor;
-        swatch.layer.borderWidth = i == _mii.*(setting->value) ? 3 : 0;
+        MarkSwatch(swatch, i == _mii.*(setting->value));
         swatch.accessibilityLabel = [NSString stringWithFormat:@"Color %d", i + 1];
         [swatch.widthAnchor constraintEqualToConstant:32].active = YES;
         [swatch.heightAnchor constraintEqualToConstant:32].active = YES;
         [swatch addAction:[UIAction actionWithHandler:^(UIAction* action) {
                     for (UIButton* other in all) {
-                        other.layer.borderWidth = other == action.sender ? 3 : 0;
+                        MarkSwatch(other, other == action.sender);
                     }
                     [weak_self set:setting to:i];
                   }]
