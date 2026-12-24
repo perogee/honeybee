@@ -99,7 +99,8 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
     std::vector<Honeybee::Trigger> _triggersBefore; ///< When it was a toggle
 }
 
-/// What a mirror shows, as big as it fits
+/// A piece of the bottom screen (what a mirror shows, or where a touch region touches), as big as
+/// it fits
 - (UITableViewCell*)previewOf:(const Honeybee::Rect&)piece {
     static constexpr CGFloat height = 150;
     UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
@@ -455,22 +456,23 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
         return;
     }
     if (type == CellType::TouchRegion) {
-        RowsSection* section = [self addSection:nil footer:nil];
-        UITableViewCell* piece = [self cellWithText:@"Piece of the Lower Screen" detail:nil];
-        piece.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        RowsSection* section = [self addSection:@"Selected Touch Region" footer:nil];
         const std::vector<Root>* const roots = FindRoots(_cell, Kind::Drag);
         const Honeybee::Rect current = roots ? (*roots)[0].touch : Honeybee::Rect{0, 0, 320, 240};
-        [self addRowTo:section
-                  cell:piece
-                tapped:^{
-                  weak_self.pickSection(@"Piece of the Lower Screen", current,
-                                        ^(Cell& cell, Honeybee::Rect picked) {
-                                          Root root;
-                                          root.kind = RootKind::Touch;
-                                          root.touch = picked;
-                                          SetRoots(cell, Kind::Drag, {root});
-                                        });
-                }];
+        [self addRowTo:section cell:[self previewOf:current] tapped:nil];
+        UITableViewCell* edit = [self cellWithText:@"Edit Crop" detail:nil];
+        edit.textLabel.textColor = self.view.tintColor;
+        [self
+            addRowTo:section
+                cell:edit
+              tapped:^{
+                weak_self.pickSection(@"Edit Crop", current, ^(Cell& cell, Honeybee::Rect picked) {
+                  Root root;
+                  root.kind = RootKind::Touch;
+                  root.touch = picked;
+                  SetRoots(cell, Kind::Drag, {root});
+                });
+              }];
         [self fillTapAndHold];
         return;
     }

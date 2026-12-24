@@ -13,6 +13,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     gpu.h
     gpu_debugger.h
     gpu_impl.h
+    pica_thread.cpp
+    pica_thread.h
     pica_types.h
     precompiled_headers.h
     rasterizer_accelerated.cpp
@@ -85,6 +87,11 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     shader/generator/glsl_shader_decompiler.h
     shader/generator/glsl_shader_gen.cpp
     shader/generator/glsl_shader_gen.h
+    shader/generator/msl_fs_uber_shader_gen.cpp
+    shader/generator/msl_shader_defs.h
+    shader/generator/msl_shader_gen.cpp
+    shader/generator/msl_shader_gen.h
+    shader/generator/msl_vs_shader_gen.cpp
     shader/generator/pica_fs_config.cpp
     shader/generator/pica_fs_config.h
     shader/generator/profile.h
@@ -127,6 +134,30 @@ if (ENABLE_SOFTWARE_RENDERER)
         renderer_software/sw_rasterizer.cpp
         renderer_software/sw_rasterizer.h
     )
+endif()
+if (ENABLE_METAL)
+    target_sources(video_core PRIVATE
+        renderer_metal/mtl_common.h
+        renderer_metal/mtl_core.mm
+        renderer_metal/mtl_pipeline_cache.h
+        renderer_metal/mtl_pipeline_cache.mm
+        renderer_metal/mtl_rasterizer.h
+        renderer_metal/mtl_rasterizer.mm
+        renderer_metal/mtl_rasterizer_cache.mm
+        renderer_metal/mtl_texture_runtime.h
+        renderer_metal/mtl_texture_runtime.mm
+        renderer_metal/renderer_metal.h
+        renderer_metal/renderer_metal.mm
+    )
+    set_source_files_properties(
+        renderer_metal/mtl_core.mm
+        renderer_metal/mtl_pipeline_cache.mm
+        renderer_metal/mtl_rasterizer.mm
+        renderer_metal/mtl_rasterizer_cache.mm
+        renderer_metal/mtl_texture_runtime.mm
+        renderer_metal/renderer_metal.mm
+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(video_core PRIVATE "-framework Metal" "-framework QuartzCore" "-framework Foundation")
 endif()
 if (ENABLE_OPENGL)
     target_sources(video_core PRIVATE

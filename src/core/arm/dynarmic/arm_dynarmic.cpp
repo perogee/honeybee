@@ -5,14 +5,10 @@
 #include <algorithm>
 #include <chrono>
 #include <csignal>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <thread>
-#include <unordered_set>
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/compile_stats.h>
 #include <dynarmic/interface/optimization_flags.h>
@@ -211,30 +207,13 @@ MICROPROFILE_DEFINE(ARM_Jit, "ARM JIT", "ARM JIT", MP_RGB(255, 64, 64));
 
 namespace {
 
-/// HONEYBEE_AOT_STUDY=<path>: measures how well static discovery covers the code a game runs.
-/// Discovery runs once on the title screen; every block compiled on demand is logged; both are
-/// written as <path>.discovered and <path>.runtime.
-struct AotStudy {
-    std::string path;
-    bool done = false;
-    std::vector<u64> compile_log;
-    std::thread discovery;
-};
-
-/// Compiles the game's code ahead of time on worker threads (HONEYBEE_AOT_THREADS, default: all but
-/// four hardware threads); HONEYBEE_AOT=0 turns it off. Returns the number of compile threads.
+/// Compiles the game's code ahead of time on worker threads: all but four hardware threads. Returns
+/// the number of compile threads.
 std::size_t AotThreads() {
 #if !HONEYBEE_ARCH(x86_64)
     return 0; // Dynarmic can only do this on x64.
 #endif
     static const std::size_t threads = [] {
-        const char* enabled = std::getenv("HONEYBEE_AOT");
-        if (enabled && std::string_view{enabled} == "0") {
-            return std::size_t{0};
-        }
-        if (const char* count = std::getenv("HONEYBEE_AOT_THREADS"); count && *count) {
-            return static_cast<std::size_t>(std::max(1, std::atoi(count)));
-        }
         const std::size_t hardware = std::thread::hardware_concurrency();
         return hardware > 5 ? hardware - 4 : std::size_t{1};
     }();
@@ -242,20 +221,12 @@ std::size_t AotThreads() {
 }
 
 /// Compile threads while the game waits for the AOT at boot, when nothing else needs the CPU:
-/// all but one hardware thread (HONEYBEE_AOT_BOOT_THREADS overrides; at most 16, each has its own
-/// 64 MiB code region and the JIT's code must stay within about 2 GiB). 0 when the AOT is off or
-/// HONEYBEE_AOT_BOOT=0 (then it starts in the background after the first frame instead).
+/// all but one hardware thread (at most 16, each has its own 64 MiB code region and the JIT's code
+/// must stay within about 2 GiB). 0 when the AOT is off.
 std::size_t BootAotThreads() {
     static const std::size_t threads = [] {
         if (AotThreads() == 0) {
             return std::size_t{0};
-        }
-        if (const char* boot = std::getenv("HONEYBEE_AOT_BOOT");
-            boot && std::string_view{boot} == "0") {
-            return std::size_t{0};
-        }
-        if (const char* count = std::getenv("HONEYBEE_AOT_BOOT_THREADS"); count && *count) {
-            return static_cast<std::size_t>(std::clamp(std::atoi(count), 1, 16));
         }
         const std::size_t hardware = std::max(std::thread::hardware_concurrency(), 2U);
         return std::min<std::size_t>(hardware - 1, 16);
@@ -266,14 +237,6 @@ std::size_t BootAotThreads() {
 /// Code regions the JIT reserves for AOT workers: enough for both pools.
 std::size_t AotRegions() {
     return std::max(AotThreads(), BootAotThreads());
-}
-
-AotStudy* GetAotStudy() {
-    static AotStudy* study = [] {
-        const char* path = std::getenv("HONEYBEE_AOT_STUDY");
-        return path && *path ? new AotStudy{path} : nullptr;
-    }();
-    return study;
 }
 
 /// Copies dynarmic's cumulative compile statistics into the frame perf counters (as deltas).
@@ -364,13 +327,6 @@ void ARM_Dynarmic::Run() {
         jit->Run();
     }
     PublishCompileStats();
-
-    if (AotStudy* study = GetAotStudy();
-        study && !study->done && GetID() == 0 &&
-        VideoCore::g_perf_counters.frames_presented.load(std::memory_order_relaxed) >= 120) {
-        study->done = true;
-        RunAotStudy();
-    }
 }
 
 void ARM_Dynarmic::StartAot(std::size_t threads, std::optional<u32> fpscr) {
@@ -440,74 +396,6 @@ void ARM_Dynarmic::EndBootCompile() {
     if (aot) {
         aot->LimitWorkers(AotThreads());
     }
-}
-
-void ARM_Dynarmic::RunAotStudy() {
-    AotStudy& study = *GetAotStudy();
-    const auto process = system.Kernel().GetCurrentProcess();
-    if (!process || !process->codeset) {
-        return;
-    }
-    auto snapshot =
-        std::make_shared<const Aot::ProcessSnapshot>(Aot::TakeSnapshot(memory, *process));
-    const auto* code = &snapshot->code;
-    std::vector<Aot::Seed> seeds = Aot::FindSeeds(*snapshot);
-
-    std::array<std::size_t, static_cast<std::size_t>(Aot::SeedKind::Count)> per_kind{};
-    for (const auto& seed : seeds) {
-        per_kind[static_cast<std::size_t>(seed.kind)]++;
-    }
-    LOG_INFO(Core_ARM11,
-             "AOT study: code 0x{:08X}+0x{:X}, cpsr 0x{:08X} fpscr 0x{:08X}, seeds entry {} "
-             "arm-call {} arm-prologue {} arm-branch {} code-pointer {} thumb {}",
-             code->base, code->bytes.size(), jit->Cpsr(), jit->Fpscr(), per_kind[0], per_kind[1],
-             per_kind[2], per_kind[3], per_kind[4], per_kind[5]);
-
-    // Discovery runs on its own thread from the snapshot, so emulation keeps going. Layers add
-    // one kind of seed each; blocks reached by earlier layers are not translated again.
-    study.discovery = std::thread([path = study.path, snapshot, code, seeds = std::move(seeds),
-                                   cpsr = jit->Cpsr(), fpscr = jit->Fpscr()] {
-        if (FILE* dump = std::fopen((path + ".code").c_str(), "wb")) {
-            std::fwrite(code->bytes.data(), 1, code->bytes.size(), dump);
-            std::fclose(dump);
-        }
-        Aot::SnapshotTranslator translator(snapshot, cpsr, fpscr);
-        auto& discovery_jit = translator.Jit();
-        FILE* out = std::fopen((path + ".discovered").c_str(), "w");
-        if (!out) {
-            return;
-        }
-        std::fprintf(out, "# code %u %zu\n", code->base, code->bytes.size());
-        std::unordered_set<u64> reached;
-        const auto known = [&reached](u64 location) { return reached.count(location) != 0; };
-        for (std::size_t layer = 0; layer < static_cast<std::size_t>(Aot::SeedKind::Count);
-             layer++) {
-            std::vector<u64> entries;
-            for (const auto& seed : seeds) {
-                if (static_cast<std::size_t>(seed.kind) == layer) {
-                    entries.push_back(discovery_jit.LocationFor(seed.pc, seed.thumb));
-                }
-            }
-            const auto start = std::chrono::steady_clock::now();
-            const auto blocks = discovery_jit.DiscoverBlocks(entries, 4'000'000, known);
-            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                std::chrono::steady_clock::now() - start)
-                                .count();
-            u64 instruction_bytes = 0;
-            for (const auto& block : blocks) {
-                reached.insert(block.location);
-                const u32 pc = static_cast<u32>(block.location);
-                instruction_bytes += block.end_pc - pc;
-                std::fprintf(out, "%zu %u %u %u\n", layer, pc,
-                             static_cast<u32>((block.location >> 32) & 1), block.end_pc);
-            }
-            LOG_INFO(Core_ARM11,
-                     "AOT study: layer {} added {} blocks ({} bytes of instructions), {} total, "
-                     "{} ms",
-                     layer, blocks.size(), instruction_bytes, reached.size(), ms);
-        }
-        std::fclose(out);
-    });
 }
 
 void ARM_Dynarmic::Step() {
@@ -690,32 +578,7 @@ std::unique_ptr<Dynarmic::A32::Jit> ARM_Dynarmic::MakeJit() {
         config.aot_compilers = AotRegions();
     }
 
-    auto new_jit = std::make_unique<Dynarmic::A32::Jit>(config);
-    if (AotStudy* study = GetAotStudy()) {
-        new_jit->SetCompileLog(&study->compile_log);
-    }
-    return new_jit;
-}
-
-void WriteAotStudy() {
-    AotStudy* study = GetAotStudy();
-    if (!study) {
-        return;
-    }
-    if (study->discovery.joinable()) {
-        study->discovery.join();
-    }
-    FILE* out = std::fopen((study->path + ".runtime").c_str(), "w");
-    if (!out) {
-        return;
-    }
-    std::unordered_set<u64> unique(study->compile_log.begin(), study->compile_log.end());
-    for (const u64 location : unique) {
-        std::fprintf(out, "%u %u %u\n", static_cast<u32>(location),
-                     static_cast<u32>((location >> 32) & 1),
-                     static_cast<u32>(location >> 32) & 0x07F70000);
-    }
-    std::fclose(out);
+    return std::make_unique<Dynarmic::A32::Jit>(config);
 }
 
 } // namespace Core

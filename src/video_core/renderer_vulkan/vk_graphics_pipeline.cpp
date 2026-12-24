@@ -95,9 +95,10 @@ u32 GraphicsPipeline::Urgency(std::chrono::steady_clock::time_point now) const n
     return now - last < 200ms ? misses.load(std::memory_order::relaxed) : 0;
 }
 
-PipelineQueue::PipelineQueue(std::size_t num_workers, std::string_view name)
-    // They run below the emulation's priority, so that compiling never starves it of CPU time.
-    : workers{num_workers, name, {}, Common::ThreadPriority::Low} {}
+// They run below the emulation's priority, so that compiling never starves it of CPU time.
+PipelineQueue::PipelineQueue(std::size_t num_workers, std::string_view name,
+                             Common::ThreadPriority priority)
+    : workers{num_workers, name, {}, priority} {}
 
 void PipelineQueue::Push(GraphicsPipeline* pipeline) {
     {
@@ -226,7 +227,7 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
     };
 
     vk::PipelineColorBlendStateCreateFlags blend_flags{};
-    if (instance.UsesRasterizationOrderAccess() &&
+    if (instance.IsAttachmentFetchSupported() &&
         info.state.attachments.color != VideoCore::PixelFormat::Invalid) {
         blend_flags |=
             vk::PipelineColorBlendStateCreateFlagBits::eRasterizationOrderAttachmentAccessEXT;

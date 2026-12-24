@@ -14,6 +14,7 @@ set(SOURCES
     honeycomb_options.mm
     honeycomb_store.mm
     main.mm
+    mii_maker.mm
     mirror_mask.mm
     online.mm
     own_keyboard.mm
@@ -39,6 +40,7 @@ add_executable(honeybee
     gravity_check.h
     honeycomb_options.h
     honeycomb_store.h
+    mii_maker.h
     mirror_mask.h
     online.h
     own_keyboard.h
@@ -68,6 +70,7 @@ target_link_libraries(honeybee PRIVATE
     "-framework Metal"
     "-framework PhotosUI"
     "-framework QuartzCore"
+    "-framework SceneKit"
     "-framework UIKit"
     "-framework UniformTypeIdentifiers"
 )

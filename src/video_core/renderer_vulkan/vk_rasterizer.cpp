@@ -50,40 +50,7 @@ struct DrawParams {
     u32 binding_count;
     std::array<u32, 16> bindings;
     bool is_indexed;
-    bool split;       ///< Draw the triangles one by one (see RasterizerVulkan::split_draws).
-    bool split_strip; ///< They form a strip.
-    vk::FrontFace front_face;
 };
-
-/// Records a draw call, or one for each of its triangles.
-void RecordDraw(vk::CommandBuffer cmdbuf, const DrawParams& params) {
-    const auto draw = [&](u32 first, u32 count) {
-        if (params.is_indexed) {
-            cmdbuf.drawIndexed(count, 1, first, params.vertex_offset, 0);
-        } else {
-            cmdbuf.draw(count, 1, first, 0);
-        }
-    };
-    if (!params.split) {
-        draw(0, params.vertex_count);
-        return;
-    }
-    // Every second triangle of a strip has its vertices in the opposite order.
-    const bool is_strip = params.split_strip;
-    const auto other_face = params.front_face == vk::FrontFace::eClockwise
-                                ? vk::FrontFace::eCounterClockwise
-                                : vk::FrontFace::eClockwise;
-    for (u32 i = 0; i + 2 < params.vertex_count; i += is_strip ? 1 : 3) {
-        RenderManager::AttachmentFetchBarrier(cmdbuf);
-        if (is_strip) {
-            cmdbuf.setFrontFaceEXT(i % 2 == 0 ? params.front_face : other_face);
-        }
-        draw(i, 3);
-    }
-    if (is_strip) {
-        cmdbuf.setFrontFaceEXT(params.front_face);
-    }
-}
 
 /// Games draw opaque surfaces with blending that keeps the new color and nothing of the old one.
 [[nodiscard]] bool IsPlainCopy(const BlendingState& blending) {
@@ -127,10 +94,7 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
                      TextureBufferSize(instance)},
       texture_lf_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformTexelBuffer,
                         TextureBufferSize(instance)},
-      async_shaders{Settings::values.async_shader_compilation.GetValue()},
-      fetch_barriers{instance.IsEmulatingIOS()},
-      split_draws{fetch_barriers && instance.IsExtendedDynamicStateSupported() &&
-                  std::getenv("HONEYBEE_ORDERED_PIXELS") != nullptr} {
+      async_shaders{Settings::values.async_shader_compilation.GetValue()} {
 
     vertex_buffers.fill(stream_buffer.Handle());
     vertex_depth_range = pipeline_cache.HasVertexDepthRange();
@@ -287,7 +251,7 @@ void RasterizerVulkan::SyncDrawState() {
     // SyncStencilTest();
     const auto& stencil_test = regs.framebuffer.output_merger.stencil_test;
     // Like the depth test, a disabled stencil test still runs its operations as if it always
-    // passed (Fire Emblem Warriors stamps its characters' outline IDs that way).
+    // passed (games stamp IDs into it that way).
     using StencilAction = Pica::FramebufferRegs::StencilAction;
     const bool has_stencil_buffer =
         regs.framebuffer.framebuffer.depth_format == Pica::FramebufferRegs::DepthFormat::D24S8;
@@ -399,7 +363,9 @@ void RasterizerVulkan::SetupVertexArray() {
                       data_size, src_ref.GetSize(), data_addr);
         }
 
-        const u8* src_ptr = src_ref.GetPtr();
+        // Through GetPhysicalPointer: on the PICA thread it gives the copy made when the draw was
+        // sent.
+        const u8* src_ptr = memory.GetPhysicalPointer(data_addr);
         u8* dst_ptr = array_ptr + buffer_offset;
 
         // Align stride up if required by Vulkan implementation.
@@ -734,24 +700,14 @@ bool RasterizerVulkan::AccelerateGeometryDraw(bool is_indexed) {
     return true;
 }
 
-void RasterizerVulkan::BarrierForFetch() {
-    if (fetch_barriers && pipeline_cache.ReadsDestination()) {
-        scheduler.Record(
-            [](vk::CommandBuffer cmdbuf) { RenderManager::AttachmentFetchBarrier(cmdbuf); });
-    }
-}
-
 bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     if (geometry_vertices != 0) {
         if (!pipeline_cache.BindPipeline(pipeline_info, true)) {
             return true;
         }
-        BarrierForFetch();
-        const DrawParams params = {
-            .vertex_count = geometry_vertices,
-            .split = split_draws && pipeline_cache.ReadsDestination(),
-        };
-        scheduler.Record([params](vk::CommandBuffer cmdbuf) { RecordDraw(cmdbuf, params); });
+        scheduler.Record([vertex_count = geometry_vertices](vk::CommandBuffer cmdbuf) {
+            cmdbuf.draw(vertex_count, 1, 0, 0);
+        });
         return true;
     }
 
@@ -779,18 +735,17 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         .binding_count = pipeline_info.state.vertex_layout.binding_count,
         .bindings = binding_offsets,
         .is_indexed = is_indexed,
-        .split = split_draws && pipeline_cache.ReadsDestination(),
-        .split_strip = pipeline_info.state.rasterization.topology ==
-                       Pica::PipelineRegs::TriangleTopology::Strip,
-        .front_face = PicaToVK::FrontFace(pipeline_info.state.rasterization.cull_mode),
     };
-    BarrierForFetch();
     scheduler.Record([this, params](vk::CommandBuffer cmdbuf) {
         std::array<vk::DeviceSize, 16> offsets;
         std::transform(params.bindings.begin(), params.bindings.end(), offsets.begin(),
                        [](u32 offset) { return static_cast<vk::DeviceSize>(offset); });
         cmdbuf.bindVertexBuffers(0, params.binding_count, vertex_buffers.data(), offsets.data());
-        RecordDraw(cmdbuf, params);
+        if (params.is_indexed) {
+            cmdbuf.drawIndexed(params.vertex_count, 1, 0, params.vertex_offset, 0);
+        } else {
+            cmdbuf.draw(params.vertex_count, 1, 0, 0);
+        }
     });
 
     return true;
@@ -868,9 +823,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
         .width = config.GetWidth(),
         .height = config.GetHeight(),
     };
-    const bool keep_depth = instance.KeepsDepthInPasses() && !using_depth_fb && using_color_fb &&
-                            !shadow_rendering && targets.depth_address != 0 &&
-                            targets.framebuffer && targets == depth_target;
+    const bool keep_depth = !using_depth_fb && using_color_fb && !shadow_rendering &&
+                            targets.depth_address != 0 && targets.framebuffer &&
+                            targets == depth_target;
 
     const auto fb_helper =
         res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb || keep_depth);
@@ -958,14 +913,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
             std::memcpy(buffer, vertex_batch.data(), vertex_size);
             stream_buffer.Commit(vertex_size);
 
-            BarrierForFetch();
-            const DrawParams params = {
-                .vertex_count = vertex_count,
-                .split = split_draws && pipeline_cache.ReadsDestination(),
-            };
-            scheduler.Record([this, offset = offset, params](vk::CommandBuffer cmdbuf) {
+            scheduler.Record([this, offset = offset, vertex_count](vk::CommandBuffer cmdbuf) {
                 cmdbuf.bindVertexBuffers(0, stream_buffer.Handle(), offset);
-                RecordDraw(cmdbuf, params);
+                cmdbuf.draw(vertex_count, 1, 0, 0);
             });
         }
     }

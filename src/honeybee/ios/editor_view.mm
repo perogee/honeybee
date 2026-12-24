@@ -440,6 +440,18 @@ void KeepInside(UIView* view, CGRect room) {
     const CGFloat height = _stepButtons.hidden ? BarRow : 2 * BarRow;
     _bar.frame = CGRectMake(top.x - width / 2, top.y, width, height);
     KeepInside(_bar, self.bounds);
+    [self barMoved];
+}
+
+/// The selection's handle, menu button and arrows stay off the bar.
+- (void)barMoved {
+    const CGRect bar = _bar.frame;
+    _editor.SetObstacle(
+        Honeybee::Rect{static_cast<float>(bar.origin.x), static_cast<float>(bar.origin.y),
+                       static_cast<float>(bar.size.width), static_cast<float>(bar.size.height)});
+    if (self.window) {
+        [self refresh];
+    }
 }
 
 - (void)placeBarIn:(CGRect)area {
@@ -458,6 +470,7 @@ void KeepInside(UIView* view, CGRect room) {
     [pan setTranslation:CGPointZero inView:self];
     _bar.center = CGPointMake(_bar.center.x + moved.x, _bar.center.y + moved.y);
     KeepInside(_bar, self.bounds);
+    [self barMoved];
 }
 
 - (void)tapExit {
@@ -1530,11 +1543,16 @@ constexpr CGFloat HandleSize = 10;
 
 // ---------------------------------------------------------------------------------------------
 
+@interface CellList () <UIGestureRecognizerDelegate>
+@end
+
 @implementation CellList {
     __weak EditorView* _view;
     std::vector<Editor::ListRow> _all;
     std::vector<std::size_t> _rows; ///< Those of _all that are shown
     std::set<Editor::Item> _open;   ///< Stacks that show what's in them
+    NSInteger _holding;             ///< The row a finger holds, so taps select more; or -1
+    NSInteger _held;                ///< The row just held, which isn't selected by letting go
 }
 
 - (instancetype)initWithEditor:(EditorView*)editor {
@@ -1564,6 +1582,253 @@ constexpr CGFloat HandleSize = 10;
     [super viewDidLoad];
     self.tableView.editing = YES; // For moving rows
     self.tableView.allowsSelectionDuringEditing = YES;
+    self.tableView.multipleTouchEnabled = YES;
+    _holding = _held = -1;
+    // A tap on a row's handle shows the menu; holding it still moves the row.
+    UITapGestureRecognizer* const tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap:)];
+    tap.cancelsTouchesInView = NO;
+    tap.delegate = self;
+    [self.tableView addGestureRecognizer:tap];
+    // While a finger holds a row, tapping others selects them too, as on the honeycomb.
+    UILongPressGestureRecognizer* const hold =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
+    hold.minimumPressDuration = 0.3;
+    hold.cancelsTouchesInView = NO;
+    hold.delegate = self;
+    [self.tableView addGestureRecognizer:hold];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)gesture
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)other {
+    return YES;
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer*)gesture {
+    // Holding the handle moves the row instead.
+    return ![gesture isKindOfClass:UILongPressGestureRecognizer.class] ||
+           [self handleRowAt:[gesture locationInView:self.tableView]] < 0;
+}
+
+/// The row whose handle (the lines for moving it) is at that place, or -1
+- (NSInteger)handleRowAt:(CGPoint)point {
+    NSIndexPath* const path = [self.tableView indexPathForRowAtPoint:point];
+    UITableViewCell* const cell = path ? [self.tableView cellForRowAtIndexPath:path] : nil;
+    if (!cell) {
+        return -1;
+    }
+    CGRect handle = CGRectMake(CGRectGetMaxX(cell.bounds) - 56, 0, 56, cell.bounds.size.height);
+    for (UIView* part in cell.subviews) {
+        if ([NSStringFromClass(part.class) containsString:@"Reorder"]) {
+            handle = CGRectInset(part.frame, -6, 0);
+        }
+    }
+    return CGRectContainsPoint(handle, [self.tableView convertPoint:point toView:cell]) ? path.row
+                                                                                        : -1;
+}
+
+- (void)hold:(UILongPressGestureRecognizer*)hold {
+    if (hold.state == UIGestureRecognizerStateBegan) {
+        NSIndexPath* const path =
+            [self.tableView indexPathForRowAtPoint:[hold locationInView:self.tableView]];
+        if (!path) {
+            return;
+        }
+        _holding = _held = path.row;
+        const Editor::Item item = [self itemAt:path.row];
+        const auto& selection = _view.editor.GetSelection();
+        if (std::ranges::find(selection, item) == selection.end()) {
+            _view.editor.Select(item);
+            [self changed];
+        }
+    } else if (hold.state == UIGestureRecognizerStateEnded ||
+               hold.state == UIGestureRecognizerStateCancelled ||
+               hold.state == UIGestureRecognizerStateFailed) {
+        _holding = -1;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          self->_held = -1;
+        });
+    }
+}
+
+- (void)tap:(UITapGestureRecognizer*)tap {
+    const CGPoint point = [tap locationInView:self.tableView];
+    NSIndexPath* const path = [self.tableView indexPathForRowAtPoint:point];
+    if (!path) {
+        return;
+    }
+    if (_holding >= 0) {
+        if (path.row != _holding) {
+            _view.editor.PickMore([self itemAt:path.row]);
+            [self changed];
+        }
+        return;
+    }
+    if ([self handleRowAt:point] < 0) {
+        return;
+    }
+    const Editor::Item item = [self itemAt:path.row];
+    const auto& selection = _view.editor.GetSelection();
+    if (std::ranges::find(selection, item) == selection.end()) {
+        _view.editor.Select(item);
+        [self changed];
+    }
+    UITableViewCell* const cell = [self.tableView cellForRowAtIndexPath:path];
+    [self showMenuAt:[self.tableView convertPoint:point toView:cell] in:cell];
+}
+
+- (Editor::Item)itemAt:(NSInteger)row {
+    return _all[_rows[static_cast<std::size_t>(row)]].item;
+}
+
+/// The honeycomb shows the new selection; the list too.
+- (void)changed {
+    [_view finishChange];
+    [self load];
+    [self.tableView reloadData];
+}
+
+/// What the selection's menu on the honeycomb has
+- (void)showMenuAt:(CGPoint)point in:(UIView*)view {
+    Editor& editor = _view.editor;
+    __weak CellList* weak_self = self;
+    __weak EditorView* weak_view = _view;
+    UIAlertController* const menu =
+        [UIAlertController alertControllerWithTitle:nil
+                                            message:nil
+                                     preferredStyle:UIAlertControllerStyleActionSheet];
+    const auto add = [&](NSString* title, UIAlertActionStyle style, void (^then)(void)) {
+        [menu addAction:[UIAlertAction actionWithTitle:title
+                                                 style:style
+                                               handler:^(UIAlertAction*) {
+                                                 then();
+                                               }]];
+    };
+    const auto change = [&](NSString* title, void (^then)(Editor& editor)) {
+        add(title, UIAlertActionStyleDefault, ^{
+          if (EditorView* const shown = weak_view) {
+              then(shown.editor);
+              [weak_self changed];
+          }
+        });
+    };
+    const bool is_stack = editor.GetSelectedStack().has_value();
+    if (is_stack) {
+        change(@"Open", ^(Editor& editor) {
+          editor.OpenStack();
+        });
+    }
+    if (editor.HasSettings()) {
+        add(@"Settings", UIAlertActionStyleDefault, ^{
+          [weak_self dismissViewControllerAnimated:YES
+                                        completion:^{
+                                          if (EditorView* const shown = weak_view) {
+                                              shown.settingsTapped();
+                                          }
+                                        }];
+        });
+    }
+    if (editor.GetSelection().size() > 1 && editor.CanStack()) {
+        change(@"New Stack", ^(Editor& editor) {
+          editor.StackSelection();
+        });
+    }
+    if (!editor.GetTargets().empty()) {
+        add(@"Add to Stack", UIAlertActionStyleDefault, ^{
+          [weak_self showStacksAt:point in:view];
+        });
+    }
+    if (editor.CanLeaveStack()) {
+        change(@"Remove from Stack", ^(Editor& editor) {
+          editor.LeaveStack();
+        });
+    }
+    if (editor.CanCopy()) {
+        change(@"Duplicate", ^(Editor& editor) {
+          editor.Copy();
+        });
+    }
+    if (is_stack) {
+        add(@"Unstack", UIAlertActionStyleDefault, ^{
+          [weak_self confirm:@"Unstack"
+                  onlyStacks:true
+                        then:^(Editor& editor) {
+                          editor.Unstack();
+                        }];
+        });
+    }
+    if (editor.CanDelete()) {
+        add(@"Delete", UIAlertActionStyleDestructive, ^{
+          [weak_self confirm:@"Delete"
+                  onlyStacks:false
+                        then:^(Editor& editor) {
+                          editor.Delete();
+                        }];
+        });
+    }
+    add(@"Cancel", UIAlertActionStyleCancel,
+        ^{
+        });
+    menu.popoverPresentationController.sourceView = view;
+    menu.popoverPresentationController.sourceRect = CGRectMake(point.x, point.y, 1, 1);
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)showStacksAt:(CGPoint)point in:(UIView*)view {
+    __weak CellList* weak_self = self;
+    __weak EditorView* weak_view = _view;
+    UIAlertController* const menu =
+        [UIAlertController alertControllerWithTitle:@"Add to Stack"
+                                            message:nil
+                                     preferredStyle:UIAlertControllerStyleActionSheet];
+    for (const std::size_t stack : _view.editor.GetTargets()) {
+        NSString* const name = @(_view.editor.Get().stacks[stack].name.c_str()) ?: @"Stack";
+        [menu addAction:[UIAlertAction actionWithTitle:name
+                                                 style:UIAlertActionStyleDefault
+                                               handler:^(UIAlertAction*) {
+                                                 if (EditorView* const shown = weak_view) {
+                                                     shown.editor.MoveToStack(stack);
+                                                     [weak_self changed];
+                                                 }
+                                               }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                             style:UIAlertActionStyleCancel
+                                           handler:nil]];
+    menu.popoverPresentationController.sourceView = view;
+    menu.popoverPresentationController.sourceRect = CGRectMake(point.x, point.y, 1, 1);
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+/// Asks first if other cells only work together with the selection.
+- (void)confirm:(NSString*)what onlyStacks:(bool)only_stacks then:(void (^)(Editor&))then {
+    __weak CellList* weak_self = self;
+    __weak EditorView* weak_view = _view;
+    void (^const run)(void) = ^{
+      if (EditorView* const shown = weak_view) {
+          then(shown.editor);
+          [weak_self changed];
+      }
+    };
+    if (!_view.editor.IsNeeded(only_stacks)) {
+        run();
+        return;
+    }
+    UIAlertController* const question = [UIAlertController
+        alertControllerWithTitle:nil
+                         message:[NSString stringWithFormat:@"Other cells only work together with "
+                                                            @"this. %@ it anyway?",
+                                                            what]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [question addAction:[UIAlertAction actionWithTitle:what
+                                                 style:UIAlertActionStyleDestructive
+                                               handler:^(UIAlertAction*) {
+                                                 run();
+                                               }]];
+    [question addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                                 style:UIAlertActionStyleCancel
+                                               handler:nil]];
+    [self presentViewController:question animated:YES completion:nil];
 }
 
 - (void)close {
@@ -1638,7 +1903,11 @@ constexpr CGFloat HandleSize = 10;
 }
 
 - (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath {
-    _view.editor.Select(_all[_rows[static_cast<std::size_t>(indexPath.row)]].item);
+    [tableView deselectRowAtIndexPath:indexPath animated:NO];
+    if (_holding >= 0 || _held >= 0) {
+        return; // Taps while holding select more (tap:), and letting go selects nothing.
+    }
+    _view.editor.Select([self itemAt:indexPath.row]);
     [_view finishChange];
     [self close];
 }

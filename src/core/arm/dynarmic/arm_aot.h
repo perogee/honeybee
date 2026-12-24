@@ -83,27 +83,6 @@ std::vector<Seed> FindSeeds(const ProcessSnapshot& snapshot);
 u32 PredictFpscr(const ProcessSnapshot& snapshot, u32 initial);
 
 /**
- * A JIT that only translates code from a snapshot, never touching live guest memory, so it can
- * discover blocks on a worker thread while emulation continues.
- */
-class SnapshotTranslator {
-public:
-    /// cpsr/fpscr give the CPU mode (endianness, FPSCR mode bits) that locations are built for.
-    SnapshotTranslator(std::shared_ptr<const ProcessSnapshot> snapshot, u32 cpsr, u32 fpscr);
-    ~SnapshotTranslator();
-
-    Dynarmic::A32::Jit& Jit() {
-        return *jit;
-    }
-
-private:
-    class Callbacks;
-    std::shared_ptr<const ProcessSnapshot> snapshot;
-    std::unique_ptr<Callbacks> callbacks;
-    std::unique_ptr<Dynarmic::A32::Jit> jit;
-};
-
-/**
  * Compiles a process's code ahead of time for one JIT, on worker threads, so that code runs
  * without stopping to compile the first time it is reached.
  *
@@ -187,6 +166,8 @@ private:
     };
     /// How far from a JIT miss the code around it is compiled ahead of everything else.
     static constexpr u8 UrgentDepth = 32;
+    /// Compiled blocks that Adopt makes usable in a frame at most.
+    static constexpr std::size_t AdoptPerFrame = 128;
 
     void Work(std::size_t index);
     bool Pop(std::size_t index, Item& item);
@@ -198,7 +179,6 @@ private:
     std::shared_ptr<const ProcessSnapshot> snapshot;
     std::unique_ptr<Code> code;
     const std::size_t thread_count;
-    const std::size_t adopt_per_frame;
     u64 budget_frame = ~u64{0};
     std::size_t budget_left = 0;
     u64 arm_location_base = 0;

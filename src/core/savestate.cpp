@@ -4,8 +4,8 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
 #include <sstream>
+#include <string_view>
 #include <cryptopp/hex.h>
 #include <fmt/ranges.h>
 #include "common/archives.h"
@@ -21,18 +21,6 @@
 #include "network/network.h"
 
 namespace Core {
-
-/**
- * Development aid: HONEYBEE_ALLOW_STATE_MISMATCH=1 accepts savestates from other
- * builds, so benchmark states survive rebuilds. Only safe while serialized state is unchanged.
- */
-static bool AllowStateMismatch() {
-    static const bool allow = [] {
-        const char* value = std::getenv("HONEYBEE_ALLOW_STATE_MISMATCH");
-        return value && *value == '1';
-    }();
-    return allow;
-}
 
 #pragma pack(push, 1)
 struct CSTHeader {
@@ -59,10 +47,27 @@ constexpr std::array<u8, 4> header_magic_bytes{{'C', 'S', 'T', 0x1B}};
  */
 constexpr std::array<u8, 8> HoneybeeFormat{{'H', 'B', 'S', 'T', 'A', 'T', 'E', 1}};
 
+/**
+ * Boost's binary archives refuse a file whose size of `long` differs from this machine's: 4 bytes
+ * on Windows, 8 on iPhone and Mac. Save states store no `long` values, so a state from the PC
+ * loads on the phone and the other way round once the file's size is taken as this machine's.
+ */
+static void AcceptOtherPlatforms(std::string& data) {
+    static constexpr std::string_view signature = "serialization::archive";
+    const std::size_t at = std::string_view{data}.substr(0, 64).find(signature);
+    if (at == std::string_view::npos) {
+        return;
+    }
+    // After the signature: a 16-bit library version, then the sizes of int, long, float, double.
+    const std::size_t long_size = at + signature.size() + 2 + 1;
+    if (long_size < data.size() && (data[long_size] == 4 || data[long_size] == 8)) {
+        data[long_size] = static_cast<char>(sizeof(long));
+    }
+}
+
 /// Whether a save state was made by the same build, or in the same format of Honeybee
 static bool IsReadable(const CSTHeader& header, const std::string& revision) {
-    return revision == Common::g_scm_rev || header.honeybee_format == HoneybeeFormat ||
-           AllowStateMismatch();
+    return revision == Common::g_scm_rev || header.honeybee_format == HoneybeeFormat;
 }
 
 namespace {
@@ -275,10 +280,10 @@ void System::LoadState(u32 slot) {
         }
         decompressed = Common::Compression::DecompressDataZSTD(buffer);
     }
-    std::istringstream sstream{
-        std::string{reinterpret_cast<char*>(decompressed.data()), decompressed.size()},
-        std::ios_base::binary};
+    std::string data{reinterpret_cast<char*>(decompressed.data()), decompressed.size()};
     decompressed.clear();
+    AcceptOtherPlatforms(data);
+    std::istringstream sstream{std::move(data), std::ios_base::binary};
 
     // Deserialize
     iarchive ia{sstream};
@@ -352,10 +357,10 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
     std::vector<u8> state(buffer.begin() + sizeof(CSTHeader), buffer.end());
     auto decompressed = Common::Compression::DecompressDataZSTD(state);
 
-    std::istringstream sstream{
-        std::string{reinterpret_cast<char*>(decompressed.data()), decompressed.size()},
-        std::ios_base::binary};
+    std::string data{reinterpret_cast<char*>(decompressed.data()), decompressed.size()};
     decompressed.clear();
+    AcceptOtherPlatforms(data);
+    std::istringstream sstream{std::move(data), std::ios_base::binary};
 
     // Deserialize
     iarchive ia{sstream};

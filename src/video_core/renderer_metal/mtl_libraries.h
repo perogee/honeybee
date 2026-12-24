@@ -1,0 +1,165 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+#include "common/common_types.h"
+#include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
+#include "video_core/shader/generator/msl_shader_gen.h"
+#include "video_core/shader/generator/profile.h"
+
+/**
+ * The shader libraries Metal needs from the start. The build compiles them ahead of time (see
+ * tools/metal-libraries), and the app loads those when their source still matches.
+ */
+namespace Metal::Libraries {
+
+/// What MoltenVK told the Vulkan backend about these GPUs, so both draw the same.
+inline Pica::Shader::Profile MakeProfile() {
+    return Pica::Shader::Profile{
+        .has_separable_shaders = true,
+        .has_clip_planes = true,
+        .has_geometry_shader = false,
+        .has_custom_border_color = false,
+        .has_fragment_shader_interlock = true,
+        .has_fragment_shader_barycentric = true,
+        .has_only_barycentric_coordinates = true,
+        .has_blend_minmax_factor = false,
+        .has_minus_one_to_one_range = false,
+        .has_logic_op = false,
+        .has_vertex_depth_range = true,
+        .has_hardware_scissor = true,
+        .is_vulkan = true,
+    };
+}
+
+constexpr u32 NumVariants = static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count);
+/// Every variant with and without self-blending, then General without a depth output (both),
+/// then shadow rendering; then the lean lit tiers 1-2 (MSL::LightingTier), each Lean and Opaque
+/// with and without self-blending; then simple combiners (unlit Lean, both); then the lean lit
+/// tiers again with a depth output, for the W-buffer.
+constexpr u32 ShadowUbershader = NumVariants * 2 + 2;
+constexpr u32 TierUbershaderBase = NumVariants * 2 + 3;
+constexpr u32 CombinerUbershaderBase = TierUbershaderBase + 8;
+constexpr u32 DepthTierUbershaderBase = CombinerUbershaderBase + 2;
+constexpr u32 NumUbershaders = DepthTierUbershaderBase + 8;
+
+/// The lean lit ubershader of a tier (1-2) for Lean (else Opaque), with or without self-blending.
+constexpr u32 TierUbershader(u32 tier, bool opaque, bool self_blend) {
+    return TierUbershaderBase + (tier - 1) * 4 + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
+}
+
+/// The simple-combiner ubershader for unlit Lean, with or without self-blending.
+constexpr u32 CombinerUbershader(bool self_blend) {
+    return CombinerUbershaderBase + (self_blend ? 1 : 0);
+}
+
+/// The lean lit ubershader of a tier that writes the depth (for the W-buffer).
+constexpr u32 DepthTierUbershader(u32 tier, bool opaque, bool self_blend) {
+    return DepthTierUbershaderBase + (tier - 1) * 4 + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
+}
+
+/// Whether an ubershader writes the depth (and so needs a depth buffer).
+constexpr bool UbershaderWritesDepth(u32 index) {
+    return index < 2 || index >= DepthTierUbershaderBase;
+}
+
+/// Whether an ubershader blends with what's there (needs a color target).
+constexpr bool UbershaderSelfBlends(u32 index) {
+    if (index >= TierUbershaderBase) {
+        return ((index - TierUbershaderBase) & 1) != 0;
+    }
+    return index % 2 == 1 && index < NumVariants * 2 + 2;
+}
+
+inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    if (index >= CombinerUbershaderBase && index < DepthTierUbershaderBase) {
+        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, UberVariant::LeanUnlit, index != CombinerUbershaderBase, false, false, false,
+            0, true);
+    }
+    if (index >= TierUbershaderBase) {
+        const bool depth = index >= DepthTierUbershaderBase;
+        const u32 offset = index - (depth ? DepthTierUbershaderBase : TierUbershaderBase);
+        const u32 sub = offset % 4;
+        const u32 tier = offset / 4 + 1;
+        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, sub >= 2 ? UberVariant::Opaque : UberVariant::Lean, (sub & 1) != 0, false,
+            depth, false, tier);
+    }
+    // Of the variants with a depth output, only General writes it.
+    const bool variant = index < NumVariants * 2;
+    return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+        profile, variant ? static_cast<UberVariant>(index / 2) : UberVariant::General,
+        (index & 1) != 0, false, index < 2, index == ShadowUbershader);
+}
+
+/// Bloom's libraries: one per variant, configuration in function constants, no self-blending;
+/// then General with a depth output (W-buffer and gas fog); then the lean lit tiers 1-2, Lean
+/// and Opaque; then simple combiners, unlit Lean.
+constexpr u32 BloomDepthLibrary = NumVariants;
+constexpr u32 BloomTierBase = NumVariants + 1;
+constexpr u32 BloomCombinerBase = BloomTierBase + 4;
+constexpr u32 NumBloomLibraries = BloomCombinerBase + 1;
+
+constexpr u32 BloomTierLibrary(u32 tier, bool opaque) {
+    return BloomTierBase + (tier - 1) * 2 + (opaque ? 1 : 0);
+}
+
+constexpr u32 BloomCombinerLibrary() {
+    return BloomCombinerBase;
+}
+
+inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 variant) {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    if (variant >= BloomCombinerBase) {
+        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, UberVariant::LeanUnlit, false, true, false, false, 0, true);
+    }
+    if (variant >= BloomTierBase) {
+        const u32 sub = variant - BloomTierBase;
+        return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+            profile, (sub & 1) != 0 ? UberVariant::Opaque : UberVariant::Lean, false, true, false,
+            false, sub / 2 + 1);
+    }
+    const bool depth_output = variant == BloomDepthLibrary;
+    return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
+        profile, depth_output ? UberVariant::General : static_cast<UberVariant>(variant), false,
+        true, depth_output);
+}
+
+struct Library {
+    std::string name;
+    std::string source;
+};
+
+/// All of them, with the names of their files.
+inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
+    std::vector<Library> out;
+    out.push_back({"vs_trivial", Pica::Shader::Generator::MSL::GenerateTrivialVertexShader()});
+    out.push_back(
+        {"vs_interpreter", Pica::Shader::Generator::MSL::GenerateVertexInterpreterShader()});
+    for (u32 i = 0; i < NumUbershaders; ++i) {
+        out.push_back({"uber_" + std::to_string(i), Ubershader(profile, i)});
+    }
+    for (u32 v = 0; v < NumBloomLibraries; ++v) {
+        out.push_back({"bloom_" + std::to_string(v), BloomLibrary(profile, v)});
+    }
+    return out;
+}
+
+/// Names a source, so the app can tell whether a prebuilt library was made from it.
+inline u64 SourceHash(std::string_view source) {
+    u64 hash = 0xcbf29ce484222325ULL; // FNV-1a
+    for (const char c : source) {
+        hash = (hash ^ static_cast<u8>(c)) * 0x100000001b3ULL;
+    }
+    return hash;
+}
+
+} // namespace Metal::Libraries

@@ -11,6 +11,7 @@
 #import "honeybee/ios/game_view_controller.h"
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
+#import "honeybee/ios/mii_maker.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/rows_controller.h"
@@ -451,6 +452,20 @@ bool IsGame(NSString* name) {
 
 @implementation AppSettings
 
+/// The Mii maker needs the Mii data; without it, only the name and birthday can be changed.
+- (void)editMii {
+    __weak AppSettings* weak_self = self;
+    void (^const back)(void) = ^{
+      [weak_self.navigationController popToViewController:weak_self animated:YES];
+    };
+    UIViewController* const page =
+        Honeybee::HasMiiData()
+            ? static_cast<UIViewController*>([[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
+                                                                      done:back])
+            : MakeMiiNamePage(back);
+    [self.navigationController pushViewController:page animated:YES];
+}
+
 - (instancetype)init {
     self = [super init];
     self.title = @"Settings";
@@ -458,6 +473,27 @@ bool IsGame(NSString* name) {
 }
 
 - (void)fill {
+    RowsSection* const mii = [self addSection:nil footer:nil];
+    UITableViewCell* const edit = [self cellWithText:@"Edit Mii" detail:nil];
+    edit.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    __weak AppSettings* weak_self = self;
+    [self addRowTo:mii
+              cell:edit
+            tapped:^{
+              [weak_self editMii];
+            }];
+    UITableViewCell* const data =
+        [self cellWithText:@"Mii Data" detail:Honeybee::HasMiiData() ? @"Imported" : @"None"];
+    [self addRowTo:mii
+              cell:data
+            tapped:^{
+              if (AppSettings* const settings = weak_self) {
+                  ChooseMiiData(settings, ^(bool imported) {
+                    [weak_self rebuild];
+                  });
+              }
+            }];
+
     RowsSection* const online = [self
         addSection:nil
             footer:@"Honeybee currently only connects online for the shared honeycomb database. "
@@ -510,6 +546,10 @@ bool IsGame(NSString* name) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    if (!WelcomeShown() && !self.presentedViewController) {
+        [self presentViewController:MakeWelcome(nil) animated:YES completion:nil];
+        return; // The online question comes when it's closed.
+    }
     if (!OnlineAsked() && !_askedOnline && !self.presentedViewController) {
         _askedOnline = true;
         AskAboutOnline(self, ^(bool){

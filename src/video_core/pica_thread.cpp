@@ -1,0 +1,122 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#include "common/thread.h"
+#include "video_core/pica_thread.h"
+
+namespace VideoCore {
+
+PicaThread::PicaThread(bool on_) : on{on_} {
+    if (on) {
+        thread = std::thread([this] { Loop(); });
+    }
+}
+
+PicaThread::~PicaThread() {
+    if (!on) {
+        return;
+    }
+    {
+        std::scoped_lock lock{mutex};
+        stop = true;
+    }
+    work_ready.notify_one();
+    thread.join();
+}
+
+void PicaThread::TakePending() {
+    for (Work& work : pending) {
+        queue.push_back(std::move(work));
+    }
+    pending.clear();
+}
+
+void PicaThread::Push(std::function<void()> work, JobKind kind) {
+    if (!on) {
+        work();
+        return;
+    }
+    const bool frame_end = kind == JobKind::FrameEnd;
+    if (kind == JobKind::Small) {
+        pending.push_back({std::move(work), false});
+        return;
+    }
+    bool wake;
+    {
+        std::scoped_lock lock{mutex};
+        TakePending();
+        queue.push_back({std::move(work), frame_end});
+        if (frame_end) {
+            ++frames_pushed;
+        }
+        wake = sleeping;
+    }
+    if (wake) {
+        work_ready.notify_one();
+    }
+}
+
+void PicaThread::Loop() {
+    Common::SetCurrentThreadName("PICA");
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::High); // Every frame waits for it.
+    std::unique_lock lock{mutex};
+    while (true) {
+        if (!stop && queue.empty()) {
+            sleeping = true;
+            work_ready.wait(lock, [this] { return stop || !queue.empty(); });
+            sleeping = false;
+        }
+        if (stop) {
+            return;
+        }
+        Work work = std::move(queue.front());
+        queue.pop_front();
+        busy = true;
+        lock.unlock();
+        work.run();
+        work.run = nullptr; // What it holds goes away outside the lock.
+        lock.lock();
+        busy = false;
+        if (work.frame_end) {
+            ++frames_done;
+        }
+        if (queue.empty() || work.frame_end) {
+            work_done.notify_all();
+        }
+    }
+}
+
+void PicaThread::WaitIdle() {
+    if (!on || InThread()) {
+        return;
+    }
+    std::unique_lock lock{mutex};
+    TakePending();
+    if (queue.empty() && !busy) {
+        return;
+    }
+    work_ready.notify_one();
+    work_done.wait(lock, [this] { return queue.empty() && !busy; });
+}
+
+bool PicaThread::IsIdle() {
+    if (!on) {
+        return true;
+    }
+    if (!pending.empty()) {
+        return false;
+    }
+    std::scoped_lock lock{mutex};
+    return queue.empty() && !busy;
+}
+
+void PicaThread::WaitFrames(u64 frames) {
+    if (!on) {
+        return;
+    }
+    std::unique_lock lock{mutex};
+    work_done.wait(lock, [this, frames] { return frames_done + frames >= frames_pushed; });
+}
+
+} // namespace VideoCore

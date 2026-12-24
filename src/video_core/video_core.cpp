@@ -4,7 +4,6 @@
 
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <vector>
 #include "common/logging/log.h"
@@ -20,6 +19,9 @@
 #ifdef ENABLE_VULKAN
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #endif
+#ifdef ENABLE_METAL
+#include "video_core/renderer_metal/renderer_metal.h"
+#endif
 #include "video_core/video_core.h"
 
 #ifdef ENABLE_SDL2
@@ -29,14 +31,6 @@
 namespace VideoCore {
 
 PerfCounters g_perf_counters;
-
-bool PerfLogEnabled() {
-    static const bool enabled = [] {
-        const char* path = std::getenv("HONEYBEE_PERF_LOG");
-        return path && *path;
-    }();
-    return enabled;
-}
 
 namespace {
 
@@ -49,9 +43,7 @@ std::chrono::steady_clock::time_point g_perf_last_time;
 std::vector<u64> g_perf_last;
 
 std::FILE* OpenPerfLog() {
-    const char* env = std::getenv("HONEYBEE_PERF_LOG");
-    const std::string path = !g_perf_path.empty() ? g_perf_path : env ? env : "";
-    std::FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "w");
+    std::FILE* f = g_perf_path.empty() ? nullptr : std::fopen(g_perf_path.c_str(), "w");
     if (f) {
         std::fputs("frame,work_us,wall_us", f);
         ForEachCounter([f](const char* name, u64) { std::fprintf(f, ",%s", name); });
@@ -63,6 +55,10 @@ std::FILE* OpenPerfLog() {
 }
 
 } // Anonymous namespace
+
+bool PerfLogEnabled() {
+    return !g_perf_path.empty();
+}
 
 void RestartPerfLog(const std::string& path) {
     if (g_perf_file) {
@@ -132,6 +128,10 @@ std::unique_ptr<RendererBase> CreateRenderer(Frontend::EmuWindow& emu_window,
         }
 #endif // ENABLE_SDL2
         return std::make_unique<Vulkan::RendererVulkan>(system, pica, emu_window, secondary_window);
+#endif
+#ifdef ENABLE_METAL
+    case Settings::GraphicsAPI::Metal:
+        return std::make_unique<Metal::RendererMetal>(system, pica, emu_window);
 #endif
 #ifdef ENABLE_OPENGL
     case Settings::GraphicsAPI::OpenGL:

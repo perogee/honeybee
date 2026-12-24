@@ -1,0 +1,396 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+#include "video_core/pica/regs_framebuffer.h"
+#include "video_core/pica/regs_internal.h"
+#include "video_core/pica/regs_rasterizer.h"
+#include "video_core/renderer_metal/mtl_common.h"
+#include "video_core/renderer_metal/mtl_libraries.h"
+#include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
+#include "video_core/shader/generator/pica_fs_config.h"
+#include "video_core/shader/generator/profile.h"
+#include "video_core/shader/generator/shader_gen.h"
+
+namespace Pica {
+struct ShaderSetup;
+}
+
+namespace Metal {
+
+/// What a render pipeline is made of besides its shaders.
+struct PipelineKey { // No padding: hashed as bytes
+    u64 fs_hash = 0;
+    VideoCore::PixelFormat color = VideoCore::PixelFormat::Invalid;
+    VideoCore::PixelFormat depth = VideoCore::PixelFormat::Invalid;
+    u8 blend_enable = 0;
+    u8 write_mask = 0; ///< PICA order: red 1, green 2, blue 4, alpha 8
+    u8 shadow = 0;
+    u8 pad = 0;
+    Pica::FramebufferRegs::BlendEquation color_eq{};
+    Pica::FramebufferRegs::BlendEquation alpha_eq{};
+    Pica::FramebufferRegs::BlendFactor src_color{};
+    Pica::FramebufferRegs::BlendFactor dst_color{};
+    Pica::FramebufferRegs::BlendFactor src_alpha{};
+    Pica::FramebufferRegs::BlendFactor dst_alpha{};
+    u32 pad2 = 0;
+    u64 vs_hash = 0;     ///< 0: the trivial vertex shader (vertices from the CPU)
+    u64 layout_hash = 0; ///< 0: RasterizerAccelerated::HardwareVertex
+
+    bool operator==(const PipelineKey&) const = default;
+};
+
+/// How a draw's vertex data reaches the PICA program's input registers (on the GPU path).
+struct VertexLayout { // No padding: hashed as bytes
+    struct Attribute {
+        u8 binding = 0;
+        u8 type = 0; ///< Pica::PipelineRegs::VertexAttributeFormat
+        u8 size = 0; ///< 1 to 4 components
+        u8 pad = 0;
+        u32 offset = 0;
+    };
+    std::array<Attribute, 16> attributes{}; ///< By input register
+    std::array<u32, 16> strides{};          ///< By binding; 0: the same data for every vertex
+    u32 binding_count = 0;
+};
+
+/// The depth and stencil tests, which Metal keeps in an object of their own.
+struct DepthStencilKey { // No padding: hashed as bytes
+    u8 depth_test = 0;   ///< Off means always passing and never writing.
+    u8 depth_write = 0;
+    u8 stencil_test = 0;
+    u8 read_mask = 0;
+    u8 write_mask = 0;
+    u8 pad[3]{};
+    Pica::FramebufferRegs::CompareFunc depth_func{};
+    Pica::FramebufferRegs::CompareFunc stencil_func{};
+    Pica::FramebufferRegs::StencilAction stencil_fail{};
+    Pica::FramebufferRegs::StencilAction depth_fail{};
+    Pica::FramebufferRegs::StencilAction depth_pass{};
+
+    bool operator==(const DepthStencilKey&) const = default;
+};
+
+/**
+ * Compiles the MSL shaders for the PICA's configurations and makes the pipelines that draw with
+ * them. While a shader compiles, the ubershader draws in its place.
+ */
+class PipelineCache {
+public:
+    PipelineCache(Device& device);
+    ~PipelineCache();
+
+    const Pica::Shader::Profile& GetProfile() const {
+        return profile;
+    }
+
+    /**
+     * Selects the fragment shader for the configuration. A new one that the ubershader can stand
+     * in for compiles in the background; others compile now.
+     */
+    void UseFragmentShader(const Pica::Shader::FSConfig& config);
+
+    /**
+     * Selects the vertex shader for the PICA's vertex program and the draw's vertex layout. False
+     * while it compiles in the background (the draw then goes through the CPU), or if it can't
+     * be made.
+     */
+    bool UseProgrammableVertexShader(const Pica::RegsInternal& regs, Pica::ShaderSetup& setup,
+                                     const VertexLayout& layout);
+
+    /**
+     * Selects the vertex interpreter, which runs the program UseProgrammableVertexShader was last
+     * given, reading the vertices itself. Its configuration, or null if the interpreter isn't
+     * there.
+     */
+    const Pica::Shader::Generator::PicaVSConfig* UseVertexInterpreter();
+
+    bool AccurateMul() const {
+        return profile.enable_accurate_mul != 0;
+    }
+
+    /// Selects the vertex shader for vertices the CPU has processed.
+    void UseTrivialVertexShader() {
+        current_vs = 0;
+        current_layout = 0;
+    }
+
+    /// The draw's blending, for the ubershader that blends by itself: the key as SyncDrawState
+    /// left it, and the PICA's logic op.
+    void SetBlendState(const PipelineKey& key, Pica::FramebufferRegs::LogicOp logic_op);
+
+    /**
+     * The pipeline for the selected fragment shader and the rest of the state: the shader's own
+     * when it's ready, else the ubershader's. nil if it failed.
+     */
+    id<MTLRenderPipelineState> GetPipeline(PipelineKey key);
+
+    /// Whether GetPipeline gave the ubershader's pipeline, which needs UberConfig().
+    bool UsingUbershader() const {
+        return using_ubershader;
+    }
+
+    const Pica::Shader::Generator::GLSL::UberFSConfigData& UberConfig() const {
+        return uber_config;
+    }
+
+    id<MTLDepthStencilState> GetDepthStencil(const DepthStencilKey& key);
+
+private:
+    struct FragmentShader {
+        Pica::Shader::FSConfig config;
+        id<MTLFunction> function; ///< nil until it's compiled
+        bool reads_destination = false;
+        bool compiling = false;
+        bool failed = false;
+        bool uber_compatible = false;
+        bool bloom = false; ///< Specialized from the Bloom library (else its own source)
+        Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
+    };
+
+    struct Pipeline {
+        id<MTLRenderPipelineState> state; ///< nil while it's built, or if it failed
+        bool building = false;
+    };
+
+    /// Where an ubershader or vertex function came from, for Petal's pipeline descriptors (which
+    /// name functions by library and name rather than taking the function).
+    struct FunctionSource {
+        id<MTLFunction> function; ///< Kept, so its address isn't reused
+        id<MTLLibrary> library;
+        NSString* name;
+    };
+
+    /// A draw's pipeline waiting for the open one Petal makes it from.
+    struct PetalWaiter {
+        u64 hash;
+        PipelineKey key;
+        id<MTLFunction> fragment;
+    };
+
+    /// What Metal's compiler threads hand back, picked up on the GPU thread.
+    struct Finished {
+        std::mutex mutex;
+        std::vector<std::pair<u64, id<MTLFunction>>> shaders; ///< nil: failed
+        std::vector<std::pair<u64, id<MTLRenderPipelineState>>> pipelines;
+        std::vector<std::pair<u32, id<MTLFunction>>> ubershaders;
+        std::vector<std::pair<u64, id<MTLFunction>>> vertex_shaders; ///< nil: failed
+        std::vector<std::pair<u32, id<MTLLibrary>>> bloom_libraries;
+        std::vector<FunctionSource> sources;
+        std::vector<std::pair<u64, id<MTLRenderPipelineState>>> petal_bases; ///< nil: failed
+        /// Pipelines Petal couldn't specialize: made the usual way instead.
+        std::vector<PetalWaiter> petal_retries;
+    };
+
+    struct VertexShader {
+        id<MTLFunction> function;
+        bool compiling = false;
+        bool failed = false;
+    };
+
+    static constexpr u32 NumUbershaders =
+        static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count) * 2;
+    /// Plus the General ubershader without a depth output (for draws that don't need one, with
+    /// and without self-blending), and the one for shadow rendering.
+    /// Then the lean ones: lit tiers, simple combiners, lit tiers writing the depth
+    /// (Libraries::TierUbershader).
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 18;
+    static constexpr u32 ShadowUbershader = NumUbershaders + 2;
+    static_assert(NumUberFunctions == Libraries::NumUbershaders &&
+                  ShadowUbershader == Libraries::ShadowUbershader);
+
+    /// Compiles a vertex or fragment shader now, while the game waits.
+    id<MTLFunction> Compile(const std::string& source, bool vertex);
+    static MTLCompileOptions* CompileOptions();
+
+    void StartUbershaders();
+    void CollectFinished();
+
+public:
+    /// While the frame waits for the GPU: collects finished builds and starts the next ones,
+    /// instead of at the next draw.
+    void CollectWhileWaiting() {
+        CollectFinished();
+    }
+
+    /// Waits, while the game loads, until every ubershader pipeline is made (StartupWait at most).
+    void FinishStartupWork(const std::atomic_bool& stop);
+
+    /// Whether the current fragment shader reads what's in the color target.
+    bool CurrentReadsDestination() const {
+        return current_reads_destination;
+    }
+
+private:
+    void CompileInBackground(u64 hash, const std::string& source, bool vertex = false);
+    MTLRenderPipelineDescriptor* Describe(id<MTLFunction> fragment, const PipelineKey& key);
+    id<MTLRenderPipelineState> BuildNow(MTLRenderPipelineDescriptor* desc);
+    void BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* desc, u64 owner = 0);
+    /// A draw's pipeline in the background (Petal's way when it's on); it arrives like
+    /// BuildInBackground's.
+    void Build(u64 hash, id<MTLFunction> fragment, const PipelineKey& key);
+    /// The same, made now.
+    id<MTLRenderPipelineState> BuildNowFor(id<MTLFunction> fragment, const PipelineKey& key);
+
+    void Register(id<MTLFunction> function, id<MTLLibrary> library, NSString* name);
+    std::unordered_map<const void*, FunctionSource> sources;
+
+    /**
+     * Petal (Metal 4): an ubershader's pipeline is compiled once per fragment function, vertex
+     * function and vertex layout with its color output left open (format, blending, write mask;
+     * Metal 4 pipelines have no depth format), then each draw's output setup is a specialization
+     * of it, which is far quicker than compiling it again.
+     */
+    bool petal = false;
+    id<MTL4Compiler> petal_compiler; ///< For pipelines made now
+    /// Background compiles take turns among these: each works through its jobs one at a time.
+    static constexpr u32 PetalCompilers = 4;
+    std::vector<id<MTL4Compiler>> petal_compilers;
+    std::size_t petal_next = 0;
+    id<MTL4Compiler> NextPetalCompiler() {
+        return petal_compilers[petal_next++ % petal_compilers.size()];
+    }
+
+    struct PetalBase {
+        id<MTLRenderPipelineState> state;
+        MTL4RenderPipelineDescriptor* desc;
+        bool building = false;
+        bool failed = false;
+        std::vector<PetalWaiter> waiting;
+    };
+    std::unordered_map<u64, PetalBase> petal_bases;
+    /// Petal's open pipeline for a draw, with its hash; nil if it isn't an ubershader's.
+    MTL4RenderPipelineDescriptor* DescribePetal(id<MTLFunction> fragment, const PipelineKey& key,
+                                                u64& base_hash, bool& color);
+    void SetPetalOutput(MTL4RenderPipelineDescriptor* desc, const PipelineKey& key);
+    void PetalSpecialize(const PetalBase& base, const PetalWaiter& waiter);
+    void PetalFallback(const PetalWaiter& waiter);
+
+    std::string FragmentSource(const Pica::Shader::FSConfig& config) const;
+    /// The lean lit tier (1 or 2) that fits a draw of this variant, 0 if none does.
+    static u32 LeanTier(Pica::Shader::Generator::GLSL::UberVariant variant,
+                        const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
+    /// The lean lit ubershader writing the depth that fits a W-buffered draw (else 0).
+    static u32 DepthTierUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
+                             const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
+    /// The lean ubershader (else 0) or Bloom library (else ~0) that fits.
+    static u32 LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
+                        const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
+    static u32 LeanBloom(Pica::Shader::Generator::GLSL::UberVariant variant,
+                         const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
+
+    /**
+     * Queen: background compiles and pipeline builds wait in one queue and go to Metal a few at a
+     * time, the one worth the most GPU time first: a lit configuration the ubershader draws often
+     * before an unlit one, before a vertex program the interpreter covers, before prewarming.
+     */
+    static constexpr std::size_t QueenLimit = 4; ///< As many as Metal compiles at once
+    /// Vertex shaders at once, so fragment shaders and pipelines don't queue behind them in Metal.
+    static constexpr u32 QueenVertexLimit = 1;
+    enum QueenKind : u32 { QueenFragment, QueenVertex, QueenPipeline, QueenPetalBase };
+    struct QueenJob {
+        u32 kind;
+        u64 hash;
+        u64 owner; ///< The fragment shader (or vertex program) it serves; 0 if none
+        dispatch_block_t start;
+        std::chrono::steady_clock::time_point since;
+    };
+    std::vector<QueenJob> queen_queue;
+    std::unordered_set<u64> queen_running;
+    u32 queen_vertex_running = 0;
+    std::unordered_map<u64, u32> queen_draws;    ///< Ubershader draws by fragment shader
+    std::unordered_map<u64, u32> queen_vs_draws; ///< Interpreter draws by vertex program
+    static u64 QueenId(u32 kind, u64 hash) {
+        return hash ^ (u64{kind} * 0x9E3779B97F4A7C15ULL);
+    }
+    /// urgent: straight to Metal, outside the queue (the startup set: the game's first draws need
+    /// it, and nothing else is waiting yet).
+    void QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_t start, bool urgent = false);
+    void QueenDone(u32 kind, u64 hash);
+    void QueenPump();
+    double QueenScore(const QueenJob& job) const;
+
+    void AddFragmentShader(const Pica::Shader::FSConfig& config, u64 hash);
+    u64 AddVertexLayout(const VertexLayout& layout);
+    /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
+    /// @param fixed_blend The pipeline blends and masks (fixed function), not the shader.
+    bool UberKey(const PipelineKey& key, PipelineKey& uber_key, __strong id<MTLFunction>& function,
+                 bool fixed_blend = false, bool lean = true) const;
+    /// The library the build compiled from this source ahead of time, or nil.
+    id<MTLLibrary> Prebuilt(const std::string& name, const std::string& source);
+    u32 prebuilt_count = 0;
+
+    /// The ubershader's pipeline; if it isn't made yet, made now, or with wait false started in
+    /// the background (nil until it's done).
+    id<MTLRenderPipelineState> GetUberPipeline(const PipelineKey& key, bool wait);
+    /// Compiles the selected shader and its pipeline now, while the game waits.
+    id<MTLRenderPipelineState> WaitForShader(PipelineKey key);
+
+    Device& device;
+    Pica::Shader::Profile profile{};
+    MTLVertexDescriptor* vertex_descriptor;
+    id<MTLFunction> vertex_function;
+    std::shared_ptr<Finished> finished;
+    std::unordered_map<u64, FragmentShader> fragment_shaders;
+    std::unordered_map<u64, Pipeline> pipelines;
+    std::unordered_map<u64, id<MTLDepthStencilState>> depth_stencil_states;
+    std::unordered_map<u64, VertexShader> vertex_shaders;
+    std::unordered_map<u64, MTLVertexDescriptor*> vertex_layouts;
+    u64 current_vs = 0;
+    u64 current_layout = 0;
+    std::optional<Pica::Shader::Generator::PicaVSConfig> vs_config; ///< Of the last program
+    bool interpreter_prewarmed = false;
+
+    /// Starts the pipelines most draws will want with an ubershader and a vertex shader.
+    void PrewarmUber(u32 index, u64 vs_hash);
+    /// Then the targets fewer draws use: other color formats, with and without depth, and depth
+    /// alone. Metal takes long to make each pipeline, which a draw that needs it would
+    /// otherwise wait for; they're made a few at a time (PumpUberRest).
+    void QueueUberRest();
+    void PumpUberRest();
+    void Prewarm(const PipelineKey& key, u32 index);
+    std::unordered_set<u64> prewarming; ///< The first ones, until they're made
+    bool rest_prewarmed = false;
+    std::deque<std::pair<PipelineKey, u32>> rest_queue; ///< Key, ubershader index
+    std::unordered_set<u64> rest_in_flight;
+    std::size_t rest_total = 0;
+    std::size_t compiles_in_flight = 0; ///< Shaders compiling or specializing in the background
+    std::array<id<MTLFunction>, NumUberFunctions> ubershaders;
+    /// Bloom: the ubershader with its configuration in function constants, by variant (without
+    /// self-blending). A configuration's own shader is this specialized, not compiled.
+    std::array<id<MTLLibrary>, Libraries::NumBloomLibraries> bloom_libraries;
+    bool startup_ready = false; ///< The startup shaders are all made
+    bool rest_done = false;     ///< The queued ubershader pipelines (QueueUberRest) are all made
+    std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
+    /// The longest a game's loading waits for them
+    static constexpr std::chrono::seconds StartupWait{15};
+
+    /// Makes the shader for a configuration from the Bloom library, in the background.
+    void SpecializeInBackground(u64 hash, const FragmentShader& shader, id<MTLLibrary> library);
+    FragmentShader* current = nullptr;
+    u64 current_hash = 0;
+    bool current_reads_destination = false;
+
+    bool use_ubershaders = false;
+    bool using_ubershader = false;
+    bool uber_self_blend = false;
+    bool uber_logic_op = false; ///< A logic op only the shader can do
+    s32 self_blend_state = 0;
+    Pica::Shader::Generator::GLSL::UberFSConfigData uber_config{};
+};
+
+} // namespace Metal

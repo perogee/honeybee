@@ -24,12 +24,9 @@
 @end
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
-@property(nonatomic, strong) UIWindow* window;
 @end
 
-@implementation AppDelegate {
-    GameListController* _list;
-}
+@implementation AppDelegate
 
 - (BOOL)application:(UIApplication*)application
     didFinishLaunchingWithOptions:(NSDictionary*)launchOptions {
@@ -41,24 +38,45 @@
 
     Honeybee::Log(DescribeApp().UTF8String);
 
+    return YES;
+}
+
+@end
+
+@interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow* window;
+@end
+
+@implementation SceneDelegate {
+    GameListController* _list;
+}
+
+- (void)scene:(UIScene*)scene
+    willConnectToSession:(UISceneSession*)session
+                 options:(UISceneConnectionOptions*)options {
     _list = [[GameListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window = [[UIWindow alloc] initWithWindowScene:static_cast<UIWindowScene*>(scene)];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.window.tintColor = [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
     self.window.rootViewController = [[ListNavigation alloc] initWithRootViewController:_list];
     [self.window makeKeyAndVisible];
-    return YES;
+    [self scene:scene openURLContexts:options.URLContexts];
 }
 
 // "Share" or "Open in" from another app.
-- (BOOL)application:(UIApplication*)application
-            openURL:(NSURL*)url
-            options:(NSDictionary<UIApplicationOpenURLOptionsKey, id>*)options {
-    if (!url.fileURL || _list.presentedViewController) {
-        return NO;
+- (void)scene:(UIScene*)scene openURLContexts:(NSSet<UIOpenURLContext*>*)contexts {
+    if (_list.presentedViewController) {
+        return;
     }
-    [_list addFiles:@[ url ]];
-    return YES;
+    NSMutableArray<NSURL*>* files = [NSMutableArray array];
+    for (UIOpenURLContext* context in contexts) {
+        if (context.URL.fileURL) {
+            [files addObject:context.URL];
+        }
+    }
+    if (files.count) {
+        [_list addFiles:files];
+    }
 }
 
 @end

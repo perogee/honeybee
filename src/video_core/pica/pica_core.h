@@ -4,8 +4,15 @@
 
 #pragma once
 
+#include <deque>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "common/common_types.h"
 #include "core/hle/service/gsp/gsp_interrupt.h"
+#include "core/memory.h"
 #include "video_core/pica/dirty_regs.h"
 #include "video_core/pica/element_finder.h"
 #include "video_core/pica/geometry_pipeline.h"
@@ -24,6 +31,7 @@ class MemorySystem;
 
 namespace VideoCore {
 class RasterizerInterface;
+class RightEyeDisabler;
 }
 
 namespace Pica {
@@ -113,9 +121,19 @@ private:
     }
 };
 
+/// What GPU work that was sent but hasn't run yet does with a piece of memory
+enum class RegionUse : u32 {
+    RenderTarget, ///< Color or depth buffer a draw writes
+    Texture,      ///< Read by a draw
+    CopySource,   ///< Read by a display transfer or texture copy
+    Output,       ///< Written by a fill or a copy
+};
+
 class PicaCore {
 public:
-    explicit PicaCore(Memory::MemorySystem& memory, std::shared_ptr<DebugContext> debug_context_);
+    /// parse_only: a copy that only follows the registers and never draws.
+    explicit PicaCore(Memory::MemorySystem& memory, std::shared_ptr<DebugContext> debug_context_,
+                      bool parse_only = false);
     ~PicaCore();
 
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
@@ -124,8 +142,16 @@ public:
 
     void ProcessCmdList(PAddr list, u32 size, bool ignore_list);
 
+    /// The registers and the rest of the GPU state, to bring another copy up to the same state
+    std::string SaveState();
+    void LoadState(const std::string& state);
+
 private:
     void InitializeRegs();
+
+    /// A command list's words: the copy in list_source if it's there, else game memory, copied to
+    /// list_capture if that's set
+    const u8* ListPointer(PAddr addr, u32 size);
 
     void HandleSpecialRegBatch(u32 id, const u32* values, u32 count);
 
@@ -142,6 +168,7 @@ private:
     void SubmitImmediate(u32 data);
 
     void DrawImmediate();
+    void ReportTextures();
 
     void DrawArrays(bool is_indexed);
 
@@ -382,6 +409,31 @@ public:
     /// Set while a list for the hidden right eye runs: its commands still change the state and
     /// timing the game sees, only the drawing is left out.
     bool dry_run{};
+    bool parse_only{};
+
+    /// When set, gets every piece of memory the next draw reads or writes, so the draw can run
+    /// later without the game changing them first.
+    std::function<void(PAddr, u32, RegionUse)> region_sink;
+    /// Tells the right-eye skip which textures the draws read (on the copy that sends them).
+    bool reports_textures{};
+    void PredictDrawRegions(bool arrays, bool is_indexed);
+    /// Told which textures draws read, to know which pictures are used
+    VideoCore::RightEyeDisabler* eye_watch{};
+    /// Lists as they were when they ran, to run them again later (the game rewrites them)
+    using ListCopies = std::vector<std::pair<PAddr, std::vector<u8>>>;
+    ListCopies* list_capture{};
+    const ListCopies* list_source{};
+    /// Each draw's vertex and index data, copied by the front copy (draw_copies) and read by the
+    /// PICA copy (draw_copies_in, in the same order) instead of game memory. The bytes are in
+    /// copy_storage, each range once a list: memory doesn't change while the front reads one.
+    using DrawCopies = Memory::MemorySystem::GpuReadOverlay;
+    std::vector<DrawCopies>* draw_copies{};
+    std::deque<std::vector<u8>>* copy_storage{};
+    DrawCopies list_copies; ///< What this list copied so far
+    /// Called before copying: GPU-written data there has to reach memory first.
+    std::function<void(PAddr, u32)> before_copy;
+    const std::vector<DrawCopies>* draw_copies_in{};
+    std::size_t draw_copy_next{};
     ElementFinder element_finder;
 
 private:
@@ -429,7 +481,8 @@ private:
 
     // Parallel software vertex shading. Null when disabled.
     std::unique_ptr<ParallelWorkers> vs_workers;
-    u32 vs_parallel_min_vertices{};
+    /// The smallest batch that is split across threads.
+    static constexpr u32 MinParallelVertices = 128;
     std::vector<u32> vs_batch_vertices; ///< Vertex id of each unique vertex in the batch
     std::vector<u32> vs_batch_slots;    ///< Unique-vertex slot of each position in the batch
     std::vector<AttributeBuffer> vs_batch_outputs;

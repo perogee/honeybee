@@ -9,6 +9,7 @@
 #include <boost/serialization/access.hpp>
 
 #include "core/hle/service/gsp/gsp_interrupt.h"
+#include "video_core/pica_thread.h"
 
 namespace Service::GSP {
 struct Command;
@@ -28,6 +29,14 @@ union ColorFill;
 
 namespace Frontend {
 class EmuWindow;
+}
+
+namespace Memory {
+enum class FlushMode;
+}
+
+namespace Pica {
+enum class RegionUse : u32;
 }
 
 namespace VideoCore {
@@ -59,6 +68,13 @@ public:
 
     /// Flushes and invalidates all memory in the rasterizer cache and removes any leftover state.
     void ClearAll(bool flush);
+
+    /// The game (or a service) reads or writes memory the rasterizer cache or pending GPU work
+    /// may hold. hold_only: only pending work holds the pages, the cache didn't (yet).
+    void CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only);
+
+    /// Waits until all GPU work sent so far has run, and brings the page marks up to date.
+    void WaitForPicaThread();
 
     /// Executes the provided GSP command.
     void Execute(const Service::GSP::Command& command);
@@ -93,6 +109,8 @@ public:
 
     void ApplyPerProgramSettings(u64 program_ID);
 
+    void SetRequiresShaderFixup(bool requires_fixup);
+
     /// Recreates the renderer (for GL context reset in libretro)
     void RecreateRenderer(Frontend::EmuWindow& emu_window, Frontend::EmuWindow* secondary_window);
 
@@ -108,6 +126,13 @@ private:
     void MemoryTransfer();
 
     void VBlankCallback(uintptr_t user_data, s64 cycles_late);
+
+    /// Runs GPU work in order: on the PICA thread, or right away when it's off.
+    void PushWork(std::function<void()> work, JobKind kind = JobKind::Normal);
+
+    /// Memory that work about to be pushed reads or writes. Until the work has run, the game's
+    /// accesses to it go through CpuAccess.
+    void Hold(PAddr addr, u32 size, Pica::RegionUse use);
 
     friend class boost::serialization::access;
     template <class Archive>

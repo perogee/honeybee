@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <optional>
+#include <string>
 #include <boost/serialization/export.hpp>
 #include "common/bit_field.h"
 #include "common/common_types.h"
@@ -236,6 +238,20 @@ static_assert(sizeof(ChecksummedMiiData) == 0x60,
 static_assert(std::is_trivial_v<ChecksummedMiiData>, "ChecksummedMiiData must be trivial.");
 static_assert(std::is_trivially_copyable_v<ChecksummedMiiData>,
               "ChecksummedMiiData must be trivially copyable.");
+
+/// The Mii that's there before the player makes one
+MiiData MakeStandInMii();
+
+/// Where Honeybee keeps the Mii parts (CFL_Res.dat) the player imported from their own 3DS
+std::string GetImportedMiiPartsPath();
+
+/// The player's own Mii, saved like a .3dsmii file (with its checksum) in the system data folder
+std::string GetOwnMiiPath();
+std::optional<MiiData> LoadOwnMii();
+bool SaveOwnMii(const MiiData& mii);
+
+/// What games get as the player's Mii: their own, or the stand-in
+MiiData GetOwnMii();
 } // namespace Mii
 
 BOOST_CLASS_EXPORT_KEY(Mii::MiiData)

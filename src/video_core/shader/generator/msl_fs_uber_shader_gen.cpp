@@ -1,0 +1,1410 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#include <algorithm>
+#include <array>
+#include <fmt/format.h>
+#include "common/assert.h"
+#include "video_core/shader/generator/msl_shader_defs.h"
+#include "video_core/shader/generator/msl_shader_gen.h"
+
+namespace Pica::Shader::Generator::MSL {
+
+using namespace Defs;
+
+bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user,
+                            const Profile& profile) {
+    // Shadow rendering has its own ubershader (shadow = true below).
+    return GLSL::UberShaderIncompatibility(config, user, profile, true) == nullptr;
+}
+
+namespace {
+
+// Mirrors GLSL's UBER_FS_BODY statement by statement (and so FragmentModule). Keep them in sync.
+constexpr std::string_view UberBody = R"(
+// PICA enum values
+#define TEX_2D 0
+#define TEX_CUBE 1
+#define TEX_SHADOW_2D 2
+#define TEX_PROJECTION_2D 3
+#define TEX_SHADOW_CUBE 4
+#define FOG_FOG 5
+#define FOG_GAS 7
+#define LUT_D0 0
+#define LUT_D1 1
+#define LUT_SP 2
+#define LUT_FR 3
+#define LUT_RR 4
+#define LUT_RG 5
+#define LUT_RB 6
+#define SAMPLER_D0 0
+#define SAMPLER_D1 1
+#define SAMPLER_FR 3
+#define SAMPLER_RB 4
+#define SAMPLER_RG 5
+#define SAMPLER_RR 6
+#define SAMPLER_SP 8
+#define SAMPLER_DA 16
+#define LIGHTING_CONFIG7 8
+#define NUM_TEV_STAGES 6
+#define NUM_LIGHTS 8
+
+/// What GLSL keeps in globals.
+struct St {
+    vec4 rounded_primary_color;
+    vec4 primary_fragment_color;
+    vec4 secondary_fragment_color;
+    vec4 combiner_buffer;
+    vec4 next_combiner_buffer;
+    vec4 combiner_output;
+    vec4 texel0;
+    vec4 texel1;
+    vec4 texel2;
+    vec4 texel3;
+};
+
+// The vectors of the light being computed.
+struct Lv {
+    vec3 normal;
+    vec3 tangent;
+    vec3 light_vector;
+    vec3 spot_dir;
+    vec3 view_direction;
+    vec3 half_direction;
+    // The six lookup-table inputs, worked out once per light rather than once per table
+    float n_h, v_h, n_v, l_n, l_s, t_h;
+    int input_mask;
+};
+
+vec4 Texel(thread const St& s, int unit) {
+    switch (unit & 3) {
+    case 0: return s.texel0;
+    case 1: return s.texel1;
+    case 2: return s.texel2;
+    default: return s.texel3;
+    }
+}
+
+bool OutsideBorder(thread const Ctx& c, int unit, vec2 uv) {
+    bool border_s = (u_tex2.y & (1 << (unit * 2))) != 0;
+    bool border_t = (u_tex2.y & (1 << (unit * 2 + 1))) != 0;
+    return (border_s && (uv.x < 0.0 || uv.x > 1.0)) || (border_t && (uv.y < 0.0 || uv.y > 1.0));
+}
+
+// Same as getLod(coord * size) in the specialized shaders.
+float LodFromDerivatives(vec2 duv, ivec2 size) {
+    vec2 d = duv * vec2(size);
+    return log2(max(d.x, d.y));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shadows (same math as the specialized generator)
+// ---------------------------------------------------------------------------------------------
+
+#ifdef SHADOW_RENDERING
+uint EncodeShadow(uvec2 pixel) {
+    return (pixel.x << 8) | pixel.y;
+}
+
+uint UpdateShadow(thread const Ctx& c, uint pixel, uint d, uint s) {
+    uvec2 ref = DecodeShadow(pixel);
+    if (d < ref.x) {
+        if (s == 0u) {
+            ref.x = d;
+        } else {
+            s = uint(float(s) / (shadow_bias_constant + shadow_bias_linear * float(d) / float(ref.x)));
+            ref.y = min(s, ref.y);
+        }
+    }
+    return EncodeShadow(ref);
+}
+#endif
+
+float CompareShadow(uint pixel, uint z) {
+    uvec2 p = DecodeShadow(pixel);
+    return p.x <= z ? 0.0 : float(p.y) * (1.0 / 255.0);
+}
+
+float mix2(vec4 s, vec2 a) {
+    vec2 t = mix(s.xy, s.zw, a.yy);
+    return mix(t.x, t.y, a.x);
+}
+
+float SampleShadow2D(texture2d<uint> shadow_texture_px, ivec2 uv, uint z) {
+    ivec2 size = ivec2(shadow_texture_px.get_width(), shadow_texture_px.get_height());
+    if (any(uv < ivec2(0)) || any(uv >= size))
+        return 1.0;
+    return CompareShadow(shadow_texture_px.read(uint2(uv)).x, z);
+}
+
+vec4 shadowTexture(thread const Ctx& c, texture2d<uint> shadow_texture_px, vec2 uv, float w) {
+    if (u_fb2.y == 0) {
+        uv /= w;
+    }
+    uint z = uint(max(0, int(min(abs(w), 1.0) * float(0xFFFFFF)) - shadow_texture_bias));
+    vec2 coord = vec2(shadow_texture_px.get_width(), shadow_texture_px.get_height()) * uv - vec2(0.5);
+    vec2 coord_floor = floor(coord);
+    vec2 f = coord - coord_floor;
+    ivec2 i = ivec2(coord_floor);
+    vec4 s = vec4(
+        SampleShadow2D(shadow_texture_px, i              , z),
+        SampleShadow2D(shadow_texture_px, i + ivec2(1, 0), z),
+        SampleShadow2D(shadow_texture_px, i + ivec2(0, 1), z),
+        SampleShadow2D(shadow_texture_px, i + ivec2(1, 1), z));
+    return vec4(mix2(s, f));
+}
+
+#ifndef LEAN
+uvec4 SampleShadowCube(texture2d<uint> face, ivec2 i00, ivec2 i10, ivec2 i01, ivec2 i11) {
+    return uvec4(
+        face.read(uint2(i00)).r,
+        face.read(uint2(i10)).r,
+        face.read(uint2(i01)).r,
+        face.read(uint2(i11)).r);
+}
+
+vec4 shadowTextureCube(thread const Ctx& c, texture2d<uint> face0, texture2d<uint> face1,
+                       texture2d<uint> face2, texture2d<uint> face3, texture2d<uint> face4,
+                       texture2d<uint> face5, vec2 uv, float w) {
+    ivec2 size = ivec2(face0.get_width(), face0.get_height());
+    vec3 cv = vec3(uv, w);
+    vec3 a = abs(cv);
+    if (a.x > a.y && a.x > a.z) {
+        w = a.x;
+        uv = -cv.zy;
+        if (cv.x < 0.0) uv.x = -uv.x;
+    } else if (a.y > a.z) {
+        w = a.y;
+        uv = cv.xz;
+        if (cv.y < 0.0) uv.y = -uv.y;
+    } else {
+        w = a.z;
+        uv = -cv.xy;
+        if (cv.z > 0.0) uv.x = -uv.x;
+    }
+    uint z = uint(max(0, int(min(w, 1.0) * float(0xFFFFFF)) - shadow_texture_bias));
+    vec2 coord = vec2(size) * (uv / w * vec2(0.5) + vec2(0.5)) - vec2(0.5);
+    vec2 coord_floor = floor(coord);
+    vec2 f = coord - coord_floor;
+    ivec2 i00 = ivec2(coord_floor);
+    ivec2 cmin = ivec2(0), cmax = size - ivec2(1, 1);
+    ivec2 i10 = clamp(i00 + ivec2(1, 0), cmin, cmax);
+    ivec2 i01 = clamp(i00 + ivec2(0, 1), cmin, cmax);
+    ivec2 i11 = clamp(i00 + ivec2(1, 1), cmin, cmax);
+    i00 = clamp(i00, cmin, cmax);
+    uvec4 pixels;
+    if (a.x > a.y && a.x > a.z) {
+        pixels = cv.x > 0.0 ? SampleShadowCube(face0, i00, i10, i01, i11)
+                            : SampleShadowCube(face1, i00, i10, i01, i11);
+    } else if (a.y > a.z) {
+        pixels = cv.y > 0.0 ? SampleShadowCube(face2, i00, i10, i01, i11)
+                            : SampleShadowCube(face3, i00, i10, i01, i11);
+    } else {
+        pixels = cv.z > 0.0 ? SampleShadowCube(face4, i00, i10, i01, i11)
+                            : SampleShadowCube(face5, i00, i10, i01, i11);
+    }
+    vec4 s = vec4(
+        CompareShadow(pixels.x, z),
+        CompareShadow(pixels.y, z),
+        CompareShadow(pixels.z, z),
+        CompareShadow(pixels.w, z));
+    return vec4(mix2(s, f));
+}
+#endif
+
+vec4 SampleTexUnit0(thread const Ctx& c, texture2d<float> tex0, sampler tex0_s,
+                    texturecube<float> tex0_cube, texture2d<uint> shadow_texture_px,
+#ifndef LEAN
+                    texture2d<uint> face0, texture2d<uint> face1, texture2d<uint> face2,
+                    texture2d<uint> face3, texture2d<uint> face4, texture2d<uint> face5,
+#endif
+                    vec2 duv) {
+    int type = u_tex.x;
+    vec4 result;
+    if (type == TEX_2D) {
+        result = tex0.sample(tex0_s, texcoord0,
+                             level(LodFromDerivatives(duv, ivec2(tex0.get_width(), tex0.get_height())) +
+                                   tex_lod_bias[0]));
+    } else if (type == TEX_PROJECTION_2D) {
+        result = tex0.sample(tex0_s, texcoord0 / texcoord0_w);
+    } else if (type == TEX_CUBE) {
+        result = tex0_cube.sample(tex0_s, vec3(texcoord0, texcoord0_w));
+    } else if (type == TEX_SHADOW_2D) {
+        result = shadowTexture(c, shadow_texture_px, texcoord0, texcoord0_w);
+#ifndef LEAN
+    } else if (type == TEX_SHADOW_CUBE) {
+        result = shadowTextureCube(c, face0, face1, face2, face3, face4, face5, texcoord0,
+                                   texcoord0_w);
+#endif
+    } else {
+        return vec4(0.0);
+    }
+    return OutsideBorder(c, 0, texcoord0) ? tex_border_color[0] : result;
+}
+
+vec4 SampleTexUnit1(thread const Ctx& c, texture2d<float> tex1, sampler tex1_s, vec2 duv) {
+    vec4 result = tex1.sample(tex1_s, texcoord1,
+                              level(LodFromDerivatives(duv, ivec2(tex1.get_width(), tex1.get_height())) +
+                                    tex_lod_bias[1]));
+    return OutsideBorder(c, 1, texcoord1) ? tex_border_color[1] : result;
+}
+
+vec4 SampleTexUnit2(thread const Ctx& c, texture2d<float> tex2, sampler tex2_s, vec2 uv, vec2 duv) {
+    vec4 result = tex2.sample(tex2_s, uv,
+                              level(LodFromDerivatives(duv, ivec2(tex2.get_width(), tex2.get_height())) +
+                                    tex_lod_bias[2]));
+    return OutsideBorder(c, 2, uv) ? tex_border_color[2] : result;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Procedural texture
+// ---------------------------------------------------------------------------------------------
+
+#ifndef LEAN
+constant int proctex_rand1d_table[16] = {0, 4, 10, 8, 4, 9, 7, 12, 5, 15, 13, 14, 11, 15, 2, 11};
+constant int proctex_rand2d_table[16] = {10, 2, 15, 8, 0, 7, 4, 5, 5, 13, 2, 6, 13, 9, 3, 14};
+
+float ProcTexLookupLUT(thread const Ctx& c, int offset, float coord) {
+    coord *= 128.0;
+    float index_i = clamp(floor(coord), 0.0, 127.0);
+    float index_f = coord - index_i;
+    vec2 entry = texelFetch(texture_buffer_lut_rg, int(index_i) + offset).rg;
+    return clamp(entry.r + entry.g * index_f, 0.0, 1.0);
+}
+
+int ProcTexNoiseRand1D(int v) {
+    return ((v % 9 + 2) * 3 & 0xF) ^ proctex_rand1d_table[(v / 9) & 0xF];
+}
+
+float ProcTexNoiseRand2D(vec2 point) {
+    int u2 = ProcTexNoiseRand1D(int(point.x));
+    int v2 = ProcTexNoiseRand1D(int(point.y));
+    v2 += ((u2 & 3) == 1) ? 4 : 0;
+    v2 ^= (u2 & 1) * 6;
+    v2 += 10 + u2;
+    v2 &= 0xF;
+    v2 ^= proctex_rand2d_table[u2];
+    return -1.0 + float(v2) * (2.0 / 15.0);
+}
+
+float ProcTexNoiseCoef(thread const Ctx& c, vec2 x) {
+    vec2 grid = 9.0 * proctex_noise_f * abs(x + proctex_noise_p);
+    vec2 point = floor(grid);
+    vec2 frac = grid - point;
+
+    float g0 = ProcTexNoiseRand2D(point) * (frac.x + frac.y);
+    float g1 = ProcTexNoiseRand2D(point + vec2(1.0, 0.0)) * (frac.x + frac.y - 1.0);
+    float g2 = ProcTexNoiseRand2D(point + vec2(0.0, 1.0)) * (frac.x + frac.y - 1.0);
+    float g3 = ProcTexNoiseRand2D(point + vec2(1.0, 1.0)) * (frac.x + frac.y - 2.0);
+
+    float x_noise = ProcTexLookupLUT(c, proctex_noise_lut_offset, frac.x);
+    float y_noise = ProcTexLookupLUT(c, proctex_noise_lut_offset, frac.y);
+    float x0 = mix(g0, g1, x_noise);
+    float x1 = mix(g2, g3, x_noise);
+    return mix(x0, x1, y_noise);
+}
+
+float ProcTexShiftOffset(float v, int mode, int clamp_mode) {
+    float offset = (clamp_mode == 3) ? 1.0 : 0.5;
+    if (mode == 1) {
+        return offset * float((int(v) / 2) % 2);
+    } else if (mode == 2) {
+        return offset * float(((int(v) + 1) / 2) % 2);
+    }
+    return 0.0;
+}
+
+float ProcTexClamp(float v, int mode) {
+    switch (mode) {
+    case 0: return v > 1.0 ? 0.0 : v;
+    case 2: return fract(v);
+    case 3: return int(v) % 2 == 0 ? fract(v) : 1.0 - fract(v);
+    case 4: return v > 0.5 ? 1.0 : 0.0;
+    default: return min(v, 1.0);
+    }
+}
+
+float ProcTexCombineAndMap(thread const Ctx& c, int combiner, float u, float v, int offset) {
+    float combined;
+    switch (combiner) {
+    case 0: combined = u; break;
+    case 1: combined = u * u; break;
+    case 2: combined = v; break;
+    case 3: combined = v * v; break;
+    case 4: combined = (u + v) * 0.5; break;
+    case 5: combined = (u * u + v * v) * 0.5; break;
+    case 6: combined = min(sqrt(u * u + v * v), 1.0); break;
+    case 7: combined = min(u, v); break;
+    case 8: combined = max(u, v); break;
+    case 9: combined = min(((u + v) * 0.5 + sqrt(u * u + v * v)) * 0.5, 1.0); break;
+    default: combined = 0.0; break;
+    }
+    return ProcTexLookupLUT(c, offset, combined);
+}
+
+vec4 SampleProcTexColor(thread const Ctx& c, float lut_coord, int level) {
+    level = clamp(level, 0, 7);
+    int lut_width = u_proctex[2].z >> level;
+    int lut_offsets[8] = {u_proctex[3].x, u_proctex[3].y, u_proctex[3].z, u_proctex[3].w,
+                          0xF0, 0xF8, 0xFC, 0xFE};
+    int lut_offset = lut_offsets[level];
+    lut_coord *= float(lut_width - 1);
+
+    int lut_filter = u_proctex[1].y;
+    if (lut_filter == 1 || lut_filter == 3 || lut_filter == 5) {
+        int lut_index_i = int(lut_coord) + lut_offset;
+        float lut_index_f = fract(lut_coord);
+        return texelFetch(texture_buffer_lut_rgba, lut_index_i + proctex_lut_offset) +
+               lut_index_f *
+               texelFetch(texture_buffer_lut_rgba, lut_index_i + proctex_diff_lut_offset);
+    }
+    lut_coord += float(lut_offset);
+    return texelFetch(texture_buffer_lut_rgba, int(round(lut_coord)) + proctex_lut_offset);
+}
+
+vec4 ProcTex(thread const Ctx& c) {
+    int coord = u_proctex[0].x;
+    vec2 uv = abs(coord == 1 ? texcoord1 : (coord == 2 ? texcoord2 : texcoord0));
+
+    vec2 duv = max(abs(dfdx(uv)), abs(dfdy(uv)));
+    float lod = log2(abs(float(u_proctex[2].z) * proctex_bias) * (duv.x + duv.y));
+    if (proctex_bias == 0.0) lod = 0.0;
+    lod = clamp(lod, u_proctex_lod.x, u_proctex_lod.y);
+
+    int u_clamp = u_proctex[0].y;
+    int v_clamp = u_proctex[0].z;
+    float u_shift = ProcTexShiftOffset(uv.y, u_proctex[2].x, u_clamp);
+    float v_shift = ProcTexShiftOffset(uv.x, u_proctex[2].y, v_clamp);
+
+    if (u_proctex[1].w != 0) {
+        uv += proctex_noise_a * ProcTexNoiseCoef(c, uv);
+        uv = abs(uv);
+    }
+
+    float u = ProcTexClamp(uv.x + u_shift, u_clamp);
+    float v = ProcTexClamp(uv.y + v_shift, v_clamp);
+
+    float lut_coord = ProcTexCombineAndMap(c, u_proctex[0].w, u, v, proctex_color_map_offset);
+
+    int lut_filter = u_proctex[1].y;
+    vec4 final_color;
+    if (lut_filter == 0 || lut_filter == 1) {
+        final_color = SampleProcTexColor(c, lut_coord, 0);
+    } else if (lut_filter == 2 || lut_filter == 3) {
+        final_color = SampleProcTexColor(c, lut_coord, int(round(lod)));
+    } else {
+        int lod_i = int(lod);
+        float lod_f = fract(lod);
+        final_color = mix(SampleProcTexColor(c, lut_coord, lod_i),
+                          SampleProcTexColor(c, lut_coord, lod_i + 1), lod_f);
+    }
+
+    if (u_proctex[1].z != 0) {
+        float final_alpha =
+            ProcTexCombineAndMap(c, u_proctex[1].x, u, v, proctex_alpha_map_offset);
+        return vec4(final_color.xyz, final_alpha);
+    }
+    return final_color;
+}
+#endif
+
+// ---------------------------------------------------------------------------------------------
+// Fragment lighting
+// ---------------------------------------------------------------------------------------------
+
+#ifndef UNLIT
+/// Where a lighting table starts in the table buffer.
+int LutPlace(thread const Ctx& c, int sampler) {
+    // Read as one array: picking a vector's component by a changing index costs far more.
+    return ((constant int*)lighting_lut_offset)[sampler];
+}
+
+float LookupLightingLUT(thread const Ctx& c, int place, int index, float delta) {
+    vec2 entry = texelFetch(texture_buffer_lut_lf, place + index).rg;
+    return entry.r + entry.g * delta;
+}
+
+float LookupLightingLUTUnsigned(thread const Ctx& c, int place, float pos) {
+    int index = int(clamp(floor(pos * 256.0), 0.f, 255.f));
+    float delta = pos * 256.0 - float(index);
+    return LookupLightingLUT(c, place, index, delta);
+}
+
+float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
+    int index = int(clamp(floor(pos * 128.0), -128.f, 127.f));
+    float delta = pos * 128.0 - float(index);
+    if (index < 0) index += 256;
+    return LookupLightingLUT(c, place, index, delta);
+}
+
+// Only the inputs the draw's tables use: bit n for input n, from every table that's on (the same
+// for all of the draw's pixels).
+int LightingInputMask(thread const Ctx& c) {
+    int mask = 0;
+    for (int t = 0; t < 7; ++t) {
+        if (u_lut[t].x != 0) {
+            mask |= 1 << (u_lut[t].z & 7);
+        }
+    }
+    return mask;
+}
+#define NEEDS_INPUT(n) ((l.input_mask & (1 << (n))) != 0)
+
+void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
+    l.n_h = 0.0;
+    l.v_h = 0.0;
+    l.n_v = 0.0;
+    l.l_n = 0.0;
+    l.l_s = 0.0;
+    if (NEEDS_INPUT(0)) {
+        l.n_h = dot(l.normal, l.half_direction);
+    }
+    if (NEEDS_INPUT(1)) {
+        l.v_h = dot(l.view_direction, l.half_direction);
+    }
+    if (NEEDS_INPUT(2)) {
+        l.n_v = dot(l.normal, l.view_direction);
+    }
+    if (NEEDS_INPUT(3)) {
+        l.l_n = dot(l.light_vector, l.normal);
+    }
+    if (NEEDS_INPUT(4)) {
+        l.l_s = dot(l.light_vector, l.spot_dir);
+    }
+    l.t_h = 0.0;
+#ifndef LIGHT_NO_BUMP // (No tangent frame there)
+    if (u_light[1].z == LIGHTING_CONFIG7) {
+        vec3 half_angle_proj = l.half_direction - l.normal * dot(l.normal, l.half_direction);
+        l.t_h = dot(half_angle_proj, l.tangent);
+    }
+#endif
+}
+
+float LightingLutInput(thread const Ctx& c, thread const Lv& l, int input_type) {
+    switch (input_type) {
+    case 0: return l.n_h;
+    case 1: return l.v_h;
+    case 2: return l.n_v;
+    case 3: return l.l_n;
+    case 4: return l.l_s;
+    case 5: return l.t_h;
+    default: return 0.0;
+    }
+}
+
+// Mirrors get_lut_value in the specialized generator, including its choice of looking up the
+// two-sided flag with the hardware light number.
+float LightingLutValue(thread const Ctx& c, thread const Lv& l, int lut, int place,
+                       int two_sided) {
+    float index = LightingLutInput(c, l, u_lut[lut].z);
+    if (u_lut[lut].y != 0) {
+        index = two_sided != 0 ? abs(index) : max(index, 0.0);
+        return LookupLightingLUTUnsigned(c, place, index);
+    }
+    return LookupLightingLUTSigned(c, place, index);
+}
+
+float LutScale(thread const Ctx& c, int lut) {
+#ifndef USE_CONSTANTS
+    // Read as one array: picking a vector's component by a changing index costs far more.
+    return ((constant float*)u_lut_scale)[lut];
+#else
+    return u_lut_scale[lut >> 2][lut & 3]; // Function constants: folds to one value
+#endif
+}
+
+// One light's share of the lighting, for the light in slot light_index.
+void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num, vec4 shadow,
+                thread vec4& diffuse_sum, thread vec4& specular_sum,
+                thread float& clamp_highlights, thread float& geo_factor) {
+    float light_distance = 0.0;
+    vec3 refl_value = vec3(0.0);
+    float dot_product = 0.0;
+    ivec4 light = u_lights[light_index];
+    int num = light.x & 7;
+    int flags = light.w;
+#ifdef USE_CONSTANTS
+    // The light's number is a constant here, so these read the uniforms directly.
+#define LIGHT_VEC(field) vec3(light_src[num].field)
+#define LIGHT_ATTEN_BIAS light_src[num].dist_atten_bias
+#define LIGHT_ATTEN_SCALE light_src[num].dist_atten_scale
+#define LIGHT_SP_PLACE LutPlace(c, SAMPLER_SP + num)
+#define LIGHT_DA_PLACE LutPlace(c, SAMPLER_DA + num)
+#define LIGHT_TWO_SIDED u_lights[num & 7].z
+#else
+    // The same values, put in slot order for each draw: one read, no lookups by light number.
+    constant UberLight& slot = c.lights[light_index];
+#define LIGHT_VEC(field) slot.field.xyz
+#define LIGHT_ATTEN_BIAS slot.atten.x
+#define LIGHT_ATTEN_SCALE slot.atten.y
+#define LIGHT_SP_PLACE slot.info.x
+#define LIGHT_DA_PLACE slot.info.y
+#define LIGHT_TWO_SIDED slot.info.z
+#endif
+#define TABLE(lut, sampler) \
+    (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
+
+    vec3 light_vector = LIGHT_VEC(position);
+    if (light.y == 0) {
+        light_vector += view;
+    }
+    light_distance = length(light_vector);
+    l.light_vector = vec3(normalize(light_vector));
+
+    l.spot_dir = vec3(LIGHT_VEC(spot_direction));
+    vec3 half_vector = l.view_direction + l.light_vector;
+    l.half_direction = normalize(half_vector);
+
+    LightingLutInputs(c, l);
+
+    if (light.z != 0) {
+        dot_product = abs(float(dot(l.light_vector, l.normal)));
+    } else {
+        dot_product = max(float(dot(l.light_vector, l.normal)), 0.0);
+    }
+
+    if (u_light[1].y != 0) {
+        clamp_highlights = sign(dot_product);
+    }
+
+#ifndef LIGHT_NO_FRESNEL
+    if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
+        float value = TABLE(LUT_FR, SAMPLER_FR);
+        if (u_light[1].w != 0) {
+            diffuse_sum.a = value;
+        }
+        if (u_light[2].x != 0) {
+            specular_sum.a = value;
+        }
+    }
+#endif
+
+    // Zero colors make a part add exactly nothing: its table reads are left out.
+    const bool has_specular = any(LIGHT_VEC(specular_0) != vec3(0.0)) ||
+                              any(LIGHT_VEC(specular_1) != vec3(0.0));
+    const bool has_diffuse = any(LIGHT_VEC(diffuse) != vec3(0.0)) ||
+                             any(LIGHT_VEC(ambient) != vec3(0.0));
+    if (!has_specular && !has_diffuse) {
+        return;
+    }
+
+    float spot_atten = 1.0;
+    if ((flags & 2) != 0 && u_lut[LUT_SP].x != 0) {
+        spot_atten = LutScale(c, LUT_SP) *
+                     LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED);
+    }
+
+    float dist_atten = 1.0;
+    if ((flags & 1) != 0) {
+        float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
+        dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
+    }
+
+    if ((flags & 12) != 0) {
+        geo_factor = dot(half_vector, half_vector);
+        geo_factor = geo_factor == 0.0 ? 0.0 : min(dot_product / geo_factor, 1.0);
+    }
+
+#ifndef LIGHT_NO_SHADOW // (Shadow is 1 there)
+    bool shadow_enable = (flags & 16) != 0;
+    vec3 shadow_primary = (u_light[2].z != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
+    vec3 shadow_secondary = (u_light[2].w != 0 && shadow_enable) ? shadow.rgb : vec3(1.0);
+#else
+    const vec3 shadow_primary = vec3(1.0);
+    const vec3 shadow_secondary = vec3(1.0);
+#endif
+
+    if (has_diffuse) {
+        diffuse_sum.rgb += ((LIGHT_VEC(diffuse) * dot_product * shadow_primary) +
+                            LIGHT_VEC(ambient)) * dist_atten * spot_atten;
+    }
+
+    if (has_specular) {
+        float d0_lut_value = 1.0;
+        if (u_lut[LUT_D0].x != 0) {
+            d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
+        }
+        vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
+        if ((flags & 4) != 0) {
+            specular_0 *= geo_factor;
+        }
+
+        // Branches, not selects: a select may do both sides' table reads.
+        refl_value.r = 1.0;
+        if (u_lut[LUT_RR].x != 0) {
+            refl_value.r = TABLE(LUT_RR, SAMPLER_RR);
+        }
+        refl_value.g = refl_value.r;
+        refl_value.b = refl_value.r;
+#ifndef LIGHT_NO_RGB // (Only the red table there, which stands for all three)
+        if (u_lut[LUT_RG].x != 0) {
+            refl_value.g = TABLE(LUT_RG, SAMPLER_RG);
+        }
+        if (u_lut[LUT_RB].x != 0) {
+            refl_value.b = TABLE(LUT_RB, SAMPLER_RB);
+        }
+#endif
+
+        float d1_lut_value = 1.0;
+        if (u_lut[LUT_D1].x != 0) {
+            d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
+        }
+        vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
+        if ((flags & 8) != 0) {
+            specular_1 *= geo_factor;
+        }
+        specular_sum.rgb += (specular_0 + specular_1) * clamp_highlights * dist_atten *
+                            spot_atten * shadow_secondary;
+    }
+#undef LIGHT_VEC
+#undef LIGHT_ATTEN_BIAS
+#undef LIGHT_ATTEN_SCALE
+#undef LIGHT_SP_PLACE
+#undef LIGHT_DA_PLACE
+#undef LIGHT_TWO_SIDED
+#undef TABLE
+}
+
+void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
+    vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
+    vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
+    float clamp_highlights = 1.0;
+    float geo_factor = 1.0;
+    Lv l;
+    l.input_mask = LightingInputMask(c);
+    l.light_vector = vec3(0.0);
+    l.spot_dir = vec3(0.0);
+    l.half_direction = vec3(0.0);
+
+    vec3 surface_normal = vec3(0.0, 0.0, 1.0);
+    vec3 surface_tangent = vec3(1.0, 0.0, 0.0);
+#ifndef LIGHT_NO_BUMP
+    int bump_mode = u_light[0].z;
+    if (bump_mode == 1) {
+        surface_normal = 2.0 * bump_texel.rgb - 1.0;
+        if (u_light[1].x != 0) {
+            float val = (1.0 - (surface_normal.x*surface_normal.x +
+                                surface_normal.y*surface_normal.y));
+            surface_normal.z = sqrt(max(val, 0.0));
+        }
+    } else if (bump_mode == 2) {
+        surface_tangent = 2.0 * bump_texel.rgb - 1.0;
+    }
+#endif
+
+    // As the specialized shaders: the quaternions of the triangle's corners, corrected from the
+    // pixel's place in it.
+    vec4 normalized_normquat = normalize(CorrectQuaternion(normquat, c.m_bary));
+    l.normal = vec3(quaternion_rotate(normalized_normquat, surface_normal));
+#ifndef LIGHT_NO_BUMP
+    l.tangent = vec3(quaternion_rotate(normalized_normquat, surface_tangent));
+#else
+    l.tangent = vec3(0.0);
+#endif
+
+    vec4 shadow = vec4(1.0);
+#ifndef LIGHT_NO_SHADOW
+    if (u_light[2].y != 0) {
+        shadow = shadow_texel;
+        if (u_light[3].x != 0) {
+            shadow = vec4(1.0) - shadow;
+        }
+    }
+#endif
+
+    l.view_direction = vec3(normalize(view));
+
+    // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
+    int src_num = clamp(u_light[0].y, 0, NUM_LIGHTS);
+    for (int light_index = 0; light_index < src_num; ++light_index) {
+        ApplyLight(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
+                   geo_factor);
+    }
+
+#ifndef LIGHT_NO_SHADOW
+    if (u_light[3].y != 0) {
+        if (u_light[1].w != 0) {
+            diffuse_sum.a *= shadow.a;
+        }
+        if (u_light[2].x != 0) {
+            specular_sum.a *= shadow.a;
+        }
+    }
+#endif
+
+    diffuse_sum.rgb += lighting_global_ambient;
+    s.primary_fragment_color = clamp(diffuse_sum, vec4(0.0), vec4(1.0));
+    s.secondary_fragment_color = clamp(specular_sum, vec4(0.0), vec4(1.0));
+}
+#endif
+
+// ---------------------------------------------------------------------------------------------
+// Texture combiners
+// ---------------------------------------------------------------------------------------------
+
+vec4 GetSource(thread const Ctx& c, thread const St& s, uint source, int stage) {
+    switch (source) {
+    case 0u: return s.rounded_primary_color;
+    case 1u: return s.primary_fragment_color;
+    case 2u: return s.secondary_fragment_color;
+    case 3u: return s.texel0;
+    case 4u: return s.texel1;
+    case 5u: return s.texel2;
+    case 6u: return s.texel3;
+    case 13u: return s.combiner_buffer;
+    case 14u: return const_color[stage];
+    case 15u: return s.combiner_output;
+    default: return vec4(0.0);
+    }
+}
+
+vec3 ColorModifier(uint modifier, vec4 v) {
+    switch (modifier) {
+    case 0u: return v.rgb;
+    case 1u: return vec3(1.0) - v.rgb;
+    case 2u: return v.aaa;
+    case 3u: return vec3(1.0) - v.aaa;
+    case 4u: return v.rrr;
+    case 5u: return vec3(1.0) - v.rrr;
+    case 8u: return v.ggg;
+    case 9u: return vec3(1.0) - v.ggg;
+    case 12u: return v.bbb;
+    case 13u: return vec3(1.0) - v.bbb;
+    default: return vec3(0.0);
+    }
+}
+
+float AlphaModifier(uint modifier, vec4 v) {
+    switch (modifier) {
+    case 0u: return v.a;
+    case 1u: return 1.0 - v.a;
+    case 2u: return v.r;
+    case 3u: return 1.0 - v.r;
+    case 4u: return v.g;
+    case 5u: return 1.0 - v.g;
+    case 6u: return v.b;
+    case 7u: return 1.0 - v.b;
+    default: return 0.0;
+    }
+}
+
+vec3 ColorCombine(uint op, vec3 r1, vec3 r2, vec3 r3) {
+    switch (op) {
+    case 0u: return r1;
+    case 1u: return r1 * r2;
+    case 2u: return r1 + r2;
+#ifndef SIMPLE_COMBINERS // (Only replace, modulate and add there)
+    case 3u: return r1 + r2 - vec3(0.5);
+    case 4u: return mix(r2, r1, r3);
+    case 5u: return r1 - r2;
+#ifndef NO_DOT3
+    case 6u:
+    case 7u: return vec3(dot(r1 - vec3(0.5), r2 - vec3(0.5)) * 4.0);
+#endif
+    case 8u: return fma(r1, r2, r3);
+    case 9u: return min(r1 + r2, vec3(1.0)) * r3;
+#endif
+    default: return vec3(0.0);
+    }
+}
+
+float AlphaCombine(uint op, float r1, float r2, float r3) {
+    switch (op) {
+    case 0u: return r1;
+    case 1u: return r1 * r2;
+    case 2u: return r1 + r2;
+#ifndef SIMPLE_COMBINERS
+    case 3u: return r1 + r2 - 0.5;
+    case 4u: return mix(r2, r1, r3);
+    case 5u: return r1 - r2;
+    case 8u: return fma(r1, r2, r3);
+    case 9u: return min(r1 + r2, 1.0) * r3;
+#endif
+    default: return 0.0;
+    }
+}
+
+uint Multiplier(uint scale) {
+    return scale < 3u ? (1u << scale) : 1u;
+}
+
+void RunTevStage(thread const Ctx& c, thread St& s, int index) {
+    uvec4 stage = u_tev[index];
+    uint cs1 = extract_bits(stage.x, 0, 4);
+    uint cs2 = extract_bits(stage.x, 4, 4);
+    uint cs3 = extract_bits(stage.x, 8, 4);
+    uint as1 = extract_bits(stage.x, 16, 4);
+    uint as2 = extract_bits(stage.x, 20, 4);
+    uint as3 = extract_bits(stage.x, 24, 4);
+    uint cm1 = extract_bits(stage.y, 0, 4);
+    uint cm2 = extract_bits(stage.y, 4, 4);
+    uint cm3 = extract_bits(stage.y, 8, 4);
+    uint am1 = extract_bits(stage.y, 12, 3);
+    uint am2 = extract_bits(stage.y, 16, 3);
+    uint am3 = extract_bits(stage.y, 20, 3);
+    uint color_op = extract_bits(stage.z, 0, 4);
+    uint alpha_op = extract_bits(stage.z, 16, 4);
+    uint color_mul = Multiplier(extract_bits(stage.w, 0, 2));
+    uint alpha_mul = Multiplier(extract_bits(stage.w, 16, 2));
+
+    bool pass_through = color_op == 0u && alpha_op == 0u && cs1 == 15u && as1 == 15u &&
+                        cm1 == 0u && am1 == 0u && color_mul == 1u && alpha_mul == 1u;
+    if (!pass_through) {
+        // On the first stage, "previous" means the third source (see AppendColorModifier).
+        bool first = index == 0;
+        vec3 color_results_1 = ColorModifier(cm1, GetSource(c, s, first && cs1 == 15u ? cs3 : cs1, index));
+        // Only a few operations use all three sources, so don't pay for the others.
+        vec3 color_results_2 = vec3(0.0);
+        vec3 color_results_3 = vec3(0.0);
+        if (color_op != 0u) {
+            color_results_2 = ColorModifier(cm2, GetSource(c, s, first && cs2 == 15u ? cs3 : cs2, index));
+        }
+#ifndef SIMPLE_COMBINERS
+        if (color_op == 4u || color_op >= 8u) {
+            color_results_3 = ColorModifier(cm3, GetSource(c, s, cs3, index));
+        }
+#endif
+        vec3 color_output = byteround(clamp(
+            ColorCombine(color_op, color_results_1, color_results_2, color_results_3),
+            vec3(0.0), vec3(1.0)));
+
+        float alpha_output;
+#if !defined(NO_DOT3) && !defined(SIMPLE_COMBINERS)
+        if (color_op == 7u) {
+            alpha_output = color_output[0];
+        } else
+#endif
+        {
+            float alpha_results_1 = AlphaModifier(am1, GetSource(c, s, first && as1 == 15u ? as3 : as1, index));
+            float alpha_results_2 = 0.0;
+            float alpha_results_3 = 0.0;
+            if (alpha_op != 0u) {
+                alpha_results_2 = AlphaModifier(am2, GetSource(c, s, first && as2 == 15u ? as3 : as2, index));
+            }
+#ifndef SIMPLE_COMBINERS
+            if (alpha_op == 4u || alpha_op >= 8u) {
+                alpha_results_3 = AlphaModifier(am3, GetSource(c, s, as3, index));
+            }
+#endif
+            alpha_output = byteround(clamp(
+                AlphaCombine(alpha_op, alpha_results_1, alpha_results_2, alpha_results_3),
+                0.0, 1.0));
+        }
+
+        s.combiner_output = vec4(clamp(color_output * float(color_mul), vec3(0.0), vec3(1.0)),
+                                 clamp(alpha_output * float(alpha_mul), 0.0, 1.0));
+    }
+
+    s.combiner_buffer = s.next_combiner_buffer;
+    if (index < 4) {
+        int update_mask = u_tex.z;
+        if ((update_mask & (1 << index)) != 0) {
+            s.next_combiner_buffer.rgb = s.combiner_output.rgb;
+        }
+        if (((update_mask >> 4) & (1 << index)) != 0) {
+            s.next_combiner_buffer.a = s.combiner_output.a;
+        }
+    }
+}
+
+bool AlphaTestFails(thread const Ctx& c, thread const St& s, int func) {
+    int alpha = int(s.combiner_output.a * 255.0);
+    switch (func) {
+    case 0: return true;
+    case 2: return alpha != alphatest_ref;
+    case 3: return alpha == alphatest_ref;
+    case 4: return alpha >= alphatest_ref;
+    case 5: return alpha > alphatest_ref;
+    case 6: return alpha <= alphatest_ref;
+    case 7: return alpha < alphatest_ref;
+    default: return false;
+    }
+}
+
+#ifdef SELF_BLEND
+vec4 GetBlendFactor(thread const Ctx& c, uint factor, vec4 src, vec4 dst) {
+    switch (factor) {
+    case 0u: return vec4(0.0);
+    case 1u: return vec4(1.0);
+    case 2u: return src;
+    case 3u: return vec4(1.0) - src;
+    case 4u: return dst;
+    case 5u: return vec4(1.0) - dst;
+    case 6u: return src.aaaa;
+    case 7u: return vec4(1.0) - src.aaaa;
+    case 8u: return dst.aaaa;
+    case 9u: return vec4(1.0) - dst.aaaa;
+    case 10u: return blend_color;
+    case 11u: return vec4(1.0) - blend_color;
+    case 12u: return blend_color.aaaa;
+    case 13u: return vec4(1.0) - blend_color.aaaa;
+    case 14u: return vec4(vec3(min(src.a, 1.0 - dst.a)), 1.0);
+    default: return vec4(1.0);
+    }
+}
+
+// Like the fixed-function blending of the specialized pipelines, min and max ignore the factors.
+vec4 BlendEquation(uint equation, vec4 src, vec4 src_factor, vec4 dst, vec4 dst_factor) {
+    switch (equation) {
+    case 1u: return src * src_factor - dst * dst_factor;
+    case 2u: return dst * dst_factor - src * src_factor;
+    case 3u: return min(src, dst);
+    case 4u: return max(src, dst);
+    default: return src * src_factor + dst * dst_factor;
+    }
+}
+
+uvec4 ApplyLogicOp(uint op, uvec4 s, uvec4 d) {
+    switch (op) {
+    case 0u: return uvec4(0u);
+    case 1u: return s & d;
+    case 2u: return s & ~d;
+    case 3u: return s;
+    case 4u: return uvec4(0xFFu);
+    case 5u: return ~s;
+    case 6u: return d;
+    case 7u: return ~d;
+    case 8u: return ~(s & d);
+    case 9u: return s | d;
+    case 10u: return ~(s | d);
+    case 11u: return s ^ d;
+    case 12u: return ~(s ^ d);
+    case 13u: return ~s & d;
+    case 14u: return s | ~d;
+    default: return ~s | d;
+    }
+}
+
+// Does the output merger's work on the color. See GLSL::PackSelfBlendState for the layout.
+vec4 ApplyBlendState(thread const Ctx& c, vec4 color, vec4 dst) {
+    uint state = uint(u_fb2.z);
+    uint write_mask = (state >> 26) & 0xFu;
+    uint logic_op = (state >> 22) & 0xFu;
+    bool blend_enable = (state & (1u << 30)) != 0u;
+    if (!blend_enable && logic_op == 3u && write_mask == 0xFu) {
+        return color;
+    }
+    vec4 src = color;
+    vec4 result = src;
+    if (blend_enable) {
+        vec4 src_rgb = GetBlendFactor(c, state & 0xFu, src, dst);
+        vec4 dst_rgb = GetBlendFactor(c, (state >> 4) & 0xFu, src, dst);
+        vec4 src_a = GetBlendFactor(c, (state >> 11) & 0xFu, src, dst);
+        vec4 dst_a = GetBlendFactor(c, (state >> 15) & 0xFu, src, dst);
+        result.rgb = BlendEquation((state >> 8) & 7u, src, src_rgb, dst, dst_rgb).rgb;
+        result.a = BlendEquation((state >> 19) & 7u, src, src_a, dst, dst_a).a;
+    } else if (logic_op != 3u) {
+        uvec4 s = uvec4(round(src * 255.0));
+        uvec4 d = uvec4(round(dst * 255.0));
+        result = vec4(ApplyLogicOp(logic_op, s, d) & 0xFFu) / 255.0;
+    }
+    bool4 mask = bool4((write_mask & 1u) != 0u, (write_mask & 2u) != 0u,
+                       (write_mask & 4u) != 0u, (write_mask & 8u) != 0u);
+    return select(dst, clamp(result, vec4(0.0), vec4(1.0)), mask);
+}
+#endif
+
+struct FragIn {
+    float4 i_position [[position]];
+    float4 i_primary_color [[user(color)]];
+    float2 i_texcoord0 [[user(tc0)]];
+    float2 i_texcoord1 [[user(tc1)]];
+    float2 i_texcoord2 [[user(tc2)]];
+    float i_texcoord0_w [[user(tc0w)]];
+    float4 i_normquat [[user(nq)]];
+    float3 i_view [[user(vw)]];
+};
+
+struct FragOut {
+    float4 color [[color(0)]];
+#ifdef DEPTH_OUTPUT
+    float depth [[depth(any)]];
+#endif
+};
+
+// Shadow rendering writes the shadow map in raster order instead of a color.
+#ifdef SHADOW_RENDERING
+#define RETURN_OUT return
+fragment void fs_uber(FragIn in [[stage_in]]
+#else
+#define RETURN_OUT return frag_out
+fragment FragOut fs_uber(FragIn in [[stage_in]]
+#endif
+#ifndef UNLIT
+    , float3 bary [[barycentric_coord]]
+#endif
+    , constant FSData& fs_data [[buffer(BINDING_FS_UNIFORMS)]]
+    , const device float2* lut_lf [[buffer(BINDING_LUT_LF)]]
+    , const device float2* lut_rg [[buffer(BINDING_LUT_RG)]]
+    , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
+#ifndef USE_CONSTANTS
+    , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
+    , constant UberLight* uber_lights [[buffer(BINDING_UBER_LIGHTS)]]
+#endif
+    , texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]]
+    , texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]]
+    , texture2d<float> tex2 [[texture(2)]], sampler tex2_s [[sampler(2)]]
+    , texturecube<float> tex0_cube [[texture(BINDING_TEXTURE_CUBE)]]
+    , texture2d<uint> shadow_texture_px [[texture(BINDING_SHADOW_TEXTURE)]]
+#ifndef LEAN
+    , texture2d<uint> face0 [[texture(BINDING_SHADOW_CUBE_FACES + 0)]]
+    , texture2d<uint> face1 [[texture(BINDING_SHADOW_CUBE_FACES + 1)]]
+    , texture2d<uint> face2 [[texture(BINDING_SHADOW_CUBE_FACES + 2)]]
+    , texture2d<uint> face3 [[texture(BINDING_SHADOW_CUBE_FACES + 3)]]
+    , texture2d<uint> face4 [[texture(BINDING_SHADOW_CUBE_FACES + 4)]]
+    , texture2d<uint> face5 [[texture(BINDING_SHADOW_CUBE_FACES + 5)]]
+#endif
+#ifdef SELF_BLEND
+    , float4 dest_color_in [[color(0)]]
+#endif
+#ifdef SHADOW_RENDERING
+    , texture2d<uint, access::read_write> shadow_buffer
+          [[texture(BINDING_SHADOW_BUFFER), raster_order_group(0)]]
+#endif
+    ) {
+    Ctx c;
+    c.fs = &fs_data;
+#ifndef USE_CONSTANTS
+    c.u = &uber_cfg;
+    c.lights = uber_lights;
+#endif
+    c.lut_lf = lut_lf;
+    c.lut_rg = lut_rg;
+    c.lut_rgba = lut_rgba;
+    c.m_frag_coord = in.i_position;
+    c.m_primary_color = in.i_primary_color;
+    c.m_texcoord0 = in.i_texcoord0;
+    c.m_texcoord1 = in.i_texcoord1;
+    c.m_texcoord2 = in.i_texcoord2;
+    c.m_texcoord0_w = in.i_texcoord0_w;
+    c.m_normquat = in.i_normquat;
+    c.m_view = in.i_view;
+#ifndef UNLIT
+    c.m_bary = bary;
+#else
+    c.m_bary = float3(0.0);
+#endif
+    FragOut frag_out;
+
+    St s;
+    s.rounded_primary_color = byteround(primary_color);
+    s.primary_fragment_color = vec4(0.0);
+    s.secondary_fragment_color = vec4(0.0);
+    s.combiner_buffer = vec4(0.0);
+    s.combiner_output = vec4(0.0);
+
+#ifndef OPAQUE
+    int alpha_test_func = u_fb.x;
+    if (alpha_test_func == 0) {
+        discard_fragment();
+    }
+
+    int scissor_mode = u_fb.y;
+    if (scissor_mode != 0) {
+        bool inside = gl_FragCoord.x >= float(scissor_x1) && gl_FragCoord.y >= float(scissor_y1) &&
+                      gl_FragCoord.x < float(scissor_x2) && gl_FragCoord.y < float(scissor_y2);
+        if (scissor_mode == 3 ? !inside : inside) {
+            discard_fragment();
+        }
+    }
+#endif
+
+#ifdef VERTEX_DEPTH_RANGE
+    float depth = gl_FragCoord.z;
+#else
+    float depth = -gl_FragCoord.z * depth_scale + depth_offset;
+#endif
+    if (u_fb.z != 0) { // W-buffer (fog reads the depth too)
+        depth = (-gl_FragCoord.z * depth_scale + depth_offset) / gl_FragCoord.w;
+    }
+
+    // Every texture unit the configuration uses, in uniform control flow.
+    int texel_mask = u_tex2.w;
+    // Worked out where they're used, so they aren't held through the light loop either.
+#define TEXCOORD_DERIVATIVES \
+    vec2 duv0 = max(abs(dfdx(texcoord0)), abs(dfdy(texcoord0))); \
+    vec2 duv1 = max(abs(dfdx(texcoord1)), abs(dfdy(texcoord1))); \
+    vec2 uv2 = u_tex.y != 0 ? texcoord1 : texcoord2; \
+    vec2 duv2 = max(abs(dfdx(uv2)), abs(dfdy(uv2)));
+#ifdef LEAN
+#define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, duv0)
+#define SAMPLE_UNIT3 vec4(0.0)
+#else
+#define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, \
+                                    face0, face1, face2, face3, face4, face5, duv0)
+#define SAMPLE_UNIT3 (u_tex2.z != 0 ? ProcTex(c) : vec4(0.0))
+#endif
+#define SAMPLE_UNIT(unit) \
+    ((unit) == 0 ? ((texel_mask & 1) != 0 ? SAMPLE_UNIT0 : vec4(0.0)) : \
+     (unit) == 1 ? ((texel_mask & 2) != 0 ? SampleTexUnit1(c, tex1, tex1_s, duv1) : vec4(0.0)) : \
+     (unit) == 2 ? ((texel_mask & 4) != 0 ? SampleTexUnit2(c, tex2, tex2_s, uv2, duv2) : vec4(0.0)) : \
+                   ((texel_mask & 8) != 0 ? SAMPLE_UNIT3 : vec4(0.0)))
+
+    // Lighting first, with only the bump map's and shadow's texels: texture colors held through
+    // the light loop left the GPU fewer pixels in flight (a fifth of a lit draw's time).
+#ifndef UNLIT
+    if (u_light[0].x != 0) {
+        vec4 bump_texel = vec4(0.0);
+        vec4 shadow_texel = vec4(0.0);
+#ifndef LIGHT_NO_BUMP
+        if (u_light[0].z != 0) {
+            TEXCOORD_DERIVATIVES
+            const int unit = u_light[0].w & 3;
+            bump_texel = SAMPLE_UNIT(unit);
+        }
+#endif
+#ifndef LIGHT_NO_SHADOW
+        if (u_light[2].y != 0) {
+            TEXCOORD_DERIVATIVES
+            const int unit = u_light[3].z & 3;
+            shadow_texel = SAMPLE_UNIT(unit);
+        }
+#endif
+        ComputeLighting(c, s, bump_texel, shadow_texel);
+    }
+#endif
+
+    TEXCOORD_DERIVATIVES
+    s.texel0 = SAMPLE_UNIT(0);
+    s.texel1 = SAMPLE_UNIT(1);
+    s.texel2 = SAMPLE_UNIT(2);
+    s.texel3 = SAMPLE_UNIT(3);
+#undef SAMPLE_UNIT
+#undef TEXCOORD_DERIVATIVES
+#undef SAMPLE_UNIT0
+#undef SAMPLE_UNIT3
+
+    s.next_combiner_buffer = tev_combiner_buffer_color;
+    int num_stages = min(u_fb2.w, NUM_TEV_STAGES);
+    for (int i = 0; i < num_stages; ++i) {
+        RunTevStage(c, s, i);
+    }
+
+#ifndef OPAQUE
+    if (AlphaTestFails(c, s, alpha_test_func)) {
+        discard_fragment();
+    }
+#endif
+
+    int fog_mode = u_tex.w;
+    if (fog_mode == FOG_FOG) {
+        float fog_index = u_tex2.x != 0 ? (1.0 - float(depth)) * 128.0 : depth * 128.0;
+        float fog_i = clamp(floor(fog_index), 0.0, 127.0);
+        float fog_f = fog_index - fog_i;
+        vec2 fog_lut_entry = texelFetch(texture_buffer_lut_lf, int(fog_i) + fog_lut_offset).rg;
+        float fog_factor = clamp(fog_lut_entry.r + fog_lut_entry.g * fog_f, 0.0, 1.0);
+        s.combiner_output.rgb = mix(fog_color.rgb, s.combiner_output.rgb, fog_factor);
+    }
+#ifndef LEAN
+    else if (fog_mode == FOG_GAS) {
+        // Unimplemented gas mode: transparent pixel, fixed-function depth.
+#ifdef DEPTH_OUTPUT
+        frag_out.depth = gl_FragCoord.z;
+#endif
+        frag_out.color = vec4(0.0);
+        RETURN_OUT;
+    }
+
+#ifdef SHADOW_RENDERING
+    {
+        uint d = uint(clamp(depth, 0.0, 1.0) * float(0xFFFFFF));
+        uint sv = uint(s.combiner_output.g * float(0xFF));
+        uint2 image_coord = uint2(gl_FragCoord.xy);
+        uint old_shadow = shadow_buffer.read(image_coord).x;
+        shadow_buffer.write(uint4(UpdateShadow(c, old_shadow, d, sv)), image_coord);
+        return;
+    }
+#endif
+#ifdef DEPTH_OUTPUT
+    frag_out.depth = depth;
+#endif
+#elif defined(DEPTH_OUTPUT)
+    frag_out.depth = depth; // A lean one for the W-buffer
+#endif
+    s.combiner_output = byteround(s.combiner_output);
+    vec4 color = s.combiner_output;
+
+#ifdef SELF_BLEND
+    color = ApplyBlendState(c, color, dest_color_in);
+#else
+    int logic_op = u_fb.w;
+    if (logic_op == 0) {
+        color = vec4(0);
+    } else if (logic_op == 4) {
+        color = vec4(1);
+    }
+#endif
+    frag_out.color = color;
+    RETURN_OUT;
+}
+)";
+
+/// Names for the configuration, as GLSL's fs_uber_config, in a buffer.
+constexpr std::string_view BufferConfig = R"(
+#define u_tev (c.u->tev)
+#define u_fb (c.u->fb)
+#define u_tex (c.u->tex)
+#define u_tex2 (c.u->tex2)
+#define u_light (c.u->light)
+#define u_lut (c.u->lut)
+#define u_lut_scale (c.u->lut_scale)
+#define u_lights (c.u->lights)
+#define u_proctex (c.u->proctex)
+#define u_proctex_lod (c.u->proctex_lod)
+#define u_fb2 (c.u->fb2)
+)";
+
+/// The same names for the configuration in function constants: arrays become structs that a
+/// switch indexes, so the compiler sees each value.
+std::string ConstantConfig() {
+    struct Member {
+        std::string_view name;
+        char type;
+        u32 count; ///< 0: not an array
+    };
+    static constexpr std::array members = {
+        Member{"u_tev", 'u', 6},         Member{"u_fb", 'i', 0},     Member{"u_tex", 'i', 0},
+        Member{"u_tex2", 'i', 0},        Member{"u_light", 'i', 4},  Member{"u_lut", 'i', 7},
+        Member{"u_lut_scale", 'f', 2},   Member{"u_lights", 'i', 8}, Member{"u_proctex", 'i', 4},
+        Member{"u_proctex_lod", 'f', 0}, Member{"u_fb2", 'i', 0},
+    };
+    constexpr u32 words = sizeof(GLSL::UberFSConfigData) / sizeof(u32);
+    std::string out;
+    for (u32 i = 0; i < words; ++i) {
+        out += fmt::format("constant uint uber_c{0} [[function_constant({0})]];\n", i);
+    }
+    u32 id = 0;
+    const auto next_vector = [&](char type) {
+        const std::string_view vector = type == 'u' ? "uint4" : type == 'i' ? "int4" : "float4";
+        std::string value =
+            fmt::format("as_type<{}>(uint4(uber_c{}, uber_c{}, uber_c{}, uber_c{}))", vector, id,
+                        id + 1, id + 2, id + 3);
+        id += 4;
+        return value;
+    };
+    for (const auto& [name, type, count] : members) {
+        const std::string_view vector = type == 'u' ? "uint4" : type == 'i' ? "int4" : "float4";
+        if (count == 0) {
+            out += fmt::format("#define {} ({})\n", name, next_vector(type));
+            continue;
+        }
+        out += fmt::format(
+            "struct {}_t {{\n    {} operator[](int i) const {{\n        switch (i) {{\n", name,
+            vector);
+        for (u32 i = 0; i < count; ++i) {
+            out +=
+                fmt::format("        {} return {};\n",
+                            i == count - 1 ? std::string{"default:"} : fmt::format("case {}:", i),
+                            next_vector(type));
+        }
+        out += "        }\n    }\n};\n";
+        out += fmt::format("#define {0} ({0}_t{{}})\n", name);
+    }
+    ASSERT(id == words);
+    return out;
+}
+
+} // Anonymous namespace
+
+namespace {
+u32 ActiveStages(const GLSL::UberFSConfigData& config) {
+    return static_cast<u32>(std::clamp(config.fb2[3], 0, 6));
+}
+} // Anonymous namespace
+
+bool UsesDot3(const GLSL::UberFSConfigData& config) {
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        const u32 color_op = config.tev[i][2] & 0xF;
+        if (color_op == 6 || color_op == 7) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool UsesSimpleCombiners(const GLSL::UberFSConfigData& config) {
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        const u32 color_op = config.tev[i][2] & 0xF;
+        const u32 alpha_op = (config.tev[i][2] >> 16) & 0xF;
+        if (color_op > 2 || alpha_op > 2) {
+            return false;
+        }
+    }
+    return true;
+}
+
+u32 LightingTier(const GLSL::UberFSConfigData& config) {
+    if (config.light[0][0] == 0 ||                            // Unlit
+        config.light[0][2] != 0 || config.light[1][2] == 8 || // Bump/tangent map, tangent frame
+        config.lut[5][0] != 0 || config.lut[6][0] != 0 ||     // Green or blue reflection table
+        UsesDot3(config)) {
+        return 0;
+    }
+    if (config.light[2][1] != 0 || config.lut[3][0] != 0) { // Shadow or fresnel
+        return 2;
+    }
+    return 1;
+}
+
+std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
+                                       bool self_blend, bool use_constants, bool depth_output,
+                                       bool shadow, u32 light_tier, bool simple_combiners) {
+    using GLSL::UberVariant;
+    std::string out;
+    out.reserve(64 * 1024);
+    out += Prelude;
+    out += fmt::format("#define BINDING_FS_UNIFORMS {}\n#define BINDING_LUT_LF {}\n"
+                       "#define BINDING_LUT_RG {}\n#define BINDING_LUT_RGBA {}\n"
+                       "#define BINDING_UBER_CONFIG {}\n#define BINDING_UBER_LIGHTS {}\n"
+                       "#define BINDING_TEXTURE_CUBE {}\n#define BINDING_SHADOW_TEXTURE {}\n"
+                       "#define BINDING_SHADOW_CUBE_FACES {}\n",
+                       Binding::FSUniforms, Binding::LutLF, Binding::LutRG, Binding::LutRGBA,
+                       Binding::UberConfig, Binding::UberLights, Binding::TextureCube,
+                       Binding::ShadowTexture, Binding::ShadowCubeFaces);
+    if (shadow) {
+        out += fmt::format("#define SHADOW_RENDERING\n#define BINDING_SHADOW_BUFFER {}\n",
+                           Binding::ShadowBuffer);
+        variant = UberVariant::General;
+        self_blend = false;
+        depth_output = false;
+    }
+    if (self_blend) {
+        out += "#define SELF_BLEND\n";
+    }
+    if (profile.has_vertex_depth_range) {
+        out += "#define VERTEX_DEPTH_RANGE\n";
+    }
+    if (variant != UberVariant::General) {
+        out += "#define LEAN\n";
+    }
+    if (depth_output) {
+        out += "#define DEPTH_OUTPUT\n";
+    }
+    if (light_tier != 0) {
+        out += "#define LIGHT_NO_BUMP\n#define LIGHT_NO_RGB\n#define NO_DOT3\n";
+    }
+    if (light_tier == 1) {
+        out += "#define LIGHT_NO_SHADOW\n#define LIGHT_NO_FRESNEL\n";
+    }
+    if (simple_combiners) {
+        out += "#define SIMPLE_COMBINERS\n#define NO_DOT3\n";
+    }
+    if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
+        out += "#define UNLIT\n";
+    }
+    if (variant == UberVariant::Opaque || variant == UberVariant::OpaqueUnlit) {
+        out += "#define OPAQUE\n";
+    }
+    if (use_constants) {
+        out += "#define USE_CONSTANTS\n";
+    }
+    out += FSUniformsDef;
+    out += HelpersDef;
+    out += QuaternionDerivativesDef;
+    out += use_constants ? ConstantConfig() : std::string{BufferConfig};
+    out += UberBody;
+    return out;
+}
+
+} // namespace Pica::Shader::Generator::MSL

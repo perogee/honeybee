@@ -1,0 +1,80 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
+#include "common/common_types.h"
+
+namespace VideoCore {
+
+enum class JobKind : u8 {
+    Normal,   ///< Wakes the PICA thread
+    Small,    ///< Waits, without waking it, for the next normal job or a wait (register writes)
+    FrameEnd, ///< The swap that ends a frame
+};
+
+/**
+ * Runs the GPU's work (draws, fills, copies, swaps) in order, on its own thread or, when off,
+ * right away on the caller's. The caller is the emulation thread; it alone pushes work.
+ */
+class PicaThread {
+public:
+    explicit PicaThread(bool on);
+    ~PicaThread();
+
+    bool IsOn() const {
+        return on;
+    }
+
+    std::thread::id Id() const {
+        return thread.get_id();
+    }
+
+    /// True on the PICA thread itself
+    bool InThread() const {
+        return on && std::this_thread::get_id() == thread.get_id();
+    }
+
+    /// Queues work, to run in order. Only the emulation thread pushes.
+    void Push(std::function<void()> work, JobKind kind = JobKind::Normal);
+
+    /// Waits until everything pushed so far has run.
+    void WaitIdle();
+
+    /// True when everything pushed so far has run. Doesn't wait.
+    bool IsIdle();
+
+    /// Waits until at most `frames` frames are still pushed but not finished.
+    void WaitFrames(u64 frames);
+
+private:
+    struct Work {
+        std::function<void()> run;
+        bool frame_end;
+    };
+
+    void Loop();
+    void TakePending(); ///< With the lock held
+
+    const bool on;
+    std::mutex mutex;
+    std::condition_variable work_ready;
+    std::condition_variable work_done;
+    std::deque<Work> queue;
+    std::vector<Work> pending; ///< Small jobs, only for the pushing thread, until the next push
+    bool busy = false;
+    bool sleeping = false; ///< The PICA thread waits for work
+    bool stop = false;
+    u64 frames_pushed = 0;
+    u64 frames_done = 0;
+    std::thread thread;
+};
+
+} // namespace VideoCore

@@ -2,7 +2,6 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
-#include <cstdlib>
 #include <span>
 #include <boost/container/static_vector.hpp>
 #include <fmt/ranges.h>
@@ -422,15 +421,6 @@ bool Instance::CreateDevice() {
     vendor_name = driver.driverName.data();
 
     features = feature_chain.get().features;
-    if (const char* ios = std::getenv("HONEYBEE_EMULATE_IOS"); ios && *ios == '1') {
-        LOG_WARNING(Render_Vulkan, "Hiding the features MoltenVK doesn't have");
-        emulate_ios = true;
-        features.geometryShader = false;
-        features.logicOp = false;
-        min_vertex_stride_alignment = 4;
-        triangle_fan_supported = false; // MoltenVK has them, but this mode can't split them.
-    }
-    constexpr std::string_view not_on_ios = "MoltenVK doesn't have it";
     if (available_extensions.empty()) {
         LOG_CRITICAL(Render_Vulkan, "No extensions supported by device.");
         return false;
@@ -477,24 +467,21 @@ bool Instance::CreateDevice() {
         add_extension(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME, is_arm || is_qualcomm,
                       "it is broken on Qualcomm and ARM drivers");
     const bool has_extended_dynamic_state3 =
-        has_extended_dynamic_state && std::getenv("HONEYBEE_NO_EDS3") == nullptr && !emulate_ios &&
+        has_extended_dynamic_state &&
         add_extension(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, is_arm || is_qualcomm,
                       "it is broken on Qualcomm and ARM drivers");
     const bool has_graphics_pipeline_library =
-        std::getenv("HONEYBEE_NO_GPL") == nullptr && // Turns it off, to compare with and without
-        !emulate_ios &&
         std::find(available_extensions.begin(), available_extensions.end(),
                   VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) != available_extensions.end() &&
         add_extension(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
         add_extension(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
     const bool has_custom_border_color =
-        !emulate_ios && add_extension(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME, is_qualcomm,
-                                      "it is broken on most Qualcomm driver versions");
+        add_extension(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME, is_qualcomm,
+                      "it is broken on most Qualcomm driver versions");
     const bool has_index_type_uint8 =
-        !emulate_ios && add_extension(VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, is_moltenvk,
-                                      "uint8 index conversion causes memory leaks in MoltenVK");
-    const bool has_robustness2 =
-        add_extension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, emulate_ios, not_on_ios);
+        add_extension(VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, is_moltenvk,
+                      "uint8 index conversion causes memory leaks in MoltenVK");
+    const bool has_robustness2 = add_extension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
     const bool has_fragment_shader_interlock =
         add_extension(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME, is_nvidia,
                       "it is broken on Nvidia drivers");
@@ -503,14 +490,12 @@ bool Instance::CreateDevice() {
                       "it is broken on Nvidia drivers");
     const bool has_fragment_shader_barycentric =
         add_extension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
-    no_per_vertex_inputs = is_moltenvk || emulate_ios; // It doesn't support PerVertexKHR.
-    // HONEYBEE_SPLIT_PASSES=1 ends passes like before, to compare.
-    split_passes = std::getenv("HONEYBEE_SPLIT_PASSES") != nullptr;
-    whole_render_areas = (is_moltenvk || emulate_ios) && !split_passes;
+    no_per_vertex_inputs = is_moltenvk; // It doesn't support PerVertexKHR.
+    whole_render_areas = is_moltenvk;
 
     // Only for drivers without fast-linked pipelines: it costs framebuffer compression elsewhere.
     const bool has_rasterization_order_access =
-        !emulate_ios && !has_graphics_pipeline_library &&
+        !has_graphics_pipeline_library &&
         add_extension(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME);
 
     const auto family_properties = physical_device.getQueueFamilyProperties();

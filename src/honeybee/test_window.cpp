@@ -27,7 +27,6 @@ namespace {
 std::atomic_bool g_stopped{};
 std::atomic_bool g_running{};
 std::atomic_bool g_keyboard_open{};
-std::atomic_bool g_state_done{};
 std::mutex g_print_mutex;
 
 struct Printer final : Honeybee::Listener {
@@ -51,7 +50,6 @@ struct Printer final : Honeybee::Listener {
     }
     void OnStateDone(bool loaded, const std::string& error) override {
         std::printf("%s: '%s'\n", loaded ? "loaded" : "saved", error.c_str());
-        g_state_done = true;
     }
 };
 
@@ -232,14 +230,7 @@ int main(int argc, char** argv) {
         if (!honeycombs.empty()) {
             use_honeycomb(honeycombs.size() - 1);
         }
-        // Like the app: the log and frames.csv go to a folder of the game's.
-        if (const char* folder = std::getenv("HONEYBEE_LOG_FOLDER")) {
-            Honeybee::SetLogFolder(folder);
-        }
-        const char* resolution = std::getenv("HONEYBEE_RESOLUTION");
-        Honeybee::Start({argv[2], window, screens,
-                         resolution ? static_cast<unsigned>(std::atoi(resolution)) : 2, jit},
-                        printer);
+        Honeybee::Start({argv[2], window, screens, 2, jit}, printer);
         if (honeycombs.size() > 1) {
             use_honeycomb(0); // Like someone who picks one while the game still loads.
             Honeybee::SetScreens(screens);
@@ -247,9 +238,6 @@ int main(int argc, char** argv) {
         ULONGLONG start = 0;
         int last = -1;
         bool was_pressed = false;
-        // A movie brings its own input; pressing A on top would act after it ends.
-        const char* movie = std::getenv("HONEYBEE_MOVIE");
-        const bool playing_movie = movie && *movie;
         while (!g_stopped) {
             MSG message;
             while (PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -263,7 +251,7 @@ int main(int argc, char** argv) {
                 start = GetTickCount64();
             }
             const int elapsed = static_cast<int>((GetTickCount64() - start) / 100);
-            if (const bool press = !playing_movie && elapsed % 30 < 2; honeycombs.empty()) {
+            if (const bool press = elapsed % 30 < 2; honeycombs.empty()) {
                 Honeybee::SetButton(Honeybee::Button::A, press);
             } else {
                 const double now = static_cast<double>(GetTickCount64()) / 1000;
@@ -287,34 +275,6 @@ int main(int argc, char** argv) {
                 if (!honeycombs.empty() && last % 4 == 2) {
                     Switch(input, honeycombs[current], "More",
                            static_cast<double>(GetTickCount64()) / 1000);
-                }
-                // HONEYBEE_STATE_TEST=<seconds> saves into slot 1 then and loads it 6 s later.
-                static const int state_test = [] {
-                    const char* value = std::getenv("HONEYBEE_STATE_TEST");
-                    return value ? std::atoi(value) : 0;
-                }();
-                if (state_test > 0 && (last == state_test || last == state_test + 6)) {
-                    const bool saving = last == state_test;
-                    const ULONGLONG before = GetTickCount64();
-                    Honeybee::SetPaused(true);
-                    g_state_done = false;
-                    if (saving) {
-                        Honeybee::SaveState(1, 123);
-                    } else {
-                        Honeybee::LoadState(1);
-                    }
-                    while (!g_state_done && !g_stopped) {
-                        Sleep(5);
-                    }
-                    std::printf("%s took %llu ms\n", saving ? "saving" : "loading",
-                                GetTickCount64() - before);
-                    for (const auto& state : Honeybee::ListStates(Honeybee::GetGameId())) {
-                        std::printf("slot %u: saved at %lld, played %llu s, picture %zu bytes\n",
-                                    state.slot, static_cast<long long>(state.saved_at),
-                                    static_cast<unsigned long long>(state.play_seconds),
-                                    state.picture.size());
-                    }
-                    Honeybee::SetPaused(false);
                 }
                 if (last == 3) { // Like switching to another app and back.
                     const ULONGLONG before = GetTickCount64();

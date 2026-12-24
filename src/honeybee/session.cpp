@@ -7,14 +7,12 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -46,6 +44,7 @@
 #include "core/memory.h"
 #include "core/movie.h"
 #include "core/savestate.h"
+#include "honeybee/own_mii.h"
 #include "honeybee/session.h"
 #include "honeybee/value_finder.h"
 #include "video_core/gpu.h"
@@ -159,7 +158,7 @@ public:
         MoveScreens(screens);
     }
 
-    /// Only on the emulation thread: it reads the layout while it draws.
+    /// Only where the frames are drawn (the PICA thread, when it's on): it reads the layout then.
     void MoveScreens(const Screens& screens) {
         Layout::FramebufferLayout layout{};
         layout.width = std::max(screens.width, 1U);
@@ -192,6 +191,7 @@ public:
     }
 
     void PollEvents() override;
+    void OnFrameEnd() override;
 
     std::unique_ptr<Frontend::GraphicsContext> CreateSharedContext() const override {
         return std::make_unique<Frontend::GraphicsContext>();
@@ -204,12 +204,6 @@ public:
 
     void Execute(const Frontend::KeyboardConfig& config_) override {
         SoftwareKeyboard::Execute(config_);
-        // For replays on a PC: answers at once with this text, so the game sees the same moment
-        // in every run.
-        if (const char* text = std::getenv("HONEYBEE_SWKBD_TEXT"); text && *text) {
-            Answer(text, true);
-            return;
-        }
         listener.OnKeyboard({config.hint_text, config.max_text_length,
                              config.button_config == Frontend::ButtonConfig::Dual ||
                                  config.button_config == Frontend::ButtonConfig::Triple});
@@ -362,13 +356,18 @@ void ForgetNumbers() {
 
 // ---------------------------------------------------------------------------------------------
 
-/// Called once per frame.
+/// Called once per frame, where it's presented: the screens move between pictures.
 void Window::PollEvents() {
     std::scoped_lock lock{g_objects_mutex};
     if (g_new_screens) {
         MoveScreens(*g_new_screens);
         g_new_screens.reset();
     }
+}
+
+/// Called once per frame on the emulation thread, which the numbers are read on.
+void Window::OnFrameEnd() {
+    std::scoped_lock lock{g_objects_mutex};
     UpdateNumbers();
 }
 
@@ -440,6 +439,7 @@ GameScreens GetScreensWithElements() {
 std::string ReadScreen(std::size_t index) {
     using Format = Pica::PixelFormat;
     auto& gpu = Core::System::GetInstance().GPU();
+    gpu.WaitForPicaThread(); // the shown buffer as the work sent so far leaves it
     const auto& config = gpu.PicaCore().regs.framebuffer_config[index];
     const PAddr address = config.second_fb_active ? config.address_left2 : config.address_left1;
     // The screens are on their side.
@@ -533,14 +533,27 @@ void ApplySettings(const Options& options) {
     auto& values = Settings::values;
     values.use_cpu_jit = options.use_jit;
     values.use_shader_jit = options.use_jit;
+#ifdef ENABLE_METAL
+    values.graphics_api = Settings::GraphicsAPI::Metal;
+#else
     values.graphics_api = Settings::GraphicsAPI::Vulkan;
+#endif
+#ifdef __APPLE__
+    // Run at the screen's 60 Hz rather than the 3DS's 59.83 Hz, 0.3% faster, which audio stretching
+    // absorbs. At two slightly different rates, one picture every ~6 s stayed up for two refreshes.
+    // A hair above 60 Hz, so that the screen holds the game back rather than the game falling
+    // behind.
+    constexpr double screen_hz = 60.005;
+    values.frame_limit = 100.0 * screen_hz * static_cast<double>(VideoCore::FRAME_TICKS) /
+                         static_cast<double>(BASE_CLOCK_RATE_ARM11);
+#endif
     values.resolution_factor = options.resolution;
     // Phones can't show the 3DS's 3D, so games only draw one picture.
     values.render_3d = Settings::StereoRenderOption::Off;
     values.factor_3d = 0;
     // Nothing shows the right eye, but some games draw it anyway, which doubles the top screen's
-    // cost. HONEYBEE_RIGHT_EYE=1 draws it again, to compare on a PC.
-    values.disable_right_eye_render = std::getenv("HONEYBEE_RIGHT_EYE") == nullptr;
+    // cost.
+    values.disable_right_eye_render = true;
     values.instant_debug_log = true; // A crash shouldn't take the last lines with it.
 
     auto& input = values.current_input_profile;
@@ -664,21 +677,11 @@ std::string Run(const Options& options, Listener& listener) {
     }
     system.RegisterSoftwareKeyboard(g_keyboard);
 
-    // For tests on a PC: plays recorded input, which also fixes the clock, so runs can be compared.
-    const char* movie = std::getenv("HONEYBEE_MOVIE");
-    if (movie && *movie) {
-        // A movie plays on the kind of 3DS it was recorded on: HONEYBEE_MOVIE_NEW3DS=1 for a New 3DS.
-        const char* new_3ds = std::getenv("HONEYBEE_MOVIE_NEW3DS");
-        Settings::values.is_new_3ds = new_3ds && std::string_view{new_3ds} == "1";
-        system.Movie().PrepareForPlayback(movie);
-    }
     if (const auto status = system.Load(*g_window, options.path);
         status != Core::System::ResultStatus::Success) {
         return Describe(status);
     }
-    if (movie && *movie) {
-        system.Movie().StartPlayback(movie);
-    }
+    GiveMiiToSystem();
 
     // Shaders first, then the game's code, and only then does it run.
     system.StartBootCompile();
@@ -695,6 +698,7 @@ std::string Run(const Options& options, Listener& listener) {
     system.WaitBootCompile(g_stop, [&listener, code](std::size_t percent) {
         listener.OnProgress(code, percent, 100);
     });
+    system.GPU().Renderer().Rasterizer()->FinishStartupWork(g_stop);
 
     if (g_stop) {
         return {};
@@ -775,8 +779,9 @@ std::string Run(const Options& options, Listener& listener) {
             }
             if (g_pause_wanted && !g_stop) {
                 lock.unlock();
+                auto& renderer = system.GPU().Renderer(); // waits for the frame being shown
                 g_window->PollEvents();
-                system.GPU().Renderer().SwapBuffers();
+                renderer.SwapBuffers();
             }
             continue;
         }

@@ -7,6 +7,9 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 #include <boost/serialization/array.hpp>
 #include <boost/serialization/vector.hpp>
 #include "common/common_types.h"
@@ -659,6 +662,28 @@ public:
      *               marked as cached or uncached.
      */
     void RasterizerMarkRegionCached(PAddr start, u32 size, bool cached);
+
+    /// GPU work that hasn't run yet may read or write these pages: until ReleaseGpuHolds, every
+    /// access to them goes through RasterizerFlushVirtualRegion, which asks GPU::CpuAccess.
+    void HoldForGpu(PAddr start, u32 size);
+    void ReleaseGpuHolds();
+    bool IsGpuHeld(PAddr paddr) const;
+    /// Whether the rasterizer cache holds this page (as last applied on this thread).
+    bool IsCachedForRasterizer(PAddr paddr);
+
+    /// Page marks made on this thread (the PICA thread) are kept until ApplyDeferredMarks.
+    void SetGpuThread(std::thread::id id);
+    void ApplyDeferredMarks();
+
+    /// Copies of game memory a draw reads instead of the memory itself (vertex and index data
+    /// copied when the draw was sent), for the calling thread; nullptr to read memory again.
+    struct GpuReadCopy {
+        PAddr start;
+        u32 size;
+        const u8* data;
+    };
+    using GpuReadOverlay = std::vector<GpuReadCopy>;
+    static void SetGpuReadOverlay(const GpuReadOverlay* overlay);
 
     /// For a rasterizer-accessible PAddr, gets a list of all possible VAddr
     std::vector<VAddr> PhysicalToVirtualAddressForRasterizer(PAddr addr);

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   iphone:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     defaults:
       run:
@@ -79,7 +79,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_SYSTEM_NAME=iOS
           -DCMAKE_OSX_ARCHITECTURES=arm64
-          -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0
           -DCMAKE_C_FLAGS=-DIOS
           -DCMAKE_CXX_FLAGS=-DIOS
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
@@ -111,10 +111,15 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: app-${{ github.run_id }}
 
+      # Ahead of time, so that the app doesn't compile them at its first start.
+      - name: Metal libraries
+        run: bash tools/metal-libraries/build.sh "$RUNNER_TEMP/metal"
+
       - name: Package
         run: |
           mkdir -p out/Payload
           cp -R "$(find build/bin -name Honeybee.app -maxdepth 3 | head -1)" out/Payload/
+          cp -R "$RUNNER_TEMP/metal" out/Payload/Honeybee.app/metal
           plutil -lint out/Payload/Honeybee.app/Info.plist
           codesign --force --sign - out/Payload/Honeybee.app
           ls -la out/Payload/Honeybee.app

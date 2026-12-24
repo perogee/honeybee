@@ -2,7 +2,6 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
-#include <cstdlib>
 #include <unordered_map>
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -103,13 +102,6 @@ void QtKeyboard::Execute(const Frontend::KeyboardConfig& config) {
     SoftwareKeyboard::Execute(config);
     if (this->config.button_config != Frontend::ButtonConfig::None) {
         ok_id = static_cast<u8>(this->config.button_config);
-    }
-    // Unattended movie replays: answer with this text instead of asking. The dialog blocks
-    // emulation while it is open, so the game can't tell the difference.
-    if (const char* answer = std::getenv("HONEYBEE_SWKBD_TEXT"); answer && *answer) {
-        LOG_INFO(Frontend, "SWKBD answered with HONEYBEE_SWKBD_TEXT: {}", answer);
-        Finalize(answer, ok_id);
-        return;
     }
     QMetaObject::invokeMethod(this, "OpenInputDialog", Qt::BlockingQueuedConnection);
     Finalize(result_text, result_button);

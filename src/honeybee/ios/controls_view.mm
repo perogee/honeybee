@@ -352,6 +352,7 @@ std::uintptr_t IdOf(UITouch* touch) {
     if (playing) {
         // This keeps itself alive until the game is paused or stops.
         _ticks = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+        _ticks.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60); // The games' rate
         [_ticks addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     }
     [self showCells];

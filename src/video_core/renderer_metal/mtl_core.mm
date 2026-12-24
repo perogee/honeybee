@@ -1,0 +1,374 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#include <algorithm>
+#include <chrono>
+#include <thread>
+#include "common/alignment.h"
+#include "common/assert.h"
+#include "common/logging/log.h"
+#include "video_core/perf_counters.h"
+#include "video_core/renderer_metal/mtl_common.h"
+
+namespace Metal {
+
+// Device -------------------------------------------------------------------------------------
+
+Device::Device() {
+    @autoreleasepool {
+        device = MTLCreateSystemDefaultDevice();
+        queue = [device newCommandQueueWithMaxCommandBufferCount:64];
+        queue.label = @"Honeybee";
+    }
+
+    using VideoCore::PixelFormat;
+    const auto set = [this](PixelFormat format, MTLPixelFormat native, bool conversion, u32 bytes) {
+        FormatTraits& traits = format_table[static_cast<std::size_t>(format)];
+        traits.native = native;
+        traits.needs_conversion = conversion;
+        traits.bytes_per_pixel = bytes;
+    };
+    // The same choices MoltenVK made for the Vulkan backend on these GPUs, so the texture codec
+    // works the same way: RGBA8 is flipped, RGB8 widened, the 16-bit formats kept as they are.
+    set(PixelFormat::RGBA8, MTLPixelFormatRGBA8Unorm, true, 4);
+    set(PixelFormat::RGB8, MTLPixelFormatRGBA8Unorm, true, 4);
+    set(PixelFormat::RGB5A1, MTLPixelFormatA1BGR5Unorm, false, 2);
+    set(PixelFormat::RGB565, MTLPixelFormatB5G6R5Unorm, false, 2);
+    set(PixelFormat::RGBA4, MTLPixelFormatABGR4Unorm, false, 2);
+    // The texture formats are decoded to RGBA8.
+    for (u32 format = static_cast<u32>(PixelFormat::IA8);
+         format <= static_cast<u32>(PixelFormat::ETC1A4); ++format) {
+        set(static_cast<PixelFormat>(format), MTLPixelFormatRGBA8Unorm, false, 4);
+    }
+    set(PixelFormat::D16, MTLPixelFormatDepth16Unorm, false, 2);
+    set(PixelFormat::D24, MTLPixelFormatDepth32Float, true, 4);
+    set(PixelFormat::D24S8, MTLPixelFormatDepth32Float_Stencil8, true, 4);
+    for (const PixelFormat format : {PixelFormat::D16, PixelFormat::D24, PixelFormat::D24S8}) {
+        format_table[static_cast<std::size_t>(format)].is_depth = true;
+    }
+    format_table[static_cast<std::size_t>(PixelFormat::D24S8)].has_stencil = true;
+
+    using VideoCore::CustomPixelFormat;
+    const auto set_custom = [this](CustomPixelFormat format, MTLPixelFormat native) {
+        FormatTraits& traits = custom_table[static_cast<std::size_t>(format)];
+        traits.native = native;
+        traits.bytes_per_pixel = 4;
+    };
+    set_custom(CustomPixelFormat::RGBA8, MTLPixelFormatRGBA8Unorm);
+    set_custom(CustomPixelFormat::ASTC4, MTLPixelFormatASTC_4x4_LDR);
+    set_custom(CustomPixelFormat::ASTC6, MTLPixelFormatASTC_6x6_LDR);
+    set_custom(CustomPixelFormat::ASTC8, MTLPixelFormatASTC_8x8_LDR);
+    if ([device supportsBCTextureCompression]) {
+        set_custom(CustomPixelFormat::BC1, MTLPixelFormatBC1_RGBA);
+        set_custom(CustomPixelFormat::BC3, MTLPixelFormatBC3_RGBA);
+        set_custom(CustomPixelFormat::BC5, MTLPixelFormatBC5_RGUnorm);
+        set_custom(CustomPixelFormat::BC7, MTLPixelFormatBC7_RGBAUnorm);
+    }
+}
+
+Device::~Device() = default;
+
+const FormatTraits& Device::GetTraits(VideoCore::PixelFormat format) const {
+    const auto index = static_cast<std::size_t>(format);
+    return index < format_table.size() ? format_table[index] : null_traits;
+}
+
+const FormatTraits& Device::GetTraits(VideoCore::CustomPixelFormat format) const {
+    const auto index = static_cast<std::size_t>(format);
+    return index < custom_table.size() ? custom_table[index] : null_traits;
+}
+
+// Scheduler ----------------------------------------------------------------------------------
+
+Scheduler::Scheduler(Device& device_) : device{device_} {}
+
+Scheduler::~Scheduler() {
+    Finish();
+}
+
+id<MTLCommandBuffer> Scheduler::CommandBuffer() {
+    if (!command_buffer) {
+        @autoreleasepool {
+            command_buffer = [device.Queue() commandBuffer];
+            const u64 tick = current_tick;
+            std::atomic<u64>* const done = &gpu_tick;
+            [command_buffer addCompletedHandler:^(id<MTLCommandBuffer> buffer) {
+              // Command buffers on one queue finish in order.
+              u64 known = done->load(std::memory_order_relaxed);
+              while (known < tick &&
+                     !done->compare_exchange_weak(known, tick, std::memory_order_release)) {
+              }
+              // Command buffers can overlap on the GPU: only time not counted yet (as Vulkan).
+              // Handlers of one queue run in order, on one thread at a time.
+              static double last_end = 0.0;
+              const double start = std::max(buffer.GPUStartTime, last_end);
+              if (buffer.GPUEndTime > start) {
+                  VideoCore::Bump(VideoCore::g_perf_counters.gpu_us,
+                                  static_cast<u64>((buffer.GPUEndTime - start) * 1e6));
+                  last_end = buffer.GPUEndTime;
+              }
+              if (buffer.status == MTLCommandBufferStatusError) {
+                  LOG_ERROR(Render, "Metal: GPU work failed: {}",
+                            buffer.error.localizedDescription.UTF8String);
+              }
+            }];
+        }
+    }
+    return command_buffer;
+}
+
+void Scheduler::EndEncoding() {
+    if (render_encoder) {
+        if (on_end_render) {
+            on_end_render();
+        }
+        [render_encoder endEncoding];
+        render_encoder = nil;
+    }
+    if (blit_encoder) {
+        [blit_encoder endEncoding];
+        blit_encoder = nil;
+    }
+    if (compute_encoder) {
+        [compute_encoder endEncoding];
+        compute_encoder = nil;
+    }
+}
+
+void Scheduler::ClearLater(const Clear& clear) {
+    MarkWritten(clear.texture);
+    if (clear.whole) {
+        // What was to be cleared before is cleared again.
+        std::erase_if(pending_clears,
+                      [&](const Clear& other) { return other.texture == clear.texture; });
+    }
+    pending_clears.push_back(clear);
+}
+
+std::vector<Scheduler::Clear> Scheduler::EncodePendingClears(MTLRenderPassDescriptor* except) {
+    std::vector<Clear> in_pass;
+    if (pending_clears.empty()) {
+        return in_pass;
+    }
+    const auto attached = [except](const Clear& clear) {
+        if (!except) {
+            return false;
+        }
+        MTLRenderPassAttachmentDescriptor* attachment =
+            clear.depth ? static_cast<MTLRenderPassAttachmentDescriptor*>(except.depthAttachment)
+                        : except.colorAttachments[0];
+        return attachment.texture == clear.texture && attachment.level == 0 &&
+               attachment.slice == 0;
+    };
+    std::vector<Clear> clears;
+    clears.swap(pending_clears);
+    for (const Clear& clear : clears) {
+        if (attached(clear) && !clear.whole) {
+            in_pass.push_back(clear); // Drawn as the pass begins
+            continue;
+        }
+        if (attached(clear)) {
+            // The pass clears it as it starts, unless it overwrites it all anyway.
+            if (clear.depth) {
+                if (except.depthAttachment.loadAction == MTLLoadActionLoad) {
+                    except.depthAttachment.loadAction = MTLLoadActionClear;
+                    except.depthAttachment.clearDepth = clear.depth_value;
+                }
+                if (clear.stencil && except.stencilAttachment.texture == clear.texture &&
+                    except.stencilAttachment.loadAction == MTLLoadActionLoad) {
+                    except.stencilAttachment.loadAction = MTLLoadActionClear;
+                    except.stencilAttachment.clearStencil = clear.stencil_value;
+                }
+            } else if (except.colorAttachments[0].loadAction == MTLLoadActionLoad) {
+                except.colorAttachments[0].loadAction = MTLLoadActionClear;
+                except.colorAttachments[0].clearColor = clear.color;
+            }
+            continue;
+        }
+        @autoreleasepool {
+            // A pass of its own: all of it cleared as the load action, part of it drawn.
+            const MTLLoadAction load = clear.whole ? MTLLoadActionClear : MTLLoadActionLoad;
+            MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            if (clear.depth) {
+                pass.depthAttachment.texture = clear.texture;
+                pass.depthAttachment.loadAction = load;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+                pass.depthAttachment.clearDepth = clear.depth_value;
+                if (clear.stencil) {
+                    pass.stencilAttachment.texture = clear.texture;
+                    pass.stencilAttachment.loadAction = load;
+                    pass.stencilAttachment.storeAction = MTLStoreActionStore;
+                    pass.stencilAttachment.clearStencil = clear.stencil_value;
+                }
+            } else {
+                pass.colorAttachments[0].texture = clear.texture;
+                pass.colorAttachments[0].loadAction = load;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                pass.colorAttachments[0].clearColor = clear.color;
+            }
+            MarkWritten(clear.texture);
+            id<MTLRenderCommandEncoder> encoder =
+                [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
+            if (!clear.whole && clear_drawer) {
+                clear_drawer(encoder, pass, clear);
+            }
+            [encoder endEncoding];
+        }
+    }
+    return in_pass;
+}
+
+id<MTLBlitCommandEncoder> Scheduler::BlitEncoder() {
+    if (!blit_encoder) {
+        EndEncoding();
+        EncodePendingClears();
+        @autoreleasepool {
+            blit_encoder = [CommandBuffer() blitCommandEncoder];
+        }
+    }
+    return blit_encoder;
+}
+
+id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder() {
+    if (!compute_encoder) {
+        EndEncoding();
+        EncodePendingClears();
+        @autoreleasepool {
+            compute_encoder = [CommandBuffer() computeCommandEncoder];
+        }
+    }
+    return compute_encoder;
+}
+
+id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass) {
+    VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
+    EndEncoding();
+    for (u32 i = 0; i < 4; ++i) {
+        MarkWritten(pass.colorAttachments[i].texture);
+    }
+    MarkWritten(pass.depthAttachment.texture);
+    MarkWritten(pass.stencilAttachment.texture);
+    const std::vector<Clear> in_pass = EncodePendingClears(pass);
+    @autoreleasepool {
+        render_encoder = [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
+    }
+    for (const Clear& clear : in_pass) {
+        if (clear_drawer) {
+            clear_drawer(render_encoder, pass, clear);
+        }
+    }
+    return render_encoder;
+}
+
+void Scheduler::Flush() {
+    EndEncoding();
+    EncodePendingClears();
+    if (!command_buffer) {
+        // Nothing recorded: the tick is done as soon as everything before it is.
+        CommandBuffer();
+    }
+    @autoreleasepool {
+        for (const auto& callback : on_submit) {
+            callback(command_buffer);
+        }
+        [command_buffer commit];
+    }
+    last_committed = command_buffer;
+    command_buffer = nil;
+    ++current_tick;
+}
+
+void Scheduler::Finish() {
+    Flush();
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
+    @autoreleasepool {
+        [last_committed waitUntilCompleted];
+    }
+}
+
+void Scheduler::Wait(u64 tick) {
+    if (IsFree(tick)) {
+        return;
+    }
+    if (tick >= current_tick) {
+        Flush();
+    }
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
+    // Ends with the last buffer handed over, which is at least this one.
+    while (!IsFree(tick)) {
+        @autoreleasepool {
+            [last_committed waitUntilCompleted];
+        }
+        if (!IsFree(tick)) {
+            std::this_thread::yield();
+        }
+    }
+}
+
+void Scheduler::WaitWhile(u64 tick, const std::function<void()>& meanwhile) {
+    if (IsFree(tick)) {
+        return;
+    }
+    if (tick >= current_tick) {
+        Flush();
+    }
+    VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.vk_wait_us};
+    while (!IsFree(tick)) {
+        meanwhile();
+        std::this_thread::sleep_for(std::chrono::microseconds{500});
+    }
+}
+
+// StreamBuffer -------------------------------------------------------------------------------
+
+StreamBuffer::StreamBuffer(Device& device, Scheduler& scheduler_, u32 size, std::string_view label)
+    : scheduler{scheduler_}, total_size{size}, region_size{size / NumRegions} {
+    @autoreleasepool {
+        buffer = [device.Get() newBufferWithLength:size options:MTLResourceStorageModeShared];
+        buffer.label = [NSString stringWithUTF8String:std::string{label}.c_str()];
+        data = static_cast<u8*>(buffer.contents);
+    }
+}
+
+StreamBuffer::~StreamBuffer() = default;
+
+StreamBuffer::Mapping StreamBuffer::Map(u32 size, u32 alignment) {
+    ASSERT_MSG(size <= total_size, "Stream buffer request too big");
+    u32 offset = alignment > 1 ? Common::AlignUp(cursor, alignment) : cursor;
+    bool invalidate = false;
+    if (offset + size > total_size) {
+        offset = 0;
+        invalidate = true;
+        ++lap;
+    }
+    // Waits for the GPU to be done with what it read from these regions in the last lap.
+    const u32 first = offset / region_size;
+    const u32 last = std::min((offset + std::max(size, 1U) - 1) / region_size, NumRegions - 1);
+    for (u32 region = first; region <= last; ++region) {
+        if (region_laps[region] != lap) {
+            if (region_ticks[region] != 0 && !scheduler.IsFree(region_ticks[region])) {
+                scheduler.Wait(region_ticks[region]);
+            }
+            region_laps[region] = lap;
+        }
+    }
+    cursor = offset;
+    mapped_offset = offset;
+    return {data + offset, offset, invalidate};
+}
+
+void StreamBuffer::Commit(u32 size) {
+    if (size == 0) {
+        return;
+    }
+    const u32 first = mapped_offset / region_size;
+    const u32 last = std::min((mapped_offset + size - 1) / region_size, NumRegions - 1);
+    const u64 tick = scheduler.CurrentTick();
+    for (u32 region = first; region <= last; ++region) {
+        region_ticks[region] = tick;
+    }
+    cursor = mapped_offset + size;
+}
+
+} // namespace Metal

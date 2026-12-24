@@ -34,7 +34,7 @@ app = {
             "localizedDescription": notes,
             "downloadURL": url,
             "size": size,
-            "minOSVersion": "14.0",
+            "minOSVersion": "27.0",
         }
     ],
     "appPermissions": {"entitlements": [], "privacy": {}},
