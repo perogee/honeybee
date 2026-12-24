@@ -123,7 +123,7 @@ constexpr std::array<std::array<std::uint8_t, 3>, 12> FavoriteColors{{{210, 30, 
                                                                       {24, 24, 20}}};
 
 using Rgb = std::array<float, 3>;
-constexpr Rgb WrinkleColor{0.55f, 0.42f, 0.35f};
+constexpr Rgb WrinkleColor{0, 0, 0};
 
 template <std::size_t N>
 std::array<std::uint8_t, 3> Pick(const std::array<std::array<std::uint8_t, 3>, N>& colors,
