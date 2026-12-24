@@ -13,6 +13,7 @@
 #import "honeybee/ios/mii_maker.h"
 #include "honeybee/mii_head.h"
 #include "honeybee/mii_parts.h"
+#include "honeybee/session.h"
 
 using Honeybee::MiiLook;
 using Honeybee::MiiPart;
