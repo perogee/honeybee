@@ -16,6 +16,7 @@ namespace Honeybee::MiiParts {
 
 enum class ShapeKind {
     Beard = 0,
+    HairExtra = 1, ///< Hair ties, ribbons and what else goes in or on the hair
     FaceLine = 2,
     Forehead = 3,
     Glasses = 4,
@@ -26,6 +27,7 @@ enum class ShapeKind {
 };
 
 enum class PictureKind {
+    HairExtra = 9, ///< By hair style
     Eye = 10,
     Eyebrow = 11,
     Beard = 12,
@@ -49,7 +51,8 @@ struct Shape {
 };
 
 /// A part's picture, top row first. Each byte of `pixels` is one channel, coverage last:
-/// four for color pictures, two for light and coverage (glasses), else one. The picture is
+/// four for color pictures, two for light and coverage (glasses), else one, which
+/// is light for what goes in the hair. The picture is
 /// stored a power of two wide and high; only `used_width` by `used_height` from its top left is
 /// the part.
 struct Picture {

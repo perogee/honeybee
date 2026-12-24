@@ -15,8 +15,9 @@ namespace {
 
 constexpr u32 Magic = 0x05090014;
 constexpr int SectionCount = 20;
-// The offset table keeps flags in its top bits.
+// An offset's top bits: for an empty entry, the entry to use in its place, counted from 1
 constexpr u32 OffsetMask = 0x3FFFFF;
+constexpr int InsteadShift = 22;
 // Bytes in front of the shape: places of other parts in face lines, numbers about hair.
 constexpr std::size_t FaceLineHead = 36;
 constexpr std::size_t HairHead = 72;
@@ -62,12 +63,20 @@ Range Find(int section, int index) {
     const std::size_t start = Read32(4 + 4 * section);
     const std::size_t count = Read32(start) & 0xFFFF;
     const std::size_t table_end = start + 4 + 4 * (count + 1);
-    const std::size_t begin = table_end + (Read32(start + 4 + 4 * index) & OffsetMask);
-    const std::size_t end = table_end + (Read32(start + 8 + 4 * index) & OffsetMask);
-    if (end <= begin || end > g_data.size()) {
-        return {};
+    const auto range = [&](std::size_t entry) -> Range {
+        const std::size_t begin = table_end + (Read32(start + 4 + 4 * entry) & OffsetMask);
+        const std::size_t end = table_end + (Read32(start + 8 + 4 * entry) & OffsetMask);
+        if (end <= begin || end > g_data.size()) {
+            return {};
+        }
+        return {begin, end};
+    };
+    const Range own = range(index);
+    const u32 instead = Read32(start + 4 + 4 * index) >> InsteadShift;
+    if (own.end != 0 || instead == 0 || instead > count) {
+        return own;
     }
-    return {begin, end};
+    return range(instead - 1);
 }
 
 std::optional<Shape> ReadShape(std::size_t at, std::size_t end) {
@@ -78,8 +87,9 @@ std::optional<Shape> ReadShape(std::size_t at, std::size_t end) {
     const bool normals = Read16(at + 2) == count;
     const bool one_normal = Read16(at + 2) == 1 && count != 1;
     const bool uvs = Read16(at + 4) == count;
+    const bool one_uv = Read16(at + 4) == 1 && count != 1;
     const std::size_t stride = 3 + (normals ? 3 : 0) + (uvs ? 2 : 0);
-    std::size_t p = at + 8 + count * stride * 2 + (one_normal ? 6 : 0);
+    std::size_t p = at + 8 + count * stride * 2 + (one_normal ? 6 : 0) + (one_uv ? 4 : 0);
     if (count == 0 || p + 4 > end) {
         return std::nullopt;
     }
@@ -117,6 +127,11 @@ std::optional<Shape> ReadShape(std::size_t at, std::size_t end) {
             return std::nullopt;
         }
         shape.triangles.push_back(index);
+    }
+    if (one_normal) {
+        // Flat shapes have one for all, after the positions.
+        const Vec3 n{next() / 256, next() / 256, next() / 256};
+        shape.normals.assign(count, n);
     }
     return shape;
 }
@@ -214,8 +229,8 @@ std::optional<Picture> GetPicture(PictureKind kind, int index) {
     };
     picture.width = padded(picture.used_width);
     picture.height = padded(picture.used_height);
-    // 2: 4-bit coverage, 4: 4-bit light and 4-bit coverage, 10: four 4-bit channels
-    const int bits = format == 2 ? 4 : format == 4 ? 8 : format == 10 ? 16 : 0;
+    // 0: 4-bit light, 2: 4-bit coverage, 4: 4-bit light and 4-bit coverage, 10: four 4-bit channels
+    const int bits = format == 0 || format == 2 ? 4 : format == 4 ? 8 : format == 10 ? 16 : 0;
     const std::size_t pixel_count = static_cast<std::size_t>(picture.width) * picture.height;
     if (bits == 0 || range.begin + 8 + pixel_count * bits / 8 > range.end) {
         return std::nullopt;

@@ -27,10 +27,6 @@ UIColor* Honey() {
     return [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
 }
 
-constexpr int FavoriteColors[][3] = {{210, 30, 20}, {255, 110, 25}, {255, 216, 32}, {120, 210, 32},
-                                     {0, 120, 48},  {10, 72, 180},  {60, 170, 222}, {245, 90, 125},
-                                     {115, 40, 173}, {72, 56, 24},  {224, 224, 224}, {24, 24, 20}};
-
 /// How many colors a setting chooses from
 int ColorCount(int MiiLook::*value) {
     if (value == &MiiLook::skin_color || value == &MiiLook::eye_color ||
@@ -49,9 +45,7 @@ int ColorCount(int MiiLook::*value) {
 UIColor* ColorOf(int MiiLook::*value, int index) {
     std::array<std::uint8_t, 3> rgb;
     if (value == &MiiLook::favorite_color) {
-        const int* const c = FavoriteColors[std::clamp(index, 0, 11)];
-        rgb = {static_cast<std::uint8_t>(c[0]), static_cast<std::uint8_t>(c[1]),
-               static_cast<std::uint8_t>(c[2])};
+        rgb = Honeybee::MiiFavoriteColor(index);
     } else if (value == &MiiLook::skin_color) {
         rgb = Honeybee::MiiSkinColor(index);
     } else if (value == &MiiLook::eye_color) {
@@ -81,23 +75,21 @@ UIImage* ImageOf(const Honeybee::MiiImage& image) {
     return result;
 }
 
-// Mii Maker's light, measured from its pictures: a soft light from the upper left, a gray shine
-// added on top, and a little light around the edges. The color is the part's own.
-NSString* const Shading = @"#pragma arguments\n"
-                           "float3 ambient;\n"
-                           "float3 diffuse;\n"
-                           "float3 shine;\n"
-                           "float shine_power;\n"
-                           "float3 rim;\n"
-                           "#pragma body\n"
-                           "float3 n = normalize(_surface.normal);\n"
-                           "float3 l = normalize(float3(-0.55, 0.2, 0.81));\n"
-                           "float3 h = normalize(l + float3(0.0, 0.0, 1.0));\n"
-                           "float3 base = _surface.diffuse.rgb;\n"
-                           "float3 c = base * (ambient + diffuse * max(dot(n, l), 0.0)) +\n"
-                           "    shine * pow(max(dot(n, h), 0.0), shine_power) +\n"
-                           "    rim * pow(1.0 - saturate(n.z), 2.0);\n"
-                           "_output.color = float4(c, 1.0);\n";
+// MiiLight, on the part's own color. The color has its coverage multiplied in already.
+NSString* Shading() {
+    using Light = Honeybee::MiiLight;
+    static NSString* const shading = [NSString
+        stringWithFormat:@"float3 n = normalize(_surface.normal);\n"
+                          "float3 from = normalize(float3(%f, %f, %f));\n"
+                          "float facing = max(dot(n, from), 0.0);\n"
+                          "float3 h = normalize(from + float3(0.0, 0.0, 1.0));\n"
+                          "float gray = %f + %f * facing + %f * pow(max(dot(n, h), 0.0), %f);\n"
+                          "_output.color.rgb = min(_output.color.rgb * (%f + %f * facing) +\n"
+                          "    _output.color.a * gray, float3(_output.color.a));\n",
+                         Light::from[0], Light::from[1], Light::from[2], Light::glow, Light::soft,
+                         Light::shine, Light::shine_power, Light::ambient, Light::diffuse];
+    return shading;
+}
 
 SCNVector3 Vector(float x, float y, float z) {
     return SCNVector3Make(x, y, z);
@@ -158,25 +150,8 @@ SCNNode* NodeOf(const Honeybee::MiiMesh& mesh, const std::vector<Honeybee::MiiIm
                                                          blue:mesh.color[2]
                                                         alpha:1];
         }
-        material.shaderModifiers = @{SCNShaderModifierEntryPointFragment : Shading};
-        const bool hair = mesh.look == Honeybee::MiiMesh::Look::Hair;
-        const auto set = [&](NSString* key, float x, float y, float z) {
-            [material setValue:[NSValue valueWithSCNVector3:Vector(x, y, z)] forKey:key];
-        };
-        if (hair) {
-            set(@"ambient", 0.86f, 0.86f, 0.75f);
-            set(@"diffuse", 0.09f, 0.28f, 0.36f);
-            set(@"shine", 0.31f, 0.28f, 0.29f);
-            [material setValue:@16.0f forKey:@"shine_power"];
-            set(@"rim", 0.055f, 0.047f, 0.043f);
-        } else {
-            set(@"ambient", 0.925f, 0.913f, 0.89f);
-            set(@"diffuse", 0.083f, 0.067f, 0.058f);
-            set(@"shine", 0.26f, 0.26f, 0.26f);
-            [material setValue:@8.0f forKey:@"shine_power"];
-            set(@"rim", 0.016f, 0.016f, 0.063f);
-        }
     }
+    material.shaderModifiers = @{SCNShaderModifierEntryPointFragment : Shading()};
     geometry.materials = @[ material ];
     return node;
 }
