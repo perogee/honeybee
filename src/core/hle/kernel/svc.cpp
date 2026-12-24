@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <fmt/format.h>
 #include "common/archives.h"
 #include "common/logging/log.h"
@@ -2454,6 +2456,19 @@ void SVC::CallSVC(u32 immediate) {
                      "Running threads from exiting processes is unimplemented");
 
     const FunctionDef* info = GetSVCInfo(immediate);
+    // For tests: HONEYBEE_SVC_TRACE=<file> writes down every SVC. Nectar has to match the JIT, so
+    // comparing two of these shows where they part ways.
+    static std::FILE* svc_trace = [] {
+        const char* path = std::getenv("HONEYBEE_SVC_TRACE");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    if (svc_trace) {
+        auto& core = system.GetRunningCore();
+        std::fprintf(svc_trace, "%llu c%u %02X pc %08X lr %08X r0 %08X r1 %08X r2 %08X r3 %08X\n",
+                     static_cast<unsigned long long>(system.CoreTiming().GetGlobalTicks()),
+                     core.GetID(), immediate, core.GetPC(), core.GetReg(14), core.GetReg(0),
+                     core.GetReg(1), core.GetReg(2), core.GetReg(3));
+    }
     LOG_TRACE(Kernel_SVC, "calling {}", info->name);
     if (info) {
         if (info->func) {

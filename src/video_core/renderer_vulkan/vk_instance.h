@@ -156,7 +156,22 @@ public:
      * reported. Only looked for when the ubershader needs it to do its own blending.
      */
     bool IsAttachmentFetchSupported() const {
+        return attachment_fetch || emulate_ios;
+    }
+
+    /// Returns true when render passes and pipelines need the rasterization order flags for that.
+    bool UsesRasterizationOrderAccess() const {
         return attachment_fetch;
+    }
+
+    /**
+     * Testing on a PC (HONEYBEE_EMULATE_IOS=1): hides what MoltenVK doesn't have. Attachment reads
+     * then need a barrier before every draw that reads the pixels below it. Triangles that overlap
+     * within such a draw can blend wrong here, and their shared edges can sparkle, unless
+     * HONEYBEE_ORDERED_PIXELS=1 splits the draws.
+     */
+    bool IsEmulatingIOS() const {
+        return emulate_ios;
     }
 
     /**
@@ -165,6 +180,11 @@ public:
      */
     bool UsesWholeRenderAreas() const {
         return whole_render_areas;
+    }
+
+    /// Returns true when draws that leave depth alone may keep the depth buffer of the pass.
+    bool KeepsDepthInPasses() const {
+        return !split_passes;
     }
 
     /// Returns true when VK_EXT_graphics_pipeline_library with fast linking is available.
@@ -383,6 +403,7 @@ protected:
     bool extended_dynamic_state{};
     bool dynamic_blend{};
     bool attachment_fetch{};
+    bool emulate_ios{};
     bool graphics_pipeline_library{};
     bool custom_border_color{};
     bool index_type_uint8{};
@@ -393,6 +414,7 @@ protected:
     bool fragment_shader_barycentric{};
     bool no_per_vertex_inputs{};
     bool whole_render_areas{};
+    bool split_passes{};
     bool shader_stencil_export{};
     bool external_memory_host{};
     u64 min_imported_host_pointer_alignment{};

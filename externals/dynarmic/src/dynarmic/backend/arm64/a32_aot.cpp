@@ -34,6 +34,12 @@ std::uint64_t Jit::LocationFor(std::uint32_t, bool) const {
     return 0;
 }
 
+std::vector<DiscoveredBlock> Jit::DiscoverBlocks(const std::vector<std::uint64_t>&, std::size_t, const std::function<bool(std::uint64_t)>&) {
+    return {};
+}
+
+void Jit::SetCompileLog(std::vector<std::uint64_t>*) {}
+
 void Jit::SetMissCallback(MissCallback) {}
 
 std::unique_ptr<AotCompiler> Jit::CreateAotCompiler(std::size_t, TranslateCallbacks*) {

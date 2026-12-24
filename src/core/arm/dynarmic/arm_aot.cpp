@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 #include "common/arch.h"
@@ -251,10 +252,70 @@ private:
     const ProcessSnapshot& snapshot;
 };
 
+/**
+ * Serves instruction reads from the snapshot. Translation calls nothing else that touches the
+ * emulated system; the remaining callbacks are only reachable by running code, which this JIT
+ * never does.
+ */
+class SnapshotTranslator::Callbacks final : public Dynarmic::A32::UserCallbacks {
+public:
+    explicit Callbacks(const ProcessSnapshot& snapshot) : snapshot(snapshot) {}
+
+    std::optional<u32> MemoryReadCode(VAddr vaddr) override {
+        return snapshot.ReadCode32(vaddr);
+    }
+    u64 GetTicksForCode(bool is_thumb, VAddr, u32 instruction) override {
+        return Core::TicksForInstruction(is_thumb, instruction);
+    }
+
+    u8 MemoryRead8(VAddr) override {
+        return 0;
+    }
+    u16 MemoryRead16(VAddr) override {
+        return 0;
+    }
+    u32 MemoryRead32(VAddr) override {
+        return 0;
+    }
+    u64 MemoryRead64(VAddr) override {
+        return 0;
+    }
+    void MemoryWrite8(VAddr, u8) override {}
+    void MemoryWrite16(VAddr, u16) override {}
+    void MemoryWrite32(VAddr, u32) override {}
+    void MemoryWrite64(VAddr, u64) override {}
+    void InterpreterFallback(VAddr, std::size_t) override {}
+    void CallSVC(u32) override {}
+    void ExceptionRaised(VAddr, Dynarmic::A32::Exception) override {}
+    void AddTicks(u64) override {}
+    u64 GetTicksRemaining() override {
+        return 0;
+    }
+
+private:
+    const ProcessSnapshot& snapshot;
+};
+
+SnapshotTranslator::SnapshotTranslator(std::shared_ptr<const ProcessSnapshot> snapshot_, u32 cpsr,
+                                       u32 fpscr)
+    : snapshot(std::move(snapshot_)), callbacks(std::make_unique<Callbacks>(*snapshot)) {
+    Dynarmic::A32::UserConfig config;
+    config.callbacks = callbacks.get();
+    config.define_unpredictable_behaviour = true;
+    jit = std::make_unique<Dynarmic::A32::Jit>(config);
+    jit->SetCpsr(cpsr);
+    jit->SetFpscr(fpscr);
+}
+
+SnapshotTranslator::~SnapshotTranslator() = default;
+
 Compiler::Compiler(Dynarmic::A32::Jit& jit_, std::shared_ptr<const ProcessSnapshot> snapshot_,
                    std::size_t threads)
     : jit(jit_), snapshot(std::move(snapshot_)), code(std::make_unique<Code>(*snapshot)),
-      thread_count(threads) {
+      thread_count(threads), adopt_per_frame([] {
+          const char* count = std::getenv("HONEYBEE_AOT_ADOPT");
+          return count && *count ? static_cast<std::size_t>(std::atoll(count)) : std::size_t{128};
+      }()) {
     // Locations carry the CPU mode (endianness, FPSCR mode) in their upper half; the program
     // counter is the lower half.
     arm_location_base = jit.LocationFor(0, false);
@@ -287,7 +348,7 @@ void Compiler::Adopt() {
     const u64 frame = VideoCore::g_perf_counters.frames_presented.load(std::memory_order_relaxed);
     if (frame != budget_frame) {
         budget_frame = frame;
-        budget_left = AdoptPerFrame;
+        budget_left = adopt_per_frame;
     }
     if (budget_left != 0) {
         const std::size_t taken = jit.AdoptAotBlocks(budget_left);

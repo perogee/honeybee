@@ -103,6 +103,12 @@ private:
     /// Whether the current geometry program can run on the GPU (remembered for each program).
     const Pica::GeometryAnalysis& AnalyzeGeometryProgram();
 
+    /**
+     * Makes earlier draws visible to one that reads the pixels below it, where the GPU doesn't do
+     * that by itself (see Instance::IsEmulatingIOS).
+     */
+    void BarrierForFetch();
+
     /// Internal implementation for AccelerateDrawBatch
     bool AccelerateDrawBatchInternal(bool is_indexed);
 
@@ -149,6 +155,12 @@ private:
 
     VertexLayout software_layout;
     std::array<u32, 16> binding_offsets{};
+    bool fetch_barriers{}; ///< See Instance::IsEmulatingIOS
+    /**
+     * For picture checks with HONEYBEE_ORDERED_PIXELS=1: splits draws that read the pixels below
+     * them into triangles, as a PC's GPU doesn't order those reads within a draw. Slow.
+     */
+    bool split_draws{};
     u32 geometry_vertices{}; ///< While drawing for AccelerateGeometryDraw: what to draw
     std::unordered_map<u64, Pica::GeometryAnalysis> geometry_analyses;
     std::array<bool, 16> enable_attributes{};

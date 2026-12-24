@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdlib>
 #include <memory>
 #include <vector>
 #include <SPIRV/GlslangToSpv.h>
@@ -222,6 +223,20 @@ std::vector<u32> CompileGLSL(std::string_view code, vk::ShaderStageFlagBits stag
 }
 
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
+    // Benchmarking aid: HONEYBEE_SHADER_SALT=<n> raises the SPIR-V id bound by n, which
+    // is harmless but makes every module unique, so no driver-side shader cache can hit and each
+    // run measures truly cold compilation.
+    static const u32 salt = [] {
+        const char* value = std::getenv("HONEYBEE_SHADER_SALT");
+        return value && *value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 0U;
+    }();
+    std::vector<u32> salted;
+    if (salt != 0 && code.size() > 5) {
+        salted.assign(code.begin(), code.end());
+        salted[3] += salt;
+        code = salted;
+    }
+
     const vk::ShaderModuleCreateInfo shader_info = {
         .codeSize = code.size() * sizeof(u32),
         .pCode = code.data(),

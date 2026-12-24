@@ -36,6 +36,8 @@ add_library(honeybee_core STATIC EXCLUDE_FROM_ALL
     cheats/gateway_cheat.h
     core.cpp
     core.h
+    sampling_profiler.cpp
+    sampling_profiler.h
     core_timing.cpp
     core_timing.h
     dumping/backend.cpp

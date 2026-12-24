@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstdlib>
 #include <initializer_list>
 #include <iterator>
 #include <vector>
@@ -64,19 +65,26 @@ static_assert(std::size(trace_handlers) == FirstPiece + PieceCount, "Handler tab
 class Matcher {
 public:
     Matcher() {
+        const char* env = std::getenv("HONEYBEE_NECTAR_PIECES"); // Only use this many, best first.
+        const u32 limit = env ? static_cast<u32>(std::atoi(env)) : ~0u;
+        u32 count = 0;
         const auto add = [&](u32 index, std::initializer_list<Opcode> sequence) {
+            if (index >= limit) {
+                return;
+            }
             u32 node = 0;
             for (const Opcode opcode : sequence) {
                 node = Child(node, opcode, true);
             }
             piece_at[node] = static_cast<u16>(FirstPiece + index);
+            ++count;
         };
 #define O(name) Opcode::name
 #define PIECE(index, ...) add(index, {__VA_ARGS__});
 #include "core/arm/nectar/pieces/list.inc"
 #undef PIECE
 #undef O
-        LOG_INFO(Core_ARM11, "Nectar: {} pieces", PieceCount);
+        LOG_INFO(Core_ARM11, "Nectar: {} pieces", count);
     }
 
     /// The node after `node` and an instruction, or 0.

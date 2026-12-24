@@ -134,6 +134,11 @@ public:
     /// Hands the draw's blend state to the self-blending ubershader.
     void SetBlendState(const BlendingState& blending);
 
+    /// Whether the bound pipeline reads the pixels below it for the current draw.
+    bool ReadsDestination() const {
+        return bound_self_blend && blend_reads_destination;
+    }
+
     /**
      * Returns the ubershader configuration of the current fragment state when it changed since
      * the last call, or nullptr. The caller uploads it to the ubershader uniform binding.
@@ -323,6 +328,7 @@ private:
     bool use_ubershaders{};
     bool dynamic_blend{}; ///< Ubershader pipelines use dynamic blend state (EDS3)
     bool self_blend{};    ///< They blend in the shader instead (see UsesSelfBlending)
+    bool bound_self_blend{};
     bool blend_reads_destination{};
     s32 self_blend_state{};
     bool prewarm_done{}; ///< Later ubershader pipelines are reported as on-demand
@@ -334,6 +340,7 @@ private:
     std::unordered_set<u64> logged_shadow;    ///< FS configs already reported as using shadows
     /// Fast-linked ubershader pipelines for hardware vertex shaders (GPL). Null if unsupported.
     std::unique_ptr<PipelineLibraries> libraries;
+    bool force_ubershaders{}; ///< Debug: HONEYBEE_FORCE_UBERSHADER=1 uses it for every draw
     Shader uber_fragment_shader;
     Shader uber_fragment_shader_blend; ///< The self-blending one, for draws with a color buffer
     /// Cheaper ones for draws that don't need everything (see UberVariant).
@@ -347,11 +354,17 @@ private:
     std::vector<std::unique_ptr<GraphicsPipeline>> constant_prewarm_pipelines;
     VertexLayout prewarm_layout{};
     /**
+     * Debug variant without barycentric inputs, for the pipeline-library path
+     * (HONEYBEE_GPL_NO_BARYCENTRIC=1).
+     */
+    Shader uber_fragment_shader_no_bary;
+    /**
      * GPU vertex interpreter: draws whose vertex shader (or its pipeline) is still compiling
      * run their PICA program on it instead of going through the software vertex path.
      */
     Shader interp_vertex_shader;
     bool use_vs_interpreter{};
+    bool force_vs_interpreter{}; ///< HONEYBEE_FORCE_VS_INTERP=1: every possible draw (testing)
     StreamBuffer interp_buffer;
     /// Runs the vertex and geometry programs of geometry shader draws.
     Shader geometry_interp_shader;

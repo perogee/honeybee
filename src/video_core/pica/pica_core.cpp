@@ -2,6 +2,8 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <sstream>
 #include <thread>
@@ -74,6 +76,22 @@ union CommandHeader {
 };
 static_assert(sizeof(CommandHeader) == sizeof(u32), "CommandHeader has incorrect size!");
 
+// HONEYBEE_CMDLIST_DUMP=<file>: writes every command list processed as [u64 PICA draws so far]
+// [u32 address][u32 size][size bytes], for finding where two replays of a movie differ.
+static void DumpCmdList(PAddr list, const u8* head, u32 size) {
+    static std::FILE* file = [] {
+        const char* path = std::getenv("HONEYBEE_CMDLIST_DUMP");
+        return path && *path ? std::fopen(path, "wb") : nullptr;
+    }();
+    if (!file) {
+        return;
+    }
+    const u64 draws = VideoCore::g_perf_counters.pica_draws.load(std::memory_order_relaxed);
+    const u32 header[4] = {static_cast<u32>(draws), static_cast<u32>(draws >> 32), list, size};
+    std::fwrite(header, sizeof(header), 1, file);
+    std::fwrite(head, 1, size, file);
+}
+
 PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> debug_context_,
                    bool parse_only_)
     : parse_only{parse_only_}, element_finder{*this, memory_}, memory{memory_},
@@ -96,9 +114,15 @@ PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> 
 
     primitive_assembler.Reconfigure(PipelineRegs::TriangleTopology::List);
 
-    // Parallel software vertex shading.
-    const u32 num_workers =
-        parse_only ? 0 : std::max(std::thread::hardware_concurrency(), 2U) / 2 - 1;
+    // Parallel software vertex shading. HONEYBEE_SW_VS_THREADS overrides the worker count (0
+    // disables it) and HONEYBEE_SW_VS_MIN the smallest batch that is split across threads.
+    const auto env_u32 = [](const char* name, u32 fallback) {
+        const char* value = std::getenv(name);
+        return value && *value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : fallback;
+    };
+    const u32 default_workers = std::max(std::thread::hardware_concurrency(), 2U) / 2 - 1;
+    const u32 num_workers = parse_only ? 0 : env_u32("HONEYBEE_SW_VS_THREADS", default_workers);
+    vs_parallel_min_vertices = env_u32("HONEYBEE_SW_VS_MIN", 128);
     if (num_workers > 0) {
         vs_workers = std::make_unique<ParallelWorkers>(num_workers);
         LOG_INFO(HW_GPU, "Parallel software vertex shading with {} worker threads", num_workers);
@@ -323,6 +347,7 @@ void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
     list_copies.clear();
     if (head && !dry_run && VideoCore::PerfLogEnabled()) {
         VideoCore::Bump(VideoCore::g_perf_counters.cmdlist_hash, Common::ComputeHash64(head, size));
+        DumpCmdList(list, head, size);
     }
 
     bool stop_requested = false;
@@ -1378,7 +1403,7 @@ void PicaCore::LoadVertices(bool is_indexed) {
     ASSERT(!geometry_pipeline.NeedIndexInput() || is_indexed);
 
     if (vs_workers && !debug_context && !geometry_pipeline.NeedIndexInput() &&
-        pipeline.num_vertices >= MinParallelVertices) {
+        pipeline.num_vertices >= vs_parallel_min_vertices) {
         LoadVerticesParallel(loader, base_address, is_indexed, index_address_8, index_u16);
         return;
     }

@@ -56,6 +56,12 @@ public:
         return pass.render_pass ? pass.framebuffer : vk::Framebuffer{};
     }
 
+    /**
+     * Inside a render pass: makes the pixels drawn so far visible to attachment reads. Only for
+     * devices without rasterization order access (see Instance::IsEmulatingIOS).
+     */
+    static void AttachmentFetchBarrier(vk::CommandBuffer cmdbuf);
+
     /// Returns the renderpass associated with the color-depth format pair
     vk::RenderPass GetRenderpass(VideoCore::PixelFormat color, VideoCore::PixelFormat depth,
                                  bool is_clear);

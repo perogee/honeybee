@@ -264,8 +264,8 @@ void ForEachCounter(Func&& func) {
 }
 
 /**
- * Appends one CSV row per emulated frame (frame time plus counter deltas) to the frame log. No-op
- * without one (see RestartPerfLog).
+ * Appends one CSV row per emulated frame (frame time plus counter deltas) to the file named by the
+ * HONEYBEE_PERF_LOG environment variable. No-op when the variable is unset.
  * @param work_us Time spent emulating the frame, excluding frame limiting.
  */
 void LogFramePerf(u64 work_us);
@@ -273,7 +273,7 @@ void LogFramePerf(u64 work_us);
 /// Starts the frame log over in `path`. Only while no game runs.
 void RestartPerfLog(const std::string& path);
 
-/// True when the per-frame log is on; gates measurement-only work.
+/// True when the per-frame log is enabled (HONEYBEE_PERF_LOG set); gates measurement-only work.
 bool PerfLogEnabled();
 
 inline void Bump(std::atomic<u64>& counter, u64 amount = 1) {

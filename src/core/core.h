@@ -174,7 +174,8 @@ public:
 
     /**
      * Waits for the compile started by StartBootCompile, reporting progress in percent. Stops
-     * waiting when `stop` is set or after 15 seconds; what's left then compiles in the background while the game runs.
+     * waiting when `stop` is set or after HONEYBEE_AOT_BOOT_WAIT_MS (default 15000) milliseconds;
+     * what's left then compiles in the background while the game runs.
      */
     void WaitBootCompile(const std::atomic_bool& stop,
                          const std::function<void(std::size_t percent)>& progress);
