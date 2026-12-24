@@ -4,7 +4,6 @@
 
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <vector>
 #include "common/logging/log.h"
@@ -33,14 +32,6 @@ namespace VideoCore {
 
 PerfCounters g_perf_counters;
 
-bool PerfLogEnabled() {
-    static const bool enabled = [] {
-        const char* path = std::getenv("HONEYBEE_PERF_LOG");
-        return path && *path;
-    }();
-    return enabled;
-}
-
 namespace {
 
 // The frame log. Only the emulation thread touches it, and RestartPerfLog only while no game runs.
@@ -52,9 +43,7 @@ std::chrono::steady_clock::time_point g_perf_last_time;
 std::vector<u64> g_perf_last;
 
 std::FILE* OpenPerfLog() {
-    const char* env = std::getenv("HONEYBEE_PERF_LOG");
-    const std::string path = !g_perf_path.empty() ? g_perf_path : env ? env : "";
-    std::FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "w");
+    std::FILE* f = g_perf_path.empty() ? nullptr : std::fopen(g_perf_path.c_str(), "w");
     if (f) {
         std::fputs("frame,work_us,wall_us", f);
         ForEachCounter([f](const char* name, u64) { std::fprintf(f, ",%s", name); });
@@ -66,6 +55,10 @@ std::FILE* OpenPerfLog() {
 }
 
 } // Anonymous namespace
+
+bool PerfLogEnabled() {
+    return !g_perf_path.empty();
+}
 
 void RestartPerfLog(const std::string& path) {
     if (g_perf_file) {

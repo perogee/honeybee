@@ -32,7 +32,6 @@ struct Frame {
     vk::Semaphore render_ready;
     vk::Fence present_done;
     vk::CommandBuffer cmdbuf;
-    u64 handed_us = 0; ///< When the emulation handed it over, for HONEYBEE_PRESENT_LOG
 };
 
 class PresentWindow final {

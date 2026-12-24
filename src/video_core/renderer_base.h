@@ -6,7 +6,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <vector>
 #include "common/common_types.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/rasterizer_interface.h"
@@ -118,14 +117,6 @@ public:
     void RequestScreenshot(void* data, std::function<void(bool)> callback,
                            const Layout::FramebufferLayout& layout);
 
-    /**
-     * Testing aid: with HONEYBEE_SCREENSHOT_FRAMES=<n,n,...> and HONEYBEE_SCREENSHOT_DIR=<dir>,
-     * requests a screenshot of exactly those frames (counted like the perf log's rows, from 1),
-     * saved as <dir>/frame-<n>.bmp. Renderers call it right before rendering a requested
-     * screenshot.
-     */
-    void RequestFrameScreenshot();
-
 protected:
     Core::System& system;
     RendererSettings settings;
@@ -139,9 +130,6 @@ protected:
     std::atomic<std::chrono::steady_clock::rep> frame_work_start{
         std::chrono::steady_clock::now().time_since_epoch().count()};
     std::atomic<bool> frame_end_elsewhere{};
-
-private:
-    std::vector<u8> frame_screenshot;
 };
 
 } // namespace VideoCore

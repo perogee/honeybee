@@ -31,10 +31,7 @@ struct PageTable;
 
 namespace Core::Nectar {
 
-/**
- * What the trace engine does. HONEYBEE_NECTAR_OPT=0 turns the whole engine off (basic blocks run
- * instead); HONEYBEE_NECTAR_DISABLE is a comma separated list of the names below.
- */
+/// What the trace engine does. Without `enabled`, basic blocks run instead.
 struct TraceOptions {
     bool enabled = true;
     bool predecode = true; ///< Decode the game's code during the loading screen.

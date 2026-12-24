@@ -28,9 +28,6 @@ class DynarmicExclusiveMonitor;
 class ExclusiveMonitor;
 class System;
 
-/// Writes the on-demand compile log of an HONEYBEE_AOT_STUDY run (no-op otherwise).
-void WriteAotStudy();
-
 class ARM_Dynarmic final : public ARM_Interface {
 public:
     explicit ARM_Dynarmic(Core::System& system_, Memory::MemorySystem& memory_, u32 core_id_,
@@ -76,7 +73,6 @@ protected:
 
 private:
     void ServeBreak(int signal);
-    void RunAotStudy();
     /**
      * Starts the AOT on `threads` workers for the current process, for the CPU mode with
      * `fpscr` (the JIT's current one if not given).

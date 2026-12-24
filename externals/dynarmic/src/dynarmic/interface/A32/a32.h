@@ -35,7 +35,7 @@ public:
     /**
      * Compiles the block at `location` (see Jit::LocationFor), reading its instructions through
      * the TranslateCallbacks given at creation, and appends the locations execution can continue
-     * to from it (as in Jit::DiscoverBlocks) to `successors`.
+     * to from it (branch targets, fall-through, call return sites) to `successors`.
      * Blocks the translator or emitter cannot handle (code found statically may be data) are
      * skipped. Returns false, compiling nothing, when this compiler's code region is full.
      */
@@ -45,12 +45,6 @@ private:
     friend class Jit;
     explicit AotCompiler(std::unique_ptr<AotCompilerImpl> impl);
     std::unique_ptr<AotCompilerImpl> impl;
-};
-
-/// A block found by Jit::DiscoverBlocks: its location and the address just past its last instruction.
-struct DiscoveredBlock {
-    std::uint64_t location;
-    std::uint32_t end_pc;
 };
 
 class Jit final {
@@ -133,19 +127,6 @@ public:
      * and FPSCR mode as currently set), as ARM or Thumb code.
      */
     std::uint64_t LocationFor(std::uint32_t pc, bool thumb) const;
-
-    /**
-     * Ahead-of-time support: translates, without compiling, the blocks reachable from `entries`
-     * through direct control flow (branch targets, fall-through, call return sites), breadth
-     * first. Returns the blocks visited in order, at most `max_blocks`. Locations for which
-     * `known` returns true are neither visited nor followed. Only reads guest code through the
-     * callbacks, so it may run on another thread than Run if MemoryReadCode allows that.
-     */
-    std::vector<DiscoveredBlock> DiscoverBlocks(const std::vector<std::uint64_t>& entries, std::size_t max_blocks,
-                                                const std::function<bool(std::uint64_t)>& known = {});
-
-    /// Records the location of every block compiled on demand into `log` (nullptr to stop).
-    void SetCompileLog(std::vector<std::uint64_t>* log);
 
     /**
      * Called after every block compiled on demand (execution reached it before an ahead-of-time

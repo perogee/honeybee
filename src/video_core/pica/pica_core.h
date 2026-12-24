@@ -481,7 +481,8 @@ private:
 
     // Parallel software vertex shading. Null when disabled.
     std::unique_ptr<ParallelWorkers> vs_workers;
-    u32 vs_parallel_min_vertices{};
+    /// The smallest batch that is split across threads.
+    static constexpr u32 MinParallelVertices = 128;
     std::vector<u32> vs_batch_vertices; ///< Vertex id of each unique vertex in the batch
     std::vector<u32> vs_batch_slots;    ///< Unique-vertex slot of each position in the batch
     std::vector<AttributeBuffer> vs_batch_outputs;

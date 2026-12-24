@@ -236,32 +236,6 @@ public:
         return A32::LocationDescriptor{current.SetPC(pc).SetTFlag(thumb).SetIT({}).SetSingleStepping(false)}.UniqueHash();
     }
 
-    std::vector<DiscoveredBlock> DiscoverBlocks(const std::vector<u64>& entries, size_t max_blocks, const std::function<bool(u64)>& known) {
-        tsl::robin_set<u64> seen;
-        std::deque<u64> queue;
-        std::vector<DiscoveredBlock> order;
-        const auto push = [&](u64 location) {
-            if (seen.insert(location).second && !(known && known(location))) {
-                queue.push_back(location);
-            }
-        };
-        for (const u64 entry : entries) {
-            push(entry);
-        }
-        while (!queue.empty() && order.size() < max_blocks) {
-            const u64 location = queue.front();
-            queue.pop_front();
-            const IR::Block block = A32::Translate(A32::LocationDescriptor{IR::LocationDescriptor{location}}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
-            CollectSuccessors(block, push);
-            order.push_back({location, A32::LocationDescriptor{block.EndLocation()}.PC()});
-        }
-        return order;
-    }
-
-    void SetCompileLog(std::vector<u64>* log) {
-        compile_log = log;
-    }
-
     void SetMissCallback(Jit::MissCallback callback) {
         miss_callback = std::move(callback);
     }
@@ -418,9 +392,6 @@ private:
         }
         block_of_code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
 
-        if (compile_log) {
-            compile_log->push_back(descriptor.Value());
-        }
         CompileStats& stats = GetCompileStats();
         const std::uint64_t t0 = CompileClockNs();
         IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
@@ -492,7 +463,6 @@ private:
 
     // Requests made during execution to invalidate the cache are queued up here.
     bool invalidate_entire_cache = false;
-    std::vector<u64>* compile_log = nullptr;
     Jit::MissCallback miss_callback;
     std::vector<u64> miss_successors;
 
@@ -589,14 +559,6 @@ void Jit::DumpDisassembly() const {
 
 std::uint64_t Jit::LocationFor(std::uint32_t pc, bool thumb) const {
     return impl->LocationFor(pc, thumb);
-}
-
-std::vector<DiscoveredBlock> Jit::DiscoverBlocks(const std::vector<std::uint64_t>& entries, std::size_t max_blocks, const std::function<bool(std::uint64_t)>& known) {
-    return impl->DiscoverBlocks(entries, max_blocks, known);
-}
-
-void Jit::SetCompileLog(std::vector<std::uint64_t>* log) {
-    impl->SetCompileLog(log);
 }
 
 void Jit::SetMissCallback(MissCallback callback) {

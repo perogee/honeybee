@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
 #include <boost/container/static_vector.hpp>
 
 #include "common/common_paths.h"
@@ -108,11 +107,6 @@ constexpr std::array<vk::DescriptorSetLayoutBinding, 3> UTILITY_BINDINGS = {{
     {2, vk::DescriptorType::eInputAttachment, 1, vk::ShaderStageFlagBits::eFragment},
 }};
 
-static u32 EnvU32(const char* name, u32 fallback) {
-    const char* value = std::getenv(name);
-    return value && *value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : fallback;
-}
-
 PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                              RenderManager& renderpass_cache_, DescriptorUpdateQueue& update_queue_)
     : instance{instance_}, scheduler{scheduler_}, renderpass_cache{renderpass_cache_},
@@ -122,8 +116,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
       shader_workers{num_worker_threads, "Shader workers", {}, Common::ThreadPriority::Low},
       uber_workers{2, "Uber pipeline workers"}, refine_workers{2, "Refine pipeline workers"},
       // All but two hardware threads: nothing else runs while the prewarm blocks startup.
-      prewarm_threads{std::max(1U, EnvU32("HONEYBEE_PREWARM_THREADS",
-                                          std::max(std::thread::hardware_concurrency(), 4U) - 2))},
+      prewarm_threads{std::max(std::thread::hardware_concurrency(), 4U) - 2},
       // The game waits for the prewarm, so it doesn't run as low as the other compiles.
       prewarm_workers{prewarm_threads, "Uber prewarm", Common::ThreadPriority::Normal},
       descriptor_heaps{
@@ -135,7 +128,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
           GLSL::GenerateTrivialVertexShader(instance.IsShaderClipDistanceSupported(), true)},
       use_ubershaders{Settings::values.use_ubershaders.GetValue()},
       dynamic_blend{instance.IsDynamicBlendSupported()}, uber_fragment_shader{instance},
-      uber_fragment_shader_blend{instance}, uber_fragment_shader_no_bary{instance},
+      uber_fragment_shader_blend{instance},
       interp_vertex_shader{instance},
       interp_buffer{instance, scheduler, vk::BufferUsageFlagBits::eStorageBuffer,
                     INTERP_BUFFER_SIZE},
@@ -180,11 +173,6 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
 
     BuildLayout();
 
-    if (const char* force = std::getenv("HONEYBEE_FORCE_UBERSHADER"); force && *force == '1') {
-        use_ubershaders = true;
-        force_ubershaders = true;
-        LOG_WARNING(Render_Vulkan, "Forcing the fragment ubershader for all compatible draws");
-    }
     self_blend = use_ubershaders && instance.IsAttachmentFetchSupported() &&
                  instance.IsExtendedDynamicStateSupported() &&
                  !(dynamic_blend && instance.IsGraphicsPipelineLibrarySupported());
@@ -193,29 +181,13 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         LOG_INFO(Render_Vulkan, "The ubershader does its own blending");
     }
     if (use_ubershaders && dynamic_blend && instance.IsGraphicsPipelineLibrarySupported()) {
-        const bool no_barycentric = std::getenv("HONEYBEE_GPL_NO_BARYCENTRIC") != nullptr;
-        Shader& library_fragment_shader =
-            no_barycentric ? uber_fragment_shader_no_bary : uber_fragment_shader;
-        if (no_barycentric) {
-            shader_workers.QueueWork([this] {
-                const auto code = GLSL::GenerateUberFragmentShader(profile, false);
-                const auto spirv = CompileGLSL(code, vk::ShaderStageFlagBits::eFragment);
-                uber_fragment_shader_no_bary.module = CompileSPV(spirv, this->instance.GetDevice());
-                uber_fragment_shader_no_bary.MarkDone();
-            });
-        }
         libraries = std::make_unique<PipelineLibraries>(
             instance, renderpass_cache, *pipeline_layout, vk::PipelineCache{},
-            uber_workers.Workers(), library_fragment_shader);
-        LOG_INFO(Render_Vulkan, "Pipeline-library ubershader fallback enabled (barycentric: {})",
-                 !no_barycentric);
+            uber_workers.Workers(), uber_fragment_shader);
+        LOG_INFO(Render_Vulkan, "Pipeline-library ubershader fallback enabled");
     }
-    if ((libraries || self_blend) && std::getenv("HONEYBEE_NO_VS_INTERP") == nullptr) {
+    if (libraries || self_blend) {
         use_vs_interpreter = true;
-        if (const char* force = std::getenv("HONEYBEE_FORCE_VS_INTERP"); force && *force == '1') {
-            force_vs_interpreter = true;
-            LOG_WARNING(Render_Vulkan, "Forcing the vertex interpreter for all compatible draws");
-        }
         if (libraries) {
             libraries->SetInterpreterShader(&interp_vertex_shader);
         }
@@ -237,7 +209,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
             LOG_INFO(Render_Vulkan, "Fragment ubershader ready");
         });
     }
-    if (self_blend && use_vs_interpreter && std::getenv("HONEYBEE_NO_GS_INTERP") == nullptr) {
+    if (self_blend && use_vs_interpreter) {
         use_gs_interpreter = true;
         shader_workers.QueueWork([this] {
             const auto code = GLSL::GenerateGeometryInterpreterShader(profile.has_clip_planes);
@@ -275,10 +247,8 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         }
     }
     // Reading source code is most of the work for Metal. Others don't gain from this.
-    const char* use_constants = std::getenv("HONEYBEE_CONSTANT_SHADERS");
-    if ((use_constants ? *use_constants == '1'
-                       : instance.GetDriverID() == vk::DriverIdKHR::eMoltenvk) &&
-        use_ubershaders && profile.has_vertex_depth_range) {
+    if (instance.GetDriverID() == vk::DriverIdKHR::eMoltenvk && use_ubershaders &&
+        profile.has_vertex_depth_range) {
         LOG_INFO(Render_Vulkan, "New surfaces start with quick shaders");
         constant_shaders.emplace_back(); // The rest isn't worth it.
         for (u32 i = 1; i < static_cast<u32>(GLSL::UberVariant::Count); ++i) {
@@ -566,8 +536,7 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
     if (shader_hashes[ProgramType::VS] == INTERP_GEOMETRY_ID) {
         // The programs run on the geometry interpreter; only the fragment shader is specialized.
         pipeline = curr_disk_cache->GetPipeline(info);
-        const bool use_uber =
-            force_ubershaders || needs_self_blend || !GetReadyPipeline(pipeline, info);
+        const bool use_uber = needs_self_blend || !GetReadyPipeline(pipeline, info);
         if (use_uber && fs_uber_compatible) {
             pipeline = GetFastestUberPipeline(info, current_shaders);
             CountUberDraw();
@@ -585,8 +554,8 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
         }
         CountUberDraw();
     } else if (pipeline = curr_disk_cache->GetPipeline(info);
-               (force_ubershaders || needs_self_blend) && fs_uber_compatible) {
-        // Debug path: always draw with the ubershader, waiting for its pipeline if needed.
+               needs_self_blend && fs_uber_compatible) {
+        // Only the ubershader can draw this, so wait for its pipeline if needed.
         // Hardware-shader draws prefer the fast-linked library pipeline once it is available.
         GraphicsPipeline* linked = nullptr;
         if (self_blend && shader_hashes[ProgramType::VS] != 0) {
@@ -672,7 +641,6 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
     const bool is_dirty = scheduler.IsStateDirty(StateFlags::Pipeline);
     const bool pipeline_dirty = (current_pipeline != pipeline) || is_dirty;
     const bool set_dynamic_blend = pipeline->HasDynamicBlend();
-    bound_self_blend = pipeline->HasSelfBlend();
     const BlendingState blending = info.state.blending;
     const u16 color_write_mask = info.GetFinalColorWriteMask(instance);
     scheduler.Record([this, is_dirty, pipeline_dirty, pipeline, set_dynamic_blend, blending,
@@ -995,8 +963,7 @@ bool PipelineCache::UseProgrammableVertexShader(
     interp_binding_offsets = &binding_offsets;
 
     // While the hardware vertex shader compiles, run the program on the vertex interpreter.
-    if (res.has_value() && use_vs_interpreter &&
-        (force_vs_interpreter || !(*res).second->IsDone())) {
+    if (res.has_value() && use_vs_interpreter && !(*res).second->IsDone()) {
         current_shaders[ProgramType::VS] = &interp_vertex_shader;
         shader_hashes[ProgramType::VS] = INTERP_VS_ID;
         return true;

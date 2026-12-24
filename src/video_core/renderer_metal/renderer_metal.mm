@@ -998,7 +998,6 @@ void RendererMetal::SwapBuffers() {
         ReadPixels(s, screens);
         UploadMirrorMasks(s, window_layout);
 
-        RequestFrameScreenshot();
         id<MTLTexture> screenshot = nil;
         if (settings.screenshot_requested.exchange(false)) {
             const Layout::FramebufferLayout& layout = settings.screenshot_framebuffer_layout;

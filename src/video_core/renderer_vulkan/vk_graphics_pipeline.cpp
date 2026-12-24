@@ -227,7 +227,7 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
     };
 
     vk::PipelineColorBlendStateCreateFlags blend_flags{};
-    if (instance.UsesRasterizationOrderAccess() &&
+    if (instance.IsAttachmentFetchSupported() &&
         info.state.attachments.color != VideoCore::PixelFormat::Invalid) {
         blend_flags |=
             vk::PipelineColorBlendStateCreateFlagBits::eRasterizationOrderAttachmentAccessEXT;

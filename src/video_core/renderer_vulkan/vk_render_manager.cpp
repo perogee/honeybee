@@ -152,16 +152,6 @@ void RenderManager::EndRendering() {
     }
 }
 
-void RenderManager::AttachmentFetchBarrier(vk::CommandBuffer cmdbuf) {
-    const vk::MemoryBarrier barrier = {
-        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
-        .dstAccessMask = vk::AccessFlagBits::eInputAttachmentRead,
-    };
-    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
-                           vk::PipelineStageFlagBits::eFragmentShader,
-                           vk::DependencyFlagBits::eByRegion, barrier, {}, {});
-}
-
 vk::RenderPass RenderManager::GetRenderpass(VideoCore::PixelFormat color,
                                             VideoCore::PixelFormat depth, bool is_clear) {
     std::scoped_lock lock{cache_mutex};
@@ -240,7 +230,7 @@ vk::UniqueRenderPass RenderManager::CreateRenderPass(vk::Format color, vk::Forma
     // blending. Every render pass has it then, so that all pipelines stay compatible.
     const bool fetch_color = use_color && instance.IsAttachmentFetchSupported();
     vk::SubpassDescriptionFlags subpass_flags{};
-    if (fetch_color && instance.UsesRasterizationOrderAccess()) {
+    if (fetch_color) {
         subpass_flags |=
             vk::SubpassDescriptionFlagBits::eRasterizationOrderAttachmentColorAccessEXT;
     }
@@ -256,7 +246,7 @@ vk::UniqueRenderPass RenderManager::CreateRenderPass(vk::Format color, vk::Forma
         .pDepthStencilAttachment = use_depth ? &depth_attachment_ref : nullptr,
     };
 
-    // Lets AttachmentFetchBarrier make earlier color writes visible inside the render pass.
+    // Lets draws read what earlier ones in the render pass wrote.
     const vk::SubpassDependency self_dependency = {
         .srcSubpass = 0,
         .dstSubpass = 0,
