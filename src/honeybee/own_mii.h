@@ -106,8 +106,8 @@ std::string ImportMiiData(const std::string& path);
 /// Whether Mii data was imported
 bool HasMiiData();
 
-/// Gives the running game's 3DS the Mii's name and birthday, if a Mii was made. Not while a
+/// Puts the Mii in the running game's 3DS, with its name and birthday, if one was made. Not while a
 /// recording plays.
-void ApplyMiiToProfile();
+void GiveMiiToSystem();
 
 } // namespace Honeybee

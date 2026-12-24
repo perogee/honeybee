@@ -708,7 +708,7 @@ std::string Run(const Options& options, Listener& listener) {
     if (movie && *movie) {
         system.Movie().StartPlayback(movie);
     }
-    ApplyMiiToProfile();
+    GiveMiiToSystem();
 
     // Shaders first, then the game's code, and only then does it run.
     system.StartBootCompile();

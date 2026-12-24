@@ -12,6 +12,7 @@
 #include "core/core.h"
 #include "core/hle/mii.h"
 #include "core/hle/service/cfg/cfg.h"
+#include "honeybee/mii_list.h"
 #include "honeybee/mii_parts.h"
 #include "honeybee/own_mii.h"
 
@@ -354,12 +355,13 @@ bool HasMiiData() {
     return FileUtil::Exists(Mii::GetImportedMiiPartsPath());
 }
 
-void ApplyMiiToProfile() {
+void GiveMiiToSystem() {
     Core::System& system = Core::System::GetInstance();
     const auto mii = Mii::LoadOwnMii();
     if (!mii || system.Movie().GetPlayMode() == Core::Movie::PlayMode::Playing) {
         return;
     }
+    PutFirstInMiiList(*mii);
     const MiiLook look = ToLook(*mii);
     const auto cfg = Service::CFG::GetModule(system);
     if (!cfg) {

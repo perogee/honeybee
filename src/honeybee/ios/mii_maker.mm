@@ -605,6 +605,7 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 
 @interface MiiMaker () <UITableViewDataSource, UITableViewDelegate>
 - (void)startAt:(MiiPart)part;
+- (void)startTour;
 @end
 
 @implementation MiiMaker {
@@ -615,6 +616,11 @@ void MarkSwatch(UIView* swatch, bool chosen) {
     UITableView* _table;
     MiiPart _part;
     std::vector<const MiiSetting*> _shown;
+    // For the tour
+    int _tour_frame;
+    CFTimeInterval _tour_last;
+    std::vector<double> _tour_gaps;
+    double _tour_work;
 }
 
 - (instancetype)initWithMii:(const MiiLook&)mii done:(void (^)(void))done {
@@ -725,8 +731,94 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 }
 
 - (void)set:(const MiiSetting*)setting to:(int)value {
-    _mii.*(setting->value) = std::clamp(value, 0, setting->max);
+    const int fitting = std::clamp(value, 0, setting->max);
+    if (_mii.*(setting->value) == fitting) {
+        return;
+    }
+    _mii.*(setting->value) = fitting;
     _face.look = _mii;
+}
+
+// For measuring over the cable (HONEYBEE_OPEN_MII=tour): goes through the parts by itself, and logs
+// how even the frames are while a part opens, its pictures are picked and scrolled, and a slider is
+// dragged.
+- (void)startTour {
+    CADisplayLink* const link = [CADisplayLink displayLinkWithTarget:self
+                                                            selector:@selector(tourFrame:)];
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)tourFrame:(CADisplayLink*)link {
+    static constexpr int StepFrames = 90;
+    static constexpr const char* Steps[] = {"opening", "picking", "scrolling", "dragging"};
+    const int frame = _tour_frame++ - 60; // The app settles first
+    if (_tour_last != 0) {
+        _tour_gaps.push_back((link.timestamp - _tour_last) * 1000);
+    }
+    _tour_last = link.timestamp;
+    if (frame < 0) {
+        _tour_gaps.clear();
+        return;
+    }
+    const int step = frame / StepFrames;
+    const int at = frame % StepFrames;
+    if (at == 0 && step > 0) {
+        const int last = step - 1;
+        const double worst = *std::max_element(_tour_gaps.begin(), _tour_gaps.end());
+        const double usual = link.duration * 1000;
+        const auto late = std::count_if(_tour_gaps.begin(), _tour_gaps.end(),
+                                        [usual](double gap) { return gap > usual * 1.5; });
+        Honeybee::Log([NSString stringWithFormat:@"Mii tour: %s %s: worst %.1f ms, %d late of %d, "
+                                                  "longest work %.1f ms",
+                                                 Honeybee::NameOf(static_cast<MiiPart>(last / 4)),
+                                                 Steps[last % 4], worst, static_cast<int>(late),
+                                                 static_cast<int>(_tour_gaps.size()), _tour_work]
+                          .UTF8String);
+        _tour_gaps.clear();
+        _tour_work = 0;
+    }
+    const int part = step / 4;
+    if (part > static_cast<int>(MiiPart::Mole)) {
+        Honeybee::Log("Mii tour: done");
+        [link invalidate];
+        return;
+    }
+    const auto find = [self](bool pictures) -> const MiiSetting* {
+        for (const MiiSetting* setting : _shown) {
+            if (!setting->color && setting->max > 1 &&
+                pictures == (PictureSettingOf(setting->value) != nullptr)) {
+                return setting;
+            }
+        }
+        return nullptr;
+    };
+    const CFTimeInterval start = CACurrentMediaTime();
+    if (step % 4 == 0 && at == 0) {
+        [self show:static_cast<MiiPart>(part)];
+    } else if (step % 4 == 1 && at % 10 == 0) {
+        if (const MiiSetting* const setting = find(true)) {
+            [self set:setting to:(_mii.*(setting->value) + 1) % (setting->max + 1)];
+        }
+    } else if (step % 4 == 2) {
+        NSMutableArray<UIView*>* const views = [NSMutableArray arrayWithObject:_table];
+        while (views.count) {
+            UIView* const view = views.lastObject;
+            [views removeLastObject];
+            if ([view isKindOfClass:UICollectionView.class]) {
+                UICollectionView* const list = static_cast<UICollectionView*>(view);
+                const CGFloat end = list.contentSize.width - list.bounds.size.width;
+                list.contentOffset = CGPointMake(std::clamp<CGFloat>(at * 15, 0, std::max<CGFloat>(end, 0)),
+                                                 0);
+                break;
+            }
+            [views addObjectsFromArray:view.subviews];
+        }
+    } else if (step % 4 == 3) {
+        if (const MiiSetting* const setting = find(false)) {
+            [self set:setting to:at * (setting->max + 1) / StepFrames];
+        }
+    }
+    _tour_work = std::max(_tour_work, (CACurrentMediaTime() - start) * 1000);
 }
 
 - (void)next {
@@ -1096,6 +1188,9 @@ UIViewController* MakeMiiTestPage(NSString* page) {
     PortraitNavigation* const navigation =
         [[PortraitNavigation alloc] initWithRootViewController:maker];
     navigation.modalPresentationStyle = UIModalPresentationFullScreen;
+    if ([page isEqualToString:@"tour"]) {
+        [maker startTour];
+    }
     if ([page isEqualToString:@"name"]) {
         [navigation pushViewController:[[MiiNamePage alloc] initWithMii:Honeybee::GetOwnMii()
                                                                    done:nil]

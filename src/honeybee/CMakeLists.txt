@@ -12,6 +12,8 @@ add_library(honeybee_session STATIC
     honeycomb.h
     mii_head.cpp
     mii_head.h
+    mii_list.cpp
+    mii_list.h
     mii_parts.cpp
     mii_parts.h
     own_mii.cpp
