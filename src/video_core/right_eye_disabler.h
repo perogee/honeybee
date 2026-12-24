@@ -78,8 +78,8 @@ private:
     /**
      * Whether no lower-screen drawing went into the picture's buffer between its first and its next
      * copy, and the next copy had the first one's size, last frame: then what's drawn there is the
-     * right eye. Metroid: Samus Returns draws part of its lower screen there instead, and Fire
-     * Emblem Warriors all of it, at the top screen's viewport.
+     * right eye. Some games draw part or all of their lower screen there instead, at the top
+     * screen's viewport.
      */
     bool right_eye_follows = false;
     bool other_drawing = false; ///< Lower-screen drawing into the picture's buffer, this frame

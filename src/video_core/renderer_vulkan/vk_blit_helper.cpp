@@ -411,7 +411,8 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
     renderpass_cache.EndRendering();
     // The source may come from drawing or from a copy, and the result is usually sampled next, so
     // wait for and hand over to every use the surfaces have. Metal runs these steps overlapped and
-    // otherwise reads the previous frame's stencil (Fire Emblem Warriors' outlines trailed behind).
+    // otherwise reads the previous frame's depth and stencil, so any effect made from them, such as
+    // outlines, trails a frame behind.
     const vk::PipelineStageFlags src_stages = source.PipelineStageFlags() |
                                               vk::PipelineStageFlagBits::eEarlyFragmentTests |
                                               vk::PipelineStageFlagBits::eLateFragmentTests;

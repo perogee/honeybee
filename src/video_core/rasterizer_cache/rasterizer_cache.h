@@ -1253,7 +1253,7 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
 template <typename T>
 void RasterizerCache<T>::ClearUndefined(Surface& surface, const SurfaceInterval& interval) {
     // What the host's memory held before must not show: it changes from run to run, and games can
-    // read the result back (Kid Icarus: Uprising measures the scene's brightness this way).
+    // read the result back, for example to measure the scene's brightness.
     const SurfaceRegions undefined = surface.undefined_regions & interval;
     for (const auto& region : undefined) {
         const SurfaceParams params = surface.FromInterval(region);
