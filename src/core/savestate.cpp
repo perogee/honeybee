@@ -4,7 +4,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
 #include <sstream>
 #include <string_view>
 #include <cryptopp/hex.h>
@@ -22,18 +21,6 @@
 #include "network/network.h"
 
 namespace Core {
-
-/**
- * Development aid: HONEYBEE_ALLOW_STATE_MISMATCH=1 accepts savestates from other
- * builds, so benchmark states survive rebuilds. Only safe while serialized state is unchanged.
- */
-static bool AllowStateMismatch() {
-    static const bool allow = [] {
-        const char* value = std::getenv("HONEYBEE_ALLOW_STATE_MISMATCH");
-        return value && *value == '1';
-    }();
-    return allow;
-}
 
 #pragma pack(push, 1)
 struct CSTHeader {
@@ -80,8 +67,7 @@ static void AcceptOtherPlatforms(std::string& data) {
 
 /// Whether a save state was made by the same build, or in the same format of Honeybee
 static bool IsReadable(const CSTHeader& header, const std::string& revision) {
-    return revision == Common::g_scm_rev || header.honeybee_format == HoneybeeFormat ||
-           AllowStateMismatch();
+    return revision == Common::g_scm_rev || header.honeybee_format == HoneybeeFormat;
 }
 
 namespace {

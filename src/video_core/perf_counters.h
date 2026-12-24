@@ -72,16 +72,6 @@ struct PerfCounters {
     std::atomic<u64> pipelines_compiled{0};
     /// Total microseconds spent in vkCreateGraphicsPipelines.
     std::atomic<u64> pipeline_compile_us{0};
-    /**
-     * Where Metal's part of that time goes (us, summed over threads), as measured by MoltenVK
-     * while the per-frame log is on: turning SPIR-V into Metal's source code, compiling the source
-     * code, setting the constants of a function, and making the GPU's code.
-     */
-    std::atomic<u64> metal_translate_us{0};
-    std::atomic<u64> metal_source_us{0};
-    std::atomic<u64> metal_constants_us{0};
-    std::atomic<u64> metal_gpu_code_us{0};
-    std::atomic<u64> metal_sources{0}; ///< Source codes compiled
     /// GPU->CPU surface downloads (each one waits for the GPU to go idle).
     std::atomic<u64> surface_downloads{0};
     /// Surfaces filled on the GPU from one at the same address with another stride.
@@ -205,11 +195,6 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(new_vs_configs);
     HONEYBEE_PERF_COUNTER(pipelines_compiled);
     HONEYBEE_PERF_COUNTER(pipeline_compile_us);
-    HONEYBEE_PERF_COUNTER(metal_translate_us);
-    HONEYBEE_PERF_COUNTER(metal_source_us);
-    HONEYBEE_PERF_COUNTER(metal_constants_us);
-    HONEYBEE_PERF_COUNTER(metal_gpu_code_us);
-    HONEYBEE_PERF_COUNTER(metal_sources);
     HONEYBEE_PERF_COUNTER(surface_downloads);
     HONEYBEE_PERF_COUNTER(stride_copies);
     HONEYBEE_PERF_COUNTER(draws);
@@ -264,8 +249,8 @@ void ForEachCounter(Func&& func) {
 }
 
 /**
- * Appends one CSV row per emulated frame (frame time plus counter deltas) to the file named by the
- * HONEYBEE_PERF_LOG environment variable. No-op when the variable is unset.
+ * Appends one CSV row per emulated frame (frame time plus counter deltas) to the frame log. No-op
+ * without one (see RestartPerfLog).
  * @param work_us Time spent emulating the frame, excluding frame limiting.
  */
 void LogFramePerf(u64 work_us);
@@ -273,7 +258,7 @@ void LogFramePerf(u64 work_us);
 /// Starts the frame log over in `path`. Only while no game runs.
 void RestartPerfLog(const std::string& path);
 
-/// True when the per-frame log is enabled (HONEYBEE_PERF_LOG set); gates measurement-only work.
+/// True when the per-frame log is on; gates measurement-only work.
 bool PerfLogEnabled();
 
 inline void Bump(std::atomic<u64>& counter, u64 amount = 1) {

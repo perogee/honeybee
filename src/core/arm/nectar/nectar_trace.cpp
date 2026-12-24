@@ -6,7 +6,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
-#include <string_view>
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/arm/nectar/nectar_pieces.h"
@@ -320,39 +319,7 @@ Opcode Plus(Opcode base, int offset) {
 } // namespace
 
 const TraceOptions& TraceOptions::Get() {
-    static const TraceOptions options = [] {
-        TraceOptions result;
-        const char* enabled = std::getenv("HONEYBEE_NECTAR_OPT");
-        result.enabled = !(enabled && std::string_view{enabled} == "0");
-        const char* env = std::getenv("HONEYBEE_NECTAR_DISABLE");
-        std::string_view list = env ? env : "";
-        while (!list.empty()) {
-            const std::size_t comma = list.find(',');
-            const std::string_view name = list.substr(0, comma);
-            const auto option = [&](std::string_view option_name, bool& value) {
-                if (name == option_name || name == "all") {
-                    value = false;
-                }
-            };
-            option("predecode", result.predecode);
-            option("link", result.link);
-            option("traces", result.traces);
-            option("special", result.special);
-            option("memory", result.memory);
-            option("lean", result.lean);
-            option("flags", result.flags);
-            option("conds", result.conds);
-            option("pieces", result.pieces);
-            list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
-        }
-        result.pieces = result.pieces && result.lean;
-        LOG_INFO(Core_ARM11,
-                 "Nectar traces: {} (predecode {} link {} traces {} special {} memory {} "
-                 "lean {} flags {} conds {} pieces {})",
-                 result.enabled, result.predecode, result.link, result.traces, result.special,
-                 result.memory, result.lean, result.flags, result.conds, result.pieces);
-        return result;
-    }();
+    static const TraceOptions options{};
     return options;
 }
 

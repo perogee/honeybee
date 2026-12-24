@@ -8,8 +8,6 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include "common/atomic_ops.h"
 #include "common/logging/log.h"
@@ -44,35 +42,17 @@ TraceStore& ARM_Nectar::StoreFor(const std::shared_ptr<Memory::PageTable>& table
 
 namespace {
 
-/// For tests: HONEYBEE_NECTAR_BUILD_LOG=<file> writes each trace built while the game runs.
-std::FILE* BuildLog() {
-    static std::FILE* const file = [] {
-        const char* const path = std::getenv("HONEYBEE_NECTAR_BUILD_LOG");
-        return path && *path ? std::fopen(path, "w") : nullptr;
-    }();
-    return file;
-}
-
 /// Counts a trace built while the game runs, which it waits for.
 class BuildTimer {
 public:
-    explicit BuildTimer(u32 key_, bool hot_, u64 ticks_)
-        : key{key_}, hot{hot_}, ticks{ticks_}, start{std::chrono::steady_clock::now()} {}
     ~BuildTimer() {
         const auto ns = static_cast<u64>((std::chrono::steady_clock::now() - start).count());
         VideoCore::Bump(VideoCore::g_perf_counters.nectar_builds);
         VideoCore::Bump(VideoCore::g_perf_counters.nectar_build_ns, ns);
-        if (std::FILE* const log = BuildLog()) {
-            std::fprintf(log, "%llu %08X %d %llu\n", static_cast<unsigned long long>(ticks), key,
-                         hot ? 1 : 0, static_cast<unsigned long long>(ns));
-        }
     }
 
 private:
-    u32 key;
-    bool hot;
-    u64 ticks;
-    std::chrono::steady_clock::time_point start;
+    const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 };
 
 } // Anonymous namespace
@@ -81,12 +61,12 @@ Trace* ARM_Nectar::FindTrace(u32 key) {
     if (Trace* const trace = store_->Find(key)) {
         return trace;
     }
-    const BuildTimer timer{key, false, GetTimer().GetTicks()};
+    const BuildTimer timer;
     return store_->Build(CodeReader{state_.page_pointers, &memory_}, key, false);
 }
 
 Trace* ARM_Nectar::BuildHotTrace(u32 key) {
-    const BuildTimer timer{key, true, GetTimer().GetTicks()};
+    const BuildTimer timer;
     return store_->Build(CodeReader{state_.page_pointers, &memory_}, key, true);
 }
 

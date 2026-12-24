@@ -1529,8 +1529,7 @@ void RendererVulkan::UpscaleScreens(const Layout::FramebufferLayout& layout) {
     for (auto& fsr : fsr_screens) {
         fsr.used = false;
     }
-    static const bool off = std::getenv("HONEYBEE_NO_FSR") != nullptr; // For comparing on a PC
-    if (layout.render_3d_mode != Settings::StereoRenderOption::Off || off) {
+    if (layout.render_3d_mode != Settings::StereoRenderOption::Off) {
         return;
     }
     // The screen textures are on their side when the screens are shown the usual way.

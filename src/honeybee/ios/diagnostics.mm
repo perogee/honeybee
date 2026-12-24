@@ -161,7 +161,7 @@ void StartDiagnostics(NSString* log_dir) {
                                                   error:nil];
 
     strlcpy(g_crash_path, Rotate(@"crash.txt").fileSystemRepresentation, sizeof(g_crash_path));
-    // MoltenVK reports problems here.
+    // Metal and iOS report problems here.
     std::freopen(Rotate(@"driver.txt").fileSystemRepresentation, "w", stderr);
     std::setvbuf(stderr, nullptr, _IOLBF, 0);
     // Each game writes its own (StartGameLogs).
@@ -169,8 +169,6 @@ void StartDiagnostics(NSString* log_dir) {
     for (NSString* name in @[ @"frames.csv", @"frames.old.csv" ]) {
         [files removeItemAtPath:[g_directory stringByAppendingPathComponent:name] error:nil];
     }
-    setenv("HONEYBEE_PERF_LOG",
-           [g_directory stringByAppendingPathComponent:@"frames.csv"].fileSystemRepresentation, 1);
 
     // A stack of its own, or running out of stack couldn't be reported.
     static char handler_stack[64 * 1024];

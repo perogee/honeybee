@@ -52,7 +52,7 @@ public:
     const FormatTraits& GetTraits(VideoCore::PixelFormat format) const;
     const FormatTraits& GetTraits(VideoCore::CustomPixelFormat format) const;
 
-    /// Most anisotropy the samplers use (what MoltenVK reported to the Vulkan backend).
+    /// Most anisotropy the samplers use.
     u32 MaxAnisotropy() const {
         return 16;
     }

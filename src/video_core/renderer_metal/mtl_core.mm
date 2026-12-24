@@ -29,8 +29,7 @@ Device::Device() {
         traits.needs_conversion = conversion;
         traits.bytes_per_pixel = bytes;
     };
-    // The same choices MoltenVK made for the Vulkan backend on these GPUs, so the texture codec
-    // works the same way: RGBA8 is flipped, RGB8 widened, the 16-bit formats kept as they are.
+    // RGBA8 is flipped, RGB8 widened, and the 16-bit formats are kept as they are.
     set(PixelFormat::RGBA8, MTLPixelFormatRGBA8Unorm, true, 4);
     set(PixelFormat::RGB8, MTLPixelFormatRGBA8Unorm, true, 4);
     set(PixelFormat::RGB5A1, MTLPixelFormatA1BGR5Unorm, false, 2);

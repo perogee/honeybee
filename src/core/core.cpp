@@ -3,7 +3,6 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
-#include <cstdlib>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -55,7 +54,6 @@
 #include "core/hw/aes/key.h"
 #include "core/loader/loader.h"
 #include "core/movie.h"
-#include "core/sampling_profiler.h"
 #include "core/savestate.h"
 #ifdef ENABLE_SCRIPTING
 #include "core/rpc/server.h"
@@ -90,9 +88,6 @@ System::~System() = default;
 
 System::ResultStatus System::RunLoop(bool tight_loop) {
     status = ResultStatus::Success;
-    [[maybe_unused]] static const bool profiler_started =
-        (SamplingProfiler::StartForCurrentThread(), true);
-
     if (!IsPoweredOn()) {
         return ResultStatus::ErrorNotInitialized;
     }
@@ -523,10 +518,7 @@ void System::WaitBootCompile(const std::atomic_bool& stop,
     if (progress) {
         progress(0);
     }
-    static const auto limit = std::chrono::milliseconds{[] {
-        const char* value = std::getenv("HONEYBEE_AOT_BOOT_WAIT_MS");
-        return value && *value ? std::atoll(value) : 15000LL;
-    }()};
+    constexpr auto limit = std::chrono::seconds{15};
     ARM_Interface& core = *cpu_cores[0];
     const auto wait_start = std::chrono::steady_clock::now();
     std::size_t shown = 0;
@@ -697,8 +689,8 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
 
 #ifdef ENABLE_SCRIPTING
     // Created last (and destroyed first in Shutdown) so that request handlers never observe a
-    // partially initialized system. Setting HONEYBEE_RPC_PORT also enables the server.
-    if (Settings::values.enable_rpc_server.GetValue() || std::getenv("HONEYBEE_RPC_PORT")) {
+    // partially initialized system.
+    if (Settings::values.enable_rpc_server.GetValue()) {
         rpc_server = std::make_unique<RPC::Server>(*this);
     }
 #endif
@@ -799,13 +791,6 @@ void System::RegisterImageInterface(std::shared_ptr<Frontend::ImageInterface> im
 }
 
 void System::Shutdown(bool is_deserializing) {
-    if (!is_deserializing) {
-        SamplingProfiler::StopAndWrite();
-#if HONEYBEE_HAS_JIT
-        WriteAotStudy();
-#endif
-    }
-
     // Shutdown emulation session
     is_powered_on = false;
 

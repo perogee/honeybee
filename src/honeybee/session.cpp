@@ -6,15 +6,14 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdlib>
+#include <condition_variable>
 #include <exception>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -206,8 +205,7 @@ public:
 
     void Execute(const Frontend::KeyboardConfig& config_) override {
         SoftwareKeyboard::Execute(config_);
-        // For replays on a PC: answers at once with this text, so the game sees the same moment
-        // in every run.
+        // For replays: answers at once with this text, so the game sees the same moment in every run.
         if (const char* text = std::getenv("HONEYBEE_SWKBD_TEXT"); text && *text) {
             Answer(text, true);
             return;
@@ -560,8 +558,8 @@ void ApplySettings(const Options& options) {
     values.render_3d = Settings::StereoRenderOption::Off;
     values.factor_3d = 0;
     // Nothing shows the right eye, but some games draw it anyway, which doubles the top screen's
-    // cost. HONEYBEE_RIGHT_EYE=1 draws it again, to compare on a PC.
-    values.disable_right_eye_render = std::getenv("HONEYBEE_RIGHT_EYE") == nullptr;
+    // cost.
+    values.disable_right_eye_render = true;
     values.instant_debug_log = true; // A crash shouldn't take the last lines with it.
 
     auto& input = values.current_input_profile;
@@ -685,12 +683,12 @@ std::string Run(const Options& options, Listener& listener) {
     }
     system.RegisterSoftwareKeyboard(g_keyboard);
 
-    // For tests on a PC: plays recorded input, which also fixes the clock, so runs can be compared.
+    // For tests: plays recorded input, which also fixes the clock, so runs can be compared.
     const char* movie = std::getenv("HONEYBEE_MOVIE");
     if (movie && *movie) {
         // A movie plays on the kind of 3DS it was recorded on: HONEYBEE_MOVIE_NEW3DS=1 for a New 3DS.
         const char* new_3ds = std::getenv("HONEYBEE_MOVIE_NEW3DS");
-        Settings::values.is_new_3ds = new_3ds && std::string_view{new_3ds} == "1";
+        Settings::values.is_new_3ds = new_3ds && *new_3ds == '1';
         system.Movie().PrepareForPlayback(movie);
     }
     if (const auto status = system.Load(*g_window, options.path);

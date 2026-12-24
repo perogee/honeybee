@@ -937,32 +937,8 @@ std::unordered_map<UserPath, std::string> g_paths;
 std::unordered_map<UserPath, std::string> g_default_paths;
 } // namespace
 
-/**
- * Returns the user directory requested through the HONEYBEE_USER_DIR environment variable, if any.
- * Useful to run a build against a portable user directory (e.g. for automated testing).
- */
-static std::string GetUserPathOverride() {
-#ifdef _WIN32
-    const wchar_t* value = _wgetenv(L"HONEYBEE_USER_DIR");
-    std::string dir = value ? Common::UTF16ToUTF8(value) : std::string{};
-#else
-    const char* value = std::getenv("HONEYBEE_USER_DIR");
-    std::string dir = value ? value : std::string{};
-#endif
-    if (dir.empty()) {
-        return dir;
-    }
-    std::replace(dir.begin(), dir.end(), '\\', '/');
-    if (dir.back() != '/') {
-        dir.push_back('/');
-    }
-    return dir;
-}
-
-void SetUserPath(const std::string& path_) {
+void SetUserPath(const std::string& path) {
     std::string& user_path = g_paths[UserPath::UserDir];
-    const std::string path = path_.empty() ? GetUserPathOverride() : path_;
-
     if (!path.empty() && CreateFullPath(path)) {
         LOG_INFO(Common_Filesystem, "Using {} as the user directory", path);
         user_path = path;

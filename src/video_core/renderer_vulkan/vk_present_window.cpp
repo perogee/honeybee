@@ -13,9 +13,6 @@
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #include "vk_platform.h"
 
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
 #include <vk_mem_alloc.h>
 
 MICROPROFILE_DEFINE(Vulkan_WaitPresent, "Vulkan", "Wait For Present", MP_RGB(128, 128, 128));
@@ -23,26 +20,6 @@ MICROPROFILE_DEFINE(Vulkan_WaitPresent, "Vulkan", "Wait For Present", MP_RGB(128
 namespace Vulkan {
 
 namespace {
-
-u64 NowUs() {
-    return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                std::chrono::steady_clock::now().time_since_epoch())
-                                .count());
-}
-
-/// For tests: HONEYBEE_PRESENT_LOG=<file> writes when each picture was handed over, taken by the
-/// present thread and presented, in microseconds on the same clock as the perf log's qpc_us.
-std::FILE* PresentLog() {
-    static std::FILE* const file = [] {
-        const char* const path = std::getenv("HONEYBEE_PRESENT_LOG");
-        std::FILE* const opened = path && *path ? std::fopen(path, "w") : nullptr;
-        if (opened) {
-            std::fputs("handed_us,taken_us,acquired_us,presented_us\n", opened);
-        }
-        return opened;
-    }();
-    return file;
-}
 
 bool CanBlitToSwapchain(const vk::PhysicalDevice& physical_device, vk::Format format) {
     const vk::FormatProperties props{physical_device.getFormatProperties(format)};
@@ -313,7 +290,6 @@ void PresentWindow::Present(Frame* frame) {
         return;
     }
 
-    frame->handed_us = PresentLog() ? NowUs() : 0;
     scheduler.Record([this, frame](vk::CommandBuffer) {
         std::unique_lock lock{queue_mutex};
         present_queue.push(frame);
@@ -423,11 +399,9 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
     }
 #endif
 
-    const u64 taken_us = PresentLog() ? NowUs() : 0;
     while (!swapchain.AcquireNextImage()) {
         recreate_swapchain();
     }
-    const u64 acquired_us = PresentLog() ? NowUs() : 0;
 
     const vk::Image swapchain_image = swapchain.Image();
 
@@ -540,12 +514,6 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
     }
 
     swapchain.Present();
-    if (std::FILE* const log = PresentLog()) {
-        std::fprintf(log, "%llu,%llu,%llu,%llu\n", static_cast<unsigned long long>(frame->handed_us),
-                     static_cast<unsigned long long>(taken_us),
-                     static_cast<unsigned long long>(acquired_us),
-                     static_cast<unsigned long long>(NowUs()));
-    }
 }
 
 vk::RenderPass PresentWindow::CreateRenderpass() {

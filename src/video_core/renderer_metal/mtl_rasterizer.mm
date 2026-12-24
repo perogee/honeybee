@@ -598,7 +598,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         bound_depth_stencil = depth_stencil;
     }
 
-    // As MoltenVK does for the Vulkan backend: the same viewport, and Vulkan's winding.
+    // The same viewport and winding as the Vulkan backend.
     const auto viewport = fb_helper.Viewport();
     [encoder
         setViewport:MTLViewport{static_cast<double>(viewport.x), static_cast<double>(viewport.y),

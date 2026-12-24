@@ -36,37 +36,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      # Only built again when a patch or the version changes. Both caches are saved right away, so
-      # a later error doesn't throw the work away.
-      - id: moltenvk
-        uses: actions/cache/restore@v5
-        with:
-          path: moltenvk
-          key: moltenvk-1.4.1-${{ hashFiles('externals/moltenvk/*.patch') }}
-      - name: Build MoltenVK with the patches
-        if: steps.moltenvk.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch v1.4.1 https://github.com/KhronosGroup/MoltenVK.git "$RUNNER_TEMP/mvk"
-          cd "$RUNNER_TEMP/mvk"
-          git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/framebuffer-fetch.patch"
-          git apply --stat --apply "$GITHUB_WORKSPACE/externals/moltenvk/parallel-compile.patch"
-          ./fetchDependencies --ios
-          make ios
-          mkdir -p "$GITHUB_WORKSPACE/moltenvk"
-          find Package -name libMoltenVK.a
-          cp "$(find Package/Release/MoltenVK/static -path '*ios-arm64/*' -name libMoltenVK.a | head -1)" "$GITHUB_WORKSPACE/moltenvk/"
-      - uses: actions/cache/save@v5
-        if: steps.moltenvk.outputs.cache-hit != 'true'
-        with:
-          path: moltenvk
-          key: ${{ steps.moltenvk.outputs.cache-primary-key }}
-      # For building on another Mac without building MoltenVK again.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: moltenvk
-          path: moltenvk/libMoltenVK.a
-          retention-days: 7
-
       - uses: actions/cache/restore@v5
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -88,8 +57,6 @@ jobs:
           -DIOS=ON
           -DENABLE_HONEYBEE_APP=ON
           -DHONEYBEE_VERSION=$VERSION
-          -DUSE_SYSTEM_MOLTENVK=ON
-          -DMOLTENVK_LIBRARY=$GITHUB_WORKSPACE/moltenvk/libMoltenVK.a
           -DENABLE_QT=OFF
           -DENABLE_SDL2=OFF
           -DENABLE_OPENAL=OFF

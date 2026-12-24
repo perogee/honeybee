@@ -192,7 +192,6 @@ void Scheduler::AllocateWorkerCommandBuffers() {
 
     if (gpu_timer) {
         CollectGpuTime();
-        instance.CollectCompileTimes();
         gpu_timer->current.reset();
         if (gpu_timer->submitted.size() < GpuTimer::NumSlots) {
             const u32 slot = gpu_timer->next++ % GpuTimer::NumSlots;
