@@ -99,11 +99,6 @@ private:
     StreamBuffer texture_buffer;    ///< Proctex tables
     StreamBuffer texture_lf_buffer; ///< Lighting and fog tables
 
-    /// HONEYBEE_METAL_LUT_FILTERED=1: the lighting tables also in a texture, for the ubershaders
-    /// and Bloom to read with the GPU's filtering. Two rows a table: unsigned, then signed order.
-    id<MTLTexture> lut_texture;
-    bool lut_texel = false;  ///< lut_texture holds the exact entries (HONEYBEE_METAL_LUT_TEXEL=1)
-    bool lut_packed = false; ///< ... or the 3DS's own (HONEYBEE_METAL_LUT_PACKED=1)
     /// Jelly's decoded vertex programs, by configuration and length
     struct JellyProgram {
         std::vector<u32> code;
@@ -117,9 +112,9 @@ private:
     struct AcceleratedDraw {
         std::array<u32, 16> binding_offsets{};
         u32 binding_count = 0;
-        u32 count = 0;          ///< Vertices or indices
-        u32 index_offset = 0;   ///< In vertex_buffer
-        bool indexed = false;   ///< 16-bit indices at index_offset
+        u32 count = 0;        ///< Vertices or indices
+        u32 index_offset = 0; ///< In vertex_buffer
+        bool indexed = false; ///< 16-bit indices at index_offset
         bool strip = false;
         bool interpreter = false; ///< The vertex interpreter runs the program
         u32 interp_offset = 0;    ///< Its data, in vertex_buffer

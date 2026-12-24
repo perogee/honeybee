@@ -8,12 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <condition_variable>
-#include <memory>
-#include <mutex>
-#include <thread>
-#include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <vector>
 #include "common/color.h"
@@ -406,149 +402,14 @@ bool HasMask(const Layout::FramebufferLayout::Mirror& mirror) {
 
 } // namespace
 
-/**
- * Mailbox presentation (as Vulkan does when the frame limit is above 100%): frames are drawn into
- * images of their own, and a thread of its own shows the newest finished one at the display's
- * pace, so the emulation is paced by the frame limiter, never by the display.
- */
-/// What the screen showed: how many refreshes apart new images appeared (1 is smooth), and
-/// images replaced before they were shown. Logged every 1,200 images.
-struct DisplayStats {
-    std::mutex mutex;
-    double last = 0.0;
-    std::array<u32, 4> gaps{}; ///< 1, 2, 3, 4+ refreshes
-    u32 not_shown = 0;
-    u32 replaced = 0;
-    u32 count = 0;
-
-    void Presented(double time) {
-        std::scoped_lock lock{mutex};
-        if (time <= 0.0) {
-            ++not_shown;
-            return;
-        }
-        if (last > 0.0) {
-            const int refreshes = static_cast<int>(std::lround((time - last) * 60.0));
-            ++gaps[std::clamp(refreshes, 1, 4) - 1];
-        }
-        last = time;
-        if (++count % 1200 == 0) {
-            LOG_INFO(Render, "Metal display: gaps {} {} {} {}, not shown {}, replaced {}", gaps[0],
-                     gaps[1], gaps[2], gaps[3], not_shown, replaced);
-            gaps = {};
-            not_shown = replaced = 0;
-        }
-    }
-};
-
-DisplayStats& Display() {
-    static DisplayStats stats;
-    return stats;
-}
-
-void WatchPresented(id<CAMetalDrawable> drawable) {
-    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
-      Display().Presented(shown.presentedTime);
-    }];
-}
-
-struct Presenter {
-    static constexpr int NumImages = 4;
-    enum class Use { Free, Drawing, Ready, Showing };
-
-    std::mutex mutex;
-    std::condition_variable changed;
-    std::array<id<MTLTexture>, NumImages> images;
-    std::array<Use, NumImages> uses{};
-    int newest = -1; ///< The newest finished frame, not shown yet
-    bool stop = false;
-    std::thread thread;
-
-    /// A frame is done on the GPU: it replaces a finished one that wasn't shown.
-    void Finished(int index) {
-        std::scoped_lock lock{mutex};
-        if (newest >= 0 && uses[newest] == Use::Ready) {
-            uses[newest] = Use::Free;
-            std::scoped_lock display_lock{Display().mutex};
-            ++Display().replaced;
-        }
-        uses[index] = Use::Ready;
-        newest = index;
-        changed.notify_all();
-    }
-
-    void Shown(int index) {
-        std::scoped_lock lock{mutex};
-        uses[index] = Use::Free;
-        changed.notify_all();
-    }
-};
-
-void PresentLoop(std::shared_ptr<Presenter> presenter, CAMetalLayer* layer,
-                 id<MTLCommandQueue> queue) {
-    Presenter& p = *presenter;
-    while (true) {
-        @autoreleasepool {
-            {
-                std::unique_lock lock{p.mutex};
-                p.changed.wait(lock, [&] { return p.stop || p.newest >= 0; });
-                if (p.stop) {
-                    return;
-                }
-            }
-            // Waits for the display; meanwhile a newer frame may finish.
-            id<CAMetalDrawable> drawable = [layer nextDrawable];
-            if (!drawable) {
-                continue;
-            }
-            int index;
-            {
-                std::scoped_lock lock{p.mutex};
-                if (p.stop) {
-                    return;
-                }
-                index = p.newest;
-                p.newest = -1;
-                if (index < 0) {
-                    continue;
-                }
-                p.uses[index] = Presenter::Use::Showing;
-            }
-            id<MTLTexture> image = p.images[index];
-            id<MTLTexture> target = drawable.texture;
-            id<MTLCommandBuffer> buffer = [queue commandBuffer];
-            id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
-            [blit copyFromTexture:image
-                      sourceSlice:0
-                      sourceLevel:0
-                     sourceOrigin:MTLOriginMake(0, 0, 0)
-                       sourceSize:MTLSizeMake(std::min(image.width, target.width),
-                                              std::min(image.height, target.height), 1)
-                        toTexture:target
-                 destinationSlice:0
-                 destinationLevel:0
-                destinationOrigin:MTLOriginMake(0, 0, 0)];
-            [blit endEncoding];
-            WatchPresented(drawable);
-            [buffer presentDrawable:drawable];
-            std::shared_ptr<Presenter> keep = presenter;
-            [buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
-              keep->Shown(index);
-            }];
-            [buffer commit];
-        }
-    }
-}
-
 struct RendererMetal::State {
     State(Core::System& system, Pica::PicaCore& pica, VideoCore::RendererBase& renderer)
         : scheduler{device}, render_manager{scheduler},
-          rasterizer{system.Memory(), pica, system.CustomTexManager(), renderer,
-                     device,          scheduler, render_manager} {}
+          rasterizer{system.Memory(), pica,          system.CustomTexManager(), renderer, device,
+                     scheduler,       render_manager} {}
 
     id<MTLRenderPipelineState> MakePipeline(id<MTLLibrary> library, NSString* vertex,
-                                            NSString* fragment, MTLPixelFormat format,
-                                            int blend);
+                                            NSString* fragment, MTLPixelFormat format, int blend);
 
     Device device;
     Scheduler scheduler;
@@ -572,7 +433,6 @@ struct RendererMetal::State {
     std::array<std::shared_ptr<const std::vector<u8>>, MaskLayers> uploaded_masks{};
     std::array<PixelCopy, PixelCopies> pixel_copies{};
     id<MTLBuffer> pixel_buffer;
-    std::shared_ptr<Presenter> presenter; ///< Null: each frame waits for the display (FIFO)
 };
 
 id<MTLRenderPipelineState> RendererMetal::State::MakePipeline(id<MTLLibrary> library,
@@ -609,8 +469,8 @@ id<MTLRenderPipelineState> RendererMetal::State::MakePipeline(id<MTLLibrary> lib
         break;
     }
     NSError* error = nil;
-    id<MTLRenderPipelineState> state =
-        [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
+    id<MTLRenderPipelineState> state = [device.Get() newRenderPipelineStateWithDescriptor:desc
+                                                                                    error:&error];
     if (!state) {
         LOG_CRITICAL(Render, "Metal: a screen pipeline failed: {}",
                      error.localizedDescription.UTF8String);
@@ -629,17 +489,6 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
         s.layer.device = device;
         s.layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         s.layer.framebufferOnly = YES;
-        // Each frame waits for the screen: measured on the screen, mailbox (like Vulkan's, when
-        // the frame limit is above 100%) stalled as often and also dropped frames.
-        const double limit = Settings::GetFrameLimit();
-        static const bool mailbox = std::getenv("HONEYBEE_METAL_MAILBOX") != nullptr;
-        if (mailbox && Settings::values.use_vsync.GetValue() && (limit > 100 || limit == 0)) {
-            s.layer.framebufferOnly = NO; // Frames are copied in
-            s.presenter = std::make_shared<Presenter>();
-            s.presenter->thread =
-                std::thread(PresentLoop, s.presenter, s.layer, s.device.Queue());
-            LOG_INFO(Render, "Metal: mailbox presentation");
-        }
 
         NSError* error = nil;
         id<MTLLibrary> library = [device newLibraryWithSource:@(ShaderSource)
@@ -654,8 +503,8 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
         s.present_rcas = s.MakePipeline(library, @"screen_vertex", @"rcas_fragment", bgra, 1);
         s.mirror = s.MakePipeline(library, @"screen_vertex", @"mirror_fragment", bgra, 2);
         s.cursor = s.MakePipeline(library, @"cursor_vertex", @"cursor_fragment", bgra, 3);
-        s.easu = s.MakePipeline(library, @"fsr_vertex", @"easu_fragment", MTLPixelFormatRGBA8Unorm,
-                                0);
+        s.easu =
+            s.MakePipeline(library, @"fsr_vertex", @"easu_fragment", MTLPixelFormatRGBA8Unorm, 0);
 
         MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
         sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
@@ -705,24 +554,12 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
         s.pixels.resize(ScreenWidths[0] * ScreenHeight * 4);
         LOG_INFO(Render, "Metal renderer on {}", device.name.UTF8String);
     }
-    if (const char* count = std::getenv("HONEYBEE_MSL_SELFTEST")) {
-        state->rasterizer.GetPipelineCache().SelfTest(
-            static_cast<u32>(std::max(1, std::atoi(count))));
-    }
 }
 
 RendererMetal::~RendererMetal() {
     // Lets the GPU finish what reads the textures.
     state->render_manager.EndRendering();
     state->scheduler.Finish();
-    if (state->presenter) {
-        {
-            std::scoped_lock lock{state->presenter->mutex};
-            state->presenter->stop = true;
-            state->presenter->changed.notify_all();
-        }
-        state->presenter->thread.join();
-    }
 }
 
 VideoCore::RasterizerInterface* RendererMetal::Rasterizer() {
@@ -805,7 +642,8 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
                    const Layout::FramebufferLayout& layout, u32 width, u32 height,
                    const std::array<Screen, 2>& screens, const Frontend::EmuWindow& window) {
     // The layout is in the layout's pixels; the target may differ while the app resizes it.
-    const float scale_x = static_cast<float>(width) / static_cast<float>(std::max(layout.width, 1U));
+    const float scale_x =
+        static_cast<float>(width) / static_cast<float>(std::max(layout.width, 1U));
     const float scale_y =
         static_cast<float>(height) / static_cast<float>(std::max(layout.height, 1U));
     const float target_w = static_cast<float>(width);
@@ -1002,7 +840,9 @@ void Upscale(RendererMetal::State& s, Screen& screen, FsrTexture& fsr, u32 width
     s.scheduler.EndEncoding();
 
     // The same part of it, from 0 to 1
-    const auto part = [](float value, float from, float to) { return (value - from) / (to - from); };
+    const auto part = [](float value, float from, float to) {
+        return (value - from) / (to - from);
+    };
     screen.texcoords = Common::Rectangle<f32>(part(all.left, y0, y1), part(all.top, x0, x1),
                                               part(all.right, y0, y1), part(all.bottom, x0, x1));
     screen.texture = fsr.texture;
@@ -1115,23 +955,21 @@ void RendererMetal::SwapBuffers() {
     system.perf_stats->StartSwap();
     State& s = *state;
     s.rasterizer.FlushSwarm(); // The screens read what they copy
-    s.scheduler.FrameDone();
     @autoreleasepool {
         // At most FramesInFlight frames ahead of the GPU.
         s.frame = (s.frame + 1) % FramesInFlight;
-        if (PipelineCache& cache = s.rasterizer.GetPipelineCache(); cache.QueenWaits()) {
-            s.scheduler.WaitWhile(s.frame_ticks[s.frame],
-                                  [&cache] { cache.CollectWhileWaiting(); });
-        } else {
-            s.scheduler.Wait(s.frame_ticks[s.frame]);
-        }
+        // Meanwhile the shaders that finish compiling make room for the next ones.
+        PipelineCache& cache = s.rasterizer.GetPipelineCache();
+        s.scheduler.WaitWhile(s.frame_ticks[s.frame], [&cache] { cache.CollectWhileWaiting(); });
 
         const Layout::FramebufferLayout& window_layout = render_window.GetFramebufferLayout();
         std::array<Screen, 2> screens{};
         for (std::size_t i = 0; i < screens.size(); ++i) {
             const auto& config = pica.regs.framebuffer_config[i];
-            const auto& fill = i == 0 ? pica.regs_lcd.color_fill_top : pica.regs_lcd.color_fill_bottom;
-            const PAddr address = config.active_fb == 0 ? config.address_left1 : config.address_left2;
+            const auto& fill =
+                i == 0 ? pica.regs_lcd.color_fill_top : pica.regs_lcd.color_fill_bottom;
+            const PAddr address =
+                config.active_fb == 0 ? config.address_left1 : config.address_left2;
             const u32 bpp =
                 Pica::BytesPerPixel(static_cast<Pica::PixelFormat>(config.color_format.Value()));
             ScreenTexture cached{};
@@ -1177,52 +1015,13 @@ void RendererMetal::SwapBuffers() {
             s.scheduler.EndEncoding();
         }
 
-        id<CAMetalDrawable> drawable = nil;
-        id<MTLTexture> target = nil;
-        int image = -1;
-        if (s.presenter) {
-            // Mailbox: an image the present thread isn't using (it frees them as it shows).
-            Presenter& p = *s.presenter;
-            const CGSize size = s.layer.drawableSize;
-            {
-                std::unique_lock lock{p.mutex};
-                p.changed.wait(lock, [&] {
-                    return std::ranges::any_of(
-                        p.uses, [](Presenter::Use use) { return use == Presenter::Use::Free; });
-                });
-                image = static_cast<int>(std::ranges::find(p.uses, Presenter::Use::Free) -
-                                         p.uses.begin());
-                p.uses[image] = Presenter::Use::Drawing;
-            }
-            __strong id<MTLTexture>& texture = p.images[image];
-            const auto width = static_cast<NSUInteger>(size.width);
-            const auto height = static_cast<NSUInteger>(size.height);
-            if (width > 0 && height > 0 &&
-                (!texture || texture.width != width || texture.height != height)) {
-                MTLTextureDescriptor* desc =
-                    [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                                                       width:width
-                                                                      height:height
-                                                                   mipmapped:NO];
-                desc.usage = MTLTextureUsageRenderTarget;
-                desc.storageMode = MTLStorageModePrivate;
-                texture = [s.device.Get() newTextureWithDescriptor:desc];
-            }
-            target = texture;
-            if (!target) {
-                p.Shown(image); // Nothing to draw into (no size yet): free again
-                image = -1;
-            }
-        } else {
-            drawable = [s.layer nextDrawable];
-            target = drawable.texture;
-        }
+        id<CAMetalDrawable> drawable = [s.layer nextDrawable];
+        id<MTLTexture> target = drawable.texture;
         if (target) {
             const u32 width = static_cast<u32>(target.width);
             const u32 height = static_cast<u32>(target.height);
             // FSR for the window: the screens' places there, in the texture's orientation.
-            static const bool no_fsr = std::getenv("HONEYBEE_NO_FSR") != nullptr;
-            if (!no_fsr && window_layout.render_3d_mode == Settings::StereoRenderOption::Off) {
+            if (window_layout.render_3d_mode == Settings::StereoRenderOption::Off) {
                 const float scale_x = static_cast<float>(width) /
                                       static_cast<float>(std::max(window_layout.width, 1U));
                 const float scale_y = static_cast<float>(height) /
@@ -1243,15 +1042,7 @@ void RendererMetal::SwapBuffers() {
             id<MTLRenderCommandEncoder> encoder = s.scheduler.BeginRender(ClearingPass(target));
             EncodePresent(s, encoder, window_layout, width, height, screens, render_window);
             s.scheduler.EndEncoding();
-            if (drawable) {
-                WatchPresented(drawable);
-                [s.scheduler.CommandBuffer() presentDrawable:drawable];
-            } else {
-                std::shared_ptr<Presenter> presenter = s.presenter;
-                [s.scheduler.CommandBuffer() addCompletedHandler:^(id<MTLCommandBuffer>) {
-                  presenter->Finished(image);
-                }];
-            }
+            [s.scheduler.CommandBuffer() presentDrawable:drawable];
         }
         s.frame_ticks[s.frame] = s.scheduler.CurrentTick();
         if (screenshot) {

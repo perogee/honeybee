@@ -446,9 +446,9 @@ void KeepInside(UIView* view, CGRect room) {
 /// The selection's handle, menu button and arrows stay off the bar.
 - (void)barMoved {
     const CGRect bar = _bar.frame;
-    _editor.SetObstacle(Honeybee::Rect{
-        static_cast<float>(bar.origin.x), static_cast<float>(bar.origin.y),
-        static_cast<float>(bar.size.width), static_cast<float>(bar.size.height)});
+    _editor.SetObstacle(
+        Honeybee::Rect{static_cast<float>(bar.origin.x), static_cast<float>(bar.origin.y),
+                       static_cast<float>(bar.size.width), static_cast<float>(bar.size.height)});
     if (self.window) {
         [self refresh];
     }
@@ -1751,23 +1751,24 @@ constexpr CGFloat HandleSize = 10;
     if (is_stack) {
         add(@"Unstack", UIAlertActionStyleDefault, ^{
           [weak_self confirm:@"Unstack"
-                 onlyStacks:true
-                       then:^(Editor& editor) {
-                         editor.Unstack();
-                       }];
+                  onlyStacks:true
+                        then:^(Editor& editor) {
+                          editor.Unstack();
+                        }];
         });
     }
     if (editor.CanDelete()) {
         add(@"Delete", UIAlertActionStyleDestructive, ^{
           [weak_self confirm:@"Delete"
-                 onlyStacks:false
-                       then:^(Editor& editor) {
-                         editor.Delete();
-                       }];
+                  onlyStacks:false
+                        then:^(Editor& editor) {
+                          editor.Delete();
+                        }];
         });
     }
-    add(@"Cancel", UIAlertActionStyleCancel, ^{
-    });
+    add(@"Cancel", UIAlertActionStyleCancel,
+        ^{
+        });
     menu.popoverPresentationController.sourceView = view;
     menu.popoverPresentationController.sourceRect = CGRectMake(point.x, point.y, 1, 1);
     [self presentViewController:menu animated:YES completion:nil];

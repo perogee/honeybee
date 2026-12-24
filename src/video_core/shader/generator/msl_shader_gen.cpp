@@ -54,9 +54,9 @@ public:
         out.reserve(64 * 1024);
         uses_bary = config.lighting.enable != 0;
         // As GLSL's WritesDepth: the depth the PICA computes, which shadow rendering uses too.
-        computes_depth = !profile.has_vertex_depth_range ||
-                         config.framebuffer.depthmap_enable ==
-                             RasterizerRegs::DepthBuffering::WBuffering;
+        computes_depth =
+            !profile.has_vertex_depth_range ||
+            config.framebuffer.depthmap_enable == RasterizerRegs::DepthBuffering::WBuffering;
         writes_depth = computes_depth && !config.framebuffer.shadow_rendering &&
                        !config.framebuffer.no_depth_output;
     }
@@ -524,11 +524,11 @@ vec4 secondary_fragment_color = vec4(0.0);
                 out += ");\n";
             }
 
-            out += fmt::format("combiner_output = vec4("
-                               "clamp(color_output_{} * {}.0, vec3(0.0), vec3(1.0)), "
-                               "clamp(alpha_output_{} * {}.0, 0.0, 1.0));\n",
-                               index, stage.GetColorMultiplier(), index,
-                               stage.GetAlphaMultiplier());
+            out +=
+                fmt::format("combiner_output = vec4("
+                            "clamp(color_output_{} * {}.0, vec3(0.0), vec3(1.0)), "
+                            "clamp(alpha_output_{} * {}.0, 0.0, 1.0));\n",
+                            index, stage.GetColorMultiplier(), index, stage.GetAlphaMultiplier());
         }
 
         out += "combiner_buffer = next_combiner_buffer;\n";
@@ -599,9 +599,8 @@ vec4 secondary_fragment_color = vec4(0.0);
             out += "vec4 shadow = vec4(1.0);\n";
         }
 
-        const auto get_lut_value = [&lighting](LightingRegs::LightingSampler sampler,
-                                               u32 light_num, LightingRegs::LightingLutInput input,
-                                               bool abs) {
+        const auto get_lut_value = [&lighting](LightingRegs::LightingSampler sampler, u32 light_num,
+                                               LightingRegs::LightingLutInput input, bool abs) {
             std::string index;
             switch (input) {
             case LightingRegs::LightingLutInput::NH:
@@ -959,8 +958,7 @@ shadow_buffer.write(uint4(new_shadow), image_coord);
         }
     }
 
-    void AppendProcTexShiftOffset(std::string_view v, ProcTexShift mode,
-                                  ProcTexClamp clamp_mode) {
+    void AppendProcTexShiftOffset(std::string_view v, ProcTexShift mode, ProcTexClamp clamp_mode) {
         const auto offset = (clamp_mode == ProcTexClamp::MirroredRepeat) ? "1.0" : "0.5";
         switch (mode) {
         case ProcTexShift::None:
@@ -991,8 +989,7 @@ shadow_buffer.write(uint4(new_shadow), image_coord);
             out += fmt::format("{0} = fract({0});\n", var);
             break;
         case ProcTexClamp::MirroredRepeat:
-            out +=
-                fmt::format("{0} = int({0}) % 2 == 0 ? fract({0}) : 1.0 - fract({0});\n", var);
+            out += fmt::format("{0} = int({0}) % 2 == 0 ? fract({0}) : 1.0 - fract({0});\n", var);
             break;
         case ProcTexClamp::Pulse:
             out += fmt::format("{0} = {0} > 0.5 ? 1.0 : 0.0;\n", var);

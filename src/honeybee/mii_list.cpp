@@ -84,8 +84,8 @@ void SetMiiAt(std::vector<u8>& list, std::size_t index, const Mii::MiiData& mii)
 } // namespace
 
 bool PutFirstInMiiList(const Mii::MiiData& mii) {
-    FileSys::ArchiveFactory_ExtSaveData factory(
-        FileUtil::GetUserPath(FileUtil::UserPath::NANDDir), FileSys::ExtSaveDataType::Shared);
+    FileSys::ArchiveFactory_ExtSaveData factory(FileUtil::GetUserPath(FileUtil::UserPath::NANDDir),
+                                                FileSys::ExtSaveDataType::Shared);
     auto opened = factory.Open(Service::PTM::ptm_shared_extdata_id, 0);
     if (!opened.Succeeded()) {
         return false;

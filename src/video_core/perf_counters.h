@@ -82,22 +82,6 @@ struct PerfCounters {
     std::atomic<u64> metal_constants_us{0};
     std::atomic<u64> metal_gpu_code_us{0};
     std::atomic<u64> metal_sources{0}; ///< Source codes compiled
-    /// Native Metal renderer, the parts of a draw (ns): framebuffer and textures, shader and
-    /// pipeline, encoding, and copying the vertex data on the GPU path.
-    std::atomic<u64> metal_setup_ns{0};
-    std::atomic<u64> metal_shader_ns{0};
-    std::atomic<u64> metal_encode_ns{0};
-    std::atomic<u64> metal_vertex_ns{0};
-    /// Whole Metal rasterizer calls (ns): draws (both vertex paths), cache flushes/invalidations,
-    /// and transfers/fills.
-    std::atomic<u64> metal_draw_calls_ns{0};
-    std::atomic<u64> metal_cache_calls_ns{0};
-    std::atomic<u64> metal_transfer_calls_ns{0};
-    /// Draws whose vertex program ran on the GPU, and the time (us) of those the CPU ran.
-    /// Fragment shaders made by Bloom (the prebuilt ubershader specialized for one configuration).
-    std::atomic<u64> bloom_shaders{0};
-    std::atomic<u64> gpu_vertex_draws{0};
-    std::atomic<u64> cpu_vertex_us{0};
     /// GPU->CPU surface downloads (each one waits for the GPU to go idle).
     std::atomic<u64> surface_downloads{0};
     /// Surfaces filled on the GPU from one at the same address with another stride.
@@ -132,9 +116,6 @@ struct PerfCounters {
     std::atomic<u64> hle_ipc_us{0};
     std::atomic<u64> gsp_gpu_us{0};
     std::atomic<u64> swap_us{0};
-    /// TEMP: what the frame limiter asked to sleep, and how much longer the sleep took (us).
-    std::atomic<u64> limiter_sleep_us{0};
-    std::atomic<u64> limiter_oversleep_us{0};
     /**
      * CPU emulation: time inside the ARM JIT (translation + execution, includes SVC time),
      * JIT cache clears / range invalidations (+ bytes), and time in core timing event handlers.
@@ -191,19 +172,6 @@ struct PerfCounters {
     std::atomic<u64> pass_resumes{0};
     /// Pixels of all render areas. Each one is loaded (unless cleared) and stored by its pass.
     std::atomic<u64> pass_pixels{0};
-    /// Swarm: copies left out (nothing changed), made to wait, done inside the open pass, and
-    /// times the waiting ones went out.
-    std::atomic<u64> swarm_skipped{0};
-    std::atomic<u64> swarm_deferred{0};
-    std::atomic<u64> swarm_tiled{0};
-    std::atomic<u64> swarm_flushes{0};
-    std::atomic<u64> swarm_snapshots{0};
-    std::atomic<u64> swarm_early_submits{0};
-    /// With HONEYBEE_METAL_LIGHT_STATS=1: lights of lit draws, those with no specular color, and
-    /// those with no color at all (what the shaders' zero skip leaves out).
-    std::atomic<u64> lit_lights{0};
-    std::atomic<u64> lit_lights_no_specular{0};
-    std::atomic<u64> lit_lights_dark{0};
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -242,16 +210,6 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(metal_constants_us);
     HONEYBEE_PERF_COUNTER(metal_gpu_code_us);
     HONEYBEE_PERF_COUNTER(metal_sources);
-    HONEYBEE_PERF_COUNTER(metal_setup_ns);
-    HONEYBEE_PERF_COUNTER(metal_shader_ns);
-    HONEYBEE_PERF_COUNTER(metal_encode_ns);
-    HONEYBEE_PERF_COUNTER(metal_vertex_ns);
-    HONEYBEE_PERF_COUNTER(metal_draw_calls_ns);
-    HONEYBEE_PERF_COUNTER(metal_cache_calls_ns);
-    HONEYBEE_PERF_COUNTER(metal_transfer_calls_ns);
-    HONEYBEE_PERF_COUNTER(bloom_shaders);
-    HONEYBEE_PERF_COUNTER(gpu_vertex_draws);
-    HONEYBEE_PERF_COUNTER(cpu_vertex_us);
     HONEYBEE_PERF_COUNTER(surface_downloads);
     HONEYBEE_PERF_COUNTER(stride_copies);
     HONEYBEE_PERF_COUNTER(draws);
@@ -269,8 +227,6 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(hle_ipc_us);
     HONEYBEE_PERF_COUNTER(gsp_gpu_us);
     HONEYBEE_PERF_COUNTER(swap_us);
-    HONEYBEE_PERF_COUNTER(limiter_sleep_us);
-    HONEYBEE_PERF_COUNTER(limiter_oversleep_us);
     HONEYBEE_PERF_COUNTER(jit_run_us);
     HONEYBEE_PERF_COUNTER(jit_run_core1_us);
     HONEYBEE_PERF_COUNTER(jit_run_core2_us);
@@ -303,15 +259,6 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(pass_area_restarts);
     HONEYBEE_PERF_COUNTER(pass_resumes);
     HONEYBEE_PERF_COUNTER(pass_pixels);
-    HONEYBEE_PERF_COUNTER(swarm_skipped);
-    HONEYBEE_PERF_COUNTER(swarm_deferred);
-    HONEYBEE_PERF_COUNTER(swarm_tiled);
-    HONEYBEE_PERF_COUNTER(swarm_flushes);
-    HONEYBEE_PERF_COUNTER(swarm_snapshots);
-    HONEYBEE_PERF_COUNTER(swarm_early_submits);
-    HONEYBEE_PERF_COUNTER(lit_lights);
-    HONEYBEE_PERF_COUNTER(lit_lights_no_specular);
-    HONEYBEE_PERF_COUNTER(lit_lights_dark);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }
@@ -332,34 +279,6 @@ bool PerfLogEnabled();
 inline void Bump(std::atomic<u64>& counter, u64 amount = 1) {
     counter.fetch_add(amount, std::memory_order_relaxed);
 }
-
-/// Adds the time since the last call, in nanoseconds, to a counter (for parts of a function).
-class PerfLap {
-public:
-    PerfLap() : last{std::chrono::steady_clock::now()} {}
-    void Lap(std::atomic<u64>& counter) {
-        const auto now = std::chrono::steady_clock::now();
-        Bump(counter, static_cast<u64>(
-                          std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count()));
-        last = now;
-    }
-
-private:
-    std::chrono::steady_clock::time_point last;
-};
-
-/// Adds the lifetime of the scope, in nanoseconds, to a counter.
-class ScopedPerfTimerNs {
-public:
-    explicit ScopedPerfTimerNs(std::atomic<u64>& counter_) : counter{counter_} {}
-    ~ScopedPerfTimerNs() {
-        lap.Lap(counter);
-    }
-
-private:
-    std::atomic<u64>& counter;
-    PerfLap lap;
-};
 
 /// Adds the lifetime of the scope, in microseconds, to a counter.
 class ScopedPerfTimer {

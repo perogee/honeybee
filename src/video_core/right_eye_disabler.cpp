@@ -27,7 +27,7 @@ bool RightEyeDisabler::ShouldAllowCmdQueueTrigger(PAddr addr, u32 size) {
 
     auto guess = gpu.impl->front.GuessCmdRenderProperties(addr, size);
     // Both rules see every list.
-    const bool seen = UnseenRenderList(addr, size, guess.vp_height == top_screen_size, guess.paddr);
+    const bool seen = UnseenRenderList(size, guess.vp_height == top_screen_size, guess.paddr);
     if (guess.vp_height == top_screen_size && !top_screen_blocked) {
         if (!top_screen_transfered &&
             std::find(top_screen_bufs.begin(), top_screen_bufs.end(), guess.paddr) ==
@@ -60,10 +60,9 @@ bool RightEyeDisabler::ShouldAllowDisplayTransfer(PAddr src_address, size_t size
     if (size >= 400 && !top_screen_blocked) {
         if (top_screen_transfered && src_address == top_screen_buf) {
             // The picture's buffer again: the right eye, or something else that's drawn there.
-            // The right eye is copied like the left one; a copy of another size (FE Warriors
-            // draws the lower screen in the same buffer, at the same viewport) isn't it, and
-            // neither is one in another format (Dark Moon copies its picture again to piece it
-            // together).
+            // The right eye is copied like the left one; a copy of another size (the lower
+            // screen, drawn in the same buffer at the same viewport) isn't it, and neither is one
+            // in another format (the picture again, to piece it together).
             const bool was_blocking = right_eye_follows;
             right_eye_follows = !other_drawing && output == top_screen_output;
             top_screen_blocked = true; // Whatever comes next stays.
@@ -83,7 +82,7 @@ bool RightEyeDisabler::ShouldAllowDisplayTransfer(PAddr src_address, size_t size
         display_tranfer_happened = true;
     return true;
 }
-bool RightEyeDisabler::UnseenRenderList(PAddr addr, u32 size, bool top_screen, PAddr color) {
+bool RightEyeDisabler::UnseenRenderList(u32 size, bool top_screen, PAddr color) {
     if (!top_screen) {
         if (in_render && color == render_color) {
             if (color_cleared) {
@@ -98,7 +97,7 @@ bool RightEyeDisabler::UnseenRenderList(PAddr addr, u32 size, bool top_screen, P
     if (!in_render || color != render_color || color_cleared) {
         const u32 index = static_cast<u32>(renders.size());
         skipping = cooldown == 0 && index < skip_plan.size() && skip_plan[index] == size;
-        renders.push_back({.first_list = addr, .first_size = size, .skipped = skipping});
+        renders.push_back({.first_size = size, .skipped = skipping});
         in_render = true;
         render_color = color;
         color_cleared = false;
@@ -138,8 +137,8 @@ bool RightEyeDisabler::MarkOutputs(PAddr start, PAddr end, Mark mark) {
             const bool shown = mark == Mark::Shown;
             (shown ? render->shown : render->used) = true;
             if (shown && render->skipped) {
-                // A skipped picture is shown after all (Dark Moon does in some transitions):
-                // draw everything until the frames settle again.
+                // A skipped picture is shown after all, as in some transitions: draw everything
+                // until the frames settle again.
                 cooldown = SettledFrames + AgreeingFrames + 1;
                 skip_plan.clear();
                 skipped_shown = true;
@@ -267,22 +266,20 @@ bool RightEyeDisabler::Unseen(u64 frame, u32 index, int depth) {
 
 void RightEyeDisabler::EndUnseenFrame() {
     constexpr std::size_t Kept = 7;
-    constexpr u64 Settled = SettledFrames;
-    constexpr std::size_t Agreeing = AgreeingFrames;
     if (cooldown > 0) {
         --cooldown;
     }
     in_render = false;
     skipping = false;
     skip_plan.clear();
-    if (frame_renders.size() >= Settled + Agreeing) {
+    if (frame_renders.size() >= SettledFrames + AgreeingFrames) {
         // Renders that were copied out, then never shown nor read, in the same place of several
         // settled frames in a row, began by the same list
-        const std::size_t newest = frame_renders.size() - 1 - Settled;
+        const std::size_t newest = frame_renders.size() - 1 - SettledFrames;
         const auto& model = frame_renders[newest].second;
         for (std::size_t i = 0; i < model.size(); ++i) {
             bool unseen = true;
-            for (std::size_t f = newest + 1 - Agreeing; f <= newest && unseen; ++f) {
+            for (std::size_t f = newest + 1 - AgreeingFrames; f <= newest && unseen; ++f) {
                 const auto& renders = frame_renders[f].second;
                 unseen = renders.size() == model.size() && renders[i].draws >= MinDraws &&
                          Unseen(frame_renders[f].first, static_cast<u32>(i), 0) &&

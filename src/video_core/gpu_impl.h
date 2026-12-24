@@ -5,14 +5,12 @@
 
 #pragma once
 
-#include <cstdio>
-#include <cstdlib>
-#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <boost/icl/interval_set.hpp>
 #include "common/archives.h"
 #include "common/microprofile.h"
+#include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/service/gsp/gsp_gpu.h"
@@ -37,7 +35,7 @@ struct GPU::Impl {
     std::shared_ptr<Pica::DebugContext> debug_context;
     // pica does the GPU's work: draws, fills, copies, swaps. front only follows the registers:
     // it reads every command list without drawing, so what the game sees (registers, the time
-    // the GPU takes, interrupts) comes from it alone, and the work can run elsewhere later.
+    // the GPU takes, interrupts) comes from it alone, and the work can run on the PICA thread.
     Pica::PicaCore pica;
     Pica::PicaCore front;
     Service::GSP::InterruptHandler no_interrupt = [](Service::GSP::InterruptId, u64) {};
@@ -68,28 +66,11 @@ struct GPU::Impl {
     /// page leaves when the CPU touches it while neither pending work nor the cache holds it.
     using Interval = boost::icl::right_open_interval<PAddr>;
     boost::icl::interval_set<PAddr, std::less, Interval> gpu_written;
-    const bool pica_check = std::getenv("HONEYBEE_PICA_CHECK") != nullptr;
-    /// HONEYBEE_THREAD_LOG=<file>: a CSV row per frame with the CPU time the emulation thread and
-    /// the PICA thread used (microseconds), the pages held at the swap, jobs pushed and waits.
-    struct ThreadLog {
-        std::FILE* file{};
-        u64 frame{};
-        u64 emu_us{};
-        u64 pica_us{};
-        u64 jobs{};
-        u64 waits{};
-    } thread_log;
 
-    // Last, so it stops before anything its work uses goes away.
-    // The thread is on unless HONEYBEE_PICA_THREAD=0; HONEYBEE_PICA_LATE=1 runs it a frame late.
-    std::unique_ptr<PicaThread> pica_thread =
-        std::make_unique<PicaThread>(!IsSwitchedOff("HONEYBEE_PICA_THREAD"),
-                                     std::getenv("HONEYBEE_PICA_LATE") != nullptr);
-
-    static bool IsSwitchedOff(const char* name) {
-        const char* const value = std::getenv(name);
-        return value && std::string_view{value} == "0";
-    }
+    // Last, so it stops before anything its work uses goes away. An OpenGL context belongs to one
+    // thread, so that renderer draws on the emulation thread.
+    std::unique_ptr<PicaThread> pica_thread = std::make_unique<PicaThread>(
+        Settings::values.graphics_api.GetValue() != Settings::GraphicsAPI::OpenGL);
 
     explicit Impl(Core::System& system, Frontend::EmuWindow& emu_window,
                   Frontend::EmuWindow* secondary_window)

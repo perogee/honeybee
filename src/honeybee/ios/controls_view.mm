@@ -3,7 +3,6 @@
 // Refer to the license.txt file included.
 
 #include <cstdint>
-#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -353,14 +352,7 @@ std::uintptr_t IdOf(UITouch* touch) {
     if (playing) {
         // This keeps itself alive until the game is paused or stops.
         _ticks = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
-        // TEMP test switch: HONEYBEE_DISPLAY_HZ=120 asks ProMotion screens for 120 Hz; otherwise 60.
-        const char* hz_text = std::getenv("HONEYBEE_DISPLAY_HZ");
-        const float hz = hz_text && *hz_text ? std::strtof(hz_text, nullptr) : 60.0f;
-        if (@available(iOS 15.0, *)) {
-            _ticks.preferredFrameRateRange = CAFrameRateRangeMake(hz, hz, hz);
-        } else {
-            _ticks.preferredFramesPerSecond = static_cast<NSInteger>(hz);
-        }
+        _ticks.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60); // The games' rate
         [_ticks addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     }
     [self showCells];

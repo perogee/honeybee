@@ -5,8 +5,6 @@
 #pragma once
 
 #include <mutex>
-#include <string> // TEMP
-#include <vector> // TEMP
 
 #include "common/math_util.h"
 #include "video_core/renderer_vulkan/vk_common.h"
@@ -64,13 +62,6 @@ public:
      */
     static void AttachmentFetchBarrier(vk::CommandBuffer cmdbuf);
 
-    // TEMP pass log (HONEYBEE_PASS_LOG=<file>, HONEYBEE_PASS_FRAMES=<first>-<last>)
-    void PassLogFrameEnd();
-    /// Notes a copy, clear, blit... and times it in a command buffer of its own, up to the next
-    /// note, pass or frame end.
-    void log_lines_note(const std::string& text);
-    void LogNoteEnd();
-
     /// Returns the renderpass associated with the color-depth format pair
     vk::RenderPass GetRenderpass(VideoCore::PixelFormat color, VideoCore::PixelFormat depth,
                                  bool is_clear);
@@ -91,16 +82,6 @@ private:
     RenderPass pass{};
     vk::Framebuffer last_framebuffer{}; ///< Of the pass that ended last, for the frame log
     u32 num_draws{};
-    u32 log_draws{};           // TEMP
-    vk::Extent2D log_extent{}; // TEMP
-    vk::UniqueQueryPool log_pool; // TEMP
-    u32 log_queries{};            // TEMP
-    int log_note_query = -1;      // TEMP: the note being timed
-    std::vector<std::pair<std::string, int>> log_lines; // TEMP: text, query or -1
 };
-
-// TEMP
-bool PassLogOn();
-void PassLogNote(const std::string& text);
 
 } // namespace Vulkan

@@ -12,7 +12,7 @@
 namespace Honeybee {
 
 struct MiiLook {
-    std::string name; ///< Up to MaxMiiName characters
+    std::string name;       ///< Up to MaxMiiName characters
     int birthday_month = 0; ///< 1 to 12, or 0 for none
     int birthday_day = 0;
     int gender = 0; ///< 0 = male, 1 = female
@@ -81,7 +81,7 @@ enum class MiiPart { Body, Face, Hair, Eyes, Eyebrows, Nose, Mouth, Beard, Glass
 struct MiiSetting {
     MiiPart part;
     const char* name;
-    int MiiLook::*value;
+    int MiiLook::* value;
     int max;
     bool color = false;
 };
@@ -91,11 +91,7 @@ const char* NameOf(MiiPart part);
 
 /// The one that's saved, or the stand-in that games get before one is made
 MiiLook GetOwnMii();
-/// Whether one was made (or the stand-in was kept on purpose)
-bool HasOwnMii();
 bool SaveOwnMii(const MiiLook& mii);
-/// The stand-in, as a start for a new one
-MiiLook GetStandInMii();
 
 /**
  * Takes the Mii data (the shapes and pictures that Miis are made of) from a file of the player's:

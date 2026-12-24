@@ -66,7 +66,6 @@ std::vector<u8> LoadImportedMiiData() {
 
 } // namespace
 
-
 struct NCCHArchivePath {
     u64_le tid;
     u32_le media_type;

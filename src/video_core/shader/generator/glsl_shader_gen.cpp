@@ -1093,8 +1093,8 @@ std::vector<u32> DecodeJellyProgram(const ShaderSetup& setup, u32 code_length) {
             word[0] = 0x2E;
             word[1] = source((instr >> 12) & 0x7F, (instr >> 19) & 3, (swizzle >> 5) & 0xFF,
                              (swizzle & 0x10) != 0);
-            word[2] = source((instr >> 7) & 0x1F, 0, (swizzle >> 14) & 0xFF,
-                             (swizzle & 0x2000) != 0);
+            word[2] =
+                source((instr >> 7) & 0x1F, 0, (swizzle >> 14) & 0xFF, (swizzle & 0x2000) != 0);
             word[3] = instr;
         } else {
             word[0] = opcode;
@@ -1147,8 +1147,8 @@ u32 PackVertexInterpreterData(const ShaderSetup& setup, const PicaVSConfig& conf
     const auto& state = config.state;
     const u32 code_length = InterpreterCodeLength(setup, config);
     ASSERT(jelly.empty() || jelly.size() == code_length * VSInterpreterData::JellyWords);
-    const u32 code_end =
-        VSInterpreterData::CodeBase + (jelly.empty() ? code_length : static_cast<u32>(jelly.size()));
+    const u32 code_end = VSInterpreterData::CodeBase +
+                         (jelly.empty() ? code_length : static_cast<u32>(jelly.size()));
     const u32 total = code_end + static_cast<u32>(attributes.size()) * 2;
     ASSERT(out.size() >= total);
     std::fill_n(out.begin(), VSInterpreterData::SwizzleBase, 0u);

@@ -193,8 +193,8 @@ std::optional<std::vector<u8>> FindInRomFS(const std::vector<u8>& data) {
             continue;
         }
         // The RomFS header (0x28 bytes, starting with its size) is before the file table.
-        for (std::size_t header = entry & ~std::size_t{3};
-             header + 0x100000 > entry && header >= 4; header -= 4) {
+        for (std::size_t header = entry & ~std::size_t{3}; header + 0x100000 > entry && header >= 4;
+             header -= 4) {
             // Its first table (the directories' hash table) always comes right after it.
             if (Read32(data, header) != 0x28 || Read32(data, header + 4) != 0x28) {
                 continue;
@@ -205,8 +205,12 @@ std::optional<std::vector<u8>> FindInRomFS(const std::vector<u8>& data) {
             if (header + table > entry || entry >= header + table + table_size) {
                 continue;
             }
+            if (offset > data.size()) {
+                continue;
+            }
             const u64 start = header + data_offset + offset;
-            if (data_offset >= table + table_size && start + size <= data.size()) {
+            if (data_offset >= table + table_size && start <= data.size() &&
+                size <= data.size() - start) {
                 return std::vector<u8>(data.begin() + start, data.begin() + start + size);
             }
         }
@@ -296,14 +300,6 @@ const char* NameOf(MiiPart part) {
 
 MiiLook GetOwnMii() {
     return ToLook(Mii::GetOwnMii());
-}
-
-bool HasOwnMii() {
-    return Mii::LoadOwnMii().has_value();
-}
-
-MiiLook GetStandInMii() {
-    return ToLook(Mii::MakeStandInMii());
 }
 
 bool SaveOwnMii(const MiiLook& mii) {

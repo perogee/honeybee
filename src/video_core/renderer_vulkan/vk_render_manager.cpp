@@ -2,9 +2,6 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
-#include <cstdio>  // TEMP
-#include <cstdlib> // TEMP
-#include <fmt/format.h> // TEMP
 #include "common/assert.h"
 #include "video_core/perf_counters.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
@@ -20,48 +17,13 @@ constexpr u32 MinDrawsToFlush = 20;
 using VideoCore::PixelFormat;
 using VideoCore::SurfaceType;
 
-// TEMP pass log ------------------------------------------------------------------------------
-namespace {
-RenderManager* g_log_manager = nullptr;
-std::array<u64, 4> LogFrames() {
-    static const std::array<u64, 4> frames = [] {
-        const char* range = std::getenv("HONEYBEE_PASS_FRAMES");
-        unsigned long long a = 0, b = 0, c = 1, d = 0;
-        if (!std::getenv("HONEYBEE_PASS_LOG") || !range ||
-            std::sscanf(range, "%llu-%llu,%llu-%llu", &a, &b, &c, &d) < 2) {
-            return std::array<u64, 4>{1, 0, 1, 0};
-        }
-        return std::array<u64, 4>{a, b, c, d};
-    }();
-    return frames;
-}
-u64 LogFrame() {
-    return VideoCore::g_perf_counters.frames_presented.load(std::memory_order_relaxed) + 1;
-}
-} // namespace
-
-bool PassLogOn() {
-    const auto [a, b, c, d] = LogFrames();
-    const u64 frame = LogFrame();
-    return (frame >= a && frame <= b) || (frame >= c && frame <= d);
-}
-
-void PassLogNote(const std::string& text) {
-    if (g_log_manager && PassLogOn()) {
-        g_log_manager->log_lines_note(text);
-    }
-}
-
 RenderManager::RenderManager(const Instance& instance, Scheduler& scheduler)
-    : instance{instance}, scheduler{scheduler} {
-    g_log_manager = this; // TEMP
-}
+    : instance{instance}, scheduler{scheduler} {}
 
 RenderManager::~RenderManager() = default;
 
 void RenderManager::BeginRendering(const Framebuffer* framebuffer,
                                    Common::Rectangle<u32> draw_rect) {
-    log_extent = framebuffer->Extent(); // TEMP
     if (instance.UsesWholeRenderAreas()) {
         draw_rect = {0, framebuffer->Extent().height, framebuffer->Extent().width, 0};
     }
@@ -91,7 +53,6 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer,
 void RenderManager::BeginRendering(const RenderPass& new_pass) {
     if (pass == new_pass) [[likely]] {
         num_draws++;
-        log_draws++; // TEMP
         return;
     }
 
@@ -106,38 +67,6 @@ void RenderManager::BeginRendering(const RenderPass& new_pass) {
     }
 
     EndRendering();
-    // TEMP
-    LogNoteEnd(); // A timed note ends where the next pass begins.
-    int query = -1;
-    if (PassLogOn()) {
-        if (!log_pool) {
-            log_pool = instance.GetDevice().createQueryPoolUnique(
-                {.queryType = vk::QueryType::eTimestamp, .queryCount = 2048}); // Metal caps counter buffers
-        }
-        if (log_queries + 2 <= 2048) {
-            query = static_cast<int>(log_queries);
-            log_queries += 2;
-        }
-        log_lines.push_back(
-            {fmt::format("P frame {} fb {:x} {}x{} area {},{} {}x{} clear {} images {}{} shadow {}",
-                         LogFrame(), u64(static_cast<VkFramebuffer>(new_pass.framebuffer)) & 0xffffff,
-                         log_extent.width, log_extent.height, new_pass.render_area.offset.x,
-                         new_pass.render_area.offset.y, new_pass.render_area.extent.width,
-                         new_pass.render_area.extent.height, new_pass.do_clear,
-                         images[0] ? "C" : "-", images[1] ? "D" : "-", shadow_rendering),
-             query});
-        log_draws = 1;
-        if (query >= 0) {
-            // Each logged pass gets a command buffer of its own: Apple GPUs only take timestamps
-            // where a command buffer starts and ends, so ones around a pass inside it read 0.
-            scheduler.Flush();
-            scheduler.Record([pool = *log_pool, query](vk::CommandBuffer cmdbuf) {
-                cmdbuf.resetQueryPool(pool, query, 2);
-                cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, pool, query);
-            });
-        }
-    }
-    log_extent = vk::Extent2D{};
     scheduler.Record([info = new_pass](vk::CommandBuffer cmdbuf) {
         const vk::RenderPassBeginInfo renderpass_begin_info = {
             .renderPass = info.render_pass,
@@ -157,17 +86,8 @@ void RenderManager::EndRendering() {
         return;
     }
 
-    // TEMP
-    int log_query = -1;
-    if (!log_lines.empty() && log_lines.back().second >= 0 &&
-        log_lines.back().first.starts_with("P ")) {
-        log_query = log_lines.back().second;
-        log_lines.back().first += fmt::format(" draws {}", log_draws);
-        log_lines.back().first[0] = 'p'; // ended
-    }
-    const vk::QueryPool log_pool_handle = log_pool ? *log_pool : vk::QueryPool{};
-    scheduler.Record([images = images, aspects = aspects, shadow_rendering = shadow_rendering,
-                      log_query, log_pool_handle](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([images = images, aspects = aspects,
+                      shadow_rendering = shadow_rendering](vk::CommandBuffer cmdbuf) {
         u32 num_barriers = 0;
         vk::PipelineStageFlags pipeline_flags{};
         vk::AccessFlags src_access_flags{};
@@ -207,10 +127,6 @@ void RenderManager::EndRendering() {
             };
         }
         cmdbuf.endRenderPass();
-        if (log_query >= 0) { // TEMP
-            cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, log_pool_handle,
-                                  log_query + 1);
-        }
         if (num_barriers == 0) {
             return;
         }
@@ -228,79 +144,12 @@ void RenderManager::EndRendering() {
     aspects = {};
     shadow_rendering = false;
 
-    if (log_query >= 0) { // TEMP: ends the logged pass's own command buffer
-        scheduler.Flush();
-        num_draws = 0;
-        return;
-    }
-
     // The Mali guide recommends flushing at the end of each major renderpass
     // Testing has shown this has a significant effect on rendering performance
     if (num_draws > MinDrawsToFlush && instance.ShouldFlush()) {
         scheduler.Flush();
         num_draws = 0;
     }
-}
-
-// TEMP
-void RenderManager::log_lines_note(const std::string& text) {
-    EndRendering();
-    LogNoteEnd();
-    if (!log_pool || log_queries + 2 > 2048) {
-        log_lines.push_back({text, -1});
-        return;
-    }
-    const int query = static_cast<int>(log_queries);
-    log_queries += 2;
-    log_lines.push_back({text, query});
-    scheduler.Flush();
-    scheduler.Record([pool = *log_pool, query](vk::CommandBuffer cmdbuf) {
-        cmdbuf.resetQueryPool(pool, query, 2);
-        cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, pool, query);
-    });
-    log_note_query = query;
-}
-
-void RenderManager::LogNoteEnd() {
-    if (log_note_query < 0) {
-        return;
-    }
-    scheduler.Record([pool = *log_pool, query = log_note_query](vk::CommandBuffer cmdbuf) {
-        cmdbuf.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, pool, query + 1);
-    });
-    log_note_query = -1;
-    scheduler.Flush();
-}
-
-void RenderManager::PassLogFrameEnd() {
-    static std::FILE* file = [] {
-        const char* path = std::getenv("HONEYBEE_PASS_LOG");
-        return path && *path ? std::fopen(path, "w") : nullptr;
-    }();
-    if (!file || log_lines.empty() || PassLogOn()) {
-        return;
-    }
-    EndRendering();
-    LogNoteEnd();
-    scheduler.Finish();
-    const double period_us =
-        instance.GetPhysicalDevice().getProperties().limits.timestampPeriod / 1000.0;
-    for (const auto& [text, query] : log_lines) {
-        if (query >= 0) {
-            std::array<u64, 2> times{};
-            const vk::Result result = instance.GetDevice().getQueryPoolResults(
-                *log_pool, query, 2, sizeof(times), times.data(), sizeof(u64),
-                // MoltenVK fills timestamps in after the GPU work is done: wait for them.
-                vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait);
-            std::fprintf(file, "%s gpu_us %.1f\n", text.c_str(),
-                         result == vk::Result::eSuccess ? (times[1] - times[0]) * period_us : -1.0);
-        } else {
-            std::fprintf(file, "%s\n", text.c_str());
-        }
-    }
-    std::fflush(file);
-    log_lines.clear();
-    log_queries = 0;
 }
 
 void RenderManager::AttachmentFetchBarrier(vk::CommandBuffer cmdbuf) {

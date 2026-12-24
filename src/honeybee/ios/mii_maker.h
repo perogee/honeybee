@@ -28,6 +28,3 @@ UIViewController* MakeMiiNamePage(void (^done)(void));
 UIViewController* MakeWelcome(void (^done)(void));
 /// Whether they were shown
 bool WelcomeShown();
-/// For pictures over the cable: "welcome", "welcome2", "name" or the name of a page of the Mii
-/// maker, such as "Hair"
-UIViewController* MakeMiiTestPage(NSString* page);

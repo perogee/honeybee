@@ -125,7 +125,6 @@ private:
 enum class RegionUse : u32 {
     RenderTarget, ///< Color or depth buffer a draw writes
     Texture,      ///< Read by a draw
-    VertexData,   ///< Vertex or index data a draw reads
     CopySource,   ///< Read by a display transfer or texture copy
     Output,       ///< Written by a fill or a copy
 };
@@ -142,7 +141,6 @@ public:
     void SetInterruptHandler(Service::GSP::InterruptHandler& signal_interrupt);
 
     void ProcessCmdList(PAddr list, u32 size, bool ignore_list);
-    const u8* ListPointer(PAddr addr, u32 size);
 
     /// The registers and the rest of the GPU state, to bring another copy up to the same state
     std::string SaveState();
@@ -150,6 +148,10 @@ public:
 
 private:
     void InitializeRegs();
+
+    /// A command list's words: the copy in list_source if it's there, else game memory, copied to
+    /// list_capture if that's set
+    const u8* ListPointer(PAddr addr, u32 size);
 
     void HandleSpecialRegBatch(u32 id, const u32* values, u32 count);
 

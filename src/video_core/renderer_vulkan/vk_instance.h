@@ -170,11 +170,6 @@ public:
      * within such a draw can blend wrong here, and their shared edges can sparkle, unless
      * HONEYBEE_ORDERED_PIXELS=1 splits the draws.
      */
-    /// TEMP: true when the shown log (HONEYBEE_SHOWN_LOG) can read when pictures were shown.
-    bool HasDisplayTiming() const {
-        return display_timing;
-    }
-
     bool IsEmulatingIOS() const {
         return emulate_ios;
     }
@@ -425,7 +420,6 @@ protected:
     u64 min_imported_host_pointer_alignment{};
     bool layered_rendering_supported{true};
     bool tooling_info{};
-    bool display_timing{}; ///< TEMP: VK_GOOGLE_display_timing, for HONEYBEE_SHOWN_LOG
     bool debug_utils_supported{};
     bool has_nsight_graphics{};
     bool has_renderdoc{};

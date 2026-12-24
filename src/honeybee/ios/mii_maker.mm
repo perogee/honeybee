@@ -28,7 +28,7 @@ UIColor* Honey() {
 }
 
 /// How many colors a setting chooses from
-int ColorCount(int MiiLook::*value) {
+int ColorCount(int MiiLook::* value) {
     if (value == &MiiLook::skin_color || value == &MiiLook::eye_color ||
         value == &MiiLook::glasses_color) {
         return 6;
@@ -42,7 +42,7 @@ int ColorCount(int MiiLook::*value) {
     return 8;
 }
 
-UIColor* ColorOf(int MiiLook::*value, int index) {
+UIColor* ColorOf(int MiiLook::* value, int index) {
     std::array<std::uint8_t, 3> rgb;
     if (value == &MiiLook::favorite_color) {
         rgb = Honeybee::MiiFavoriteColor(index);
@@ -64,10 +64,9 @@ UIImage* ImageOf(const Honeybee::MiiImage& image) {
     NSData* const data = [NSData dataWithBytes:image.rgba.data() length:image.rgba.size()];
     CGDataProviderRef const provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     CGColorSpaceRef const space = CGColorSpaceCreateDeviceRGB();
-    CGImageRef const picture =
-        CGImageCreate(image.width, image.height, 8, 32, image.width * 4, space,
-                      kCGBitmapByteOrderDefault | kCGImageAlphaLast, provider, nullptr, false,
-                      kCGRenderingIntentDefault);
+    CGImageRef const picture = CGImageCreate(image.width, image.height, 8, 32, image.width * 4,
+                                             space, kCGBitmapByteOrderDefault | kCGImageAlphaLast,
+                                             provider, nullptr, false, kCGRenderingIntentDefault);
     UIImage* const result = [UIImage imageWithCGImage:picture];
     CGImageRelease(picture);
     CGColorSpaceRelease(space);
@@ -103,8 +102,8 @@ SCNNode* NodeOf(const Honeybee::MiiMesh& mesh, const std::vector<Honeybee::MiiIm
     for (std::size_t i = 0; i < shape.positions.size(); ++i) {
         const auto& p = shape.positions[i];
         positions.push_back(Vector(p[0], p[1], p[2]));
-        const auto n = i < shape.normals.size() ? shape.normals[i]
-                                                : Honeybee::MiiParts::Vec3{0, 0, 1};
+        const auto n =
+            i < shape.normals.size() ? shape.normals[i] : Honeybee::MiiParts::Vec3{0, 0, 1};
         normals.push_back(Vector(n[0], n[1], n[2]));
         // Pictures are stored top row first.
         const auto uv = i < shape.uvs.size() ? shape.uvs[i] : Honeybee::MiiParts::Vec2{0, 0};
@@ -192,7 +191,7 @@ SCNScene* FaceScene(const MiiLook& look, SCNNode** eye) {
 
 /// The settings chosen from pictures, and the part of the head their pictures show
 struct PictureSetting {
-    int MiiLook::*value;
+    int MiiLook::* value;
     float middle;
     float scale;
 };
@@ -208,7 +207,7 @@ constexpr PictureSetting PictureSettings[] = {
     {&MiiLook::glasses_type, 32, 28},
 };
 
-const PictureSetting* PictureSettingOf(int MiiLook::*value) {
+const PictureSetting* PictureSettingOf(int MiiLook::* value) {
     for (const PictureSetting& setting : PictureSettings) {
         if (setting.value == value) {
             return &setting;
@@ -219,8 +218,8 @@ const PictureSetting* PictureSettingOf(int MiiLook::*value) {
 
 /// Draws heads away from the screen, one at a time
 SCNRenderer* Painter() {
-    static SCNRenderer* painter =
-        [SCNRenderer rendererWithDevice:MTLCreateSystemDefaultDevice() options:nil];
+    static SCNRenderer* painter = [SCNRenderer rendererWithDevice:MTLCreateSystemDefaultDevice()
+                                                          options:nil];
     return painter;
 }
 
@@ -307,8 +306,7 @@ void MarkSwatch(UIView* swatch, bool chosen) {
         [self.heightAnchor constraintEqualToConstant:ChoiceSize],
     ]];
     dispatch_async(dispatch_get_main_queue(), ^{
-      [self->_list scrollToItemAtIndexPath:[NSIndexPath indexPathForItem:self->_chosen
-                                                               inSection:0]
+      [self->_list scrollToItemAtIndexPath:[NSIndexPath indexPathForItem:self->_chosen inSection:0]
                           atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally
                                   animated:NO];
     });
@@ -396,12 +394,13 @@ void MarkSwatch(UIView* swatch, bool chosen) {
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = @"Mii";
     _scene_view = [[SCNView alloc] initWithFrame:self.bounds];
-    _scene_view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _scene_view.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _scene_view.backgroundColor = UIColor.clearColor;
     _scene_view.antialiasingMode = SCNAntialiasingModeMultisampling4X;
     [self addSubview:_scene_view];
-    _placeholder = [[UIImageView alloc]
-        initWithImage:[UIImage systemImageNamed:@"person.crop.circle.fill"]];
+    _placeholder =
+        [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.circle.fill"]];
     _placeholder.frame = self.bounds;
     _placeholder.autoresizingMask =
         UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -472,8 +471,8 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 // ---------------------------------------------------------------------------------------------
 
 /// The name and the birthday, which the 3DS gets too
-@interface MiiNamePage : UITableViewController <UITextFieldDelegate, UIPickerViewDataSource,
-                                                UIPickerViewDelegate>
+@interface MiiNamePage
+    : UITableViewController <UITextFieldDelegate, UIPickerViewDataSource, UIPickerViewDelegate>
 - (instancetype)initWithMii:(const MiiLook&)mii done:(void (^)(void))done;
 @end
 
@@ -640,8 +639,6 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 // ---------------------------------------------------------------------------------------------
 
 @interface MiiMaker () <UITableViewDataSource, UITableViewDelegate>
-- (void)startAt:(MiiPart)part;
-- (void)startTour;
 @end
 
 @implementation MiiMaker {
@@ -652,12 +649,6 @@ void MarkSwatch(UIView* swatch, bool chosen) {
     UITableView* _table;
     MiiPart _part;
     std::vector<const MiiSetting*> _shown;
-    // For the tour
-    int _tour_frame;
-    CFTimeInterval _tour_last;
-    std::vector<double> _tour_gaps;
-    double _tour_work;
-    NSMutableString* _tour_text;
 }
 
 - (instancetype)initWithMii:(const MiiLook&)mii done:(void (^)(void))done {
@@ -676,10 +667,6 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     return UIInterfaceOrientationMaskPortrait;
-}
-
-- (void)startAt:(MiiPart)part {
-    _part = part;
 }
 
 - (void)viewDidLoad {
@@ -776,96 +763,8 @@ void MarkSwatch(UIView* swatch, bool chosen) {
     _face.look = _mii;
 }
 
-// For measuring over the cable (HONEYBEE_OPEN_MII=tour): goes through the parts by itself, and
-// writes to mii_tour.txt how even the frames are while a part opens, its pictures are picked and scrolled, and a slider is
-// dragged.
-- (void)startTour {
-    _tour_text = [NSMutableString string];
-    CADisplayLink* const link = [CADisplayLink displayLinkWithTarget:self
-                                                            selector:@selector(tourFrame:)];
-    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-
-- (void)tourFrame:(CADisplayLink*)link {
-    static constexpr int StepFrames = 90;
-    static constexpr const char* Steps[] = {"opening", "picking", "scrolling", "dragging"};
-    const int frame = _tour_frame++ - 60; // The app settles first
-    if (_tour_last != 0) {
-        _tour_gaps.push_back((link.timestamp - _tour_last) * 1000);
-    }
-    _tour_last = link.timestamp;
-    if (frame < 0) {
-        _tour_gaps.clear();
-        return;
-    }
-    const int step = frame / StepFrames;
-    const int at = frame % StepFrames;
-    if (at == 0 && step > 0) {
-        const int last = step - 1;
-        const double worst = *std::max_element(_tour_gaps.begin(), _tour_gaps.end());
-        const double usual = link.duration * 1000;
-        const auto late = std::count_if(_tour_gaps.begin(), _tour_gaps.end(),
-                                        [usual](double gap) { return gap > usual * 1.5; });
-        [_tour_text appendFormat:@"%s %s: worst %.1f ms, %d late of %d, "
-                                  "longest work %.1f ms\n",
-                                 Honeybee::NameOf(static_cast<MiiPart>(last / 4)), Steps[last % 4],
-                                 worst, static_cast<int>(late),
-                                 static_cast<int>(_tour_gaps.size()), _tour_work];
-        _tour_gaps.clear();
-        _tour_work = 0;
-    }
-    const int part = step / 4;
-    if (part > static_cast<int>(MiiPart::Mole)) {
-        NSString* const documents = NSSearchPathForDirectoriesInDomains(
-            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-        [_tour_text writeToFile:[documents stringByAppendingPathComponent:@"Honeybee/mii_tour.txt"]
-                     atomically:YES
-                       encoding:NSUTF8StringEncoding
-                          error:nil];
-        [link invalidate];
-        return;
-    }
-    const auto find = [self](bool pictures) -> const MiiSetting* {
-        for (const MiiSetting* setting : _shown) {
-            if (!setting->color && setting->max > 1 &&
-                pictures == (PictureSettingOf(setting->value) != nullptr)) {
-                return setting;
-            }
-        }
-        return nullptr;
-    };
-    const CFTimeInterval start = CACurrentMediaTime();
-    if (step % 4 == 0 && at == 0) {
-        [self show:static_cast<MiiPart>(part)];
-    } else if (step % 4 == 1 && at % 10 == 0) {
-        if (const MiiSetting* const setting = find(true)) {
-            [self set:setting to:(_mii.*(setting->value) + 1) % (setting->max + 1)];
-        }
-    } else if (step % 4 == 2) {
-        NSMutableArray<UIView*>* const views = [NSMutableArray arrayWithObject:_table];
-        while (views.count) {
-            UIView* const view = views.lastObject;
-            [views removeLastObject];
-            if ([view isKindOfClass:UICollectionView.class]) {
-                UICollectionView* const list = static_cast<UICollectionView*>(view);
-                const CGFloat end = list.contentSize.width - list.bounds.size.width;
-                list.contentOffset = CGPointMake(std::clamp<CGFloat>(at * 15, 0, std::max<CGFloat>(end, 0)),
-                                                 0);
-                break;
-            }
-            [views addObjectsFromArray:view.subviews];
-        }
-    } else if (step % 4 == 3) {
-        if (const MiiSetting* const setting = find(false)) {
-            [self set:setting to:at * (setting->max + 1) / StepFrames];
-        }
-    }
-    _tour_work = std::max(_tour_work, (CACurrentMediaTime() - start) * 1000);
-}
-
 - (void)next {
-    [self.navigationController pushViewController:[[MiiNamePage alloc] initWithMii:_mii
-                                                                              done:_done]
+    [self.navigationController pushViewController:[[MiiNamePage alloc] initWithMii:_mii done:_done]
                                          animated:YES];
 }
 
@@ -904,11 +803,10 @@ void MarkSwatch(UIView* swatch, bool chosen) {
         UISegmentedControl* const choice = [[UISegmentedControl alloc] initWithItems:choices];
         choice.selectedSegmentIndex = value;
         [choice addAction:[UIAction actionWithHandler:^(UIAction* action) {
-                    [weak_self set:setting
-                                to:static_cast<int>(
-                                       static_cast<UISegmentedControl*>(action.sender)
-                                           .selectedSegmentIndex)];
-                  }]
+                  [weak_self set:setting
+                              to:static_cast<int>(static_cast<UISegmentedControl*>(action.sender)
+                                                      .selectedSegmentIndex)];
+                }]
             forControlEvents:UIControlEventValueChanged];
         control = choice;
     } else {
@@ -1002,11 +900,11 @@ void MarkSwatch(UIView* swatch, bool chosen) {
         [swatch.widthAnchor constraintEqualToConstant:32].active = YES;
         [swatch.heightAnchor constraintEqualToConstant:32].active = YES;
         [swatch addAction:[UIAction actionWithHandler:^(UIAction* action) {
-                    for (UIButton* other in all) {
-                        MarkSwatch(other, other == action.sender);
-                    }
-                    [weak_self set:setting to:i];
-                  }]
+                  for (UIButton* other in all) {
+                      MarkSwatch(other, other == action.sender);
+                  }
+                  [weak_self set:setting to:i];
+                }]
             forControlEvents:UIControlEventTouchUpInside];
         [all addObject:swatch];
         [row addArrangedSubview:swatch];
@@ -1104,16 +1002,13 @@ bool WelcomeShown() {
     return [NSUserDefaults.standardUserDefaults boolForKey:WelcomeKey];
 }
 
-namespace {
-
-UIViewController* MakeWelcomeAt(bool second, void (^done)(void)) {
+UIViewController* MakeWelcome(void (^done)(void)) {
     PortraitNavigation* const navigation = [[PortraitNavigation alloc] init];
     navigation.modalPresentationStyle = UIModalPresentationFullScreen;
     __weak PortraitNavigation* weak_navigation = navigation;
     void (^const finish)(void) = ^{
       [NSUserDefaults.standardUserDefaults setBool:YES forKey:WelcomeKey];
-      [weak_navigation.presentingViewController dismissViewControllerAnimated:YES
-                                                                   completion:done];
+      [weak_navigation.presentingViewController dismissViewControllerAnimated:YES completion:done];
     };
 
     MiiFaceView* const face = [[MiiFaceView alloc] init];
@@ -1122,18 +1017,18 @@ UIViewController* MakeWelcomeAt(bool second, void (^done)(void)) {
         initWithTitle:@"Let's see your Mii!"
               picture:face
               buttons:@[
-                  MakeWelcomeButton(
-                      @"Choose Mii Data", true,
-                      ^{
-                        ChooseMiiData(weak_navigation, ^(bool imported) {
-                          if (!imported) {
-                              return;
-                          }
-                          MiiMaker* const maker =
-                              [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii() done:finish];
-                          [weak_navigation pushViewController:maker animated:YES];
-                        });
-                      }),
+                  MakeWelcomeButton(@"Choose Mii Data", true,
+                                    ^{
+                                      ChooseMiiData(weak_navigation, ^(bool imported) {
+                                        if (!imported) {
+                                            return;
+                                        }
+                                        MiiMaker* const maker =
+                                            [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
+                                                                     done:finish];
+                                        [weak_navigation pushViewController:maker animated:YES];
+                                      });
+                                    }),
                   MakeWelcomeButton(@"Skip", false,
                                     ^{
                                       [weak_navigation pushViewController:MakeMiiNamePage(finish)
@@ -1145,20 +1040,14 @@ UIViewController* MakeWelcomeAt(bool second, void (^done)(void)) {
         [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"hexagon.fill"]];
     hexagon.contentMode = UIViewContentModeScaleAspectFit;
     hexagon.tintColor = UIColor.systemYellowColor;
-    WelcomePage* const first = [[WelcomePage alloc]
-        initWithTitle:@"Welcome to Honeybee!"
-              picture:hexagon
-              buttons:@[ MakeWelcomeButton(@"Continue", true, ^{
-                [weak_navigation pushViewController:mii_page animated:YES];
-              }) ]];
-    navigation.viewControllers = second ? @[ first, mii_page ] : @[ first ];
+    WelcomePage* const first =
+        [[WelcomePage alloc] initWithTitle:@"Welcome to Honeybee!"
+                                   picture:hexagon
+                                   buttons:@[ MakeWelcomeButton(@"Continue", true, ^{
+                                     [weak_navigation pushViewController:mii_page animated:YES];
+                                   }) ]];
+    navigation.viewControllers = @[ first ];
     return navigation;
-}
-
-} // namespace
-
-UIViewController* MakeWelcome(void (^done)(void)) {
-    return MakeWelcomeAt(false, done);
 }
 
 UIViewController* MakeMiiNamePage(void (^done)(void)) {
@@ -1176,9 +1065,12 @@ UIViewController* MakeMiiNamePage(void (^done)(void)) {
 - (void)documentPicker:(UIDocumentPickerViewController*)controller
     didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
     NSURL* const url = urls.firstObject;
+    if (!url) {
+        self.done(false);
+        return;
+    }
     const BOOL scoped = [url startAccessingSecurityScopedResource];
-    const std::string error =
-        url ? Honeybee::ImportMiiData(url.fileSystemRepresentation) : std::string{};
+    const std::string error = Honeybee::ImportMiiData(url.fileSystemRepresentation);
     if (scoped) {
         [url stopAccessingSecurityScopedResource];
     }
@@ -1214,29 +1106,4 @@ void ChooseMiiData(UIViewController* from, void (^done)(bool imported)) {
     static char key;
     objc_setAssociatedObject(picker, &key, answer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [from presentViewController:picker animated:YES completion:nil];
-}
-
-UIViewController* MakeMiiTestPage(NSString* page) {
-    if ([page hasPrefix:@"welcome"]) {
-        return MakeWelcomeAt([page isEqualToString:@"welcome2"], nil);
-    }
-    MiiMaker* const maker = [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii() done:nil];
-    for (int i = 0; i <= static_cast<int>(MiiPart::Mole); ++i) {
-        if ([page caseInsensitiveCompare:@(Honeybee::NameOf(static_cast<MiiPart>(i)))] ==
-            NSOrderedSame) {
-            [maker startAt:static_cast<MiiPart>(i)];
-        }
-    }
-    PortraitNavigation* const navigation =
-        [[PortraitNavigation alloc] initWithRootViewController:maker];
-    navigation.modalPresentationStyle = UIModalPresentationFullScreen;
-    if ([page isEqualToString:@"tour"]) {
-        [maker startTour];
-    }
-    if ([page isEqualToString:@"name"]) {
-        [navigation pushViewController:[[MiiNamePage alloc] initWithMii:Honeybee::GetOwnMii()
-                                                                   done:nil]
-                              animated:NO];
-    }
-    return navigation;
 }

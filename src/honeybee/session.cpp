@@ -541,28 +541,20 @@ void ApplySettings(const Options& options) {
     auto& values = Settings::values;
     values.use_cpu_jit = options.use_jit;
     values.use_shader_jit = options.use_jit;
-    values.graphics_api = Settings::GraphicsAPI::Vulkan;
 #ifdef ENABLE_METAL
-    // Metal, the native renderer. TEMP test switch until MoltenVK goes: HONEYBEE_RENDERER=vulkan
     values.graphics_api = Settings::GraphicsAPI::Metal;
-    if (const char* renderer = std::getenv("HONEYBEE_RENDERER");
-        renderer && std::string_view{renderer} == "vulkan") {
-        values.graphics_api = Settings::GraphicsAPI::Vulkan;
-    }
+#else
+    values.graphics_api = Settings::GraphicsAPI::Vulkan;
 #endif
 #ifdef __APPLE__
     // Run at the screen's 60 Hz rather than the 3DS's 59.83 Hz, 0.3% faster, which audio stretching
     // absorbs. At two slightly different rates, one picture every ~6 s stayed up for two refreshes.
-    // A hair above 60 Hz, so that the screen holds the game back rather than the game falling behind.
+    // A hair above 60 Hz, so that the screen holds the game back rather than the game falling
+    // behind.
     constexpr double screen_hz = 60.005;
     values.frame_limit = 100.0 * screen_hz * static_cast<double>(VideoCore::FRAME_TICKS) /
                          static_cast<double>(BASE_CLOCK_RATE_ARM11);
 #endif
-    // TEMP test switch: HONEYBEE_FRAME_LIMIT=<percent> sets the speed target, e.g. a little above
-    // the screen's 60 Hz so the display's refresh paces the frames.
-    if (const char* limit = std::getenv("HONEYBEE_FRAME_LIMIT"); limit && *limit) {
-        values.frame_limit = std::strtod(limit, nullptr);
-    }
     values.resolution_factor = options.resolution;
     // Phones can't show the 3DS's 3D, so games only draw one picture.
     values.render_3d = Settings::StereoRenderOption::Off;

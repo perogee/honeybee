@@ -50,11 +50,10 @@ struct Shape {
     std::vector<std::uint16_t> triangles;
 };
 
-/// A part's picture, top row first. Each byte of `pixels` is one channel, coverage last:
-/// four for color pictures, two for light and coverage (glasses), else one, which
-/// is light for what goes in the hair. The picture is
-/// stored a power of two wide and high; only `used_width` by `used_height` from its top left is
-/// the part.
+/// A part's picture, top row first. Each byte of `pixels` is one channel, coverage last: four for
+/// color pictures, two for light and coverage (glasses), else one, which is light for what goes in
+/// the hair. The picture is stored a power of two wide and high; only `used_width` by
+/// `used_height` from its top left is the part.
 struct Picture {
     int width = 0;
     int height = 0;
@@ -80,7 +79,5 @@ bool IsLoaded();
 std::optional<Shape> GetShape(ShapeKind kind, int index);
 std::optional<Picture> GetPicture(PictureKind kind, int index);
 FaceLinePlaces GetFaceLinePlaces(int face_type);
-int Count(ShapeKind kind);
-int Count(PictureKind kind);
 
 } // namespace Honeybee::MiiParts

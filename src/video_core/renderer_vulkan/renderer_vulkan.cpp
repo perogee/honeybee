@@ -2,8 +2,6 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
-#include <chrono> // TEMP
-#include <cstdlib> // TEMP
 #include <algorithm>
 #include <numbers>
 #include "common/assert.h"
@@ -1990,33 +1988,7 @@ void RendererVulkan::DrawCursor(const Layout::FramebufferLayout& layout) {
     });
 }
 
-// TEMP swap profile (HONEYBEE_EVENT_PROFILE)
-namespace {
-struct SwapProfile {
-    bool on = std::getenv("HONEYBEE_EVENT_PROFILE") != nullptr;
-    double t[8]{};
-    u64 frames = 0;
-    std::chrono::steady_clock::time_point mark;
-    void Start() { mark = std::chrono::steady_clock::now(); }
-    void Lap(int i) {
-        const auto now = std::chrono::steady_clock::now();
-        t[i] += std::chrono::duration<double, std::micro>(now - mark).count();
-        mark = now;
-    }
-    void End() {
-        if (++frames == 600) {
-            LOG_INFO(Render_Vulkan, "TEMP swap us/frame: prepare {:.0f} read {:.0f} shot {:.0f} window {:.0f} flush {:.0f} tick {:.0f} end {:.0f}",
-                     t[0] / 600, t[1] / 600, t[2] / 600, t[3] / 600, t[4] / 600, t[5] / 600, t[6] / 600);
-            frames = 0;
-            for (auto& x : t) x = 0;
-        }
-    }
-} swap_profile;
-} // namespace
-
 void RendererVulkan::SwapBuffers() {
-    if (swap_profile.on) swap_profile.Start(); // TEMP
-    renderpass_cache.PassLogFrameEnd(); // TEMP
     system.perf_stats->StartSwap();
     screenRendered = false;
 #ifndef ANDROID
@@ -2038,15 +2010,11 @@ void RendererVulkan::SwapBuffers() {
 
     const Layout::FramebufferLayout& layout = render_window.GetFramebufferLayout();
     PrepareRendertarget();
-    if (swap_profile.on) swap_profile.Lap(0); // TEMP
     ReadPixels();
-    if (swap_profile.on) swap_profile.Lap(1); // TEMP
     RequestFrameScreenshot();
     RenderScreenshot();
-    if (swap_profile.on) swap_profile.Lap(2); // TEMP
     isSecondaryWindow = false;
     RenderToWindow(main_present_window, layout, false);
-    if (swap_profile.on) swap_profile.Lap(3); // TEMP
 #ifndef ANDROID
     if (Settings::values.layout_option.GetValue() == Settings::LayoutOption::SeparateWindows) {
         ASSERT(secondary_window);
@@ -2078,13 +2046,10 @@ void RendererVulkan::SwapBuffers() {
         // back on every frame it repeated, a few milliseconds each.
         scheduler.Flush();
     }
-    if (swap_profile.on) swap_profile.Lap(4); // TEMP
 
     system.perf_stats->EndSwap();
     rasterizer.TickFrame();
-    if (swap_profile.on) swap_profile.Lap(5); // TEMP
     EndFrame();
-    if (swap_profile.on) { swap_profile.Lap(6); swap_profile.End(); } // TEMP
 }
 
 void RendererVulkan::RenderScreenshot() {

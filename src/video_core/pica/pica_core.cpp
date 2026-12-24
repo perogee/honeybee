@@ -668,8 +668,8 @@ void PicaCore::HandleSpecialReg(u32 id, u32 value, bool& stop_requested) {
         // TODO(PabloMK7): This logic is not fully accurate, but close enough:
         // https://problemkaputt.de/gbatek-3ds-gpu-internal-registers-finalize-interrupt-registers.htm
         if (any_byte_match(regs.internal.reg_array[id], regs.internal.irq_compare)) [[likely]] {
-            const u64 delay = delay_generator.CalculateAndResetDelay();
-            signal_interrupt(Service::GSP::InterruptId::P3D, delay);
+            signal_interrupt(Service::GSP::InterruptId::P3D,
+                             delay_generator.CalculateAndResetDelay());
             if (regs.internal.irq_autostop) [[likely]] {
                 stop_requested = true;
             }
@@ -1353,15 +1353,11 @@ void PicaCore::DrawArrays(bool is_indexed) {
 
     // Attempt to use hardware vertex shaders if possible.
     if (accelerate_draw && rasterizer->AccelerateDrawBatch(is_indexed)) {
-        VideoCore::Bump(VideoCore::g_perf_counters.gpu_vertex_draws);
         return;
     }
 
     // We cannot accelerate the draw, so load and execute the vertex shader for each vertex.
-    {
-        VideoCore::ScopedPerfTimer perf_timer{VideoCore::g_perf_counters.cpu_vertex_us};
-        LoadVertices(is_indexed);
-    }
+    LoadVertices(is_indexed);
 
     // Draw emitted triangles.
     rasterizer->DrawTriangles();

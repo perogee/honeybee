@@ -29,8 +29,8 @@ public:
         enabled = enable;
     }
 
-    // Pictures copied out but never shown, the right eye of games that draw it on their own
-    // (Luigi's Mansion: Dark Moon): what the GPU, the CPU and the screens do with them.
+    // Pictures copied out but never shown, the right eye of games that draw it on their own:
+    // what the GPU, the CPU and the screens do with them.
 
     /// Whether pictures are being watched, so that reads have to be reported.
     bool Watching() const {
@@ -69,8 +69,8 @@ private:
     bool top_screen_blocked = false;
     bool cmd_trigger_blocked = false;
     PAddr top_screen_buf = 0;
-    u64 top_screen_output =
-        0; ///< Size, formats and flags of the first copy from the picture's buffer
+    /// Size, formats and flags of the first copy from the picture's buffer
+    u64 top_screen_output = 0;
     /// Color buffers drawn at the top screen's size: effects first, then the picture. The one
     /// that's then shown is the picture.
     boost::container::static_vector<PAddr, 8> top_screen_bufs;
@@ -85,8 +85,7 @@ private:
     bool other_drawing = false; ///< Lower-screen drawing into the picture's buffer, this frame
 
     struct Render {
-        PAddr first_list = 0; ///< The list that began it, to recognise it next frame
-        u32 first_size = 0;
+        u32 first_size = 0; ///< Of the list that began it, to recognise it in later frames
         bool has_output = false;
         bool shown = false;
         bool used = false; ///< Read by the CPU, or outside a render, or drawn over
@@ -102,17 +101,17 @@ private:
         u32 render;
     };
     /// A top-screen render begins with a top-screen list into a cleared color buffer.
-    bool UnseenRenderList(PAddr addr, u32 size, bool top_screen, PAddr color);
+    bool UnseenRenderList(u32 size, bool top_screen, PAddr color);
     enum class Mark { Shown, Read, CpuRead };
     /// Returns whether a skipped picture is shown.
     bool MarkOutputs(PAddr start, PAddr end, Mark mark);
     void HoldPicture(PAddr from, PAddr to, u32 size);
-    /// Pictures shown late (Minecraft shows the one from the frame before) are given this many
+    /// Pictures shown late (some games show the one from the frame before) are given this many
     /// frames to be shown before a render counts as unseen.
     static constexpr u64 SettledFrames = 3;
     /// Frames in a row a render has to be unseen in, to be skipped
     static constexpr std::size_t AgreeingFrames = 3;
-    /// Fewer draws than this aren't worth the risk of a held picture (Runbow's menus).
+    /// Fewer draws than this (menus) aren't worth the risk of a held picture.
     static constexpr u32 MinDraws = 16;
     bool Unseen(u64 frame, u32 index, int depth);
     void EndUnseenFrame();

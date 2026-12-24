@@ -2,8 +2,6 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
-#include <cstdlib>
-#include <cstring>
 #include <string>
 
 #include "common/error.h"
@@ -66,25 +64,9 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
 void SetCurrentThreadPriority(ThreadPriority new_priority) {
     // Darwin picks the core and its clock by the quality of service class. Setting a POSIX priority
     // instead would take the thread out of that system.
-    // HONEYBEE_COMPILE_QOS=utility or background lowers the low priority threads (shader compiles)
-    // further, for testing how much they take from the emulation's cores.
-    static const qos_class_t low_class = []() -> qos_class_t {
-        const char* qos = std::getenv("HONEYBEE_COMPILE_QOS");
-        if (qos && std::strcmp(qos, "utility") == 0) {
-            return QOS_CLASS_UTILITY;
-        }
-        if (qos && std::strcmp(qos, "background") == 0) {
-            return QOS_CLASS_BACKGROUND;
-        }
-        return QOS_CLASS_USER_INITIATED;
-    }();
-    qos_class_t qos_class = QOS_CLASS_USER_INITIATED;
-    if (new_priority >= ThreadPriority::High) {
-        qos_class = QOS_CLASS_USER_INTERACTIVE;
-    } else if (new_priority == ThreadPriority::Low) {
-        qos_class = low_class;
-    }
-    pthread_set_qos_class_self_np(qos_class, 0);
+    const bool is_high = new_priority >= ThreadPriority::High;
+    pthread_set_qos_class_self_np(is_high ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_USER_INITIATED,
+                                  0);
 }
 
 #else

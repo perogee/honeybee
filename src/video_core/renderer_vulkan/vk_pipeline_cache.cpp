@@ -117,9 +117,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                              RenderManager& renderpass_cache_, DescriptorUpdateQueue& update_queue_)
     : instance{instance_}, scheduler{scheduler_}, renderpass_cache{renderpass_cache_},
       update_queue{update_queue_},
-      num_worker_threads{
-          std::max(1U, EnvU32("HONEYBEE_PIPELINE_THREADS",
-                              std::max(std::thread::hardware_concurrency(), 2U) / 2))},
+      num_worker_threads{std::max(std::thread::hardware_concurrency(), 2U) / 2},
       pipeline_workers{num_worker_threads, "Pipeline workers"},
       shader_workers{num_worker_threads, "Shader workers", {}, Common::ThreadPriority::Low},
       uber_workers{2, "Uber pipeline workers"}, refine_workers{2, "Refine pipeline workers"},
@@ -165,9 +163,6 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .is_vulkan = true,
     };
 
-    LOG_INFO(Render_Vulkan, "TEMP profile: vertex depth range {} fetch {} raster order {}",
-             profile.has_vertex_depth_range, instance.IsAttachmentFetchSupported(),
-             instance.UsesRasterizationOrderAccess());
     const auto& traits = instance.GetAllTraits();
     size_t i = 0;
     for (const auto& it : traits) {

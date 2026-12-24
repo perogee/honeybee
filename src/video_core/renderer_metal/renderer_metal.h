@@ -18,8 +18,8 @@ class PicaCore;
 namespace Metal {
 
 /**
- * The native Metal renderer for iOS (HONEYBEE_RENDERER=metal while it's being built): draws the
- * PICA's work with Metal and shows the two screens in the app's layout.
+ * The native Metal renderer for iOS: draws the PICA's work with Metal and shows the two screens in
+ * the app's layout.
  */
 class RendererMetal : public VideoCore::RendererBase {
 public:

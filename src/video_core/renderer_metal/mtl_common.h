@@ -14,17 +14,13 @@
 
 #include <array>
 #include <atomic>
-#include <chrono>
-#include <cstdlib>
 #include <functional>
 #include <memory>
-#include <source_location>
 #include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 #include "common/common_types.h"
-#include "common/logging/log.h"
 #include "video_core/custom_textures/custom_format.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
 
@@ -70,44 +66,6 @@ private:
 };
 
 /**
- * HONEYBEE_METAL_SLOW_LOG=1: logs any of these scopes that keeps the CPU 10 ms or more, to find
- * what a stall is. Nested ones each log. Off, it's one check.
- */
-class SlowScope {
-public:
-    explicit SlowScope(const char* what_) : what{what_} {
-        if (Enabled()) {
-            start = std::chrono::steady_clock::now();
-        }
-    }
-    ~SlowScope() {
-        if (!Enabled()) {
-            return;
-        }
-        const double ms = std::chrono::duration<double, std::milli>(
-                              std::chrono::steady_clock::now() - start)
-                              .count();
-        if (ms >= 10.0) {
-            LOG_INFO(Render, "Metal slow: {} took {:.1f} ms", what, ms);
-        }
-    }
-    SlowScope(const SlowScope&) = delete;
-    SlowScope& operator=(const SlowScope&) = delete;
-
-    static bool Enabled() {
-        static const bool on = [] {
-            const char* value = std::getenv("HONEYBEE_METAL_SLOW_LOG");
-            return value && *value == '1';
-        }();
-        return on;
-    }
-
-private:
-    const char* what;
-    std::chrono::steady_clock::time_point start{};
-};
-
-/**
  * Hands work to the GPU: one command buffer at a time, with one encoder open in it. Each command
  * buffer gets a tick when it starts; the GPU's tick says which of them it has finished.
  */
@@ -119,18 +77,14 @@ public:
     /// The command buffer being recorded, started if there's none.
     id<MTLCommandBuffer> CommandBuffer();
 
-    /// Where a call came from: with HONEYBEE_METAL_PASS_LOG=1, what ended each render pass.
-    using Where = std::source_location;
-
     /// A blit encoder in the current command buffer (ends a render or compute encoder).
-    id<MTLBlitCommandEncoder> BlitEncoder(Where where = Where::current());
+    id<MTLBlitCommandEncoder> BlitEncoder();
 
     /// A compute encoder in the current command buffer.
-    id<MTLComputeCommandEncoder> ComputeEncoder(Where where = Where::current());
+    id<MTLComputeCommandEncoder> ComputeEncoder();
 
     /// Starts a render encoder (ending whatever encoder was open).
-    id<MTLRenderCommandEncoder> BeginRender(MTLRenderPassDescriptor* pass,
-                                            Where where = Where::current());
+    id<MTLRenderCommandEncoder> BeginRender(MTLRenderPassDescriptor* pass);
 
     /// The render encoder that is open, if one is.
     id<MTLRenderCommandEncoder> RenderEncoder() const {
@@ -138,7 +92,7 @@ public:
     }
 
     /// Ends whichever encoder is open. Called before every encoder change.
-    void EndEncoding(Where where = Where::current());
+    void EndEncoding();
 
     /// Called right before a render encoder ends (the render manager forgets its pass).
     void SetOnEndRender(std::function<void()> callback) {
@@ -146,20 +100,15 @@ public:
     }
 
     /// Hands the current command buffer to the GPU.
-    void Flush(Where where = Where::current());
+    void Flush();
 
     /// Hands it over and waits until the GPU has done everything so far.
-    void Finish(Where where = Where::current());
+    void Finish();
 
     /// Waits until the GPU is past a tick (handing it over first if it's the current one).
-    void Wait(u64 tick, Where where = Where::current());
+    void Wait(u64 tick);
     /// The same, running meanwhile every half millisecond or so.
-    void WaitWhile(u64 tick, const std::function<void()>& meanwhile,
-                   Where where = Where::current());
-
-    /// Once per frame shown: HONEYBEE_METAL_PASS_LOG=1 logs the render passes per frame and what
-    /// ended them, every few hundred frames.
-    void FrameDone();
+    void WaitWhile(u64 tick, const std::function<void()>& meanwhile);
 
     /// The tick of the command buffer being recorded.
     u64 CurrentTick() const {
@@ -183,8 +132,8 @@ public:
         MTLClearColor color{};
         double depth_value = 0.0;
         u32 stencil_value = 0;
-        bool whole = true;          ///< Else only the rectangle
-        std::array<u32, 4> rect{};  ///< Left, top, right, bottom (Common::Rectangle's order)
+        bool whole = true;         ///< Else only the rectangle
+        std::array<u32, 4> rect{}; ///< Left, top, right, bottom (Common::Rectangle's order)
     };
 
     /// Draws a clear of part of a texture in a pass that draws to it (BlitHelper::DrawClear).
@@ -207,34 +156,16 @@ public:
      * Counts what writes to textures (a view counts for the texture it is of): render passes,
      * clears, copies, uploads, conversions, shadow rendering. A texture's count unchanged since a
      * download means its contents are too (Surface::Download's cache). Marks are dropped while
-     * Quiet is on (a download's own downscale changes nothing the game sees).
+     * quiet_marks is on (a download's own downscale changes nothing the game sees).
      */
-    void MarkWritten(id<MTLTexture> texture, Where where = Where::current()) {
+    void MarkWritten(id<MTLTexture> texture) {
         if (!texture || quiet_marks) {
             return;
         }
         while (texture.parentTexture) {
             texture = texture.parentTexture;
         }
-        auto& entry = write_counts[(__bridge const void*)texture];
-        entry.count = ++write_serial;
-        entry.where = where;
-        ++entry.writes;
-    }
-    /// What wrote the texture last, and how many writes it has had (for the slow log).
-    Where LastWriter(id<MTLTexture> texture) const {
-        while (texture && texture.parentTexture) {
-            texture = texture.parentTexture;
-        }
-        const auto it = write_counts.find((__bridge const void*)texture);
-        return it != write_counts.end() ? it->second.where : Where{};
-    }
-    u64 Writes(id<MTLTexture> texture) const {
-        while (texture && texture.parentTexture) {
-            texture = texture.parentTexture;
-        }
-        const auto it = write_counts.find((__bridge const void*)texture);
-        return it != write_counts.end() ? it->second.writes : 0;
+        write_counts[(__bridge const void*)texture] = ++write_serial;
     }
     u64 WriteCount(id<MTLTexture> texture) const {
         if (!texture) {
@@ -244,16 +175,9 @@ public:
             texture = texture.parentTexture;
         }
         const auto it = write_counts.find((__bridge const void*)texture);
-        return it != write_counts.end() ? it->second.count : 0;
+        return it != write_counts.end() ? it->second : 0;
     }
     bool quiet_marks = false;
-
-    /// With HONEYBEE_METAL_PASS_LOG=1: counts a blit (what it copies, and from where it's called).
-    bool PassLogOn() const {
-        return pass_log != nullptr;
-    }
-    void NoteBlit(id<MTLTexture> source, id<MTLTexture> dest, u32 src_w, u32 src_h, u32 dst_w,
-                  u32 dst_h, Where where);
 
     /// Whether a texture (or the texture a view is of) has a clear waiting.
     bool ClearPending(id<MTLTexture> texture) const {
@@ -267,21 +191,6 @@ public:
             }
         }
         return false;
-    }
-
-    /// HONEYBEE_METAL_DRAW_TIMING=1: times every render pass on the GPU (vertex and fragment
-    /// stages), added up by the tag set before the pass began, and logged now and then.
-    /// =3: passes stay as they are, blits and compute are timed too, and every command buffer
-    /// that takes HONEYBEE_METAL_HITCH_MS (20) or longer on the GPU lists its longest parts.
-    bool TimingPasses() const {
-        return timer != nullptr;
-    }
-    /// Each draw in a pass of its own, so its time is its own (DRAW_TIMING=1 and 2).
-    bool TimingDraws() const {
-        return timer != nullptr && !timing_hitches;
-    }
-    void SetPassTag(u32 tag) {
-        pass_tag = tag;
     }
 
     /// Runs right before a command buffer is committed (e.g. to present).
@@ -305,35 +214,8 @@ private:
     std::vector<Clear> EncodePendingClears(MTLRenderPassDescriptor* except = nil);
     ClearDrawer clear_drawer;
 
-    /// Ends whichever encoder is open, noting why a render pass ended.
-    void End(const char* why, const Where& where);
-
-    struct PassLog;
-    std::unique_ptr<PassLog> pass_log;
-
-    struct PassTimer;
-    std::shared_ptr<PassTimer> timer;
-    bool timing_hitches = false;
-    u32 pass_tag = 999; ///< 999: not a game draw
-    id<MTLCounterSampleBuffer> samples; ///< Of the command buffer being recorded
-    /// One per timed pass (4 samples each), or blit or compute encoder (its first 2 of 4).
-    struct TimedPass {
-        u32 tag;    ///< A render pass's draw tag, 990 for blits, 991 for compute
-        u32 width;  ///< Of a render pass's targets
-        u32 height;
-        Where where; ///< Who began a blit or compute encoder
-    };
-    std::vector<TimedPass> sample_tags;
-    /// The next 4 samples for a timed pass or encoder, or ~0u when the buffer is full.
-    u32 TakeSamples(const TimedPass& timed);
-
     u64 current_tick = 1;
-    struct WriteEntry {
-        u64 count = 0;
-        u64 writes = 0;
-        Where where{};
-    };
-    std::unordered_map<const void*, WriteEntry> write_counts;
+    std::unordered_map<const void*, u64> write_counts;
     u64 write_serial = 0;
     std::atomic<u64> gpu_tick{0};
 };
@@ -351,7 +233,6 @@ public:
     };
 
     StreamBuffer(Device& device, Scheduler& scheduler, u32 size, std::string_view label);
-    u32 slow_waits_logged = 0;
     ~StreamBuffer();
 
     Mapping Map(u32 size, u32 alignment);

@@ -14,7 +14,6 @@ set(SOURCES
     honeycomb_options.mm
     honeycomb_store.mm
     main.mm
-    metal_probe.mm
     mii_maker.mm
     mirror_mask.mm
     online.mm

@@ -28,8 +28,8 @@ namespace Binding {
 // Vertex buffers (vertex stage): the uniforms at 0, vertex data from VertexBuffers on.
 constexpr unsigned VSUniforms = 0;
 constexpr unsigned VSPicaUniforms = 1; ///< The PICA program's uniforms (VSPicaUniformData)
-constexpr unsigned VSInterpData = 2; ///< The vertex interpreter's GLSL::VSInterpreterData
-constexpr unsigned VertexData = 3;   ///< The vertex buffer, for the interpreter to read
+constexpr unsigned VSInterpData = 2;   ///< The vertex interpreter's GLSL::VSInterpreterData
+constexpr unsigned VertexData = 3;     ///< The vertex buffer, for the interpreter to read
 constexpr unsigned VertexBuffers = 16;
 // Fragment buffers
 constexpr unsigned FSUniforms = 0;
@@ -43,7 +43,6 @@ constexpr unsigned TextureCube = 3;
 constexpr unsigned ShadowCubeFaces = 4; ///< 4 to 9
 constexpr unsigned ShadowTexture = 10;
 constexpr unsigned ShadowBuffer = 11;
-constexpr unsigned LutTexture = 12; ///< HONEYBEE_METAL_LUT_FILTERED=1: the lighting tables
 } // namespace Binding
 
 /// The vertex shader for vertices the CPU has processed (RasterizerAccelerated::HardwareVertex).
@@ -57,15 +56,12 @@ std::string GenerateVertexShader(const Pica::ShaderSetup& setup, const PicaVSCon
                                  const ExtraVSConfig& extra);
 
 /**
- * The vertex interpreter ("vs_main"): runs any PICA vertex program, given as
- * GLSL::PackVertexInterpreterData writes it (buffer VSInterpData), reading the vertices itself
- * from buffer VertexData. It draws while a program's own shader compiles.
+ * The vertex interpreter ("vs_main"): runs any PICA vertex program, decoded by
+ * GLSL::DecodeJellyProgram and given as GLSL::PackVertexInterpreterData writes it (buffer
+ * VSInterpData), reading the vertices itself from buffer VertexData. It fetches only the inputs the
+ * program reads (GLSL::JellyInputMaskWord). It draws while a program's own shader compiles.
  */
-/// The vertex interpreter; with jelly, it runs programs decoded by GLSL::DecodeJellyProgram.
-/// jelly_inputs: fetches only the inputs the program reads (mask in GLSL::JellyInputMaskWord);
-/// jelly_select: registers as variables chosen by switches instead of arrays in memory.
-std::string GenerateVertexInterpreterShader(bool jelly = false, bool jelly_inputs = false,
-                                            bool jelly_select = false);
+std::string GenerateVertexInterpreterShader();
 
 /// Whether the fragment shader reads the color already in the framebuffer.
 bool ReadsDestination(const FSConfig& config, const Profile& profile);
@@ -86,10 +82,12 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  *                   the framebuffer. The pipeline then has no blending, and writes all of it.
  * @param use_constants The configuration comes from function constants: constant N is word N of
  *                      GLSL::UberFSConfigData. Otherwise it's in the buffer Binding::UberConfig.
+ * @param depth_output Writes the depth: General, or a lean one for the W-buffer. False for targets
+ *                     without a depth buffer.
+ * @param shadow The General ubershader for shadow rendering, which writes no color.
+ * @param light_tier Without the lighting parts the tier leaves out (LightingTier).
+ * @param simple_combiners Without the combiner operations UsesSimpleCombiners rules out.
  */
-/// @param depth_output Writes the depth: General, or a lean one for the W-buffer. False for targets
-///                     without a depth buffer.
-/// @param shadow The General ubershader for shadow rendering, which writes no color.
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
                                        bool depth_output = true, bool shadow = false,
@@ -101,6 +99,7 @@ u32 LightingTier(const GLSL::UberFSConfigData& config);
 
 /// Whether the active combiner stages use only replace, modulate and add.
 bool UsesSimpleCombiners(const GLSL::UberFSConfigData& config);
+/// Whether an active combiner stage uses a dot product.
 bool UsesDot3(const GLSL::UberFSConfigData& config);
 
 } // namespace Pica::Shader::Generator::MSL

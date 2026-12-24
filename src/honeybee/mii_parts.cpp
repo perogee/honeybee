@@ -160,8 +160,13 @@ bool Load() {
     for (int i = 0; i < SectionCount; i++) {
         u32 start;
         std::memcpy(&start, data.data() + 4 + 4 * i, sizeof(start));
-        if (start + 8 > data.size()) {
+        if (std::size_t{start} + 8 > data.size()) {
             return false;
+        }
+        u32 count;
+        std::memcpy(&count, data.data() + start, sizeof(count));
+        if (start + 8 + 4 * std::size_t{count & 0xFFFF} > data.size()) {
+            return false; // Its table doesn't fit.
         }
     }
     g_data = std::move(data);
@@ -247,8 +252,7 @@ std::optional<Picture> GetPicture(PictureKind kind, int index) {
                 morton |= ((x >> b) & 1) << (2 * b) | ((y >> b) & 1) << (2 * b + 1);
             }
             const std::size_t i = ((y / 8) * tiles_across + x / 8) * 64 + morton;
-            u8* const out =
-                &picture.pixels[(y * picture.width + x) * picture.channels];
+            u8* const out = &picture.pixels[(y * picture.width + x) * picture.channels];
             if (bits == 4) {
                 const u8 value = (source[i / 2] >> (4 * (i & 1))) & 0xF;
                 out[0] = static_cast<u8>(value * 17);
@@ -264,16 +268,6 @@ std::optional<Picture> GetPicture(PictureKind kind, int index) {
         }
     }
     return picture;
-}
-
-int Count(ShapeKind kind) {
-    std::scoped_lock lock{g_lock};
-    return SectionCountOf(static_cast<int>(kind));
-}
-
-int Count(PictureKind kind) {
-    std::scoped_lock lock{g_lock};
-    return SectionCountOf(static_cast<int>(kind));
 }
 
 } // namespace Honeybee::MiiParts

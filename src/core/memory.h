@@ -667,7 +667,6 @@ public:
     /// access to them goes through RasterizerFlushVirtualRegion, which asks GPU::CpuAccess.
     void HoldForGpu(PAddr start, u32 size);
     void ReleaseGpuHolds();
-    bool HasGpuHolds() const;
     bool IsGpuHeld(PAddr paddr) const;
     /// Whether the rasterizer cache holds this page (as last applied on this thread).
     bool IsCachedForRasterizer(PAddr paddr);
@@ -685,8 +684,6 @@ public:
     };
     using GpuReadOverlay = std::vector<GpuReadCopy>;
     static void SetGpuReadOverlay(const GpuReadOverlay* overlay);
-    /// Marks the calling thread as running GPU work (for HONEYBEE_PICA_CHECK).
-    static void SetInGpuWork(bool in_work);
 
     /// For a rasterizer-accessible PAddr, gets a list of all possible VAddr
     std::vector<VAddr> PhysicalToVirtualAddressForRasterizer(PAddr addr);

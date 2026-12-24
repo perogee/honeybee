@@ -462,17 +462,17 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
         [self addRowTo:section cell:[self previewOf:current] tapped:nil];
         UITableViewCell* edit = [self cellWithText:@"Edit Crop" detail:nil];
         edit.textLabel.textColor = self.view.tintColor;
-        [self addRowTo:section
-                  cell:edit
-                tapped:^{
-                  weak_self.pickSection(@"Edit Crop", current,
-                                        ^(Cell& cell, Honeybee::Rect picked) {
-                                          Root root;
-                                          root.kind = RootKind::Touch;
-                                          root.touch = picked;
-                                          SetRoots(cell, Kind::Drag, {root});
-                                        });
-                }];
+        [self
+            addRowTo:section
+                cell:edit
+              tapped:^{
+                weak_self.pickSection(@"Edit Crop", current, ^(Cell& cell, Honeybee::Rect picked) {
+                  Root root;
+                  root.kind = RootKind::Touch;
+                  root.touch = picked;
+                  SetRoots(cell, Kind::Drag, {root});
+                });
+              }];
         [self fillTapAndHold];
         return;
     }

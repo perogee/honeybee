@@ -21,8 +21,6 @@
 #include <windows.h>
 #include "honeybee/cell_input.h"
 #include "honeybee/honeycomb.h"
-#include "honeybee/mii_head.h"
-#include "honeybee/own_mii.h"
 #include "honeybee/session.h"
 
 namespace {
@@ -216,58 +214,6 @@ int main(int argc, char** argv) {
     ShowWindow(window, SW_SHOWNOACTIVATE);
 
     Honeybee::Initialize(argv[1]);
-    // HONEYBEE_IMPORT_MII=<file> imports Mii data first, as the app's Choose File does.
-    if (const char* mii_data = std::getenv("HONEYBEE_IMPORT_MII"); mii_data && *mii_data) {
-        const std::string error = Honeybee::ImportMiiData(mii_data);
-        std::printf("Mii data: %s\n", error.empty() ? "imported" : error.c_str());
-    }
-    // HONEYBEE_MII_HEAD=<file> writes the own Mii's head, as the Mii maker builds it, and stops.
-    if (const char* head_file = std::getenv("HONEYBEE_MII_HEAD"); head_file && *head_file) {
-        const auto head = Honeybee::BuildMiiHead(Honeybee::GetOwnMii());
-        std::ofstream out(head_file);
-        if (!head) {
-            std::printf("Mii head: no Mii data\n");
-            return 1;
-        }
-        out << "{\"meshes\":[";
-        for (std::size_t m = 0; m < head->meshes.size(); m++) {
-            const auto& mesh = head->meshes[m];
-            out << (m ? "," : "") << "{\"look\":" << static_cast<int>(mesh.look)
-                << ",\"image\":" << mesh.image << ",\"color\":[" << mesh.color[0] << ","
-                << mesh.color[1] << "," << mesh.color[2] << "],\"positions\":[";
-            for (std::size_t i = 0; i < mesh.shape.positions.size(); i++) {
-                const auto& p = mesh.shape.positions[i];
-                out << (i ? "," : "") << p[0] << "," << p[1] << "," << p[2];
-            }
-            out << "],\"normals\":[";
-            for (std::size_t i = 0; i < mesh.shape.normals.size(); i++) {
-                const auto& n = mesh.shape.normals[i];
-                out << (i ? "," : "") << n[0] << "," << n[1] << "," << n[2];
-            }
-            out << "],\"uvs\":[";
-            for (std::size_t i = 0; i < mesh.shape.uvs.size(); i++) {
-                out << (i ? "," : "") << mesh.shape.uvs[i][0] << "," << mesh.shape.uvs[i][1];
-            }
-            out << "],\"triangles\":[";
-            for (std::size_t i = 0; i < mesh.shape.triangles.size(); i++) {
-                out << (i ? "," : "") << mesh.shape.triangles[i];
-            }
-            out << "]}";
-        }
-        out << "],\"images\":[";
-        for (std::size_t m = 0; m < head->images.size(); m++) {
-            const auto& image = head->images[m];
-            out << (m ? "," : "") << "{\"width\":" << image.width << ",\"height\":" << image.height
-                << ",\"rgba\":[";
-            for (std::size_t i = 0; i < image.rgba.size(); i++) {
-                out << (i ? "," : "") << static_cast<int>(image.rgba[i]);
-            }
-            out << "]}";
-        }
-        out << "]}";
-        std::printf("Mii head: %zu shapes\n", head->meshes.size());
-        return 0;
-    }
     Printer printer;
     Honeybee::CellInput input;
     std::size_t current = 0;

@@ -7,7 +7,6 @@
 #include <limits>
 #include <span>
 #include <string>
-#include <fmt/format.h> // TEMP
 #include <boost/container/small_vector.hpp>
 #include <boost/container/static_vector.hpp>
 #include <vulkan/vulkan.hpp>
@@ -325,10 +324,6 @@ void TextureRuntime::Finish() {
 
 bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
                                  const VideoCore::TextureCopy& copy) {
-    PassLogNote(fmt::format("  reinterpret {} -> {} {}x{}", // TEMP
-                            VideoCore::PixelFormatAsString(source.pixel_format),
-                            VideoCore::PixelFormatAsString(dest.pixel_format), copy.extent.width,
-                            copy.extent.height));
     const PixelFormat src_format = source.pixel_format;
     const PixelFormat dst_format = dest.pixel_format;
     ASSERT_MSG(src_format != dst_format, "Reinterpretation with the same format is invalid");
@@ -351,9 +346,6 @@ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
 }
 
 bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClear& clear) {
-    PassLogNote(fmt::format("  clear {} {}x{}", // TEMP
-                            VideoCore::PixelFormatAsString(surface.pixel_format),
-                            clear.texture_rect.GetWidth(), clear.texture_rect.GetHeight()));
     renderpass_cache.EndRendering();
 
     const RecordParams params = {
@@ -504,10 +496,6 @@ void TextureRuntime::ClearTextureWithRenderpass(Surface& surface,
 
 bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
                                   std::span<const VideoCore::TextureCopy> copies) {
-    PassLogNote(fmt::format("  copy {} x{} {}x{}", // TEMP
-                            VideoCore::PixelFormatAsString(source.pixel_format), copies.size(),
-                            copies.empty() ? 0 : copies[0].extent.width,
-                            copies.empty() ? 0 : copies[0].extent.height));
     renderpass_cache.EndRendering();
 
     const RecordParams params = {
@@ -610,10 +598,6 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
 
 bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
                                   const VideoCore::TextureBlit& blit) {
-    PassLogNote(fmt::format("  blit {} {}x{} -> {}x{}", // TEMP
-                            VideoCore::PixelFormatAsString(source.pixel_format),
-                            blit.src_rect.GetWidth(), blit.src_rect.GetHeight(),
-                            blit.dst_rect.GetWidth(), blit.dst_rect.GetHeight()));
     const bool is_depth_stencil = source.type == VideoCore::SurfaceType::DepthStencil;
     const auto& depth_traits = instance.GetTraits(source.pixel_format);
     if (is_depth_stencil && !depth_traits.blit_support) {
@@ -886,8 +870,6 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
 
 void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
                      const VideoCore::StagingData& staging) {
-    PassLogNote(fmt::format("  upload {} {}x{}", VideoCore::PixelFormatAsString(pixel_format), // TEMP
-                            upload.texture_rect.GetWidth(), upload.texture_rect.GetHeight()));
     runtime.renderpass_cache.EndRendering();
 
     const RecordParams params = {
@@ -1050,9 +1032,6 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
 
 void Surface::Download(const VideoCore::BufferTextureCopy& download,
                        const VideoCore::StagingData& staging) {
-    PassLogNote(fmt::format("  download {} {}x{}", // TEMP
-                            VideoCore::PixelFormatAsString(pixel_format),
-                            download.texture_rect.GetWidth(), download.texture_rect.GetHeight()));
     VideoCore::Bump(VideoCore::g_perf_counters.surface_downloads);
     SCOPE_EXIT({
         scheduler.Finish();
@@ -1234,9 +1213,6 @@ vk::ImageView Surface::CopyImageView() noexcept {
     }
 
     runtime.renderpass_cache.EndRendering();
-    PassLogNote(fmt::format("  feedback copy {} {}x{}", // TEMP
-                            VideoCore::PixelFormatAsString(pixel_format), GetScaledWidth(),
-                            GetScaledHeight()));
 
     const RecordParams params = {
         .aspect = Aspect(),

@@ -5,7 +5,6 @@
 #include <array>
 #include <atomic>
 #include <csignal>
-#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -49,7 +48,6 @@ constexpr u32 SIGSEGV = 11;
 namespace Memory {
 
 thread_local const MemorySystem::GpuReadOverlay* t_gpu_read_overlay = nullptr;
-thread_local bool t_in_gpu_work = false;
 
 void PageTable::Clear() {
     pointers.raw.fill(nullptr);
@@ -1088,10 +1086,6 @@ void MemorySystem::SetGpuReadOverlay(const GpuReadOverlay* overlay) {
     t_gpu_read_overlay = overlay;
 }
 
-void MemorySystem::SetInGpuWork(bool in_work) {
-    t_in_gpu_work = in_work;
-}
-
 void MemorySystem::SetGpuThread(std::thread::id id) {
     impl->gpu_thread = id;
 }
@@ -1134,17 +1128,6 @@ void MemorySystem::RasterizerMarkRegionCached(PAddr start, u32 size, bool cached
         std::scoped_lock lock{impl->deferred_mutex};
         impl->deferred_marks.push_back({start, size, cached});
         return;
-    }
-    if (cached && t_in_gpu_work && GpuHoldable(start) && !impl->IsGpuHeld(start)) [[unlikely]] {
-        // The emulation thread didn't see this coming: with the PICA thread on, the game could
-        // touch the region before the mark is applied. HONEYBEE_PICA_CHECK logs these. It sees
-        // them with the thread off: with it on, the marks are applied later, outside GPU work.
-        static const bool check = std::getenv("HONEYBEE_PICA_CHECK") != nullptr;
-        static u32 logged = 0;
-        if (check && logged++ < 200) {
-            LOG_WARNING(HW_Memory, "PICA check: unpredicted cache region {:08X} size {:X}", start,
-                        size);
-        }
     }
 
     u32 num_pages = ((start + size - 1) >> HONEYBEE_PAGE_BITS) - (start >> HONEYBEE_PAGE_BITS) + 1;
@@ -1194,10 +1177,6 @@ void MemorySystem::ReleaseGpuHolds() {
         }
     }
     impl->gpu_held_pages.clear();
-}
-
-bool MemorySystem::HasGpuHolds() const {
-    return !impl->gpu_held_pages.empty();
 }
 
 u8 MemorySystem::Read8(const VAddr addr) {

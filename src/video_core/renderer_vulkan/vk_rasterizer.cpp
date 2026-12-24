@@ -2,7 +2,6 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
-#include <cstdlib> // TEMP
 #include "common/alignment.h"
 #include "common/literals.h"
 #include "common/logging/log.h"
@@ -14,7 +13,6 @@
 #include "core/memory.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
-#include "video_core/pica_thread.h"
 #include "video_core/renderer_vulkan/pica_to_vk.h"
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -289,7 +287,7 @@ void RasterizerVulkan::SyncDrawState() {
     // SyncStencilTest();
     const auto& stencil_test = regs.framebuffer.output_merger.stencil_test;
     // Like the depth test, a disabled stencil test still runs its operations as if it always
-    // passed (Fire Emblem Warriors stamps its characters' outline IDs that way).
+    // passed (games stamp IDs into it that way).
     using StencilAction = Pica::FramebufferRegs::StencilAction;
     const bool has_stencil_buffer =
         regs.framebuffer.framebuffer.depth_format == Pica::FramebufferRegs::DepthFormat::D24S8;
@@ -524,7 +522,6 @@ bool RasterizerVulkan::SetupGeometryShader() {
 }
 
 bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
-    VideoCore::CheckGpuOwner("AccelerateDrawBatch");
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
             return false;
@@ -626,7 +623,6 @@ const Pica::GeometryAnalysis& RasterizerVulkan::AnalyzeGeometryProgram() {
 }
 
 bool RasterizerVulkan::AccelerateGeometryDraw(bool is_indexed) {
-    VideoCore::CheckGpuOwner("AccelerateGeometryDraw");
     using PipelineRegs = Pica::PipelineRegs;
     if (!pipeline_cache.UsesGeometryInterpreter() ||
         regs.pipeline.gs_config.mode != PipelineRegs::GSMode::Point ||
@@ -832,7 +828,6 @@ void RasterizerVulkan::SetupIndexArray() {
 }
 
 void RasterizerVulkan::DrawTriangles() {
-    VideoCore::CheckGpuOwner("DrawTriangles");
     if (vertex_batch.empty()) {
         return;
     }
@@ -850,18 +845,6 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     MICROPROFILE_SCOPE(Vulkan_Drawing);
     VideoCore::Bump(VideoCore::g_perf_counters.draws);
     SyncDrawState();
-
-    // TEMP test switch: HONEYBEE_SKIP_HAZE=1 drops blended draws with a 64x64 ETC1A4 texture
-    // (MGS3D's cloud sprites), to see what they cost.
-    static const bool skip_haze = std::getenv("HONEYBEE_SKIP_HAZE") != nullptr;
-    if (skip_haze && regs.framebuffer.output_merger.alphablend_enable) {
-        const auto textures = regs.texturing.GetTextures();
-        if (textures[0].enabled && textures[0].config.width == 64 &&
-            textures[0].config.height == 64 &&
-            textures[0].format == Pica::TexturingRegs::TextureFormat::ETC1A4) {
-            return true;
-        }
-    }
 
     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
     const bool has_stencil = regs.framebuffer.HasStencil();
@@ -1186,38 +1169,31 @@ void RasterizerVulkan::FlushAll() {
 }
 
 void RasterizerVulkan::FlushRegion(PAddr addr, u32 size) {
-    VideoCore::CheckGpuOwner("FlushRegion");
     res_cache.FlushRegion(addr, size);
 }
 
 void RasterizerVulkan::InvalidateRegion(PAddr addr, u32 size) {
-    VideoCore::CheckGpuOwner("InvalidateRegion");
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerVulkan::FlushAndInvalidateRegion(PAddr addr, u32 size) {
-    VideoCore::CheckGpuOwner("FlushAndInvalidateRegion");
     res_cache.FlushRegion(addr, size);
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerVulkan::ClearAll(bool flush) {
-    VideoCore::CheckGpuOwner("ClearAll");
     res_cache.ClearAll(flush);
 }
 
 bool RasterizerVulkan::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
-    VideoCore::CheckGpuOwner("AccelerateDisplayTransfer");
     return res_cache.AccelerateDisplayTransfer(config);
 }
 
 bool RasterizerVulkan::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
-    VideoCore::CheckGpuOwner("AccelerateTextureCopy");
     return res_cache.AccelerateTextureCopy(config);
 }
 
 bool RasterizerVulkan::AccelerateFill(const Pica::MemoryFillConfig& config) {
-    VideoCore::CheckGpuOwner("AccelerateFill");
     return res_cache.AccelerateFill(config);
 }
 

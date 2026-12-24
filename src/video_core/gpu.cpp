@@ -3,7 +3,6 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
-#include <cstdio>
 #include "common/archives.h"
 #include "common/hacks/hack_manager.h"
 #include "common/microprofile.h"
@@ -106,13 +105,6 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
         impl->memory.SetGpuThread(impl->pica_thread->Id());
         impl->renderer->SetFrameEndElsewhere(true);
     }
-    if (const char* path = std::getenv("HONEYBEE_THREAD_LOG"); path && *path) {
-        impl->thread_log.file = std::fopen(path, "w");
-        if (impl->thread_log.file) {
-            std::fputs("frame,emu_cpu_us,pica_cpu_us,held_pages,jobs,waits\n",
-                       impl->thread_log.file);
-        }
-    }
 }
 
 GPU::~GPU() {
@@ -120,19 +112,10 @@ GPU::~GPU() {
     impl->pica_thread->WaitIdle();
     impl->pica_thread.reset();
     impl->memory.SetGpuThread({});
-    if (impl->thread_log.file) {
-        std::fclose(impl->thread_log.file);
-    }
 }
 
 void GPU::PushWork(std::function<void()> work, JobKind kind) {
-    impl->pica_thread->Push(
-        [work = std::move(work)] {
-            Memory::MemorySystem::SetInGpuWork(true);
-            work();
-            Memory::MemorySystem::SetInGpuWork(false);
-        },
-        kind);
+    impl->pica_thread->Push(std::move(work), kind);
 }
 
 namespace {
@@ -193,14 +176,6 @@ void GPU::CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only
         if (!dirty) {
             // Nothing the GPU wrote is there, so memory is up to date: no need to wait for the
             // PICA thread or flush anything.
-            if (impl->pica_check && !impl->pica_thread->IsOn() && !hold_only) {
-                const u64 before = VideoCore::g_perf_counters.surface_downloads.load();
-                rasterizer->FlushRegion(addr, size);
-                if (VideoCore::g_perf_counters.surface_downloads.load() != before) {
-                    LOG_WARNING(HW_GPU, "PICA check: read of unpredicted GPU data {:08X} size {:X}",
-                                addr, size);
-                }
-            }
             if (!hold_only) {
                 right_eye_disabler->OnRead(addr, size);
             }
@@ -610,13 +585,6 @@ void GPU::SubmitCmdList(u32 index) {
                 impl->pica_thread->WaitIdle();
                 impl->memory.ApplyDeferredMarks();
                 impl->rasterizer->FlushRegion(region, region_size);
-            } else if (impl->pica_check && !impl->pica_thread->IsOn()) {
-                const u64 before = VideoCore::g_perf_counters.surface_downloads.load();
-                impl->rasterizer->FlushRegion(region, region_size);
-                if (VideoCore::g_perf_counters.surface_downloads.load() != before) {
-                    LOG_WARNING(HW_GPU, "PICA check: vertex data the GPU wrote {:08X} size {:X}",
-                                region, region_size);
-                }
             }
         };
         front.reports_textures = true;
@@ -797,21 +765,6 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
              Pica::RegionUse::CopySource);
     }
     PushWork([this] { impl->renderer->SwapBuffers(); }, JobKind::FrameEnd);
-    if (auto& log = impl->thread_log; log.file) {
-        const u64 emu_us = ThreadCpuMicroseconds();
-        const auto stats = impl->pica_thread->GetStats();
-        std::fprintf(log.file, "%llu,%llu,%llu,%zu,%llu,%llu\n",
-                     static_cast<unsigned long long>(++log.frame),
-                     static_cast<unsigned long long>(emu_us - log.emu_us),
-                     static_cast<unsigned long long>(stats.cpu_us - log.pica_us),
-                     impl->held_kinds.size(),
-                     static_cast<unsigned long long>(stats.jobs - log.jobs),
-                     static_cast<unsigned long long>(stats.waits - log.waits));
-        log.emu_us = emu_us;
-        log.pica_us = stats.cpu_us;
-        log.jobs = stats.jobs;
-        log.waits = stats.waits;
-    }
     if (impl->pica_thread->IsOn()) {
         // Speed limit, stats and window events stay on this thread, at the frame's own time.
         impl->renderer->FinishFrame();
