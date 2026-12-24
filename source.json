@@ -19,24 +19,24 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.23",
-          "buildVersion": "1.0.23",
-          "date": "2026-12-20T17:11:31Z",
-          "localizedDescription": "Lighter top screen, Fire Emblem Warriors outlines, cheats from other emulators\n\n- Games that draw the hidden right eye no longer spend time on it, and still run with the same timing as on a 3DS\n- Fire Emblem Warriors draws the outlines around its characters, without stray lines through them and without the outlines trailing behind\n- Cheats switched on in Citra or Azahar cheat files load as switched on\n- Smaller app: the iPhone build leaves out the JIT compilers, which iOS doesn't let it use\n- The app tells iOS it is a game",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.23/Honeybee.ipa",
-          "size": 9620780,
-          "minOSVersion": "14.0"
+          "version": "1.0.24",
+          "buildVersion": "1.0.24",
+          "date": "2026-12-24T08:16:13Z",
+          "localizedDescription": "Native Metal renderer, Mii maker, iOS 27\n\n- Honeybee now draws with Metal directly, made for iPhone: steadier frames, and new effects rarely stop the game while their shaders are made\n- Drawing works on a processor core of its own, so busy scenes have more room\n- Runs at the screen's 60 Hz, so no picture shows twice every few seconds\n- Mii maker: make your own Mii, in 3D, with the Mii data from your own 3DS. Games use it as your Mii, and the 3DS takes its name and birthday. It's on the welcome page and in Settings\n- Save states made on a PC load on iPhone, and the other way round\n- Changing a honeycomb condition that looks for something in the game no longer crashes\n- The honeycomb editor's handles stay off its bar, and tapping a row's handle in the list of cells opens its menu\n- Needs iOS 27",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.24/Honeybee.ipa",
+          "size": 8211556,
+          "minOSVersion": "27.0"
         }
       ],
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.23",
-      "versionDate": "2026-12-20T17:11:31Z",
-      "versionDescription": "Lighter top screen, Fire Emblem Warriors outlines, cheats from other emulators\n\n- Games that draw the hidden right eye no longer spend time on it, and still run with the same timing as on a 3DS\n- Fire Emblem Warriors draws the outlines around its characters, without stray lines through them and without the outlines trailing behind\n- Cheats switched on in Citra or Azahar cheat files load as switched on\n- Smaller app: the iPhone build leaves out the JIT compilers, which iOS doesn't let it use\n- The app tells iOS it is a game",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.23/Honeybee.ipa",
-      "size": 9620780
+      "version": "1.0.24",
+      "versionDate": "2026-12-24T08:16:13Z",
+      "versionDescription": "Native Metal renderer, Mii maker, iOS 27\n\n- Honeybee now draws with Metal directly, made for iPhone: steadier frames, and new effects rarely stop the game while their shaders are made\n- Drawing works on a processor core of its own, so busy scenes have more room\n- Runs at the screen's 60 Hz, so no picture shows twice every few seconds\n- Mii maker: make your own Mii, in 3D, with the Mii data from your own 3DS. Games use it as your Mii, and the 3DS takes its name and birthday. It's on the welcome page and in Settings\n- Save states made on a PC load on iPhone, and the other way round\n- Changing a honeycomb condition that looks for something in the game no longer crashes\n- The honeycomb editor's handles stay off its bar, and tapping a row's handle in the list of cells opens its menu\n- Needs iOS 27",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.24/Honeybee.ipa",
+      "size": 8211556
     }
   ],
   "news": []
