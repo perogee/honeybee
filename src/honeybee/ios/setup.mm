@@ -42,6 +42,8 @@ bool SetupDone() {
 /// What's added next keeps its distance to this height in the design, however high the screen is,
 /// for things that belong together. 0 ends that.
 @property(nonatomic) CGFloat anchor;
+/// When it's touched where nothing else is
+@property(nonatomic, copy) void (^touched)(void);
 /// The middle and size are in the design's pixels. A height of 0 fits the text.
 - (void)add:(UIView*)view x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width height:(CGFloat)height;
 @end
@@ -67,6 +69,9 @@ bool SetupDone() {
 
 - (void)tapped {
     [self endEditing:YES];
+    if (_touched) {
+        _touched();
+    }
 }
 
 - (void)add:(UIView*)view x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width height:(CGFloat)height {
@@ -97,6 +102,83 @@ bool SetupDone() {
 }
 
 @end
+
+namespace {
+
+/**
+ * The welcome, which draws itself once it's shown.
+ * @param rest How long it stays after that, in seconds
+ * @param next Runs once, after that or when it's touched
+ */
+SetupPage* MakeWelcome(double rest, void (^next)(void)) {
+    SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
+    page.anchor = 1264; // Between the lines
+    UIColor* const olive =
+        [UIColor colorWithRed:0x65 / 255.0 green:0x68 / 255.0 blue:0x10 / 255.0 alpha:1];
+    for (const bool upper : {true, false}) {
+        DashedLine* const line = [[DashedLine alloc] init];
+        line.lineWidth = 2.33;
+        line.color = olive;
+        line.toTheRight = upper;
+        [page add:line x:PageWidth / 2 y:upper ? 1156 : 1372 width:PageWidth height:12];
+    }
+    struct Word {
+        NSString* name;
+        CGFloat x, y, width, height;
+        UIColor* color;
+        MenuSound sound;
+    };
+    UIColor* const orange =
+        [UIColor colorWithRed:0xff / 255.0 green:0xc1 / 255.0 blue:0x49 / 255.0 alpha:1];
+    const Word words[] = {
+        {@"word_welcome", 408, 955, 422, 121, orange, SoundPencil3},
+        {@"word_to", 574, 1076, 89, 63, orange, SoundPencil4},
+        {@"word_honeybee", 80, 978, 1171, 532, CreamColor(), SoundPencil1},
+    };
+    NSMutableArray<UIImageView*>* const views = [NSMutableArray array];
+    for (const Word& word : words) {
+        UIImageView* const view = [[UIImageView alloc] initWithImage:LookImage(word.name)];
+        view.tintColor = word.color;
+        view.hidden = YES;
+        view.isAccessibilityElement = NO;
+        [views addObject:view];
+        [page add:view
+                x:word.x + word.width / 2
+                y:word.y + word.height / 2
+            width:word.width
+           height:word.height];
+    }
+    page.isAccessibilityElement = YES;
+    page.accessibilityLabel = @"Welcome to Honeybee";
+    __block bool over = false;
+    void (^const go_on)(void) = ^{
+      if (!over) {
+          over = true;
+          next();
+      }
+    };
+    page.touched = go_on;
+    double at = 0.5;
+    for (NSUInteger i = 0; i < views.count; ++i) {
+        const double takes = i == 2 ? 0.65 : i == 0 ? 0.42 : 0.26;
+        UIImageView* const view = views[i];
+        const MenuSound sound = words[i].sound;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(at * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+                         if (!over) {
+                             PlaySound(sound);
+                             PaintIn(view, 0, takes, nil);
+                         }
+                       });
+        at += takes + 0.12;
+    }
+    at += rest;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(at * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), go_on);
+    return page;
+}
+
+} // Anonymous namespace
 
 @interface SetupController : UIViewController
 - (instancetype)initOnlyAsking:(bool)only_asking done:(void (^)(void))done;
@@ -215,65 +297,12 @@ bool SetupDone() {
 // Welcome -----------------------------------------------------------------------------------------
 
 - (void)showWelcome {
-    SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
-    page.anchor = 1264; // Between the lines
-    UIColor* const olive =
-        [UIColor colorWithRed:0x65 / 255.0 green:0x68 / 255.0 blue:0x10 / 255.0 alpha:1];
-    for (const bool upper : {true, false}) {
-        DashedLine* const line = [[DashedLine alloc] init];
-        line.lineWidth = 2.33;
-        line.color = olive;
-        line.toTheRight = upper;
-        [page add:line x:PageWidth / 2 y:upper ? 1156 : 1372 width:PageWidth height:12];
-    }
-    struct Word {
-        NSString* name;
-        CGFloat x, y, width, height;
-        UIColor* color;
-        MenuSound sound;
-    };
-    UIColor* const orange =
-        [UIColor colorWithRed:0xff / 255.0 green:0xc1 / 255.0 blue:0x49 / 255.0 alpha:1];
-    const Word words[] = {
-        {@"word_welcome", 408, 955, 422, 121, orange, SoundPencil3},
-        {@"word_to", 574, 1076, 89, 63, orange, SoundPencil4},
-        {@"word_honeybee", 80, 978, 1171, 532, CreamColor(), SoundPencil1},
-    };
-    NSMutableArray<UIImageView*>* const views = [NSMutableArray array];
-    for (const Word& word : words) {
-        UIImageView* const view = [[UIImageView alloc] initWithImage:LookImage(word.name)];
-        view.tintColor = word.color;
-        view.hidden = YES;
-        view.isAccessibilityElement = NO;
-        [views addObject:view];
-        [page add:view
-                x:word.x + word.width / 2
-                y:word.y + word.height / 2
-            width:word.width
-           height:word.height];
-    }
-    page.isAccessibilityElement = YES;
-    page.accessibilityLabel = @"Welcome to Honeybee";
-    [self turnTo:page change:Change::None];
-
-    double at = 0.5;
-    for (NSUInteger i = 0; i < views.count; ++i) {
-        const double takes = i == 2 ? 0.65 : i == 0 ? 0.42 : 0.26;
-        UIImageView* const view = views[i];
-        const MenuSound sound = words[i].sound;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(at * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-                         PlaySound(sound);
-                         PaintIn(view, 0, takes, nil);
-                       });
-        at += takes + 0.12;
-    }
     __weak SetupController* const weak_self = self;
-    at += 1.5;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(at * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-                     [weak_self showImport];
-                   });
+    [self turnTo:MakeWelcome(1.5,
+                             ^{
+                               [weak_self showImport];
+                             })
+          change:Change::None];
 }
 
 // One stop shop -----------------------------------------------------------------------------------
@@ -553,6 +582,26 @@ UIViewController* Wrap(SetupController* setup) {
 
 UIViewController* MakeSetup(void (^done)(void)) {
     return Wrap([[SetupController alloc] initOnlyAsking:false done:done]);
+}
+
+void WelcomeTo(UIView* menu, void (^done)(void)) {
+    __block SetupPage* page = nil;
+    page = MakeWelcome(0.7, ^{
+      SetupPage* const shown = page;
+      page = nil;
+      shown.userInteractionEnabled = NO;
+      PlaySound(SoundPencil2);
+      PaintIn(menu, 0, 0.7, ^{
+        [shown removeFromSuperview];
+        done();
+      });
+      UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, menu);
+    });
+    page.frame = menu.frame;
+    page.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [menu.superview insertSubview:page belowSubview:menu];
+    menu.hidden = YES;
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, page);
 }
 
 UIViewController* MakeOnlineQuestion(void (^done)(void)) {

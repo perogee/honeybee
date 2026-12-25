@@ -15,5 +15,9 @@ bool SetupDone();
  */
 UIViewController* MakeSetup(void (^done)(void));
 
+/// Only its welcome, for every later start. `menu` is painted over it then, and has to be there
+/// already.
+void WelcomeTo(UIView* menu, void (^done)(void));
+
 /// Only its last page, for when there are new online features to ask about
 UIViewController* MakeOnlineQuestion(void (^done)(void));

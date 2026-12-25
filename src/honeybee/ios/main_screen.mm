@@ -478,7 +478,8 @@ unsigned LatestSlot(u64 game) {
     UICollectionView* _tiles;
     UIControl* _nothing; ///< Instead of the tiles while there are no games
     BottomFade* _fade;
-    UIView* _cover; ///< Until the first setup is there
+    UIView* _cover; ///< Until the welcome or the first setup is there
+    bool _welcomed;
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
@@ -582,11 +583,9 @@ unsigned LatestSlot(u64 game) {
         forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_gear];
 
-    if (!SetupDone()) {
-        _cover = [[UIView alloc] init];
-        _cover.backgroundColor = UIColor.blackColor;
-        [self.view addSubview:_cover];
-    }
+    _cover = [[UIView alloc] init];
+    _cover.backgroundColor = UIColor.blackColor;
+    [self.view addSubview:_cover];
     // Files can also come over a cable, or from the Files app.
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(reload)
@@ -598,9 +597,8 @@ unsigned LatestSlot(u64 game) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.navigationController setNavigationBarHidden:YES animated:animated];
-    if (SetupDone() && _cover) {
-        [_cover removeFromSuperview];
-        _cover = nil;
+    if (_welcomed && SetupDone()) {
+        [self uncover];
     }
     [self reload];
 }
@@ -618,6 +616,11 @@ unsigned LatestSlot(u64 game) {
     [self startUp];
 }
 
+- (void)uncover {
+    [_cover removeFromSuperview];
+    _cover = nil;
+}
+
 /// Shows what comes before the games, if there's something. Else the music starts.
 - (void)startUp {
     if (self.presentedViewController || _importing) {
@@ -628,8 +631,8 @@ unsigned LatestSlot(u64 game) {
     static bool autoplayed = false;
     const char* autoplay = std::getenv("HONEYBEE_AUTOPLAY");
     if (autoplay && *autoplay) {
-        [_cover removeFromSuperview];
-        _cover = nil;
+        _welcomed = true;
+        [self uncover];
         if (!autoplayed) {
             autoplayed = true;
             [self play:@(autoplay) title:nil slot:0 edit:false];
@@ -637,7 +640,17 @@ unsigned LatestSlot(u64 game) {
         return;
     }
     if (!SetupDone()) {
+        _welcomed = true; // It starts with it.
         [self presentViewController:MakeSetup(nil) animated:NO completion:nil];
+        return;
+    }
+    if (!_welcomed) {
+        _welcomed = true;
+        __weak MainScreen* const weak_self = self;
+        WelcomeTo(self.navigationController.view, ^{
+          [weak_self startUp];
+        });
+        [self uncover];
         return;
     }
     if (!OnlineAsked()) {
@@ -1008,6 +1021,11 @@ unsigned LatestSlot(u64 game) {
         return;
     }
     _importing = true;
+    if (SetupDone()) {
+        // Opened to import something, which is shown right away
+        _welcomed = true;
+        [self uncover];
+    }
     UIView* const over = [[UIView alloc] initWithFrame:self.view.bounds];
     over.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     over.backgroundColor = [NightColor() colorWithAlphaComponent:0.88];
@@ -1053,7 +1071,10 @@ unsigned LatestSlot(u64 game) {
     [self reload];
     if (!SetupDone()) {
         [self startUp]; // It waited for this.
-    } else if (result.problems.count > 0) {
+        return;
+    }
+    StartMenuMusic(); // If the import came first, this waited too.
+    if (result.problems.count > 0) {
         TellProblems(self, result);
     } else if (!found || result.packages > 0 || result.miiData) {
         // Games can be seen, the rest can't.
