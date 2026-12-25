@@ -81,6 +81,9 @@ public:
 
     /// Runs as a new pass is about to begin (Swarm's delayed copies go out then).
     std::function<void()> before_new_pass;
+    /// Runs while the open pass's encoder is still there, before it ends or something other than
+    /// the rasterizer draws with it (a draw waiting to be joined goes out then).
+    std::function<void()> before_encoder_change;
 
 private:
     struct Targets {

@@ -144,6 +144,18 @@ public:
         return using_ubershader;
     }
 
+    /// Changes when shaders or pipelines arrived, so a draw may get a better one than the last.
+    u64 Arrivals() {
+        CollectFinished();
+        return arrivals;
+    }
+    /// The last draw's pipeline draws once more.
+    void CountRepeat() {
+        if (using_ubershader) {
+            ++queen_draws[current_hash];
+        }
+    }
+
     const Pica::Shader::Generator::GLSL::UberFSConfigData& UberConfig() const {
         return uber_config;
     }
@@ -312,6 +324,7 @@ private:
     std::vector<QueenJob> queen_queue;
     std::unordered_set<u64> queen_running;
     u32 queen_vertex_running = 0;
+    u64 arrivals = 0;
     std::unordered_map<u64, u32> queen_draws;    ///< Ubershader draws by fragment shader
     std::unordered_map<u64, u32> queen_vs_draws; ///< Interpreter draws by vertex program
     static u64 QueenId(u32 kind, u64 hash) {

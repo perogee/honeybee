@@ -10,6 +10,7 @@
 #include <vector>
 #include <boost/container/static_vector.hpp>
 #include "common/common_types.h"
+#include "video_core/swarm_hold.h"
 
 namespace VideoCore {
 class GPU;
@@ -59,6 +60,13 @@ public:
     /// Whether a copy only carries what a skipped render made: then it needn't run
     bool SkipCopy(PAddr src_start, PAddr src_end, PAddr dst_start, PAddr dst_end);
 
+    /// What the last list (see ShouldAllowCmdQueueTrigger) belongs to
+    SwarmHold::ListKind LastList() const {
+        return last_list;
+    }
+    /// Shows one picture in another's place.
+    void HoldPicture(PAddr from, PAddr to, u32 size);
+
 private:
     bool enabled = true;
     // Enabled by ReportEndFrame() once the user setting has been read.
@@ -105,7 +113,6 @@ private:
     enum class Mark { Shown, Read, CpuRead };
     /// Returns whether a skipped picture is shown.
     bool MarkOutputs(PAddr start, PAddr end, Mark mark);
-    void HoldPicture(PAddr from, PAddr to, u32 size);
     /// Pictures shown late (some games show the one from the frame before) are given this many
     /// frames to be shown before a render counts as unseen.
     static constexpr u64 SettledFrames = 3;
@@ -134,6 +141,7 @@ private:
     /// What the skipped render made: its color buffer and the copies of it
     std::vector<std::pair<PAddr, PAddr>> skipped_made;
     bool list_skipped = false;
+    SwarmHold::ListKind last_list = SwarmHold::ListKind::Other;
 
     bool cmd_queue_trigger_happened = false;
     bool display_tranfer_happened = false;

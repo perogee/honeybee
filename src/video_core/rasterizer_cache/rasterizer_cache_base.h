@@ -138,6 +138,9 @@ public:
     /// Clear all cached resources tracked by this cache manager
     void ClearAll(bool flush);
 
+    /// Counts surfaces that lost (part of) their contents to a write of something else.
+    u64 others_changed = 0;
+
 private:
     /// Iterate over all page indices in a range
     template <typename Func>

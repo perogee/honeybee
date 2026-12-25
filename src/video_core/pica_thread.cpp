@@ -38,7 +38,11 @@ void PicaThread::Push(std::function<void()> work, JobKind kind) {
         return;
     }
     const bool frame_end = kind == JobKind::FrameEnd;
-    if (kind == JobKind::Small) {
+    if (parked && !frame_end && kind != JobKind::Ahead) {
+        parked_work.push_back({std::move(work), false});
+        return;
+    }
+    if (kind == JobKind::Small || kind == JobKind::Ahead) {
         pending.push_back({std::move(work), false});
         return;
     }
@@ -52,6 +56,30 @@ void PicaThread::Push(std::function<void()> work, JobKind kind) {
         }
         wake = sleeping;
     }
+    if (wake) {
+        work_ready.notify_one();
+    }
+}
+
+void PicaThread::Park() {
+    parked = on;
+}
+
+void PicaThread::Unpark() {
+    parked = false;
+    if (parked_work.empty()) {
+        return;
+    }
+    bool wake;
+    {
+        std::scoped_lock lock{mutex};
+        TakePending();
+        for (Work& work : parked_work) {
+            queue.push_back(std::move(work));
+        }
+        wake = sleeping;
+    }
+    parked_work.clear();
     if (wake) {
         work_ready.notify_one();
     }
@@ -104,7 +132,7 @@ bool PicaThread::IsIdle() {
     if (!on) {
         return true;
     }
-    if (!pending.empty()) {
+    if (!pending.empty() || !parked_work.empty()) {
         return false;
     }
     std::scoped_lock lock{mutex};

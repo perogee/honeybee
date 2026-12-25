@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include "common/alignment.h"
 #include "common/literals.h"
@@ -66,6 +67,40 @@ std::array<UberLight, 8> SlotLights(const Pica::Shader::Generator::FSUniformData
 
 constexpr u32 VertexBufferSize = 64_MiB;
 constexpr u32 TextureBufferSize = 16_MiB;
+constexpr u32 JoinIndexBufferSize = 16_MiB;
+
+/// Ends a strip (Metal: always, for 16-bit indices); so no vertex can have this index.
+constexpr u16 RestartIndex = 0xFFFF;
+
+/// Registers that only choose vertices, start something, or load data that is compared by itself:
+/// the rest is a draw's setup.
+constexpr std::array<u64, Pica::RegsInternal::NUM_REGS / 64> SetupRegisters = [] {
+    std::array<u64, Pica::RegsInternal::NUM_REGS / 64> masks{};
+    masks.fill(~0ULL);
+    const auto leave_out = [&masks](u32 first, u32 last) {
+        for (u32 reg = first; reg <= last; ++reg) {
+            masks[reg / 64] &= ~(1ULL << (reg % 64));
+        }
+    };
+    leave_out(0x010, 0x010); // Interrupt request
+    leave_out(0x0AF, 0x0B7); // Proctex table data
+    leave_out(0x0E6, 0x0EF); // Fog table data
+    leave_out(0x110, 0x111); // Framebuffer cache commands
+    leave_out(0x1C5, 0x1CF); // Lighting table data
+    leave_out(0x200, 0x200); // Vertex data's base address
+    for (u32 loader = 0; loader < 12; ++loader) {
+        leave_out(0x203 + loader * 3, 0x203 + loader * 3); // And each buffer's place
+    }
+    leave_out(0x227, 0x228); // Indices, number of vertices
+    leave_out(0x22A, 0x22A); // First vertex
+    leave_out(0x22E, 0x22F); // Draw
+    leave_out(0x231, 0x23D); // Fixed attributes, command lists
+    leave_out(0x245, 0x245); // Drawing or configuring
+    leave_out(0x25F, 0x25F); // Restarts the primitive
+    leave_out(0x2B0, 0x2B4); // The vertex program's uniforms
+    leave_out(0x2BF, 0x2DD); // And its code
+    return masks;
+}();
 
 static_assert(sizeof(Pica::Shader::Generator::FSUniformData) == 0x530,
               "FSUniformData must match FSData in msl_shader_gen.cpp");
@@ -99,17 +134,31 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
       texture_lf_buffer{device_, scheduler_, TextureBufferSize, "Lighting tables"} {
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
     scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) { bound_pass = ~0ULL; });
+    // For tests: Swarm sends only what changed between draws, and joins those where nothing did.
+    const auto is_on = [](const char* name) {
+        const char* const value = std::getenv(name);
+        return value && *value == '1';
+    };
+    send_changes_only = is_on("HONEYBEE_METAL_SWARM_STATE");
+    join_draws = is_on("HONEYBEE_METAL_SWARM_JOIN");
+    if (join_draws) {
+        join_indices.emplace(device, scheduler, JoinIndexBufferSize, "Joined draws' indices");
+        render_manager.before_encoder_change = [this] { DrawJoined(); };
+    }
 }
 
 RasterizerMetal::~RasterizerMetal() {
     scheduler.Finish();
+    render_manager.before_encoder_change = nullptr;
 }
 
 void RasterizerMetal::FlushSwarm() {
+    repeat.valid = false;
     runtime.GetBlitHelper().FlushPending();
 }
 
 void RasterizerMetal::TickFrame() {
+    repeat.valid = false;
     res_cache.TickFrame();
 }
 
@@ -200,17 +249,31 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     if (!SetupVertexArray(info, layout)) {
         return false;
     }
-    const bool own_shader = pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout);
     accelerated.interpreter = false;
+    accelerated.strip = regs.pipeline.triangle_topology == TriangleTopology::Strip;
+    if (join_draws) {
+        // Written once it's known which draw they go to; the room is found now, as that may have
+        // to wait for the GPU, which ends the pass.
+        accelerated.info = info;
+        accelerated.is_indexed = is_indexed;
+        accelerated.count = IndexCount();
+        accelerated.indices = join_indices->Map((accelerated.count + 2) * sizeof(u16), 2);
+    } else {
+        SetupIndices(info, is_indexed);
+    }
+    vs_pica_data.SetFromRegs(pica.vs_setup);
+    if (RepeatsLast()) {
+        RepeatDraw();
+        return true;
+    }
+    const bool own_shader = pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout);
     // While its own shader (or pipeline) is being made, the interpreter runs the program.
     if (!own_shader && !UseVertexInterpreter(layout)) {
         VideoCore::Bump(VideoCore::g_perf_counters.sw_fallback_draws);
         pipeline_cache.UseTrivialVertexShader();
         return false;
     }
-    SetupIndices(info, is_indexed);
-    accelerated.strip = regs.pipeline.triangle_topology == TriangleTopology::Strip;
-    vs_pica_data.SetFromRegs(pica.vs_setup);
+    const u64 others_changed = res_cache.others_changed;
     bool drawn = Draw(true);
     if (!drawn && own_shader && UseVertexInterpreter(layout)) {
         drawn = Draw(true);
@@ -222,7 +285,124 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
         VideoCore::Bump(VideoCore::g_perf_counters.sw_fallback_draws);
     }
     pipeline_cache.UseTrivialVertexShader();
+    // What a draw writes may be kept in another texture too, which the next has to make new.
+    if (drawn && repeat.possible && res_cache.others_changed == others_changed) {
+        KeepForRepeats();
+    }
     return drawn;
+}
+
+bool RasterizerMetal::RepeatsLast() {
+    if (!repeat.valid) {
+        return false;
+    }
+    // Anything that ended the pass, or drew in it, needs it all again.
+    if (repeat.encoder != scheduler.RenderEncoder() ||
+        repeat.pass != render_manager.PassNumber() || bound_pass != repeat.pass ||
+        pica.lighting.lut_dirty || pica.fog.lut_dirty || pica.proctex.table_dirty) {
+        return false;
+    }
+    for (u32 word = 0; word < SetupRegisters.size(); ++word) {
+        for (u64 dirty = pica.dirty_regs.qwords[word] & SetupRegisters[word]; dirty != 0;
+             dirty &= dirty - 1) {
+            const u32 reg = word * 64 + static_cast<u32>(std::countr_zero(dirty));
+            if (regs.reg_array[reg] != repeat.regs[reg]) {
+                return false;
+            }
+        }
+    }
+    return repeat.program_hash == pica.vs_setup.GetProgramCodeHash() &&
+           repeat.swizzle_hash == pica.vs_setup.GetSwizzleDataHash() &&
+           repeat.arrivals == pipeline_cache.Arrivals();
+}
+
+void RasterizerMetal::KeepForRepeats() {
+    repeat.regs = regs.reg_array;
+    repeat.program_hash = pica.vs_setup.GetProgramCodeHash();
+    repeat.swizzle_hash = pica.vs_setup.GetSwizzleDataHash();
+    repeat.arrivals = pipeline_cache.Arrivals();
+    repeat.pass = render_manager.PassNumber();
+    repeat.encoder = scheduler.RenderEncoder();
+    repeat.valid = true;
+}
+
+void RasterizerMetal::RepeatDraw() {
+    auto& counters = VideoCore::g_perf_counters;
+    VideoCore::Bump(counters.draws);
+    VideoCore::Bump(counters.repeated_draws);
+    pica.dirty_regs.Reset(); // All as it was
+    pipeline_cache.CountRepeat();
+    CountUbershader(pipeline_cache.UsingUbershader());
+    if (accelerated.count == 0) {
+        return;
+    }
+    id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
+    const bool uniforms =
+        std::memcmp(&vs_pica_data, &bound.vs_pica_data, sizeof(vs_pica_data)) != 0;
+    if (joined.count != 0) {
+        if (!uniforms && JoinDraw()) {
+            VideoCore::Bump(counters.joined_draws);
+            return;
+        }
+        VideoCore::Bump(uniforms ? counters.join_no_vs : counters.join_no_vertices);
+        DrawJoined();
+    }
+    BindVertices(encoder);
+    if (uniforms) {
+        BindProgramUniforms(encoder);
+    }
+    EncodeDraw(encoder, true);
+}
+
+void RasterizerMetal::BindVertexBuffer(id<MTLRenderCommandEncoder> encoder, u32 index,
+                                       u32 offset) {
+    const u32 bit = 1u << index;
+    if (!send_changes_only || (bound.vertex_buffers & bit) == 0) {
+        [encoder setVertexBuffer:vertex_buffer.Handle()
+                          offset:offset
+                         atIndex:Binding::VertexBuffers + index];
+    } else if (bound.vertex_offsets[index] != offset) {
+        [encoder setVertexBufferOffset:offset atIndex:Binding::VertexBuffers + index];
+    } else {
+        VideoCore::Bump(VideoCore::g_perf_counters.state_kept);
+    }
+    bound.vertex_buffers |= bit;
+    bound.vertex_offsets[index] = offset;
+}
+
+void RasterizerMetal::BindVertices(id<MTLRenderCommandEncoder> encoder) {
+    for (u32 i = 0; i < accelerated.binding_count; ++i) {
+        BindVertexBuffer(encoder, i, accelerated.binding_offsets[i]);
+    }
+}
+
+void RasterizerMetal::BindProgramUniforms(id<MTLRenderCommandEncoder> encoder) {
+    [encoder setVertexBytes:&vs_pica_data
+                     length:sizeof(vs_pica_data)
+                    atIndex:Binding::VSPicaUniforms];
+    bound.vs_pica_data = vs_pica_data;
+    bound.vs_pica = true;
+}
+
+void RasterizerMetal::EncodeDraw(id<MTLRenderCommandEncoder> encoder, bool joinable) {
+    if (join_draws) {
+        StartJoined();
+        if (!joinable) {
+            DrawJoined();
+        }
+        return;
+    }
+    const MTLPrimitiveType type =
+        accelerated.strip ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle;
+    if (accelerated.indexed) {
+        [encoder drawIndexedPrimitives:type
+                            indexCount:accelerated.count
+                             indexType:MTLIndexTypeUInt16
+                           indexBuffer:vertex_buffer.Handle()
+                     indexBufferOffset:accelerated.index_offset];
+    } else {
+        [encoder drawPrimitives:type vertexStart:0 vertexCount:accelerated.count];
+    }
 }
 
 bool RasterizerMetal::UseVertexInterpreter(const VertexLayout& layout) {
@@ -331,8 +511,16 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
         if (!src) {
             return false;
         }
-        const auto mapping = vertex_buffer.Map(stride * vertex_num, 4);
-        u8* dst = mapping.data;
+        const u32 extra = join_draws ? stride : 0;
+        const auto mapping = vertex_buffer.Map(stride * vertex_num + extra, 4);
+        u32 skipped = 0;
+        if (joined.count != 0 && binding == 0 && joined.strides[0] == stride &&
+            mapping.offset > joined.offsets[0]) {
+            // Whole vertices away from those of the draw it may join
+            const u32 past = (mapping.offset - joined.offsets[0]) % stride;
+            skipped = past != 0 ? stride - past : 0;
+        }
+        u8* dst = mapping.data + skipped;
         if (!moved && stride == loader.byte_count) {
             std::memcpy(dst, src, data_size);
         } else if (!moved) {
@@ -349,16 +537,17 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
                 }
             }
         }
-        vertex_buffer.Commit(stride * vertex_num);
+        vertex_buffer.Commit(skipped + stride * vertex_num);
         layout.strides[binding] = stride;
-        accelerated.binding_offsets[binding] = mapping.offset;
+        accelerated.strides[binding] = stride;
+        accelerated.binding_offsets[binding] = mapping.offset + skipped;
         ++binding;
     }
 
     // The last binding holds the fixed attributes and the default one, the same for every vertex.
-    const auto mapping = vertex_buffer.Map(17 * sizeof(Common::Vec4f), 4);
+    std::array<float, 17 * 4> fixed{};
     static const Common::Vec4f default_attribute{0.f, 0.f, 0.f, 1.f};
-    std::memcpy(mapping.data, default_attribute.AsArray(), sizeof(Common::Vec4f));
+    std::memcpy(fixed.data(), default_attribute.AsArray(), sizeof(Common::Vec4f));
     u32 fixed_offset = sizeof(Common::Vec4f);
     for (u32 i = 0; i < 16; ++i) {
         if (!vertex_attributes.IsDefaultAttribute(i)) {
@@ -371,7 +560,7 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
         const auto& attr = pica.input_default_attributes[i];
         const std::array<float, 4> data = {attr.x.ToFloat32(), attr.y.ToFloat32(),
                                            attr.z.ToFloat32(), attr.w.ToFloat32()};
-        std::memcpy(mapping.data + fixed_offset, data.data(), sizeof(data));
+        std::memcpy(fixed.data() + fixed_offset / sizeof(float), data.data(), sizeof(data));
         layout.attributes[reg] = {
             .binding = static_cast<u8>(binding),
             .type = static_cast<u8>(Pica::PipelineRegs::VertexAttributeFormat::FLOAT),
@@ -391,9 +580,17 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
             };
         }
     }
-    vertex_buffer.Commit(fixed_offset);
+    FixedAttributes& last = fixed_attributes;
+    if (!(send_changes_only || join_draws) || last.tick != scheduler.CurrentTick() ||
+        last.size != fixed_offset || std::memcmp(last.data.data(), fixed.data(), last.size) != 0) {
+        const auto mapping = vertex_buffer.Map(fixed_offset, 4);
+        std::memcpy(mapping.data, fixed.data(), fixed_offset);
+        vertex_buffer.Commit(fixed_offset);
+        last = {fixed, fixed_offset, mapping.offset, scheduler.CurrentTick()};
+    }
     layout.strides[binding] = 0;
-    accelerated.binding_offsets[binding] = mapping.offset;
+    accelerated.strides[binding] = 0;
+    accelerated.binding_offsets[binding] = last.offset;
     layout.binding_count = binding + 1;
     accelerated.binding_count = binding + 1;
     return true;
@@ -407,6 +604,26 @@ void RasterizerMetal::SetupIndices(const VertexArrayInfo& info, bool is_indexed)
     if (!accelerated.indexed) {
         return;
     }
+    const u32 out_count = IndexCount();
+    const auto mapping = vertex_buffer.Map(std::max(out_count, 1u) * sizeof(u16), 4);
+    WriteIndices(info, is_indexed, reinterpret_cast<u16*>(mapping.data), 0);
+    vertex_buffer.Commit(std::max(out_count, 1u) * sizeof(u16));
+    accelerated.index_offset = mapping.offset;
+    accelerated.count = out_count;
+}
+
+u32 RasterizerMetal::IndexCount() const {
+    // Metal has no triangle fans: each triangle of one becomes three indices.
+    const u32 count = regs.pipeline.num_vertices;
+    if (regs.pipeline.triangle_topology != Pica::PipelineRegs::TriangleTopology::Fan) {
+        return count;
+    }
+    return count >= 3 ? (count - 2) * 3 : 0;
+}
+
+u32 RasterizerMetal::WriteIndices(const VertexArrayInfo& info, bool is_indexed, u16* out,
+                                  u32 add) const {
+    const u32 count = regs.pipeline.num_vertices;
     // Every index as the place of its vertex in the copied data.
     const auto index_at =
         [&,
@@ -416,16 +633,12 @@ void RasterizerMetal::SetupIndices(const VertexArrayInfo& info, bool is_indexed)
                            : nullptr,
          u8_indices = regs.pipeline.index_array.format == 0](u32 i) -> u16 {
         if (!data) {
-            return static_cast<u16>(i);
+            return static_cast<u16>(i + add);
         }
         const u32 index = u8_indices ? data[i] : reinterpret_cast<const u16*>(data)[i];
-        return static_cast<u16>(index - info.vs_input_index_min);
+        return static_cast<u16>(index - info.vs_input_index_min + add);
     };
-    // Metal has no triangle fans: each triangle of one becomes three indices.
-    const u32 out_count = fan ? (count >= 3 ? (count - 2) * 3 : 0) : count;
-    const auto mapping = vertex_buffer.Map(std::max(out_count, 1u) * sizeof(u16), 4);
-    u16* out = reinterpret_cast<u16*>(mapping.data);
-    if (fan) {
+    if (regs.pipeline.triangle_topology == Pica::PipelineRegs::TriangleTopology::Fan) {
         for (u32 i = 2; i < count; ++i) {
             *out++ = index_at(0);
             *out++ = index_at(i - 1);
@@ -436,13 +649,82 @@ void RasterizerMetal::SetupIndices(const VertexArrayInfo& info, bool is_indexed)
             out[i] = index_at(i);
         }
     }
-    vertex_buffer.Commit(std::max(out_count, 1u) * sizeof(u16));
-    accelerated.index_offset = mapping.offset;
-    accelerated.count = out_count;
+    return IndexCount();
+}
+
+void RasterizerMetal::DrawJoined() {
+    if (joined.count == 0) {
+        return;
+    }
+    [render_manager.Encoder()
+        drawIndexedPrimitives:joined.strip ? MTLPrimitiveTypeTriangleStrip
+                                           : MTLPrimitiveTypeTriangle
+                   indexCount:joined.count
+                    indexType:MTLIndexTypeUInt16
+                  indexBuffer:join_indices->Handle()
+            indexBufferOffset:joined.index_offset];
+    joined.count = 0;
+}
+
+bool RasterizerMetal::JoinDraw() {
+    const AcceleratedDraw& draw = accelerated;
+    if (joined.strip != draw.strip || joined.binding_count != draw.binding_count ||
+        draw.indices.offset != joined.index_offset + joined.count * sizeof(u16)) {
+        return false;
+    }
+    // How many vertices further this one's data is, the same in every buffer
+    u32 further = 0;
+    for (u32 i = 0; i < draw.binding_count; ++i) {
+        const u32 stride = draw.strides[i];
+        if (draw.binding_offsets[i] < joined.offsets[i] || stride != joined.strides[i]) {
+            return false;
+        }
+        const u32 bytes = draw.binding_offsets[i] - joined.offsets[i];
+        if (i == 0) {
+            if (stride == 0 || bytes % stride != 0) {
+                return false;
+            }
+            further = bytes / stride;
+        } else if (bytes != further * stride) {
+            return false;
+        }
+    }
+    const u32 vertices = draw.info.vs_input_index_max - draw.info.vs_input_index_min + 1;
+    if (further + vertices > RestartIndex) {
+        return false;
+    }
+    u16* out = reinterpret_cast<u16*>(draw.indices.data);
+    u32 count = 0;
+    if (draw.strip) {
+        out[count++] = RestartIndex;
+    }
+    count += WriteIndices(draw.info, draw.is_indexed, out + count, further);
+    join_indices->Commit(count * sizeof(u16));
+    joined.count += count;
+    return true;
+}
+
+void RasterizerMetal::StartJoined() {
+    const AcceleratedDraw& draw = accelerated;
+    // At a multiple of 4 bytes; there is room for one more index.
+    const u32 skipped = draw.indices.offset % 4 / sizeof(u16);
+    u16* const out = reinterpret_cast<u16*>(draw.indices.data) + skipped;
+    const u32 count = WriteIndices(draw.info, draw.is_indexed, out, 0);
+    join_indices->Commit((skipped + count) * sizeof(u16));
+    joined = {
+        .count = count,
+        .index_offset = draw.indices.offset + skipped * static_cast<u32>(sizeof(u16)),
+        .strip = draw.strip,
+        .binding_count = draw.binding_count,
+        .offsets = draw.binding_offsets,
+        .strides = draw.strides,
+    };
 }
 
 bool RasterizerMetal::Draw(bool accelerate) {
     VideoCore::Bump(VideoCore::g_perf_counters.draws);
+    repeat.valid = false;
+    repeat.possible = false;
     SyncDrawState();
 
     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
@@ -587,23 +869,10 @@ bool RasterizerMetal::Draw(bool accelerate) {
         bound_pass = render_manager.PassNumber();
         bound_pipeline = nil;
         bound_depth_stencil = nil;
+        bound = {};
         [encoder setDepthClipMode:MTLDepthClipModeClamp];
     }
-    if (pipeline != bound_pipeline) {
-        [encoder setRenderPipelineState:pipeline];
-        bound_pipeline = pipeline;
-    }
-    if (depth_stencil != bound_depth_stencil) {
-        [encoder setDepthStencilState:depth_stencil];
-        bound_depth_stencil = depth_stencil;
-    }
 
-    // The same viewport and winding as the Vulkan backend.
-    const auto viewport = fb_helper.Viewport();
-    [encoder
-        setViewport:MTLViewport{static_cast<double>(viewport.x), static_cast<double>(viewport.y),
-                                static_cast<double>(viewport.width),
-                                static_cast<double>(viewport.height), 0.0, 1.0}];
     const u32 fb_width = framebuffer->Width();
     const u32 fb_height = framebuffer->Height();
     const u32 scissor_left = std::min(scissor_rect.left, fb_width);
@@ -613,78 +882,219 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (scissor_right <= scissor_left || scissor_bottom <= scissor_top) {
         return true;
     }
-    [encoder setScissorRect:MTLScissorRect{scissor_left, scissor_top, scissor_right - scissor_left,
-                                           scissor_bottom - scissor_top}];
-
-    using CullMode = Pica::RasterizerRegs::CullMode;
-    switch (state.cull_mode) {
-    case CullMode::KeepClockWise:
-    case CullMode::KeepCounterClockWise:
-        [encoder setCullMode:state.flip_viewport ? MTLCullModeFront : MTLCullModeBack];
-        break;
-    default:
-        [encoder setCullMode:MTLCullModeNone];
-        break;
+    if (accelerate && accelerated.count == 0) {
+        return true;
     }
-    [encoder setFrontFacingWinding:state.cull_mode == CullMode::KeepCounterClockWise
-                                       ? MTLWindingClockwise
-                                       : MTLWindingCounterClockwise];
-    const Common::Vec4f blend{static_cast<float>(state.blend_color & 0xFF) / 255.0f,
-                              static_cast<float>((state.blend_color >> 8) & 0xFF) / 255.0f,
-                              static_cast<float>((state.blend_color >> 16) & 0xFF) / 255.0f,
-                              static_cast<float>((state.blend_color >> 24) & 0xFF) / 255.0f};
-    [encoder setBlendColorRed:blend.r() green:blend.g() blue:blend.b() alpha:blend.a()];
-    [encoder setStencilReferenceValue:state.stencil_reference];
 
-    [encoder setVertexBytes:&vs_data length:sizeof(vs_data) atIndex:Binding::VSUniforms];
-    if (accelerate) {
-        for (u32 i = 0; i < accelerated.binding_count; ++i) {
-            [encoder setVertexBuffer:vertex_buffer.Handle()
-                              offset:accelerated.binding_offsets[i]
-                             atIndex:Binding::VertexBuffers + i];
+    auto& counters = VideoCore::g_perf_counters;
+    const auto same_bytes = [](const auto& a, const auto& b) {
+        static_assert(sizeof(a) == sizeof(b));
+        return std::memcmp(&a, &b, sizeof(a)) == 0;
+    };
+    // With neither of Swarm's two on, everything is set for every draw.
+    const bool compare = send_changes_only || join_draws;
+    if (new_pass && accelerate && join_draws) {
+        VideoCore::Bump(counters.join_no_pass);
+    }
+
+    // The same viewport and winding as the Vulkan backend.
+    const auto view = fb_helper.Viewport();
+    const MTLViewport viewport{static_cast<double>(view.x),
+                               static_cast<double>(view.y),
+                               static_cast<double>(view.width),
+                               static_cast<double>(view.height),
+                               0.0,
+                               1.0};
+    const MTLScissorRect scissor{scissor_left, scissor_top, scissor_right - scissor_left,
+                                 scissor_bottom - scissor_top};
+    using CullMode = Pica::RasterizerRegs::CullMode;
+    MTLCullMode cull = MTLCullModeNone;
+    if (state.cull_mode == CullMode::KeepClockWise ||
+        state.cull_mode == CullMode::KeepCounterClockWise) {
+        cull = state.flip_viewport ? MTLCullModeFront : MTLCullModeBack;
+    }
+    const MTLWinding winding = state.cull_mode == CullMode::KeepCounterClockWise
+                                   ? MTLWindingClockwise
+                                   : MTLWindingCounterClockwise;
+
+    // Everything that can keep the draw from joining the one that waits is looked at first.
+    struct Changes {
+        bool pipeline, depth_stencil, viewport, scissor, cull, winding, blend, stencil;
+        bool textures, samplers, vs, vs_pica, fs, luts, uber;
+    };
+    const bool uses_uber = pipeline_cache.UsingUbershader();
+    const auto& uber = pipeline_cache.UberConfig();
+    Changes changed{};
+    changed.pipeline = pipeline != bound_pipeline;
+    changed.depth_stencil = depth_stencil != bound_depth_stencil;
+    if (compare) {
+        changed.viewport = !bound.output || !same_bytes(viewport, bound.viewport);
+        changed.scissor = !bound.output || !same_bytes(scissor, bound.scissor);
+        changed.cull = !bound.output || cull != bound.cull;
+        changed.winding = !bound.output || winding != bound.winding;
+        changed.blend = !bound.output || state.blend_color != bound.blend_color;
+        changed.stencil = !bound.output || state.stencil_reference != bound.stencil_reference;
+        for (u32 i = 0; i < textures.size(); ++i) {
+            changed.textures |= textures[i] && textures[i] != bound.textures[i];
         }
-        [encoder setVertexBytes:&vs_pica_data
-                         length:sizeof(vs_pica_data)
-                        atIndex:Binding::VSPicaUniforms];
+        changed.samplers = samplers != bound.samplers;
+        changed.vs = !bound.vs || !same_bytes(vs_data, bound.vs_data);
+        changed.vs_pica =
+            accelerate && (!bound.vs_pica || !same_bytes(vs_pica_data, bound.vs_pica_data));
+        changed.fs = !bound.fs || !same_bytes(fs_data, bound.fs_data);
+        changed.luts = !bound.luts;
+        changed.uber = uses_uber && (!bound.uber || !same_bytes(uber, bound.uber_data));
+    } else {
+        changed = {.pipeline = changed.pipeline,
+                   .depth_stencil = changed.depth_stencil,
+                   .viewport = true,
+                   .scissor = true,
+                   .cull = true,
+                   .winding = true,
+                   .blend = true,
+                   .stencil = true,
+                   .textures = true,
+                   .samplers = true,
+                   .vs = true,
+                   .vs_pica = accelerate,
+                   .fs = true,
+                   .luts = true,
+                   .uber = uses_uber};
+    }
+
+    const bool joinable =
+        join_draws && accelerate && !accelerated.interpreter && !shadow_rendering;
+    // Not when it reads what it draws to: each draw needs its own copy of that.
+    repeat.possible = send_changes_only && accelerate && !accelerated.interpreter &&
+                      !shadow_rendering && !reads_target;
+    if (joined.count != 0) {
+        std::atomic<u64>* reason = nullptr;
+        if (changed.pipeline || changed.depth_stencil || changed.viewport || changed.scissor ||
+            changed.cull || changed.winding || changed.blend || changed.stencil) {
+            reason = &counters.join_no_state;
+        } else if (changed.textures || changed.samplers) {
+            reason = &counters.join_no_texture;
+        } else if (changed.vs || changed.vs_pica) {
+            reason = &counters.join_no_vs;
+        } else if (changed.fs || changed.luts || changed.uber) {
+            reason = &counters.join_no_fs;
+        } else if (!joinable || !JoinDraw()) {
+            reason = &counters.join_no_vertices;
+        }
+        if (!reason) {
+            VideoCore::Bump(counters.joined_draws);
+            vs_data_dirty = false;
+            fs_data_dirty = false;
+            CountUbershader(uses_uber);
+            return true;
+        }
+        VideoCore::Bump(*reason);
+        DrawJoined(); // Before anything is set
+    }
+
+    u32 kept = 0;
+    const auto send = [&](bool is_changed) {
+        kept += !is_changed;
+        return is_changed || !send_changes_only;
+    };
+    if (changed.pipeline) {
+        [encoder setRenderPipelineState:pipeline];
+        bound_pipeline = pipeline;
+    }
+    if (changed.depth_stencil) {
+        [encoder setDepthStencilState:depth_stencil];
+        bound_depth_stencil = depth_stencil;
+    }
+    if (send(changed.viewport)) {
+        [encoder setViewport:viewport];
+        bound.viewport = viewport;
+    }
+    if (send(changed.scissor)) {
+        [encoder setScissorRect:scissor];
+        bound.scissor = scissor;
+    }
+    if (send(changed.cull)) {
+        [encoder setCullMode:cull];
+        bound.cull = cull;
+    }
+    if (send(changed.winding)) {
+        [encoder setFrontFacingWinding:winding];
+        bound.winding = winding;
+    }
+    if (send(changed.blend)) {
+        const Common::Vec4f blend{static_cast<float>(state.blend_color & 0xFF) / 255.0f,
+                                  static_cast<float>((state.blend_color >> 8) & 0xFF) / 255.0f,
+                                  static_cast<float>((state.blend_color >> 16) & 0xFF) / 255.0f,
+                                  static_cast<float>((state.blend_color >> 24) & 0xFF) / 255.0f};
+        [encoder setBlendColorRed:blend.r() green:blend.g() blue:blend.b() alpha:blend.a()];
+        bound.blend_color = state.blend_color;
+    }
+    if (send(changed.stencil)) {
+        [encoder setStencilReferenceValue:state.stencil_reference];
+        bound.stencil_reference = state.stencil_reference;
+    }
+    bound.output = true;
+
+    if (send(changed.vs)) {
+        [encoder setVertexBytes:&vs_data length:sizeof(vs_data) atIndex:Binding::VSUniforms];
+        bound.vs_data = vs_data;
+        bound.vs = true;
+    }
+    if (accelerate) {
+        BindVertices(encoder);
+        if (send(changed.vs_pica)) {
+            BindProgramUniforms(encoder);
+        }
         if (accelerated.interpreter) {
             [encoder setVertexBuffer:vertex_buffer.Handle()
                               offset:accelerated.interp_offset
                              atIndex:Binding::VSInterpData];
-            [encoder setVertexBuffer:vertex_buffer.Handle() offset:0 atIndex:Binding::VertexData];
+            if (send(!bound.vertex_data)) {
+                [encoder setVertexBuffer:vertex_buffer.Handle()
+                                  offset:0
+                                 atIndex:Binding::VertexData];
+                bound.vertex_data = true;
+            }
         }
     } else {
-        [encoder setVertexBuffer:vertex_buffer.Handle()
-                          offset:vertex_offset
-                         atIndex:Binding::VertexBuffers];
+        BindVertexBuffer(encoder, 0, vertex_offset);
     }
-    [encoder setFragmentBytes:&fs_data length:sizeof(fs_data) atIndex:Binding::FSUniforms];
-    [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
-    [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRG];
-    [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
-    if (pipeline_cache.UsingUbershader()) {
-        const auto& uber = pipeline_cache.UberConfig();
-        auto& counters = VideoCore::g_perf_counters;
-        VideoCore::Bump(counters.uber_draws);
-        if (uber.light[0][0] != 0) {
-            VideoCore::Bump(counters.uber_lit_draws);
-        }
-        if (uber.tex[3] != 0) {
-            VideoCore::Bump(counters.uber_fog_draws);
-        }
-        if ((uber.tex2[3] & 8) != 0 && uber.tex2[2] != 0) {
-            VideoCore::Bump(counters.uber_proctex_draws);
-        }
+    if (send(changed.fs)) {
+        [encoder setFragmentBytes:&fs_data length:sizeof(fs_data) atIndex:Binding::FSUniforms];
+        bound.fs_data = fs_data;
+        bound.fs = true;
+        // The lights below are made from them too.
+        changed.uber = uses_uber;
+        bound.uber = false;
+    }
+    if (send(changed.luts)) {
+        [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
+        [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRG];
+        [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
+        bound.luts = true;
+    }
+    if (uses_uber && send(changed.uber)) {
         [encoder setFragmentBytes:&uber length:sizeof(uber) atIndex:Binding::UberConfig];
         const auto lights = SlotLights(fs_data, uber);
         [encoder setFragmentBytes:lights.data() length:sizeof(lights) atIndex:Binding::UberLights];
+        bound.uber_data = uber;
+        bound.uber = true;
     }
+    CountUbershader(uses_uber);
     for (u32 i = 0; i < textures.size(); ++i) {
-        if (textures[i]) {
+        if (textures[i] && send(textures[i] != bound.textures[i])) {
             [encoder setFragmentTexture:textures[i] atIndex:i];
+            bound.textures[i] = textures[i];
         }
     }
     for (u32 i = 0; i < samplers.size(); ++i) {
-        [encoder setFragmentSamplerState:samplers[i] atIndex:i];
+        if (send(samplers[i] != bound.samplers[i])) {
+            [encoder setFragmentSamplerState:samplers[i] atIndex:i];
+            bound.samplers[i] = samplers[i];
+        }
+    }
+    if (send_changes_only) {
+        VideoCore::Bump(counters.state_kept, kept);
     }
     vs_data_dirty = false;
     fs_data_dirty = false;
@@ -693,21 +1103,26 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertex_count];
         return true;
     }
-    const MTLPrimitiveType type =
-        accelerated.strip ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle;
-    if (accelerated.count == 0) {
-        return true;
-    }
-    if (accelerated.indexed) {
-        [encoder drawIndexedPrimitives:type
-                            indexCount:accelerated.count
-                             indexType:MTLIndexTypeUInt16
-                           indexBuffer:vertex_buffer.Handle()
-                     indexBufferOffset:accelerated.index_offset];
-    } else {
-        [encoder drawPrimitives:type vertexStart:0 vertexCount:accelerated.count];
-    }
+    EncodeDraw(encoder, joinable);
     return true;
+}
+
+void RasterizerMetal::CountUbershader(bool uses_uber) const {
+    if (!uses_uber) {
+        return;
+    }
+    const auto& uber = pipeline_cache.UberConfig();
+    auto& counters = VideoCore::g_perf_counters;
+    VideoCore::Bump(counters.uber_draws);
+    if (uber.light[0][0] != 0) {
+        VideoCore::Bump(counters.uber_lit_draws);
+    }
+    if (uber.tex[3] != 0) {
+        VideoCore::Bump(counters.uber_fog_draws);
+    }
+    if ((uber.tex2[3] & 8) != 0 && uber.tex2[2] != 0) {
+        VideoCore::Bump(counters.uber_proctex_draws);
+    }
 }
 
 void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
@@ -717,6 +1132,7 @@ void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
 void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
     using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
     textures.fill(nil);
+    reads_target = false;
 
     // Not a reference to the surface: getting a texture's surface can add surfaces, which moves
     // them all.
@@ -786,6 +1202,7 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
         if (view && view == color_attachment) {
             // Drawing reads what it draws to: a copy of it as it is before the draw.
             view = surface.CopyTexture();
+            reads_target = true;
         }
         textures[index] = view;
         samplers[index] = sampler.Handle();
@@ -898,41 +1315,50 @@ void RasterizerMetal::SyncAndUploadLUTs() {
 }
 
 void RasterizerMetal::FlushAll() {
+    repeat.valid = false;
     res_cache.FlushAll();
 }
 
 void RasterizerMetal::FlushRegion(PAddr addr, u32 size) {
+    repeat.valid = false;
     res_cache.FlushRegion(addr, size);
 }
 
 void RasterizerMetal::InvalidateRegion(PAddr addr, u32 size) {
+    repeat.valid = false;
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerMetal::FlushAndInvalidateRegion(PAddr addr, u32 size) {
+    repeat.valid = false;
     res_cache.FlushRegion(addr, size);
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerMetal::ClearAll(bool flush) {
+    repeat.valid = false;
     res_cache.ClearAll(flush);
 }
 
 bool RasterizerMetal::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
+    repeat.valid = false;
     return res_cache.AccelerateDisplayTransfer(config);
 }
 
 bool RasterizerMetal::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
+    repeat.valid = false;
     return res_cache.AccelerateTextureCopy(config);
 }
 
 bool RasterizerMetal::AccelerateFill(const Pica::MemoryFillConfig& config) {
+    repeat.valid = false;
     return res_cache.AccelerateFill(config);
 }
 
 bool RasterizerMetal::AccelerateDisplay(const Pica::FramebufferConfig& config,
                                         PAddr framebuffer_addr, u32 pixel_stride,
                                         ScreenTexture& screen) {
+    repeat.valid = false;
     if (framebuffer_addr == 0) [[unlikely]] {
         return false;
     }

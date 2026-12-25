@@ -352,6 +352,7 @@ void PipelineCache::CollectFinished() {
             finished->petal_retries.empty()) {
             return;
         }
+        ++arrivals;
         shaders.swap(finished->shaders);
         built.swap(finished->pipelines);
         ubers.swap(finished->ubershaders);

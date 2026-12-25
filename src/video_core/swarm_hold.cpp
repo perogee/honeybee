@@ -1,0 +1,325 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#include <algorithm>
+#include "video_core/perf_counters.h"
+#include "video_core/swarm_hold.h"
+
+namespace VideoCore {
+
+bool SwarmHold::Touches(const Regions& regions, PAddr start, PAddr end) {
+    return start < end && boost::icl::intersects(regions, Interval{start, end});
+}
+
+bool SwarmHold::Touches(const Picture& picture, PAddr start, PAddr end) {
+    return Touches(picture.written, start, end) ||
+           std::any_of(picture.lines.begin(), picture.lines.end(), [&](const Lines& lines) {
+               return start < lines.range.end && lines.range.start < end;
+           });
+}
+
+bool SwarmHold::AllDropped(const Fates& fates) {
+    return !fates.empty() && std::all_of(fates.begin(), fates.end(),
+                                         [](const FatePtr& fate) { return fate && fate->drop; });
+}
+
+void SwarmHold::AddWritten(Picture& picture, PAddr start, PAddr end) {
+    picture.written.add(Interval{start, end});
+    MarkPages(start, end);
+}
+
+void SwarmHold::MarkPages(PAddr start, PAddr end) {
+    for (PAddr page = start >> PageBits; page <= (end - 1) >> PageBits; ++page) {
+        written_pages.set(page % written_pages.size());
+    }
+}
+
+bool SwarmHold::MayBeWritten(PAddr start, PAddr end) const {
+    for (PAddr page = start >> PageBits; page <= (end - 1) >> PageBits; ++page) {
+        if (written_pages.test(page % written_pages.size())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+SwarmHold::Picture* SwarmHold::Current() {
+    if (current_id == 0 || pictures.empty() || pictures.back().id != current_id) {
+        return nullptr;
+    }
+    return &pictures.back();
+}
+
+SwarmHold::FatePtr SwarmHold::OnList(ListKind kind, bool allowed, bool may_hold) {
+    in_picture_list = kind != ListKind::Other;
+    seen.clear();
+    if (kind == ListKind::NewPicture) {
+        constexpr std::size_t Kept = 24;
+        const auto undecided =
+            std::count_if(pictures.begin(), pictures.end(),
+                          [](const Picture& p) { return !p.decided && p.draws != 0; });
+        Picture& picture = pictures.emplace_back();
+        picture.id = next_id++;
+        picture.key = (history & 0xFF) << 3 | static_cast<u32>(std::min<long long>(undecided, 7));
+        picture.refresh = refreshes;
+        current_id = picture.id;
+        if (allowed && may_hold && cooldown == 0 && proof >= MinProof && waits[picture.key]) {
+            picture.fate = std::make_shared<Fate>();
+            if (!holding) {
+                holding = true;
+                held_refreshes = 0;
+                held_writes.clear();
+            }
+            Bump(g_perf_counters.swarm_held);
+        }
+        if (pictures.size() > Kept) {
+            pictures.pop_front();
+        }
+    }
+    const Picture* const picture = in_picture_list ? Current() : nullptr;
+    return picture ? picture->fate : nullptr;
+}
+
+void SwarmHold::OnListEnd(std::size_t draws) {
+    if (Picture* const picture = in_picture_list ? Current() : nullptr) {
+        picture->draws += draws;
+    }
+    in_picture_list = false;
+}
+
+void SwarmHold::LateUse(const Picture& picture) {
+    if (picture.dropped) {
+        Bump(g_perf_counters.swarm_late);
+    }
+    proof = 0;
+    cooldown = Cooldown;
+}
+
+void SwarmHold::Use(PAddr start, PAddr end, bool by_current) {
+    for (Picture& picture : pictures) {
+        if ((by_current && picture.id == current_id) || !Touches(picture, start, end)) {
+            continue;
+        }
+        if (picture.dead && !picture.used) {
+            LateUse(picture);
+        }
+        if (!by_current || picture.dead) {
+            picture.used = true;
+        } else if (std::find(picture.readers.begin(), picture.readers.end(), current_id) ==
+                   picture.readers.end()) {
+            picture.readers.push_back(current_id);
+        }
+    }
+}
+
+void SwarmHold::Overwrite(PAddr start, PAddr end) {
+    if (start >= end) {
+        return;
+    }
+    for (Picture& picture : pictures) {
+        if (Touches(picture.written, start, end)) {
+            picture.written.subtract(Interval{start, end});
+        }
+        std::erase_if(picture.lines, [&](const Lines& lines) {
+            return lines.range.start >= start && lines.range.end <= end;
+        });
+    }
+}
+
+void SwarmHold::OnTarget(PAddr addr, u32 size) {
+    if (addr == 0 || size == 0 || !seen.insert(u64{addr} << 32 | size).second) {
+        return;
+    }
+    Picture* const picture = in_picture_list ? Current() : nullptr;
+    // Whatever wasn't cleared may still show through.
+    Use(addr, addr + size, picture != nullptr);
+    if (picture) {
+        AddWritten(*picture, addr, addr + size);
+    }
+    if (holding) {
+        held_writes.add(Interval{addr, addr + size});
+    }
+}
+
+void SwarmHold::OnTexture(PAddr addr, u32 size) {
+    // Addresses are multiples of 8: the lowest bit tells textures from targets.
+    if (addr != 0 && size != 0 && seen.insert(u64{addr | 1} << 32 | size).second) {
+        Use(addr, addr + size, in_picture_list && Current() != nullptr);
+    }
+}
+
+void SwarmHold::OnFill(Range filled) {
+    Overwrite(filled.start, filled.end);
+    if (holding && filled.start < filled.end) {
+        held_writes.add(Interval{filled.start, filled.end});
+    }
+}
+
+SwarmHold::Fates SwarmHold::OnCopy(Range source, const Lines& to) {
+    const Range dest = to.range;
+    if (holding && dest.start < dest.end) {
+        held_writes.add(Interval{dest.start, dest.end});
+    }
+    std::vector<Picture*> copied;
+    for (Picture& picture : pictures) {
+        if (Touches(picture, source.start, source.end)) {
+            copied.push_back(&picture);
+        }
+    }
+    // Some games draw their pictures in parts and copy them next to each other, so between the
+    // lines is something else. Only the same lines are overwritten then.
+    if (to.gap == 0) {
+        Overwrite(dest.start, dest.end);
+    } else {
+        for (Picture& picture : pictures) {
+            std::erase(picture.lines, to);
+        }
+    }
+    Fates fates;
+    for (Picture* const picture : copied) {
+        if (picture->dead && !picture->used) {
+            LateUse(*picture);
+            picture->used = true;
+        }
+        if (dest.start < dest.end && to.gap == 0) {
+            AddWritten(*picture, dest.start, dest.end);
+        } else if (dest.start < dest.end) {
+            picture->lines.push_back(to);
+            MarkPages(dest.start, dest.end);
+        }
+        fates.push_back(picture->fate);
+    }
+    return fates;
+}
+
+void SwarmHold::OnCpuRead(PAddr addr, u32 size) {
+    if (size != 0 && MayBeWritten(addr, addr + size)) {
+        Use(addr, addr + size, false);
+    }
+}
+
+void SwarmHold::OnCpuWrite(PAddr addr, u32 size) {
+    if (size != 0 && MayBeWritten(addr, addr + size)) {
+        Overwrite(addr, addr + size);
+    }
+}
+
+SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
+    ++refreshes;
+    if (cooldown > 0) {
+        --cooldown;
+    }
+    Refresh result{};
+
+    // The newest picture on the top screen. Older ones that aren't on a screen never will be.
+    u64 newest = 0;
+    for (Picture& picture : pictures) {
+        for (std::size_t i = 0; i < shown.size(); ++i) {
+            if (!Touches(picture, shown[i].start, shown[i].end)) {
+                continue;
+            }
+            if (picture.dead && !picture.used) {
+                LateUse(picture);
+                picture.used = true;
+                result.late_shown |= picture.dropped && i < 2;
+            }
+            picture.shown = true;
+            if (i < 2) {
+                newest = std::max(newest, picture.id);
+            }
+        }
+    }
+
+    // From the newest back: a picture is dead when it wasn't shown and all that read it are dead.
+    const auto alive = [this](u64 id) {
+        const auto it = std::find_if(pictures.begin(), pictures.end(),
+                                     [id](const Picture& p) { return p.id == id; });
+        return it == pictures.end() || !it->dead;
+    };
+    bool held_decided = false;
+    for (auto it = pictures.rbegin(); it != pictures.rend(); ++it) {
+        Picture& picture = *it;
+        if (picture.decided || picture.id > newest) {
+            continue;
+        }
+        picture.dead = !picture.shown && !picture.used &&
+                       std::none_of(picture.readers.begin(), picture.readers.end(), alive);
+        held_decided |= picture.fate != nullptr;
+    }
+    for (Picture& picture : pictures) {
+        if (picture.decided || picture.id > newest) {
+            continue;
+        }
+        picture.decided = true;
+        picture.refresh = refreshes;
+        if (picture.draws != 0) {
+            waits[picture.key] = picture.dead && picture.draws >= MinDraws;
+            history = history << 1 | (picture.dead ? 1 : 0);
+        }
+    }
+
+    // Dead pictures nothing asked for since are the proof that leaving them out is safe.
+    for (Picture& picture : pictures) {
+        if (picture.dead && !picture.used && !picture.proven && picture.draws >= MinDraws &&
+            refreshes - picture.refresh >= ProofRefreshes) {
+            picture.proven = true;
+            proof = std::min(proof + 1, MinProof);
+        }
+    }
+
+    // The pages again, without those nothing is left on
+    written_pages.reset();
+    for (const Picture& picture : pictures) {
+        for (const auto& region : picture.written) {
+            MarkPages(region.lower(), region.upper());
+        }
+        for (const Lines& lines : picture.lines) {
+            MarkPages(lines.range.start, lines.range.end);
+        }
+    }
+
+    if (!holding) {
+        return result;
+    }
+    ++held_refreshes;
+    result.release = held_decided || held_refreshes >= MaxHeldRefreshes ||
+                     std::any_of(shown.begin(), shown.end(), [this](const Range& range) {
+                         return Touches(held_writes, range.start, range.end);
+                     });
+    if (result.release) {
+        for (Picture& picture : pictures) {
+            if (!picture.fate) {
+                continue;
+            }
+            if (picture.dead && proof >= MinProof && cooldown == 0) {
+                picture.fate->drop = true;
+                picture.dropped = true;
+                Bump(g_perf_counters.swarm_dropped);
+                Bump(g_perf_counters.swarm_dropped_draws, picture.draws);
+            }
+            picture.fate = nullptr;
+        }
+        holding = false;
+        releases_in_a_row = 0;
+    }
+    return result;
+}
+
+void SwarmHold::Release() {
+    if (!holding) {
+        return;
+    }
+    Bump(g_perf_counters.swarm_forced);
+    for (Picture& picture : pictures) {
+        picture.fate = nullptr; // Drawn
+    }
+    holding = false;
+    // Waiting only costs time in a game that keeps asking for the work.
+    if (++releases_in_a_row >= 4) {
+        cooldown = Cooldown;
+        releases_in_a_row = 0;
+    }
+}
+
+} // namespace VideoCore

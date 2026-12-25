@@ -76,6 +76,9 @@ public:
     /// Waits until all GPU work sent so far has run, and brings the page marks up to date.
     void WaitForPicaThread();
 
+    /// Lets work that waits for a picture's fate (see SwarmHold) run, all of it.
+    void ReleaseHeldWork();
+
     /// Executes the provided GSP command.
     void Execute(const Service::GSP::Command& command);
 

@@ -162,6 +162,25 @@ struct PerfCounters {
     std::atomic<u64> pass_resumes{0};
     /// Pixels of all render areas. Each one is loaded (unless cleared) and stored by its pass.
     std::atomic<u64> pass_pixels{0};
+    /// Swarm: pictures that waited, those left out (and their draws), waits something cut short,
+    /// and pictures that were needed after all.
+    std::atomic<u64> swarm_held{0};
+    std::atomic<u64> swarm_dropped{0};
+    std::atomic<u64> swarm_dropped_draws{0};
+    std::atomic<u64> swarm_forced{0};
+    std::atomic<u64> swarm_late{0};
+    /// Swarm: draws that kept the setup of the one before, encoder calls left out because nothing
+    /// changed, and draws joined to the one before.
+    std::atomic<u64> repeated_draws{0};
+    std::atomic<u64> state_kept{0};
+    std::atomic<u64> joined_draws{0};
+    /// Draws that weren't, by the first thing that was different.
+    std::atomic<u64> join_no_pass{0};
+    std::atomic<u64> join_no_state{0};
+    std::atomic<u64> join_no_texture{0};
+    std::atomic<u64> join_no_vs{0};
+    std::atomic<u64> join_no_fs{0};
+    std::atomic<u64> join_no_vertices{0};
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -244,6 +263,20 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(pass_area_restarts);
     HONEYBEE_PERF_COUNTER(pass_resumes);
     HONEYBEE_PERF_COUNTER(pass_pixels);
+    HONEYBEE_PERF_COUNTER(swarm_held);
+    HONEYBEE_PERF_COUNTER(swarm_dropped);
+    HONEYBEE_PERF_COUNTER(swarm_dropped_draws);
+    HONEYBEE_PERF_COUNTER(swarm_forced);
+    HONEYBEE_PERF_COUNTER(swarm_late);
+    HONEYBEE_PERF_COUNTER(repeated_draws);
+    HONEYBEE_PERF_COUNTER(state_kept);
+    HONEYBEE_PERF_COUNTER(joined_draws);
+    HONEYBEE_PERF_COUNTER(join_no_pass);
+    HONEYBEE_PERF_COUNTER(join_no_state);
+    HONEYBEE_PERF_COUNTER(join_no_texture);
+    HONEYBEE_PERF_COUNTER(join_no_vs);
+    HONEYBEE_PERF_COUNTER(join_no_fs);
+    HONEYBEE_PERF_COUNTER(join_no_vertices);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }

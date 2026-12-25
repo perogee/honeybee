@@ -25,6 +25,7 @@
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_software/sw_blitter.h"
 #include "video_core/right_eye_disabler.h"
+#include "video_core/swarm_hold.h"
 #include "video_core/video_core.h"
 
 namespace VideoCore {
@@ -66,6 +67,10 @@ struct GPU::Impl {
     /// page leaves when the CPU touches it while neither pending work nor the cache holds it.
     using Interval = boost::icl::right_open_interval<PAddr>;
     boost::icl::interval_set<PAddr, std::less, Interval> gpu_written;
+
+    /// Leaves out pictures that never reach the screen, when it's on.
+    std::unique_ptr<SwarmHold> swarm_hold;
+    SwarmHold::Range shown_top{}; ///< The top screen's picture at the last refresh
 
     // Last, so it stops before anything its work uses goes away. An OpenGL context belongs to one
     // thread, so that renderer draws on the emulation thread.
