@@ -56,7 +56,7 @@ struct Curve {
     int above_zero;
 };
 struct Stage {
-    float4 constant;
+    float4 own_color;
     uint sources, operands, combine, scale;
 };
 struct Material {
@@ -276,7 +276,7 @@ fragment float4 Colored(Shown shown [[stage_in]], constant View& view [[buffer(1
             case 4: source = pictures[1]; break;
             case 5: source = pictures[2]; break;
             case 13: source = kept; break;
-            case 14: source = stage.constant; break;
+            case 14: source = stage.own_color; break;
             case 15: source = before; break;
             default: source = 0; break;
             }
