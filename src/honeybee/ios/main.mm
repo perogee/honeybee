@@ -33,6 +33,8 @@
 }
 @end
 
+void StartLookDriver();
+
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @end
 
@@ -72,6 +74,7 @@
     DressBar(navigation.navigationBar);
     self.window.rootViewController = navigation;
     [self.window makeKeyAndVisible];
+    StartLookDriver();
     [self scene:scene openURLContexts:options.URLContexts];
 }
 

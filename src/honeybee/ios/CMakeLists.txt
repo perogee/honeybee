@@ -17,6 +17,7 @@ set(SOURCES
     import_view.mm
     importer.mm
     look.mm
+    look_driver.mm
     main.mm
     main_screen.mm
     mii_maker.mm
