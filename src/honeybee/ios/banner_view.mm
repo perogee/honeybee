@@ -149,7 +149,7 @@ float3 Combined(uint how, float3 a, float3 b, float3 c) {
     case 6:
     case 7: return 4 * dot(a - 0.5, b - 0.5);
     case 8: return a * b + c;
-    case 9: return min(a + b, 1) * c;
+    case 9: return saturate(a + b) * c;
     default: return a;
     }
 }

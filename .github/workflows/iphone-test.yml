@@ -36,6 +36,10 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # First, as it only takes a moment.
+      - name: Check the shaders
+        run: python3 tools/metal-libraries/check.py 2>&1 | tee -a build.log
+
       - uses: actions/cache/restore@v5
         with:
           path: ${{ env.CCACHE_DIR }}
