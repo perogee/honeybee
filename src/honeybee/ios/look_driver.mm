@@ -64,6 +64,15 @@ void Do(NSString* what, NSString* with) {
                  [view.accessibilityLabel isEqualToString:with];
         });
         [field becomeFirstResponder];
+    } else if ([what isEqualToString:@"page"]) {
+        // A page of the first setup, by the name of the method that shows it
+        UINavigationController* const setup =
+            static_cast<UINavigationController*>(root.presentedViewController);
+        const SEL show = NSSelectorFromString(with);
+        if ([setup.topViewController respondsToSelector:show]) {
+            [NSObject cancelPreviousPerformRequestsWithTarget:setup.topViewController];
+            [setup.topViewController performSelector:show withObject:nil afterDelay:0];
+        }
     } else if ([what isEqualToString:@"forget"]) {
         // A setting, so it's as if it was never made
         [NSUserDefaults.standardUserDefaults removeObjectForKey:with];

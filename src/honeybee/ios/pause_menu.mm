@@ -163,7 +163,7 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
     if (!(self = [super initWithFrame:frame])) {
         return nil;
     }
-    self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.7];
 
     _square = [[UIView alloc] init];
     _square.layer.cornerRadius = 20;
@@ -200,6 +200,11 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
                                                                 main:main
                                                                 size:19
                                                               tapped:tapped];
+        if (!main) {
+            // Not see-through, or the game's own buttons mix with the text.
+            button.backgroundColor =
+                [UIColor colorWithRed:42 / 255.0 green:33 / 255.0 blue:18 / 255.0 alpha:1];
+        }
         [rows addObject:button];
         return button;
     };
