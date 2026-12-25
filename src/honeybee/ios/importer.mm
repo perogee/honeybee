@@ -7,6 +7,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include "honeybee/game_files.h"
+#import "honeybee/ios/banner_view.h"
 #import "honeybee/ios/importer.h"
 #include "honeybee/own_mii.h"
 
@@ -148,6 +149,9 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
               problem = CopyGame(file, IsOwnCopy(@(file.path.c_str())), added);
               dispatch_source_cancel(timer);
               result.games += added ? 1 : 0;
+              if (added) {
+                  PrepareBanner(name); // While the next ones are on their way
+              }
               result.known += !added && !problem ? 1 : 0;
               break;
           }

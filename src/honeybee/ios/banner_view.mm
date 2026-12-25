@@ -808,14 +808,23 @@ NSString* Preparer() {
                          NSProcessInfo.processInfo.operatingSystemVersionString];
 }
 
-void PrepareAll() {
+/// Apart from the scene that's to be shown now, which doesn't wait for this
+dispatch_queue_t PrepareQueue() {
+    static dispatch_queue_t const queue = dispatch_queue_create(
+        "honeybee.banners",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    return queue;
+}
+
+/// Only on that queue
+void Prepare(NSArray<NSString*>* names) {
     NSUserDefaults* const saved = NSUserDefaults.standardUserDefaults;
     NSMutableSet<NSString*>* const prepared = [NSMutableSet set];
     if ([[saved stringForKey:PreparedByKey] isEqualToString:Preparer()]) {
         [prepared addObjectsFromArray:[saved stringArrayForKey:PreparedKey] ?: @[]];
     }
-    NSFileManager* const files = NSFileManager.defaultManager;
-    for (NSString* name in [files contentsOfDirectoryAtPath:GamesFolder() error:nil]) {
+    NSFileManager* const files = [[NSFileManager alloc] init];
+    for (NSString* name in names) {
         if (!IsGame(name)) {
             continue;
         }
@@ -847,13 +856,15 @@ void PrepareAll() {
 } // Anonymous namespace
 
 void PrepareBanners() {
-    // Apart from the scene that's to be shown now, which doesn't wait for this
-    static dispatch_queue_t const queue = dispatch_queue_create(
-        "honeybee.banners",
-        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     preparing = true;
-    dispatch_async(queue, ^{
-      PrepareAll();
+    dispatch_async(PrepareQueue(), ^{
+      Prepare([NSFileManager.defaultManager contentsOfDirectoryAtPath:GamesFolder() error:nil]);
+    });
+}
+
+void PrepareBanner(NSString* file) {
+    dispatch_async(PrepareQueue(), ^{
+      Prepare(@[ file ]);
     });
 }
 

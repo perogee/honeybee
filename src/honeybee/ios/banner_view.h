@@ -18,5 +18,7 @@
 /// Makes what drawing the games' scenes needs, in the background, for all games it wasn't made for
 /// yet. The system keeps it, so that the scenes show up sooner.
 void PrepareBanners();
+/// The same for one file in the games' folder, unless it's stopped
+void PrepareBanner(NSString* file);
 /// Leaves the rest for the next PrepareBanners.
 void StopPreparingBanners();
