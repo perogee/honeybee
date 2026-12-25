@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.24",
-          "buildVersion": "1.0.24",
-          "date": "2026-12-24T08:16:13Z",
-          "localizedDescription": "Native Metal renderer, Mii maker, iOS 27\n\n- Honeybee now draws with Metal directly, made for iPhone: steadier frames, and new effects rarely stop the game while their shaders are made\n- Drawing works on a processor core of its own, so busy scenes have more room\n- Runs at the screen's 60 Hz, so no picture shows twice every few seconds\n- Mii maker: make your own Mii, in 3D, with the Mii data from your own 3DS. Games use it as your Mii, and the 3DS takes its name and birthday. It's on the welcome page and in Settings\n- Save states made on a PC load on iPhone, and the other way round\n- Changing a honeycomb condition that looks for something in the game no longer crashes\n- The honeycomb editor's handles stay off its bar, and tapping a row's handle in the list of cells opens its menu\n- Needs iOS 27",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.24/Honeybee.ipa",
-          "size": 8211556,
+          "version": "1.0.25",
+          "buildVersion": "1.0.25",
+          "date": "2026-12-25T21:39:23Z",
+          "localizedDescription": "New look, first setup, 3D icons, new Mii maker\n\n- A whole new look for the menus, with a main screen that shows your games by their icons and opens up when you tap one\n- 3D icons: games show the same little animated scene as on the 3DS HOME Menu, read from your own games\n- Continue goes straight to your latest save state, and each game shows how long you've played it\n- First setup: choose one folder and Honeybee finds the games, updates, DLC and Mii data in it\n- Importing shows its progress, takes .cia games too, and says when something couldn't be used\n- New Mii maker: the whole Mii with height and build, in flat colors with an outline\n- Profile card with your name, birthday and region\n- Menu music and sounds, each with its own switch in Settings. Music from other apps keeps playing",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.25/Honeybee.ipa",
+          "size": 16100474,
           "minOSVersion": "27.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.24",
-      "versionDate": "2026-12-24T08:16:13Z",
-      "versionDescription": "Native Metal renderer, Mii maker, iOS 27\n\n- Honeybee now draws with Metal directly, made for iPhone: steadier frames, and new effects rarely stop the game while their shaders are made\n- Drawing works on a processor core of its own, so busy scenes have more room\n- Runs at the screen's 60 Hz, so no picture shows twice every few seconds\n- Mii maker: make your own Mii, in 3D, with the Mii data from your own 3DS. Games use it as your Mii, and the 3DS takes its name and birthday. It's on the welcome page and in Settings\n- Save states made on a PC load on iPhone, and the other way round\n- Changing a honeycomb condition that looks for something in the game no longer crashes\n- The honeycomb editor's handles stay off its bar, and tapping a row's handle in the list of cells opens its menu\n- Needs iOS 27",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.24/Honeybee.ipa",
-      "size": 8211556
+      "version": "1.0.25",
+      "versionDate": "2026-12-25T21:39:23Z",
+      "versionDescription": "New look, first setup, 3D icons, new Mii maker\n\n- A whole new look for the menus, with a main screen that shows your games by their icons and opens up when you tap one\n- 3D icons: games show the same little animated scene as on the 3DS HOME Menu, read from your own games\n- Continue goes straight to your latest save state, and each game shows how long you've played it\n- First setup: choose one folder and Honeybee finds the games, updates, DLC and Mii data in it\n- Importing shows its progress, takes .cia games too, and says when something couldn't be used\n- New Mii maker: the whole Mii with height and build, in flat colors with an outline\n- Profile card with your name, birthday and region\n- Menu music and sounds, each with its own switch in Settings. Music from other apps keeps playing",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.25/Honeybee.ipa",
+      "size": 16100474
     }
   ],
   "news": []
