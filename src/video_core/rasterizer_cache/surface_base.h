@@ -64,6 +64,11 @@ public:
         return invalid_regions.find(interval) == invalid_regions.end();
     }
 
+    /// Whether nothing of it is valid
+    bool IsRegionInvalid(SurfaceInterval interval) const {
+        return boost::icl::contains(invalid_regions, interval);
+    }
+
     void MarkValid(SurfaceInterval interval) {
         invalid_regions.erase(interval);
         undefined_regions.erase(interval);
