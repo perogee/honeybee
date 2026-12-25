@@ -80,6 +80,8 @@ struct PerfCounters {
     std::atomic<u64> draws{0};
     /// Emulation-thread time (us) spent processing PICA command lists (includes draws).
     std::atomic<u64> cmdlist_us{0};
+    /// CPU time (us) of the PICA thread, which runs the lists and draws (Apple only)
+    std::atomic<u64> pica_thread_cpu_us{0};
     /// Emulation-thread time (us) decoding + staging guest textures for upload.
     std::atomic<u64> upload_us{0};
     /// Number of surface uploads.
@@ -218,6 +220,7 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(stride_copies);
     HONEYBEE_PERF_COUNTER(draws);
     HONEYBEE_PERF_COUNTER(cmdlist_us);
+    HONEYBEE_PERF_COUNTER(pica_thread_cpu_us);
     HONEYBEE_PERF_COUNTER(upload_us);
     HONEYBEE_PERF_COUNTER(uploads);
     HONEYBEE_PERF_COUNTER(download_us);

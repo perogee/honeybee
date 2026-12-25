@@ -3,9 +3,29 @@
 // Refer to the license.txt file included.
 
 #include "common/thread.h"
+#include "video_core/perf_counters.h"
 #include "video_core/pica_thread.h"
 
+#ifdef __APPLE__
+#include <time.h>
+#endif
+
 namespace VideoCore {
+
+namespace {
+/// Adds the CPU time this thread used since the last call.
+void CountCpuTime() {
+#ifdef __APPLE__
+    if (!PerfLogEnabled()) {
+        return;
+    }
+    thread_local u64 counted = 0;
+    const u64 now = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1000;
+    Bump(g_perf_counters.pica_thread_cpu_us, now - counted);
+    counted = now;
+#endif
+}
+} // namespace
 
 PicaThread::PicaThread(bool on_) : on{on_} {
     if (on) {
@@ -104,6 +124,9 @@ void PicaThread::Loop() {
         lock.unlock();
         work.run();
         work.run = nullptr; // What it holds goes away outside the lock.
+        if (work.frame_end) {
+            CountCpuTime();
+        }
         lock.lock();
         busy = false;
         if (work.frame_end) {
