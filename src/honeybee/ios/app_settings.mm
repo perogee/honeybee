@@ -71,7 +71,10 @@
                   cell:mii
                 tapped:^{
                   AppSettings* const settings = weak_self;
-                  [settings open:[[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
+                  [settings open:[[MiiMaker alloc] initWithMii:Honeybee::HasOwnMii()
+                                                                       ? Honeybee::GetOwnMii()
+                                                                       : Honeybee::RandomMii()
+                                                     afterPage:false
                                                           done:[settings comeBack]]];
                 }];
     }

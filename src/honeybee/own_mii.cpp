@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstring>
 #include <optional>
+#include <random>
 #include <string_view>
 #include "common/file_util.h"
 #include "common/string_util.h"
@@ -304,6 +305,27 @@ MiiLook GetOwnMii() {
 
 bool HasOwnMii() {
     return Mii::LoadOwnMii().has_value();
+}
+
+MiiLook RandomMii() {
+    MiiLook mii = GetOwnMii();
+    std::mt19937 random{std::random_device{}()};
+    const auto any = [&](int MiiLook::* value) {
+        for (const MiiSetting& setting : GetMiiSettings()) {
+            if (setting.value == value) {
+                mii.*value = std::uniform_int_distribution<int>{0, setting.max}(random);
+            }
+        }
+    };
+    for (int MiiLook::* const value :
+         {&MiiLook::gender, &MiiLook::favorite_color, &MiiLook::face_type, &MiiLook::skin_color,
+          &MiiLook::hair_style, &MiiLook::hair_color, &MiiLook::hair_flip, &MiiLook::eye_type,
+          &MiiLook::eye_color, &MiiLook::brow_style, &MiiLook::nose_type, &MiiLook::mouth_type}) {
+        any(value);
+    }
+    mii.brow_color = mii.hair_color;
+    mii.beard_color = mii.hair_color;
+    return mii;
 }
 
 bool SaveOwnMii(const MiiLook& mii) {

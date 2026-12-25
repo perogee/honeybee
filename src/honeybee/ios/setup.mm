@@ -407,15 +407,17 @@ bool SetupDone() {
 - (void)openMiiMaker {
     __weak SetupController* const weak_self = self;
     MiiMaker* const maker =
-        [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
+        [[MiiMaker alloc] initWithMii:Honeybee::HasOwnMii() ? Honeybee::GetOwnMii()
+                                                            : Honeybee::RandomMii()
+                            afterPage:true
                                  done:^{
                                    SetupController* const setup = weak_self;
                                    [setup showProfile];
                                    [setup.navigationController popToViewController:setup
                                                                           animated:YES];
                                  }];
-    [self.navigationController setNavigationBarHidden:NO animated:YES];
-    [self.navigationController pushViewController:maker animated:YES];
+    [self.navigationController setNavigationBarHidden:NO animated:NO];
+    [self.navigationController pushViewController:maker animated:NO];
 }
 
 // The profile -------------------------------------------------------------------------------------

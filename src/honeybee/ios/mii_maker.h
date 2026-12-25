@@ -7,12 +7,10 @@
 #import <UIKit/UIKit.h>
 #include "honeybee/own_mii.h"
 
-/// A drawing of a Mii, made here. Games draw it their own way.
-@interface MiiFaceView : UIView
-@property(nonatomic) Honeybee::MiiLook look;
-@end
-
-/// Makes or changes how the player's Mii looks. `done` runs after it's saved.
+/// Makes or changes how the player's Mii looks. `done` runs after it's saved. After the page that
+/// asks for a Mii, that page's title slides up to become this one's.
 @interface MiiMaker : UIViewController
-- (instancetype)initWithMii:(const Honeybee::MiiLook&)mii done:(void (^)(void))done;
+- (instancetype)initWithMii:(const Honeybee::MiiLook&)mii
+                  afterPage:(bool)after_page
+                       done:(void (^)(void))done;
 @end

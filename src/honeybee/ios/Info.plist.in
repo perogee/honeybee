@@ -92,9 +92,6 @@
     <string>public.app-category.games</string>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
-    <!-- The Mii's colors are blended as the 3DS blends them. -->
-    <key>SCNDisableLinearSpaceRendering</key>
-    <true/>
     <key>GCSupportsGameMode</key>
     <true/>
     <key>LSSupportsGameMode</key>

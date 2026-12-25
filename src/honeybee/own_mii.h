@@ -93,6 +93,8 @@ const char* NameOf(MiiPart part);
 MiiLook GetOwnMii();
 /// Whether one was made
 bool HasOwnMii();
+/// Somebody new, with the own Mii's name and birthday
+MiiLook RandomMii();
 bool SaveOwnMii(const MiiLook& mii);
 
 /**

@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <array>
 #import "honeybee/ios/look.h"
-#import "honeybee/ios/mii_maker.h"
+#import "honeybee/ios/mii_view.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/profile_card.h"
 #import "honeybee/ios/sounds.h"

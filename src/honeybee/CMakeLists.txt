@@ -12,6 +12,8 @@ add_library(honeybee_session STATIC
     game_things.h
     honeycomb.cpp
     honeycomb.h
+    mii_figure.cpp
+    mii_figure.h
     mii_head.cpp
     mii_head.h
     mii_list.cpp

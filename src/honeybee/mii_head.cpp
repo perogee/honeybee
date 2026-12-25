@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <map>
+#include <utility>
 #include "honeybee/mii_head.h"
 
 namespace Honeybee {
@@ -18,7 +21,6 @@ using MiiParts::Vec3;
 constexpr float FaceLeft = -50.13f;
 constexpr float FaceBottom = -19.68f;
 constexpr float FaceSize = 100.3f;
-constexpr int FaceImageSize = 256;
 
 // How the settings place the parts, worked out by comparing with Mii Maker's own pictures.
 // Each is a start and a step for each setting point.
@@ -148,8 +150,11 @@ void Draw(MiiImage& image, const MiiParts::Picture& picture, const Paint& paint,
     const int right = std::min(image.width - 1, static_cast<int>(column_of(cx + reach)) + 1);
     const int top = std::max(0, static_cast<int>(row_of(cy + reach)));
     const int bottom = std::min(image.height - 1, static_cast<int>(row_of(cy - reach)) + 1);
+    // Large pictures get their edges drawn as sharp as they'd be up close.
+    const float enlarged = width / units / picture.used_width;
+    const float sharpness = image.width > MiiFaceSize ? std::clamp(enlarged * 0.7f, 1.0f, 3.0f) : 1;
     const auto sample = [&](float u, float v, int channel) {
-        // Bilinear, inside the used part only
+        // Inside the used part only
         const float x = std::clamp(u * picture.used_width - 0.5f, 0.0f,
                                    static_cast<float>(picture.used_width - 1));
         const float y = std::clamp(v * picture.used_height - 0.5f, 0.0f,
@@ -166,8 +171,23 @@ void Draw(MiiImage& image, const MiiParts::Picture& picture, const Paint& paint,
         };
         const float fx = x - x0;
         const float fy = y - y0;
-        return (at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) +
-               (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy;
+        if (sharpness == 1) {
+            return (at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) +
+                   (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy;
+        }
+        // A curve through the four nearest each way
+        const auto curve = [](float a, float b, float c, float d, float t) {
+            return b + 0.5f * t *
+                           (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+        };
+        const int before = std::max(x0 - 1, 0);
+        const int after = std::min(x0 + 2, picture.used_width - 1);
+        const auto across = [&](int py) {
+            return curve(at(before, py), at(x0, py), at(x1, py), at(after, py), fx);
+        };
+        const float value = curve(across(std::max(y0 - 1, 0)), across(y0), across(y1),
+                                  across(std::min(y0 + 2, picture.used_height - 1)), fy);
+        return std::clamp((value - 0.5f) * sharpness + 0.5f, 0.0f, 1.0f);
     };
     for (int row = top; row <= bottom; row++) {
         for (int column = left; column <= right; column++) {
@@ -242,7 +262,8 @@ void DrawEyes(MiiImage& image, int type, const Paint& paint, const Placement& pl
 
 /// The eyebrow picture is the Mii's right one, on the viewer's left. Each is placed and turned by
 /// its inner end.
-void DrawBrows(MiiImage& image, const MiiLook& look, const Paint& paint) {
+void DrawBrows(MiiImage& image, const MiiLook& look, const Paint& paint, float left_up = 0,
+               float right_up = 0) {
     const auto picture = MiiParts::GetPicture(PictureKind::Eyebrow, look.brow_style);
     if (!picture) {
         return;
@@ -256,24 +277,80 @@ void DrawBrows(MiiImage& image, const MiiLook& look, const Paint& paint) {
     const float radians = degrees * 3.14159265f / 180.0f;
     const float cx = place.x0 + place.x1 * look.brow_x + 0.5f * width * std::cos(radians);
     const float cy = place.y0 + place.y1 * look.brow_y + 0.5f * width * std::sin(radians);
-    Draw(image, *picture, paint, cx, cy, width, height, degrees, true);
-    Draw(image, *picture, paint, -cx, cy, width, height, -degrees, false);
+    Draw(image, *picture, paint, cx, cy + right_up, width, height, degrees, true);
+    Draw(image, *picture, paint, -cx, cy + left_up, width, height, -degrees, false);
 }
 
-MiiImage MakeFaceImage(const MiiLook& look) {
-    MiiImage image{FaceImageSize, FaceImageSize};
-    image.rgba.assign(static_cast<std::size_t>(FaceImageSize) * FaceImageSize * 4, 0);
+/// Closed eyes where the look has its own, as arcs that open downwards (a smile) or upwards
+void DrawClosedEyes(MiiImage& image, const MiiLook& look, bool smiling) {
+    constexpr int Width = 64;
+    constexpr int Height = 48;
+    constexpr float HalfSpan = 25;
+    constexpr float HalfStroke = 4;
+    const float rise = smiling ? 20.0f : 8.0f;
+    // The circle through the arc's ends and top
+    const float radius = (HalfSpan * HalfSpan + rise * rise) / (2 * rise);
+    MiiParts::Picture arc{Width, Height, Width, Height, 1, {}};
+    for (int row = 0; row < Height; row++) {
+        for (int column = 0; column < Width; column++) {
+            const float x = column + 0.5f - Width / 2.0f;
+            const float y = (row + 0.5f - Height / 2.0f) * (smiling ? 1.0f : -1.0f);
+            const float up = radius - rise / 2 - y; // From the circle's middle
+            const bool past_the_end =
+                std::atan2(std::abs(x), up) > std::atan2(HalfSpan, radius - rise);
+            const float distance = past_the_end
+                                       ? std::hypot(std::abs(x) - HalfSpan, y - rise / 2)
+                                       : std::abs(std::hypot(x, up) - radius);
+            const float covered = std::clamp(HalfStroke + 0.5f - distance, 0.0f, 1.0f);
+            arc.pixels.push_back(static_cast<std::uint8_t>(covered * 255 + 0.5f));
+        }
+    }
+    const Placement& place = EyePlacement;
+    const float width = place.width * (1 + place.scale_step * (look.eye_scale - 4)) * 0.9f;
+    const float height = width * Height / Width;
+    const float cx = place.x0 + place.x1 * look.eye_x + EyeTurnPoint * width;
+    const float cy = place.y0 + place.y1 * look.eye_y;
+    Draw(image, arc, {}, cx, cy, width, height, 0, true);
+    Draw(image, arc, {}, -cx, cy, width, height, 0, false);
+}
+
+/// A smile with the kind of lips the look has
+int HappyMouth(int type) {
+    constexpr int WithLips[]{0, 1, 4, 5, 7, 11, 13, 24, 27, 29};
+    constexpr int Smile = 22;
+    constexpr int SmileWithLips = 29;
+    return std::ranges::find(WithLips, type) != std::end(WithLips) ? SmileWithLips : Smile;
+}
+
+MiiImage MakeFaceImage(MiiLook look, MiiFace face, int face_size) {
+    constexpr int UpwardEyes = 33;
+    constexpr int UpwardEyesWithLashes = 29;
+    constexpr int CrookedMouth = 20;
+    if (face == MiiFace::Thinking) {
+        look.eye_type = look.gender == 1 ? UpwardEyesWithLashes : UpwardEyes;
+        look.mouth_type = CrookedMouth;
+    } else if (face == MiiFace::Happy) {
+        look.mouth_type = HappyMouth(look.mouth_type);
+    }
+    MiiImage image{face_size, face_size, {}};
+    image.rgba.assign(static_cast<std::size_t>(face_size) * face_size * 4, 0);
     const Rgb black{0, 0, 0};
     Paint eye;
     eye.rest = black;
     eye.first = {0, 0.933f, 0.933f}; // Eye shadow
     eye.third = ToPaint(Pick(EyeColors, look.eye_color));
-    DrawEyes(image, look.eye_type, eye, EyePlacement, look.eye_x, look.eye_y, look.eye_scale,
-             look.eye_aspect, look.eye_rotate);
+    if (face == MiiFace::Blinking || face == MiiFace::Happy) {
+        DrawClosedEyes(image, look, face == MiiFace::Happy);
+    } else {
+        DrawEyes(image, look.eye_type, eye, EyePlacement, look.eye_x, look.eye_y, look.eye_scale,
+                 look.eye_aspect, look.eye_rotate);
+    }
     // Eyebrows go over the eyes.
     Paint brow;
     brow.rest = ToPaint(Pick(HairColors, look.brow_color));
-    DrawBrows(image, look, brow);
+    const float left_up = face == MiiFace::Happy ? 1.5f : face == MiiFace::Thinking ? -1.0f : 0.0f;
+    const float right_up = face == MiiFace::Thinking ? 2.5f : left_up;
+    DrawBrows(image, look, brow, left_up, right_up);
     if (const auto mouth = MiiParts::GetPicture(PictureKind::Mouth, look.mouth_type)) {
         Paint lips;
         lips.second = ToPaint(Pick(UpperLipColors, look.mouth_color));
@@ -384,7 +461,102 @@ void Mirror(MiiParts::Shape& shape) {
 
 } // namespace
 
-std::optional<MiiHead> BuildMiiHead(const MiiLook& look) {
+MiiImage MakeMiiFace(const MiiLook& look, MiiFace face, int size) {
+    return MiiParts::Load() ? MakeFaceImage(look, face, size) : MiiImage{};
+}
+
+MiiParts::Shape RoundedMiiShape(const MiiParts::Shape& shape) {
+    constexpr int Steps = 4;
+    if (shape.normals.size() != shape.positions.size()) {
+        return shape;
+    }
+    // Where faces meet at an edge that's meant to be sharp, a corner has a second direction. Only
+    // the edge itself is rounded there. Every triangle at a corner has to agree on how, or the
+    // shape would get gaps.
+    std::map<Vec3, std::pair<Vec3, std::optional<Vec3>>> corners;
+    const auto dot = [](Vec3 a, Vec3 b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    for (std::size_t i = 0; i < shape.positions.size(); i++) {
+        const auto [corner, added] =
+            corners.try_emplace(shape.positions[i], shape.normals[i], std::nullopt);
+        if (!added && dot(corner->second.first, shape.normals[i]) < 0.9f) {
+            corner->second.second = shape.normals[i];
+        }
+    }
+    const auto mix = [](Vec3 a, Vec3 b, Vec3 c, float u, float v, float w) {
+        return Vec3{a[0] * u + b[0] * v + c[0] * w, a[1] * u + b[1] * v + c[1] * w,
+                    a[2] * u + b[2] * v + c[2] * w};
+    };
+    // A third of the way from `from` to `to`, on the surface that faces the corner's direction
+    const auto bent = [&](Vec3 from, Vec3 to) {
+        const Vec3 third = mix(from, to, {}, 2 / 3.0f, 1 / 3.0f, 0);
+        const auto& [normal, second] = corners.at(from);
+        const Vec3 way{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        if (second) {
+            const Vec3& n = *second;
+            const Vec3 edge{normal[1] * n[2] - normal[2] * n[1],
+                            normal[2] * n[0] - normal[0] * n[2],
+                            normal[0] * n[1] - normal[1] * n[0]};
+            const float along = dot(way, edge);
+            const bool is_edge = corners.at(to).second &&
+                                 along * along > 0.6f * dot(way, way) * dot(edge, edge);
+            return is_edge ? mix(from, edge, {}, 1, along / dot(edge, edge) / 3, 0) : third;
+        }
+        return mix(third, normal, {}, 1, -dot(way, normal) / 3, 0);
+    };
+    MiiParts::Shape result;
+    for (std::size_t i = 0; i + 2 < shape.triangles.size(); i += 3) {
+        const std::array<std::uint16_t, 3> t{shape.triangles[i], shape.triangles[i + 1],
+                                             shape.triangles[i + 2]};
+        const Vec3 a = shape.positions[t[0]];
+        const Vec3 b = shape.positions[t[1]];
+        const Vec3 c = shape.positions[t[2]];
+        const Vec3 ab = bent(a, b), ba = bent(b, a), bc = bent(b, c);
+        const Vec3 cb = bent(c, b), ca = bent(c, a), ac = bent(a, c);
+        const Vec3 sides = Add(mix(ab, ba, bc, 0.25f, 0.25f, 0.25f),
+                               mix(cb, ca, ac, 0.25f, 0.25f, 0.25f));
+        const Vec3 middle = mix(sides, mix(a, b, c, 1, 1, 1), {}, 1, -1 / 6.0f, 0);
+        const auto first = static_cast<int>(result.positions.size());
+        for (int row = 0; row <= Steps; row++) {
+            for (int column = 0; column <= Steps - row; column++) {
+                const float v = static_cast<float>(row) / Steps;
+                const float w = static_cast<float>(column) / Steps;
+                const float u = 1 - v - w;
+                Vec3 p = mix(a, b, c, u * u * u, v * v * v, w * w * w);
+                p = Add(p, mix(ab, ba, bc, 3 * u * u * v, 3 * u * v * v, 3 * v * v * w));
+                p = Add(p, mix(cb, ca, ac, 3 * v * w * w, 3 * u * w * w, 3 * u * u * w));
+                p = Add(p, mix(middle, {}, {}, 6 * u * v * w, 0, 0));
+                result.positions.push_back(p);
+                result.normals.push_back(mix(shape.normals[t[0]], shape.normals[t[1]],
+                                             shape.normals[t[2]], u, v, w));
+                if (shape.uvs.size() == shape.positions.size()) {
+                    const auto &x = shape.uvs[t[0]], &y = shape.uvs[t[1]], &z = shape.uvs[t[2]];
+                    result.uvs.push_back(
+                        {x[0] * u + y[0] * v + z[0] * w, x[1] * u + y[1] * v + z[1] * w});
+                }
+            }
+        }
+        int start = first;
+        for (int row = 0; row < Steps; row++) {
+            const int across = Steps - row; // This row has one point more, the next one as many.
+            const int next = start + across + 1;
+            for (int column = 0; column < across; column++) {
+                const auto add = [&](int x, int y, int z) {
+                    for (const int point : {x, y, z}) {
+                        result.triangles.push_back(static_cast<std::uint16_t>(point));
+                    }
+                };
+                add(start + column, next + column, start + column + 1);
+                if (column + 1 < across) {
+                    add(start + column + 1, next + column, next + column + 1);
+                }
+            }
+            start = next;
+        }
+    }
+    return result;
+}
+
+std::optional<MiiHead> BuildMiiHead(const MiiLook& look, int face_size) {
     if (!MiiParts::Load()) {
         return std::nullopt;
     }
@@ -446,9 +618,10 @@ std::optional<MiiHead> BuildMiiHead(const MiiLook& look) {
         add(std::move(nose), MiiMesh::Look::Solid, skin);
     }
 
-    head.images.push_back(MakeFaceImage(look));
+    head.face = static_cast<int>(head.images.size());
+    head.images.push_back(MakeFaceImage(look, MiiFace::Own, face_size));
     add(MiiParts::GetShape(ShapeKind::Mask, look.face_type), MiiMesh::Look::Picture, skin,
-        static_cast<int>(head.images.size()) - 1);
+        head.face);
 
     if (auto line = MiiParts::GetShape(ShapeKind::NoseLine, look.nose_type)) {
         const auto picture = MiiParts::GetPicture(PictureKind::NoseLine, look.nose_type);

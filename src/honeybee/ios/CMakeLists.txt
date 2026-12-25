@@ -21,6 +21,7 @@ set(SOURCES
     main.mm
     main_screen.mm
     mii_maker.mm
+    mii_view.mm
     mirror_mask.mm
     online.mm
     own_keyboard.mm
@@ -55,6 +56,7 @@ add_executable(honeybee
     look.h
     main_screen.h
     mii_maker.h
+    mii_view.h
     mirror_mask.h
     online.h
     own_keyboard.h
@@ -87,7 +89,6 @@ target_link_libraries(honeybee PRIVATE
     "-framework Metal"
     "-framework PhotosUI"
     "-framework QuartzCore"
-    "-framework SceneKit"
     "-framework UIKit"
     "-framework UniformTypeIdentifiers"
 )

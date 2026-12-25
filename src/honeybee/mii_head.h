@@ -36,6 +36,7 @@ struct MiiMesh {
 struct MiiHead {
     std::vector<MiiMesh> meshes;
     std::vector<MiiImage> images;
+    int face = -1; ///< The image with the eyes, brows and mouth, which MakeMiiFace makes
 };
 
 /// Mii Maker's light, the same for every part: with n the way the surface faces (z towards the
@@ -51,8 +52,21 @@ struct MiiLight {
     static constexpr float shine_power = 9.54f;
 };
 
+/// What the face does
+enum class MiiFace { Own, Blinking, Thinking, Happy, Count };
+
+/// How wide and high a face's picture is in games, and for one that fills a screen
+constexpr int MiiFaceSize = 256;
+constexpr int LargeMiiFaceSize = 768;
+
+/// Just the picture of the face, for another expression on the same head
+MiiImage MakeMiiFace(const MiiLook& look, MiiFace face, int size = MiiFaceSize);
+
+/// The shape with its corners rounded off, for large pictures
+MiiParts::Shape RoundedMiiShape(const MiiParts::Shape& shape);
+
 /// Empty without the Mii data.
-std::optional<MiiHead> BuildMiiHead(const MiiLook& look);
+std::optional<MiiHead> BuildMiiHead(const MiiLook& look, int face_size = MiiFaceSize);
 
 /// The colors a Mii can choose from, 0 to 255
 std::array<std::uint8_t, 3> MiiHairColor(int index);
