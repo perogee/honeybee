@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <vector>
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/mii_maker.h"
 #import "honeybee/ios/own_keyboard.h"
@@ -52,6 +54,50 @@ UIColor* Color(unsigned rgb) {
 constexpr CGFloat CardLeft = 62, CardTop = 924, CardWidth = 1191, CardHeight = 588;
 
 constexpr std::array DaysOfMonths{31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+
+/// The flag alone, without the space around it that its character has and without its round corners,
+/// so it can fill a field
+UIImage* PictureOfFlag(NSString* flag) {
+    constexpr size_t Size = 512;
+    NSAttributedString* const text = [[NSAttributedString alloc]
+        initWithString:flag
+            attributes:@{NSFontAttributeName : [UIFont systemFontOfSize:Size * 0.7]}];
+    UIGraphicsImageRendererFormat* const format =
+        [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = 1;
+    UIImage* const drawn = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(Size, Size)
+                                                                   format:format]
+        imageWithActions:^(UIGraphicsImageRendererContext*) {
+          const CGSize size = text.size;
+          [text drawAtPoint:CGPointMake((Size - size.width) / 2, (Size - size.height) / 2)];
+        }];
+
+    std::vector<std::uint8_t> alpha(Size * Size);
+    CGContextRef const context =
+        CGBitmapContextCreate(alpha.data(), Size, Size, 8, Size, nullptr, kCGImageAlphaOnly);
+    CGContextDrawImage(context, CGRectMake(0, 0, Size, Size), drawn.CGImage);
+    CGContextRelease(context);
+    size_t left = Size, right = 0, top = Size, bottom = 0;
+    for (size_t y = 0; y < Size; ++y) {
+        for (size_t x = 0; x < Size; ++x) {
+            if (alpha[y * Size + x] > 127) {
+                left = std::min(left, x);
+                right = std::max(right, x + 1);
+                top = std::min(top, y);
+                bottom = std::max(bottom, y + 1);
+            }
+        }
+    }
+    if (left >= right) {
+        return drawn;
+    }
+    const CGRect whole = CGRectMake(left, top, right - left, bottom - top);
+    const CGRect inner = CGRectInset(whole, whole.size.width * 0.04, whole.size.height * 0.08);
+    CGImageRef const cut = CGImageCreateWithImageInRect(drawn.CGImage, inner);
+    UIImage* const picture = [UIImage imageWithCGImage:cut];
+    CGImageRelease(cut);
+    return picture;
+}
 
 } // Anonymous namespace
 
@@ -287,7 +333,9 @@ NSString* NameOfRegion(GameRegion region) {
     _flag.backgroundColor = Color(0x797979);
     _flag.layer.cornerRadius = 19.5 * scale;
     _flag.clipsToBounds = YES;
-    _flag.titleLabel.font = [UIFont systemFontOfSize:250 * scale];
+    _flag.contentHorizontalAlignment = UIControlContentHorizontalAlignmentFill;
+    _flag.contentVerticalAlignment = UIControlContentVerticalAlignmentFill;
+    _flag.imageView.contentMode = UIViewContentModeScaleAspectFill;
     _flag.showsMenuAsPrimaryAction = YES;
     [self addSubview:_flag];
 
@@ -325,7 +373,9 @@ NSString* NameOfRegion(GameRegion region) {
 }
 
 - (void)showRegion {
-    [_flag setTitle:FlagOf(_region) forState:UIControlStateNormal];
+    UIImage* const flag = PictureOfFlag(FlagOf(_region));
+    [_flag setImage:flag forState:UIControlStateNormal];
+    [_flag setImage:flag forState:UIControlStateHighlighted];
     _flag.accessibilityLabel = [@"Region: " stringByAppendingString:NameOfRegion(_region)];
     NSMutableArray<UIAction*>* const choices = [NSMutableArray array];
     __weak ProfileCard* const weak_self = self;

@@ -220,7 +220,7 @@ bool SetupDone() {
         MenuSound sound;
     };
     UIColor* const orange =
-        [UIColor colorWithRed:0xe2 / 255.0 green:0x93 / 255.0 blue:0x2d / 255.0 alpha:1];
+        [UIColor colorWithRed:0xff / 255.0 green:0xc1 / 255.0 blue:0x49 / 255.0 alpha:1];
     const Word words[] = {
         {@"word_welcome", 408, 955, 422, 121, orange, SoundTap},
         {@"word_to", 574, 1076, 89, 63, orange, SoundBack},
@@ -466,7 +466,7 @@ bool SetupDone() {
         height:0];
     UILabel* const text = MakeLabel(@"Honeybee needs your OK so we can enable online features for "
                                     @"you!\n(We’ll never collect your data, promise!)",
-                                    14, LookRegular, AmberColor());
+                                    12, LookRegular, AmberColor());
     [page add:text x:PageWidth / 2 y:880 width:1160 height:0];
     __weak SetupController* const weak_self = self;
     const auto answer = ^(bool allowed) {

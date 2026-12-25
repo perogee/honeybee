@@ -38,7 +38,8 @@ void Do(NSString* what, NSString* with) {
           return [view isKindOfClass:UIControl.class] &&
                  ([view.accessibilityLabel hasPrefix:with] ||
                   ([view isKindOfClass:UIButton.class] &&
-                   [static_cast<UIButton*>(view).currentAttributedTitle.string hasPrefix:with]));
+                   ([static_cast<UIButton*>(view).currentAttributedTitle.string hasPrefix:with] ||
+                    [static_cast<UIButton*>(view).currentTitle hasPrefix:with])));
         });
         NSLog(@"LOOK tap %@: %@", with, control);
         [static_cast<UIControl*>(control)
@@ -63,6 +64,9 @@ void Do(NSString* what, NSString* with) {
                  [view.accessibilityLabel isEqualToString:with];
         });
         [field becomeFirstResponder];
+    } else if ([what isEqualToString:@"forget"]) {
+        // A setting, so it's as if it was never made
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:with];
     } else if ([what isEqualToString:@"back"]) {
         [root popViewControllerAnimated:YES];
     } else if ([what isEqualToString:@"import"]) {
