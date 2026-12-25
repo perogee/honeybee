@@ -802,6 +802,10 @@ void Draw(id<MTLRenderCommandEncoder> encoder, const Tools& tools, const Scene& 
     self.alpha = 0;
     [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(drag:)]];
+    // Ahead of the first game, which would wait for it.
+    dispatch_async(ReadQueue(), ^{
+      GetTools();
+    });
     return self;
 }
 
