@@ -614,6 +614,7 @@ unsigned LatestSlot(u64 game) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    PrepareBanners(); // What a game stopped goes on.
     [self startUp];
 }
 
@@ -757,6 +758,9 @@ unsigned LatestSlot(u64 game) {
     if (![games isEqualToArray:_games]) {
         _games = games;
         [_tiles reloadData];
+    }
+    if (![self.presentedViewController isKindOfClass:GameViewController.class]) {
+        PrepareBanners();
     }
     [self showPanel];
     if (_chosen && !self.chosenGame) {
@@ -942,6 +946,7 @@ unsigned LatestSlot(u64 game) {
 
 - (void)play:(NSString*)file title:(NSString*)title slot:(unsigned)slot edit:(bool)edit {
     StopMenuMusic();
+    StopPreparingBanners();
     GameViewController* const game = [[GameViewController alloc]
          initWithGame:[GamesFolder() stringByAppendingPathComponent:file]
            resolution:static_cast<unsigned>(ResolutionOf(file))

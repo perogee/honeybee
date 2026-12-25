@@ -14,3 +14,9 @@
 /// another game was asked for in the meantime. Nil shows nothing.
 - (void)showGame:(NSString*)path done:(void (^)(bool has_scene))done;
 @end
+
+/// Makes what drawing the games' scenes needs, in the background, for all games it wasn't made for
+/// yet. The system keeps it, so that the scenes show up sooner.
+void PrepareBanners();
+/// Leaves the rest for the next PrepareBanners.
+void StopPreparingBanners();

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <compare>
 #include <cstdint>
@@ -16,6 +17,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <simd/simd.h>
 #import "honeybee/ios/banner_view.h"
+#import "honeybee/ios/importer.h"
 #include "honeybee/banner.h"
 
 using Honeybee::Banner;
@@ -623,6 +625,42 @@ struct Scene {
     id<MTLTexture> curves;
 };
 
+using Pipelines = std::map<Settings, id<MTLRenderPipelineState>>;
+
+/// All that a scene needs. Many materials share theirs.
+Pipelines MakePipelines(const Tools& tools, const Banner& banner, bool side_by_side) {
+    struct Wanted {
+        Settings settings;
+        const BannerMaterial* material;
+        id<MTLRenderPipelineState> pipeline;
+    };
+    std::map<Settings, const BannerMaterial*> materials;
+    for (const auto& model : banner.models) {
+        for (const BannerMaterial& material : model.materials) {
+            materials.try_emplace(SettingsOf(banner, material), &material);
+        }
+    }
+    std::vector<Wanted> wanted;
+    for (const auto& [settings, material] : materials) {
+        wanted.push_back({settings, material, nil});
+    }
+    if (side_by_side) {
+        Wanted* const each = wanted.data();
+        dispatch_apply(wanted.size(), DISPATCH_APPLY_AUTO, ^(size_t i) {
+          each[i].pipeline = MakePipeline(tools, *each[i].material, each[i].settings);
+        });
+    } else {
+        for (Wanted& one : wanted) {
+            one.pipeline = MakePipeline(tools, *one.material, one.settings);
+        }
+    }
+    Pipelines pipelines;
+    for (const Wanted& one : wanted) {
+        pipelines[one.settings] = one.pipeline;
+    }
+    return pipelines;
+}
+
 std::shared_ptr<Scene> ReadScene(NSString* path) {
     const Tools* const tools = GetTools();
     auto banner = tools ? Honeybee::ReadGameBanner(path.fileSystemRepresentation) : std::nullopt;
@@ -635,29 +673,11 @@ std::shared_ptr<Scene> ReadScene(NSString* path) {
     if (scene->extent.half[0] <= 0 || scene->extent.half[1] <= 0) {
         return nullptr;
     }
-    // Many materials share their settings. The rest are made side by side.
-    struct Program {
-        const BannerMaterial* material;
-        id<MTLRenderPipelineState> pipeline;
-    };
-    std::map<Settings, Program> programs;
-    for (const auto& model : scene->banner.models) {
-        for (const BannerMaterial& material : model.materials) {
-            programs.try_emplace(SettingsOf(scene->banner, material), Program{&material, nil});
-        }
-    }
-    std::vector<std::pair<const Settings, Program>*> wanted;
-    for (auto& program : programs) {
-        wanted.push_back(&program);
-    }
-    auto* const each = wanted.data();
-    dispatch_apply(wanted.size(), DISPATCH_APPLY_AUTO, ^(size_t i) {
-      each[i]->second.pipeline = MakePipeline(*tools, *each[i]->second.material, each[i]->first);
-    });
+    const Pipelines pipelines = MakePipelines(*tools, scene->banner, true);
     for (const auto& model : scene->banner.models) {
         for (const BannerMaterial& material : model.materials) {
             id<MTLRenderPipelineState> const pipeline =
-                programs.at(SettingsOf(scene->banner, material)).pipeline;
+                pipelines.at(SettingsOf(scene->banner, material));
             if (!pipeline) {
                 return nullptr;
             }
@@ -775,7 +795,71 @@ void Draw(id<MTLRenderCommandEncoder> encoder, const Tools& tools, const Scene& 
     }
 }
 
+NSString* const PreparedKey = @"3D icons prepared";
+NSString* const PreparedByKey = @"3D icons prepared by";
+
+std::atomic_bool preparing{false};
+
+/// The system forgets what was made when the app or the system itself changes.
+NSString* Preparer() {
+    return [NSString
+        stringWithFormat:@"%@ %@",
+                         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
+                         NSProcessInfo.processInfo.operatingSystemVersionString];
+}
+
+void PrepareAll() {
+    NSUserDefaults* const saved = NSUserDefaults.standardUserDefaults;
+    NSMutableSet<NSString*>* const prepared = [NSMutableSet set];
+    if ([[saved stringForKey:PreparedByKey] isEqualToString:Preparer()]) {
+        [prepared addObjectsFromArray:[saved stringArrayForKey:PreparedKey] ?: @[]];
+    }
+    NSFileManager* const files = NSFileManager.defaultManager;
+    for (NSString* name in [files contentsOfDirectoryAtPath:GamesFolder() error:nil]) {
+        if (!IsGame(name)) {
+            continue;
+        }
+        NSString* const path = [GamesFolder() stringByAppendingPathComponent:name];
+        // It can still be on its way here, and is another one then once it's whole.
+        const auto size = [files attributesOfItemAtPath:path error:nil].fileSize;
+        NSString* const key = [NSString stringWithFormat:@"%@ %llu", name, size];
+        if ([prepared containsObject:key]) {
+            continue;
+        }
+        if (!preparing) {
+            return;
+        }
+        // Noted before, so that a file that can't be handled is only tried once.
+        [prepared addObject:key];
+        [saved setObject:Preparer() forKey:PreparedByKey];
+        [saved setObject:prepared.allObjects forKey:PreparedKey];
+        @autoreleasepool {
+            const Tools* const tools = GetTools();
+            const auto banner =
+                tools ? Honeybee::ReadGameBanner(path.fileSystemRepresentation) : std::nullopt;
+            if (banner) {
+                MakePipelines(*tools, *banner, false);
+            }
+        }
+    }
+}
+
 } // Anonymous namespace
+
+void PrepareBanners() {
+    // Apart from the scene that's to be shown now, which doesn't wait for this
+    static dispatch_queue_t const queue = dispatch_queue_create(
+        "honeybee.banners",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    preparing = true;
+    dispatch_async(queue, ^{
+      PrepareAll();
+    });
+}
+
+void StopPreparingBanners() {
+    preparing = false;
+}
 
 @implementation BannerView {
     std::shared_ptr<Scene> _scene;

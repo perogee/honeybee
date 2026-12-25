@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <vector>
+#import "honeybee/ios/banner_view.h"
 #import "honeybee/ios/import_view.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/mii_maker.h"
@@ -333,6 +334,7 @@ bool SetupDone() {
 - (void)imported:(ImportResult*)result text:(UILabel*)text again:(void (^)(void))again {
     NSString* const found = [result describe];
     const bool useful = found || result.known > 0;
+    PrepareBanners(); // The rest of the setup leaves it the time.
     PlaySound(useful ? SoundConfirm : SoundBack);
     if (found) {
         text.text = [@"Found: " stringByAppendingString:found];
