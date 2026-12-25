@@ -1,0 +1,16 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#import <UIKit/UIKit.h>
+
+/// The moving 3D scene that a game has for the 3DS's HOME Menu. Turns when it's dragged.
+@interface BannerView : UIView
+/// The part of the view that the scene is fit to. It can stick out of it.
+@property(nonatomic) CGRect room;
+/// Shows the scene of the game at `path` as soon as it's read. `done` learns if it has one, unless
+/// another game was asked for in the meantime. Nil shows nothing.
+- (void)showGame:(NSString*)path done:(void (^)(bool has_scene))done;
+@end

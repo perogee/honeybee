@@ -2,6 +2,8 @@
 add_library(honeybee_session STATIC
     archive.cpp
     archive.h
+    banner.cpp
+    banner.h
     cell_input.cpp
     cell_input.h
     editor.cpp

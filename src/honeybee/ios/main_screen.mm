@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <vector>
 #import "honeybee/ios/app_settings.h"
+#import "honeybee/ios/banner_view.h"
 #import "honeybee/ios/game_options.h"
 #import "honeybee/ios/game_view_controller.h"
 #import "honeybee/ios/import_view.h"
@@ -295,7 +296,9 @@ unsigned LatestSlot(u64 game) {
 @implementation GameInfoView {
     UIImageView* _glow;
     CAGradientLayer* _round; ///< Lets the glow end softly
-    UIView* _floating;
+    BannerView* _banner;
+    NSString* _file;   ///< The game that's shown
+    UIView* _floating; ///< The icon, for games without a 3D one
     UIImageView* _icon;
     UILabel* _title;
     UILabel* _more;
@@ -316,7 +319,9 @@ unsigned LatestSlot(u64 game) {
     _round.startPoint = CGPointMake(0.5, 0.5);
     _round.endPoint = CGPointMake(1, 1);
     _glow.layer.mask = _round;
+    _banner = [[BannerView alloc] init];
     _floating = [[UIView alloc] init];
+    _floating.alpha = 0;
     _floating.layer.shadowColor = UIColor.blackColor.CGColor;
     _floating.layer.shadowOpacity = 0.5;
     _floating.layer.shadowRadius = 14;
@@ -329,6 +334,12 @@ unsigned LatestSlot(u64 game) {
     _title.adjustsFontSizeToFitWidth = YES;
     _title.minimumScaleFactor = 0.5;
     _more = MakeLabel(nil, 14, LookRegular, CreamColor());
+    // The 3D icon can reach behind them.
+    for (UILabel* label in @[ _title, _more ]) {
+        label.layer.shadowOpacity = 0.9;
+        label.layer.shadowRadius = 5;
+        label.layer.shadowOffset = CGSizeMake(0, 1);
+    }
     __weak GameInfoView* const weak_self = self;
     _continue = [[LookButton alloc] initWithTitle:@"Continue"
                                              main:true
@@ -348,7 +359,9 @@ unsigned LatestSlot(u64 game) {
                                           tapped:^{
                                             weak_self.optionsTapped();
                                           }];
-    for (UIView* view in @[ _glow, _floating, _title, _more, _continue, _play, _options ]) {
+    NSArray<UIView*>* const views =
+        @[ _glow, _banner, _floating, _title, _more, _continue, _play, _options ];
+    for (UIView* view in views) {
         view.translatesAutoresizingMaskIntoConstraints = YES;
         [self addSubview:view];
     }
@@ -390,6 +403,11 @@ unsigned LatestSlot(u64 game) {
     _icon.layer.cornerRadius = side * 0.16;
     _floating.layer.shadowPath =
         [UIBezierPath bezierPathWithRoundedRect:_floating.bounds cornerRadius:side * 0.16].CGPath;
+    // Things that move out of the 3D icon's place are seen up to the top of the screen.
+    const CGFloat above = CGRectGetMinY(self.frame);
+    _banner.frame = CGRectMake(0, -above, size.width, above + buttons - 6 * s);
+    _banner.room = CGRectMake(14 * s, above - 4 * s, size.width - 28 * s,
+                              CGRectGetMaxY(_title.frame) - 6 * s);
     const CGFloat glow = 380 * s;
     _glow.bounds = CGRectMake(0, 0, glow, glow);
     _glow.center = _floating.center;
@@ -401,17 +419,20 @@ unsigned LatestSlot(u64 game) {
 
 - (void)showGame:(GameEntry*)game canContinue:(bool)can_continue {
     if (_icon.image != game.icon) {
-        [UIView transitionWithView:_icon
-                          duration:0.25
-                           options:UIViewAnimationOptionTransitionCrossDissolve |
-                                   UIViewAnimationOptionAllowUserInteraction
-                        animations:^{
-                          self->_icon.image = game.icon;
-                        }
-                        completion:nil];
+        _icon.image = game.icon;
         _glow.image = game.icon ? MakeGlow(game.icon) : nil;
     }
-    _floating.hidden = !game.icon;
+    if (![_file isEqualToString:game.file]) {
+        _file = [game.file copy];
+        [_floating.layer removeAnimationForKey:@"opacity"];
+        _floating.alpha = 0;
+        _banner.alpha = 0;
+        __weak GameInfoView* const weak_self = self;
+        [_banner showGame:[GamesFolder() stringByAppendingPathComponent:game.file]
+                     done:^(bool has_scene) {
+                       [weak_self showIcon:!has_scene && game.icon];
+                     }];
+    }
     _title.text = game.title;
     const double seconds = PlaySecondsOf(game.file);
     NSString* const played =
@@ -423,6 +444,16 @@ unsigned LatestSlot(u64 game) {
         [NSString stringWithFormat:@"%@, %@", NameOfRegion(game.region), played];
     _continue.enabled = can_continue;
     _continue.detail = can_continue ? @"Load Latest Save State" : @"No Save State";
+}
+
+- (void)showIcon:(bool)shown {
+    [UIView animateWithDuration:0.35
+                          delay:0
+                        options:UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+                       self->_floating.alpha = shown ? 1 : 0;
+                     }
+                     completion:nil];
 }
 
 @end

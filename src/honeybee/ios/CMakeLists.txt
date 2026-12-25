@@ -2,6 +2,7 @@ set(HONEYBEE_VERSION "0.1.0" CACHE STRING "Version of the app")
 
 set(SOURCES
     app_settings.mm
+    banner_view.mm
     cell_settings.mm
     color_disc.mm
     controller_input.mm
@@ -38,6 +39,7 @@ set(SOURCES
 add_executable(honeybee
     ${SOURCES}
     app_settings.h
+    banner_view.h
     cell_settings.h
     color_disc.h
     controller_input.h
