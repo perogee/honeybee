@@ -169,7 +169,7 @@ void GPU::WaitForPicaThread() {
 }
 
 void GPU::CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only) {
-    if (impl->swarm_hold && !hold_only) {
+    if (impl->swarm_hold) {
         if (mode != Memory::FlushMode::Invalidate) {
             impl->swarm_hold->OnCpuRead(addr, size);
         }
@@ -503,7 +503,15 @@ void GPU::WriteReg(VAddr addr, u32 data) {
         ASSERT(addr % sizeof(u32) == 0);
         ASSERT(index < Pica::PicaCore::Regs::NUM_REGS);
         impl->front.regs.reg_array[index] = data;
-        PushWork([this, index, data] { impl->pica.regs.reg_array[index] = data; }, JobKind::Small);
+        PushWork(
+            [this, index, data] {
+                impl->pica.regs.reg_array[index] = data;
+                constexpr u32 first = GPU_REG_INDEX(internal);
+                if (index >= first && index < first + Pica::RegsInternal::NUM_REGS) {
+                    impl->pica.dirty_regs.Set(index - first);
+                }
+            },
+            JobKind::Small);
 
         // Handle registers that trigger GPU actions
         switch (index) {
@@ -780,8 +788,17 @@ void GPU::MemoryTransfer() {
                 Hold(src, src_size, Pica::RegionUse::CopySource);
                 Hold(dst, dst_size, Pica::RegionUse::Output);
                 if (impl->swarm_hold) {
+                    // Where it really goes, as RasterizerCache::AccelerateDisplayTransfer does it
+                    const u32 pixel = BytesPerPixel(config.output_format);
+                    const u32 width = config.output_width >> (config.scaling != config.NoScale);
+                    const u32 height = config.output_height >> (config.scaling == config.ScaleXY);
+                    PAddr start = dst;
+                    if (config.flip_vertically && config.crop_input_lines) {
+                        start += (config.input_width - config.output_width) *
+                                 (config.output_height - 1) * pixel;
+                    }
                     fates = impl->swarm_hold->OnCopy({src, src + src_size},
-                                                     {{dst, dst + dst_size}});
+                                                     {{start, start + width * height * pixel}});
                 }
             }
             right_eye_disabler->OnCopy(src, src + src_size, dst, dst + dst_size);

@@ -86,7 +86,8 @@ constexpr std::array<u64, Pica::RegsInternal::NUM_REGS / 64> SetupRegisters = []
     leave_out(0x0AF, 0x0B7); // Proctex table data
     leave_out(0x0E6, 0x0EF); // Fog table data
     leave_out(0x110, 0x111); // Framebuffer cache commands
-    leave_out(0x1C5, 0x1CF); // Lighting table data
+    leave_out(0x1C5, 0x1C5); // Lighting table data
+    leave_out(0x1C8, 0x1CF);
     leave_out(0x200, 0x200); // Vertex data's base address
     for (u32 loader = 0; loader < 12; ++loader) {
         leave_out(0x203 + loader * 3, 0x203 + loader * 3); // And each buffer's place
@@ -251,7 +252,9 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     }
     accelerated.interpreter = false;
     accelerated.strip = regs.pipeline.triangle_topology == TriangleTopology::Strip;
-    if (join_draws) {
+    accelerated.joins =
+        join_draws && info.vs_input_index_max - info.vs_input_index_min < RestartIndex;
+    if (accelerated.joins) {
         // Written once it's known which draw they go to; the room is found now, as that may have
         // to wait for the GPU, which ends the pass.
         accelerated.info = info;
@@ -266,6 +269,8 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
         RepeatDraw();
         return true;
     }
+    // One that arrives from here on may not be this draw's.
+    const u64 arrivals = send_changes_only ? pipeline_cache.Arrivals() : 0;
     const bool own_shader = pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout);
     // While its own shader (or pipeline) is being made, the interpreter runs the program.
     if (!own_shader && !UseVertexInterpreter(layout)) {
@@ -287,7 +292,7 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     pipeline_cache.UseTrivialVertexShader();
     // What a draw writes may be kept in another texture too, which the next has to make new.
     if (drawn && repeat.possible && res_cache.others_changed == others_changed) {
-        KeepForRepeats();
+        KeepForRepeats(arrivals);
     }
     return drawn;
 }
@@ -316,11 +321,11 @@ bool RasterizerMetal::RepeatsLast() {
            repeat.arrivals == pipeline_cache.Arrivals();
 }
 
-void RasterizerMetal::KeepForRepeats() {
+void RasterizerMetal::KeepForRepeats(u64 arrivals) {
     repeat.regs = regs.reg_array;
     repeat.program_hash = pica.vs_setup.GetProgramCodeHash();
     repeat.swizzle_hash = pica.vs_setup.GetSwizzleDataHash();
-    repeat.arrivals = pipeline_cache.Arrivals();
+    repeat.arrivals = arrivals;
     repeat.pass = render_manager.PassNumber();
     repeat.encoder = scheduler.RenderEncoder();
     repeat.valid = true;
@@ -340,7 +345,7 @@ void RasterizerMetal::RepeatDraw() {
     const bool uniforms =
         std::memcmp(&vs_pica_data, &bound.vs_pica_data, sizeof(vs_pica_data)) != 0;
     if (joined.count != 0) {
-        if (!uniforms && JoinDraw()) {
+        if (!uniforms && accelerated.joins && JoinDraw()) {
             VideoCore::Bump(counters.joined_draws);
             return;
         }
@@ -385,7 +390,7 @@ void RasterizerMetal::BindProgramUniforms(id<MTLRenderCommandEncoder> encoder) {
 }
 
 void RasterizerMetal::EncodeDraw(id<MTLRenderCommandEncoder> encoder, bool joinable) {
-    if (join_draws) {
+    if (accelerated.joins) {
         StartJoined();
         if (!joinable) {
             DrawJoined();
@@ -963,7 +968,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
 
     const bool joinable =
-        join_draws && accelerate && !accelerated.interpreter && !shadow_rendering;
+        accelerate && accelerated.joins && !accelerated.interpreter && !shadow_rendering;
     // Not when it reads what it draws to: each draw needs its own copy of that.
     repeat.possible = send_changes_only && accelerate && !accelerated.interpreter &&
                       !shadow_rendering && !reads_target;
@@ -1320,7 +1325,7 @@ void RasterizerMetal::FlushAll() {
 }
 
 void RasterizerMetal::FlushRegion(PAddr addr, u32 size) {
-    repeat.valid = false;
+    // Changes no texture. If it has to read one back, that ends the pass, and repeats with it.
     res_cache.FlushRegion(addr, size);
 }
 

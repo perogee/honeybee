@@ -99,7 +99,7 @@ private:
     bool RepeatsLast();
     void RepeatDraw();
     /// Keeps what the draw just done was made from, for RepeatsLast.
-    void KeepForRepeats();
+    void KeepForRepeats(u64 arrivals);
 
     void BindVertices(id<MTLRenderCommandEncoder> encoder);
     void BindVertexBuffer(id<MTLRenderCommandEncoder> encoder, u32 index, u32 offset);
@@ -140,6 +140,7 @@ private:
         std::array<u32, 16> binding_offsets{};
         u32 binding_count = 0;
         u32 count = 0;        ///< Vertices or indices
+        bool joins = false;   ///< Its indices are among those of joined draws
         u32 index_offset = 0; ///< In vertex_buffer
         bool indexed = false; ///< 16-bit indices at index_offset
         bool strip = false;

@@ -127,6 +127,21 @@ void SwarmHold::Overwrite(PAddr start, PAddr end) {
     }
 }
 
+bool SwarmHold::OnlyScreensLeft(const Picture& picture) const {
+    Regions left = picture.written;
+    for (const Range& screen : screens) {
+        if (screen.start < screen.end) {
+            left.subtract(Interval{screen.start, screen.end});
+        }
+    }
+    return left.empty() &&
+           std::all_of(picture.lines.begin(), picture.lines.end(), [this](const Lines& lines) {
+               return std::any_of(screens.begin(), screens.end(), [&](const Range& screen) {
+                   return screen.start <= lines.range.start && lines.range.start < screen.end;
+               });
+           });
+}
+
 void SwarmHold::OnTarget(PAddr addr, u32 size) {
     if (addr == 0 || size == 0 || !seen.insert(u64{addr} << 32 | size).second) {
         return;
@@ -200,8 +215,14 @@ void SwarmHold::OnCpuRead(PAddr addr, u32 size) {
 }
 
 void SwarmHold::OnCpuWrite(PAddr addr, u32 size) {
-    if (size != 0 && MayBeWritten(addr, addr + size)) {
+    if (size == 0) {
+        return;
+    }
+    if (MayBeWritten(addr, addr + size)) {
         Overwrite(addr, addr + size);
+    }
+    if (holding) {
+        held_writes.add(Interval{addr, addr + size}); // The cache hears of it in order.
     }
 }
 
@@ -211,6 +232,12 @@ SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
         --cooldown;
     }
     Refresh result{};
+    for (const Range& range : shown) {
+        if (range.start < range.end &&
+            std::find(screens.begin(), screens.end(), range) == screens.end()) {
+            screens[next_screen++ % screens.size()] = range;
+        }
+    }
 
     // The newest picture on the top screen. Older ones that aren't on a screen never will be.
     u64 newest = 0;
@@ -231,7 +258,8 @@ SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
         }
     }
 
-    // From the newest back: a picture is dead when it wasn't shown and all that read it are dead.
+    // From the newest back: a picture is dead when it wasn't shown, all that read it are dead and
+    // nothing of it is left for others.
     const auto alive = [this](u64 id) {
         const auto it = std::find_if(pictures.begin(), pictures.end(),
                                      [id](const Picture& p) { return p.id == id; });
@@ -243,7 +271,7 @@ SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
         if (picture.decided || picture.id > newest) {
             continue;
         }
-        picture.dead = !picture.shown && !picture.used &&
+        picture.dead = !picture.shown && !picture.used && OnlyScreensLeft(picture) &&
                        std::none_of(picture.readers.begin(), picture.readers.end(), alive);
         held_decided |= picture.fate != nullptr;
     }

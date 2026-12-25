@@ -152,6 +152,7 @@ bool RightEyeDisabler::MarkOutputs(PAddr start, PAddr end, Mark mark) {
 }
 
 void RightEyeDisabler::HoldPicture(PAddr from, PAddr to, u32 size) {
+    gpu.ReleaseHeldWork(); // It's shown at the next refresh, so it can't wait.
     gpu.Hold(from, size, Pica::RegionUse::CopySource);
     gpu.Hold(to, size, Pica::RegionUse::Output);
     gpu.PushWork([this, from, to, size] {

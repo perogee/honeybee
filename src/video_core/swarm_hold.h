@@ -118,6 +118,9 @@ private:
     /// Something other than its own draws needs what pictures drew there.
     void Use(PAddr start, PAddr end, bool by_current);
     void Overwrite(PAddr start, PAddr end);
+    /// Whether all that is left of what it drew is in the screens' buffers: anything else, later
+    /// pictures may still use.
+    bool OnlyScreensLeft(const Picture& picture) const;
     void LateUse(const Picture& picture);
 
     /// Refreshes a dead picture is watched for before it counts as proof
@@ -137,6 +140,8 @@ private:
     u64 next_id = 1;
     u64 current_id = 0; ///< The picture being drawn, 0 for none
     bool in_picture_list = false;
+    std::array<Range, 8> screens{}; ///< The buffers shown last
+    std::size_t next_screen = 0;
     std::unordered_set<u64> seen; ///< What this list's draws used already
     u64 refreshes = 0;
 
