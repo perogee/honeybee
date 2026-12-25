@@ -137,7 +137,7 @@ bool SwarmHold::OnlyScreensLeft(const Picture& picture) const {
     return left.empty() &&
            std::all_of(picture.lines.begin(), picture.lines.end(), [this](const Lines& lines) {
                return std::any_of(screens.begin(), screens.end(), [&](const Range& screen) {
-                   return screen.start <= lines.range.start && lines.range.start < screen.end;
+                   return screen.start < lines.range.end && lines.range.start < screen.end;
                });
            });
 }
