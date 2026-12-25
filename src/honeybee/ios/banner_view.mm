@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 #import <Metal/Metal.h>
@@ -808,47 +809,40 @@ NSString* Preparer() {
                          NSProcessInfo.processInfo.operatingSystemVersionString];
 }
 
-/// Apart from the scene that's to be shown now, which doesn't wait for this
-dispatch_queue_t PrepareQueue() {
-    static dispatch_queue_t const queue = dispatch_queue_create(
-        "honeybee.banners",
-        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
-    return queue;
+/// Whether a game's scene has to be prepared. Only says so once.
+bool TakeUnprepared(NSString* name) {
+    static std::mutex mutex;
+    const std::scoped_lock lock{mutex};
+    NSUserDefaults* const saved = NSUserDefaults.standardUserDefaults;
+    NSArray<NSString*>* prepared = @[];
+    if ([[saved stringForKey:PreparedByKey] isEqualToString:Preparer()]) {
+        prepared = [saved stringArrayForKey:PreparedKey] ?: @[];
+    }
+    // A file that's still on its way here is another one once it's whole.
+    NSString* const path = [GamesFolder() stringByAppendingPathComponent:name];
+    NSFileManager* const files = [[NSFileManager alloc] init];
+    const auto size = [files attributesOfItemAtPath:path error:nil].fileSize;
+    NSString* const key = [NSString stringWithFormat:@"%@ %llu", name, size];
+    if (!IsGame(name) || [prepared containsObject:key]) {
+        return false;
+    }
+    // Noted before it's done, so that a file that can't be handled is only tried once.
+    [saved setObject:Preparer() forKey:PreparedByKey];
+    [saved setObject:[prepared arrayByAddingObject:key] forKey:PreparedKey];
+    return true;
 }
 
-/// Only on that queue
-void Prepare(NSArray<NSString*>* names) {
-    NSUserDefaults* const saved = NSUserDefaults.standardUserDefaults;
-    NSMutableSet<NSString*>* const prepared = [NSMutableSet set];
-    if ([[saved stringForKey:PreparedByKey] isEqualToString:Preparer()]) {
-        [prepared addObjectsFromArray:[saved stringArrayForKey:PreparedKey] ?: @[]];
-    }
-    NSFileManager* const files = [[NSFileManager alloc] init];
-    for (NSString* name in names) {
-        if (!IsGame(name)) {
-            continue;
-        }
-        NSString* const path = [GamesFolder() stringByAppendingPathComponent:name];
-        // It can still be on its way here, and is another one then once it's whole.
-        const auto size = [files attributesOfItemAtPath:path error:nil].fileSize;
-        NSString* const key = [NSString stringWithFormat:@"%@ %llu", name, size];
-        if ([prepared containsObject:key]) {
-            continue;
-        }
-        if (!preparing) {
+void Prepare(NSString* name, bool side_by_side) {
+    @autoreleasepool {
+        if (!preparing || !TakeUnprepared(name)) {
             return;
         }
-        // Noted before, so that a file that can't be handled is only tried once.
-        [prepared addObject:key];
-        [saved setObject:Preparer() forKey:PreparedByKey];
-        [saved setObject:prepared.allObjects forKey:PreparedKey];
-        @autoreleasepool {
-            const Tools* const tools = GetTools();
-            const auto banner =
-                tools ? Honeybee::ReadGameBanner(path.fileSystemRepresentation) : std::nullopt;
-            if (banner) {
-                MakePipelines(*tools, *banner, false);
-            }
+        NSString* const path = [GamesFolder() stringByAppendingPathComponent:name];
+        const Tools* const tools = GetTools();
+        const auto banner =
+            tools ? Honeybee::ReadGameBanner(path.fileSystemRepresentation) : std::nullopt;
+        if (banner) {
+            MakePipelines(*tools, *banner, side_by_side);
         }
     }
 }
@@ -856,15 +850,27 @@ void Prepare(NSArray<NSString*>* names) {
 } // Anonymous namespace
 
 void PrepareBanners() {
+    // Apart from the scene that's to be shown now, which doesn't wait for this
+    static dispatch_queue_t const queue = dispatch_queue_create(
+        "honeybee.banners",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     preparing = true;
-    dispatch_async(PrepareQueue(), ^{
-      Prepare([NSFileManager.defaultManager contentsOfDirectoryAtPath:GamesFolder() error:nil]);
+    dispatch_async(queue, ^{
+      NSFileManager* const files = [[NSFileManager alloc] init];
+      for (NSString* name in [files contentsOfDirectoryAtPath:GamesFolder() error:nil]) {
+          Prepare(name, false);
+      }
     });
 }
 
-void PrepareBanner(NSString* file) {
-    dispatch_async(PrepareQueue(), ^{
-      Prepare(@[ file ]);
+void PrepareBanner(NSString* file, void (^done)(void)) {
+    // Someone waits for this one.
+    static dispatch_queue_t const queue = dispatch_queue_create(
+        "honeybee.imported", dispatch_queue_attr_make_with_qos_class(
+                                 DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    dispatch_async(queue, ^{
+      Prepare(file, true);
+      done();
     });
 }
 

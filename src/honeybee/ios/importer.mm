@@ -3,6 +3,8 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
 #include <vector>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
@@ -52,6 +54,11 @@ namespace {
 
 u64 SizeOf(NSString* path) {
     return [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileSize;
+}
+
+NSArray<NSString*>* GamesHere() {
+    NSFileManager* const files = [[NSFileManager alloc] init];
+    return [files contentsOfDirectoryAtPath:GamesFolder() error:nil] ?: @[];
 }
 
 /// Why it couldn't be copied, or nil
@@ -120,10 +127,39 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
           total += file.size;
       }
       total = std::max<u64>(total, 1);
-      const auto tell = ^(NSString* name, u64 bytes) {
-        const float part = static_cast<float>(static_cast<double>(bytes) / total);
+      // A game is ready once its 3D icon is too. Those are prepared while the next files are
+      // copied. A package can have a game in it as well.
+      const auto games = std::ranges::count_if(found, [](const Honeybee::FoundFile& file) {
+          return file.kind != Honeybee::FileKind::MiiData;
+      });
+      const float icons_part = games > 0 ? 0.1f : 0.0f; // Of the whole bar
+      const auto icons = std::make_shared<std::atomic<int>>(0);
+      const auto copied = std::make_shared<std::atomic<u64>>(0);
+      const dispatch_group_t preparing = dispatch_group_create();
+      __block float shown = 0;
+      __block NSString* shown_name = nil;
+      // Without a name, the last one stays.
+      const auto show = ^(NSString* name) {
+        const float files_done = static_cast<float>(static_cast<double>(*copied) / total);
+        const float icons_done = games > 0 ? static_cast<float>(*icons) / games : 0.0f;
+        const float part =
+            std::min(files_done, 1.0f) * (1 - icons_part) + icons_done * icons_part;
         dispatch_async(dispatch_get_main_queue(), ^{
-          progress(name, std::min(part, 1.0f));
+          shown = std::max(shown, part);
+          shown_name = name ?: shown_name;
+          progress(shown_name, shown);
+        });
+      };
+      const auto tell = ^(NSString* name, u64 bytes) {
+        *copied = bytes;
+        show(name);
+      };
+      const auto prepare = ^(NSString* game) {
+        dispatch_group_enter(preparing);
+        PrepareBanner(game, ^{
+          ++*icons;
+          show(nil);
+          dispatch_group_leave(preparing);
         });
       };
       for (const auto& file : found) {
@@ -150,12 +186,15 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
               dispatch_source_cancel(timer);
               result.games += added ? 1 : 0;
               if (added) {
-                  PrepareBanner(name); // While the next ones are on their way
+                  prepare(name);
+              } else {
+                  ++*icons;
               }
               result.known += !added && !problem ? 1 : 0;
               break;
           }
           case Honeybee::FileKind::Package: {
+              NSArray<NSString*>* const games_before = GamesHere();
               const std::string error = Honeybee::InstallPackage(
                   file.path, GamesFolder().fileSystemRepresentation,
                   [&](std::size_t bytes, std::size_t) { tell(name, start + bytes); });
@@ -163,6 +202,13 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
                   result.packages += 1;
               } else {
                   problem = @(error.c_str());
+              }
+              NSMutableArray<NSString*>* const new_games = GamesHere().mutableCopy;
+              [new_games removeObjectsInArray:games_before];
+              if (NSString* const game = new_games.firstObject) {
+                  prepare(game);
+              } else {
+                  ++*icons;
               }
               break;
           }
@@ -183,6 +229,11 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
       }
       for (NSURL* url in opened) {
           [url stopAccessingSecurityScopedResource];
+      }
+      if (dispatch_group_wait(preparing, DISPATCH_TIME_NOW) != 0) {
+          tell(@"3D icons", total);
+          // Not forever: the games are here either way.
+          dispatch_group_wait(preparing, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC));
       }
       result.problems = problems;
       dispatch_async(dispatch_get_main_queue(), ^{
