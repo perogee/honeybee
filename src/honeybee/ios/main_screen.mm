@@ -142,6 +142,7 @@ unsigned LatestSlot(u64 game) {
     UIView* _tile;
     UIImageView* _icon;
     UILabel* _name; ///< For a game without an icon
+    UILabel* _flag; ///< On the corner, of games that are for one region
     CAShapeLayer* _plus;
     DashedRing* _ring;
 }
@@ -164,6 +165,11 @@ unsigned LatestSlot(u64 game) {
     [_tile addSubview:_name];
     [_tile.layer addSublayer:_plus];
     [self.contentView addSubview:_tile];
+    _flag = [[UILabel alloc] init];
+    _flag.layer.shadowOpacity = 0.6;
+    _flag.layer.shadowRadius = 1.5;
+    _flag.layer.shadowOffset = CGSizeMake(0, 0.5);
+    [self.contentView addSubview:_flag];
     self.isAccessibilityElement = YES;
     return self;
 }
@@ -178,6 +184,9 @@ unsigned LatestSlot(u64 game) {
     _icon.frame = _tile.bounds;
     _icon.layer.cornerRadius = 11 * _scale;
     _name.frame = CGRectInset(_tile.bounds, 4, 4);
+    _flag.font = [UIFont systemFontOfSize:18 * _scale];
+    [_flag sizeToFit];
+    _flag.center = CGPointMake(middle.x + side / 2 - 5 * _scale, middle.y + side / 2 - 4 * _scale);
     const CGFloat ring = RingSize * _scale;
     _ring.bounds = CGRectMake(0, 0, ring, ring);
     _ring.center = middle;
@@ -200,6 +209,7 @@ unsigned LatestSlot(u64 game) {
 - (void)show:(UIImage*)icon name:(NSString*)name plus:(bool)plus label:(NSString*)label {
     _icon.image = icon;
     _name.text = name;
+    _flag.text = nil;
     _plus.hidden = !plus;
     _tile.backgroundColor = EmptyTileColor();
     self.accessibilityLabel = label;
@@ -210,6 +220,12 @@ unsigned LatestSlot(u64 game) {
 
 - (void)showGame:(GameEntry*)game {
     [self show:game.icon name:game.icon ? nil : game.title plus:false label:game.title];
+    NSString* const flag = FlagOf(game.region);
+    if (flag && game.region != Honeybee::GameRegion::Everywhere) {
+        _flag.text = flag;
+        self.accessibilityLabel =
+            [NSString stringWithFormat:@"%@, %@", game.title, NameOfRegion(game.region)];
+    }
 }
 
 - (void)showPlus {
@@ -227,7 +243,7 @@ unsigned LatestSlot(u64 game) {
         _ring = [[DashedRing alloc] initWithFrame:CGRectZero];
         _ring.corner = 17 * _scale;
         _ring.lineWidth = 1.2;
-        [self.contentView addSubview:_ring];
+        [self.contentView insertSubview:_ring belowSubview:_flag];
         [self setNeedsLayout];
         _ring.transform = CGAffineTransformMakeScale(0.8, 0.8);
         [UIView animateWithDuration:0.4
