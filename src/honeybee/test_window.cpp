@@ -237,8 +237,10 @@ int main(int argc, char** argv) {
             Honeybee::SetLogFolder(folder);
         }
         const char* resolution = std::getenv("HONEYBEE_RESOLUTION");
+        const char* load_slot = std::getenv("HONEYBEE_LOAD_SLOT");
         Honeybee::Start({argv[2], window, screens,
-                         resolution ? static_cast<unsigned>(std::atoi(resolution)) : 2, jit},
+                         resolution ? static_cast<unsigned>(std::atoi(resolution)) : 2, jit,
+                         load_slot ? static_cast<unsigned>(std::atoi(load_slot)) : 0},
                         printer);
         if (honeycombs.size() > 1) {
             use_honeycomb(0); // Like someone who picks one while the game still loads.

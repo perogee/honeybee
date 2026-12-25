@@ -91,6 +91,8 @@ const char* NameOf(MiiPart part);
 
 /// The one that's saved, or the stand-in that games get before one is made
 MiiLook GetOwnMii();
+/// Whether one was made
+bool HasOwnMii();
 bool SaveOwnMii(const MiiLook& mii);
 
 /**

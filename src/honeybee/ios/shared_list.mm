@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <memory>
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/shared_list.h"
 
@@ -68,6 +69,7 @@ NSString* DownloadsText(NSInteger downloads) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    DressTable(self.tableView);
     self.refreshControl = [[UIRefreshControl alloc] init];
     [self.refreshControl addTarget:self
                             action:@selector(load)
@@ -94,6 +96,24 @@ NSString* DownloadsText(NSInteger downloads) {
 
 - (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
     return _message ? 1 : static_cast<NSInteger>(_list.count);
+}
+
+- (void)tableView:(UITableView*)tableView
+      willDisplayCell:(UITableViewCell*)cell
+    forRowAtIndexPath:(NSIndexPath*)indexPath {
+    DressCell(cell);
+}
+
+- (void)tableView:(UITableView*)tableView
+    willDisplayHeaderView:(UIView*)view
+               forSection:(NSInteger)section {
+    DressHeader(view);
+}
+
+- (void)tableView:(UITableView*)tableView
+    willDisplayFooterView:(UIView*)view
+               forSection:(NSInteger)section {
+    DressHeader(view);
 }
 
 - (UITableViewCell*)tableView:(UITableView*)tableView

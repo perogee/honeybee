@@ -1,0 +1,10 @@
+What's in this folder besides Honeybee's own artwork
+
+Menu music and sound effects (menu_music.flac, bloop1-4.wav, dial.wav): from Pixabay,
+https://pixabay.com, used under the Pixabay Content License. They aren't covered by the GPL.
+
+Cabin: Copyright (c) 2011 Pablo Impallari and Igino Marini, SIL Open Font License 1.1.
+Ignotum: Copyright (c) 2021-2024 GGBotNet, SIL Open Font License 1.1.
+
+The words on the welcome page are drawn with Quentin by Hermansyah (Get Studio), free for personal
+and commercial use.

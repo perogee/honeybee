@@ -302,6 +302,10 @@ MiiLook GetOwnMii() {
     return ToLook(Mii::GetOwnMii());
 }
 
+bool HasOwnMii() {
+    return Mii::LoadOwnMii().has_value();
+}
+
 bool SaveOwnMii(const MiiLook& mii) {
     const auto saved = Mii::LoadOwnMii();
     Mii::MiiData data = ToData(mii, saved.value_or(Mii::MakeStandInMii()));

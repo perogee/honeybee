@@ -56,6 +56,13 @@
             </array>
         </dict>
     </dict>
+    <key>UIAppFonts</key>
+    <array>
+        <string>Cabin-Regular.ttf</string>
+        <string>Cabin-Medium.ttf</string>
+        <string>Cabin-SemiBold.ttf</string>
+        <string>Ignotum-Regular.ttf</string>
+    </array>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>

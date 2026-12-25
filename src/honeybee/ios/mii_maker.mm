@@ -8,8 +8,6 @@
 #include <vector>
 #import <Metal/Metal.h>
 #import <SceneKit/SceneKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#import <objc/runtime.h>
 #import "honeybee/ios/mii_maker.h"
 #include "honeybee/mii_head.h"
 #include "honeybee/mii_parts.h"
@@ -19,8 +17,6 @@ using Honeybee::MiiPart;
 using Honeybee::MiiSetting;
 
 namespace {
-
-NSString* const WelcomeKey = @"WelcomeShown";
 
 /// The app's color. Views that aren't on the screen yet don't have it as their tint.
 UIColor* Honey() {
@@ -456,188 +452,6 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 
 // ---------------------------------------------------------------------------------------------
 
-/// Only upright, like the main menu
-@interface PortraitNavigation : UINavigationController
-@end
-
-@implementation PortraitNavigation
-
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
-}
-
-@end
-
-// ---------------------------------------------------------------------------------------------
-
-/// The name and the birthday, which the 3DS gets too
-@interface MiiNamePage
-    : UITableViewController <UITextFieldDelegate, UIPickerViewDataSource, UIPickerViewDelegate>
-- (instancetype)initWithMii:(const MiiLook&)mii done:(void (^)(void))done;
-@end
-
-@implementation MiiNamePage {
-    MiiLook _mii;
-    void (^_done)(void);
-    UITextField* _name;
-    UIPickerView* _birthday;
-}
-
-- (instancetype)initWithMii:(const MiiLook&)mii done:(void (^)(void))done {
-    self = [super initWithStyle:UITableViewStyleInsetGrouped];
-    _mii = mii;
-    _done = [done copy];
-    if (_mii.birthday_month == 0) {
-        _mii.birthday_month = 1;
-        _mii.birthday_day = 1;
-    }
-    self.title = @"Name & Birthday";
-    self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSave
-                                                      target:self
-                                                      action:@selector(save)];
-
-    _name = [[UITextField alloc] init];
-    _name.text = @(_mii.name.c_str()) ?: @"";
-    _name.placeholder = @"Name";
-    _name.clearButtonMode = UITextFieldViewModeWhileEditing;
-    _name.returnKeyType = UIReturnKeyDone;
-    _name.autocorrectionType = UITextAutocorrectionTypeNo;
-    _name.delegate = self;
-    _name.translatesAutoresizingMaskIntoConstraints = NO;
-    [_name addTarget:self
-                  action:@selector(nameChanged)
-        forControlEvents:UIControlEventEditingChanged];
-
-    _birthday = [[UIPickerView alloc] init];
-    _birthday.dataSource = self;
-    _birthday.delegate = self;
-    _birthday.translatesAutoresizingMaskIntoConstraints = NO;
-    [_birthday selectRow:_mii.birthday_month - 1 inComponent:0 animated:NO];
-    [_birthday selectRow:std::max(_mii.birthday_day, 1) - 1 inComponent:1 animated:NO];
-    [self nameChanged];
-    return self;
-}
-
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
-}
-
-- (void)nameChanged {
-    self.navigationItem.rightBarButtonItem.enabled =
-        [_name.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length >
-        0;
-}
-
-- (BOOL)textField:(UITextField*)field
-    shouldChangeCharactersInRange:(NSRange)range
-                replacementString:(NSString*)text {
-    // As many as a 3DS keeps, in UTF-16 like NSString counts
-    return [field.text stringByReplacingCharactersInRange:range withString:text].length <=
-           Honeybee::MaxMiiName;
-}
-
-- (BOOL)textFieldShouldReturn:(UITextField*)field {
-    [field resignFirstResponder];
-    return YES;
-}
-
-- (void)save {
-    _mii.name = [_name.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
-                    .UTF8String;
-    if (_mii.name.empty()) {
-        return;
-    }
-    if (!Honeybee::SaveOwnMii(_mii)) {
-        UIAlertController* const alert =
-            [UIAlertController alertControllerWithTitle:nil
-                                                message:@"The Mii couldn't be saved."
-                                         preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                                  style:UIAlertActionStyleCancel
-                                                handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
-        return;
-    }
-    if (_done) {
-        _done();
-    }
-}
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView*)tableView {
-    return 2;
-}
-
-- (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
-    return 1;
-}
-
-- (NSString*)tableView:(UITableView*)tableView titleForHeaderInSection:(NSInteger)section {
-    return section == 0 ? @"Name" : @"Birthday";
-}
-
-- (NSString*)tableView:(UITableView*)tableView titleForFooterInSection:(NSInteger)section {
-    return section == 1 ? @"Your 3DS uses this name and birthday too." : nil;
-}
-
-- (UITableViewCell*)tableView:(UITableView*)tableView
-        cellForRowAtIndexPath:(NSIndexPath*)indexPath {
-    UITableViewCell* const cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
-                                                         reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    UIView* const shown = indexPath.section == 0 ? static_cast<UIView*>(_name) : _birthday;
-    [shown removeFromSuperview];
-    [cell.contentView addSubview:shown];
-    UILayoutGuide* const margins = cell.contentView.layoutMarginsGuide;
-    NSMutableArray<NSLayoutConstraint*>* constraints = [NSMutableArray arrayWithArray:@[
-        [shown.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
-        [shown.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-        [shown.topAnchor constraintEqualToAnchor:margins.topAnchor],
-        [shown.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
-    ]];
-    [constraints addObject:indexPath.section == 0
-                               ? [shown.heightAnchor constraintGreaterThanOrEqualToConstant:32]
-                               : [shown.heightAnchor constraintEqualToConstant:160]];
-    [NSLayoutConstraint activateConstraints:constraints];
-    return cell;
-}
-
-- (NSInteger)numberOfComponentsInPickerView:(UIPickerView*)picker {
-    return 2;
-}
-
-- (NSInteger)pickerView:(UIPickerView*)picker numberOfRowsInComponent:(NSInteger)component {
-    return component == 0 ? 12 : 31;
-}
-
-- (NSString*)pickerView:(UIPickerView*)picker
-            titleForRow:(NSInteger)row
-           forComponent:(NSInteger)component {
-    if (component == 1) {
-        return [NSString stringWithFormat:@"%ld", static_cast<long>(row + 1)];
-    }
-    NSDateFormatter* const formatter = [[NSDateFormatter alloc] init];
-    return formatter.standaloneMonthSymbols[static_cast<NSUInteger>(row)];
-}
-
-- (void)pickerView:(UIPickerView*)picker
-      didSelectRow:(NSInteger)row
-       inComponent:(NSInteger)component {
-    static constexpr int Days[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    const int month = static_cast<int>([picker selectedRowInComponent:0]) + 1;
-    const int day =
-        std::min(static_cast<int>([picker selectedRowInComponent:1]) + 1, Days[month - 1]);
-    if (day != [picker selectedRowInComponent:1] + 1) {
-        [picker selectRow:day - 1 inComponent:1 animated:YES];
-    }
-    _mii.birthday_month = month;
-    _mii.birthday_day = day;
-}
-
-@end
-
-// ---------------------------------------------------------------------------------------------
-
 @interface MiiMaker () <UITableViewDataSource, UITableViewDelegate>
 @end
 
@@ -658,10 +472,10 @@ void MarkSwatch(UIView* swatch, bool chosen) {
     _part = MiiPart::Face;
     self.title = @"Mii";
     self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"Next"
+        [[UIBarButtonItem alloc] initWithTitle:@"Done"
                                          style:UIBarButtonItemStyleDone
                                         target:self
-                                        action:@selector(next)];
+                                        action:@selector(save)];
     return self;
 }
 
@@ -763,9 +577,19 @@ void MarkSwatch(UIView* swatch, bool chosen) {
     _face.look = _mii;
 }
 
-- (void)next {
-    [self.navigationController pushViewController:[[MiiNamePage alloc] initWithMii:_mii done:_done]
-                                         animated:YES];
+- (void)save {
+    if (Honeybee::SaveOwnMii(_mii)) {
+        _done();
+        return;
+    }
+    UIAlertController* const alert =
+        [UIAlertController alertControllerWithTitle:nil
+                                            message:@"The Mii couldn't be saved."
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
@@ -913,197 +737,3 @@ void MarkSwatch(UIView* swatch, bool chosen) {
 }
 
 @end
-
-// ---------------------------------------------------------------------------------------------
-
-/// A page with a title, a picture and buttons at the bottom
-@interface WelcomePage : UIViewController
-- (instancetype)initWithTitle:(NSString*)title
-                      picture:(UIView*)picture
-                      buttons:(NSArray<UIButton*>*)buttons;
-@end
-
-@implementation WelcomePage {
-    NSString* _heading;
-    UIView* _picture;
-    NSArray<UIButton*>* _buttons;
-}
-
-- (instancetype)initWithTitle:(NSString*)title
-                      picture:(UIView*)picture
-                      buttons:(NSArray<UIButton*>*)buttons {
-    self = [super initWithNibName:nil bundle:nil];
-    _heading = title;
-    _picture = picture;
-    _buttons = buttons;
-    return self;
-}
-
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
-    UILabel* const heading = [[UILabel alloc] init];
-    heading.text = _heading;
-    heading.font = [UIFont systemFontOfSize:32 weight:UIFontWeightBold];
-    heading.textAlignment = NSTextAlignmentCenter;
-    heading.numberOfLines = 0;
-    heading.translatesAutoresizingMaskIntoConstraints = NO;
-    _picture.translatesAutoresizingMaskIntoConstraints = NO;
-    UIStackView* const buttons = [[UIStackView alloc] initWithArrangedSubviews:_buttons];
-    buttons.axis = UILayoutConstraintAxisVertical;
-    buttons.spacing = 12;
-    buttons.translatesAutoresizingMaskIntoConstraints = NO;
-    for (UIView* view in @[ heading, _picture, buttons ]) {
-        [self.view addSubview:view];
-    }
-    UILayoutGuide* const safe = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [heading.topAnchor constraintEqualToAnchor:safe.topAnchor constant:48],
-        [heading.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:24],
-        [heading.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-24],
-        [_picture.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [_picture.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
-        [_picture.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:0.6],
-        [_picture.heightAnchor constraintEqualToAnchor:_picture.widthAnchor],
-        [buttons.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:24],
-        [buttons.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-24],
-        [buttons.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-24],
-    ]];
-}
-
-@end
-
-namespace {
-
-UIButton* MakeWelcomeButton(NSString* title, bool main, void (^tapped)(void)) {
-    UIButton* const button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setTitle:title forState:UIControlStateNormal];
-    button.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    if (main) {
-        button.backgroundColor = Honey();
-        [button setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
-        button.layer.cornerRadius = 14;
-    }
-    [button.heightAnchor constraintEqualToConstant:50].active = YES;
-    [button addAction:[UIAction actionWithHandler:^(UIAction*) {
-              tapped();
-            }]
-        forControlEvents:UIControlEventTouchUpInside];
-    return button;
-}
-
-} // namespace
-
-bool WelcomeShown() {
-    return [NSUserDefaults.standardUserDefaults boolForKey:WelcomeKey];
-}
-
-UIViewController* MakeWelcome(void (^done)(void)) {
-    PortraitNavigation* const navigation = [[PortraitNavigation alloc] init];
-    navigation.modalPresentationStyle = UIModalPresentationFullScreen;
-    __weak PortraitNavigation* weak_navigation = navigation;
-    void (^const finish)(void) = ^{
-      [NSUserDefaults.standardUserDefaults setBool:YES forKey:WelcomeKey];
-      [weak_navigation.presentingViewController dismissViewControllerAnimated:YES completion:done];
-    };
-
-    MiiFaceView* const face = [[MiiFaceView alloc] init];
-    face.look = Honeybee::GetOwnMii();
-    WelcomePage* const mii_page = [[WelcomePage alloc]
-        initWithTitle:@"Let's see your Mii!"
-              picture:face
-              buttons:@[
-                  MakeWelcomeButton(@"Choose Mii Data", true,
-                                    ^{
-                                      ChooseMiiData(weak_navigation, ^(bool imported) {
-                                        if (!imported) {
-                                            return;
-                                        }
-                                        MiiMaker* const maker =
-                                            [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
-                                                                     done:finish];
-                                        [weak_navigation pushViewController:maker animated:YES];
-                                      });
-                                    }),
-                  MakeWelcomeButton(@"Skip", false,
-                                    ^{
-                                      [weak_navigation pushViewController:MakeMiiNamePage(finish)
-                                                                 animated:YES];
-                                    }),
-              ]];
-
-    UIImageView* const hexagon =
-        [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"hexagon.fill"]];
-    hexagon.contentMode = UIViewContentModeScaleAspectFit;
-    hexagon.tintColor = UIColor.systemYellowColor;
-    WelcomePage* const first =
-        [[WelcomePage alloc] initWithTitle:@"Welcome to Honeybee!"
-                                   picture:hexagon
-                                   buttons:@[ MakeWelcomeButton(@"Continue", true, ^{
-                                     [weak_navigation pushViewController:mii_page animated:YES];
-                                   }) ]];
-    navigation.viewControllers = @[ first ];
-    return navigation;
-}
-
-UIViewController* MakeMiiNamePage(void (^done)(void)) {
-    return [[MiiNamePage alloc] initWithMii:Honeybee::GetOwnMii() done:done];
-}
-
-/// Answers the file picker. It's kept alive by the picker it answers.
-@interface MiiDataPicker : NSObject <UIDocumentPickerDelegate>
-@property(nonatomic, weak) UIViewController* from;
-@property(nonatomic, copy) void (^done)(bool imported);
-@end
-
-@implementation MiiDataPicker
-
-- (void)documentPicker:(UIDocumentPickerViewController*)controller
-    didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
-    NSURL* const url = urls.firstObject;
-    if (!url) {
-        self.done(false);
-        return;
-    }
-    const BOOL scoped = [url startAccessingSecurityScopedResource];
-    const std::string error = Honeybee::ImportMiiData(url.fileSystemRepresentation);
-    if (scoped) {
-        [url stopAccessingSecurityScopedResource];
-    }
-    if (error.empty()) {
-        self.done(true);
-        return;
-    }
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:nil
-                                            message:@(error.c_str())
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
-    [self.from presentViewController:alert animated:YES completion:nil];
-    self.done(false);
-}
-
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller {
-    self.done(false);
-}
-
-@end
-
-void ChooseMiiData(UIViewController* from, void (^done)(bool imported)) {
-    UIDocumentPickerViewController* const picker =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeData ]
-                                                                    asCopy:YES];
-    MiiDataPicker* const answer = [[MiiDataPicker alloc] init];
-    answer.from = from;
-    answer.done = done;
-    picker.delegate = answer;
-    static char key;
-    objc_setAssociatedObject(picker, &key, answer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [from presentViewController:picker animated:YES completion:nil];
-}

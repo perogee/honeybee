@@ -13,4 +13,8 @@
 - (instancetype)initWithGame:(NSString*)path
                   resolution:(unsigned)resolution
                editHoneycomb:(bool)edit;
+/// Shown while it loads. The file's name if it's nil
+@property(nonatomic, copy) NSString* gameTitle;
+/// The slot of the save state to start from, or 0
+@property(nonatomic) unsigned stateToLoad;
 @end

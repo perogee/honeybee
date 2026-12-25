@@ -6,6 +6,8 @@ add_library(honeybee_session STATIC
     cell_input.h
     editor.cpp
     editor.h
+    game_files.cpp
+    game_files.h
     game_things.cpp
     game_things.h
     honeycomb.cpp

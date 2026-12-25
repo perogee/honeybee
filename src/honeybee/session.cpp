@@ -728,9 +728,15 @@ std::string Run(const Options& options, Listener& listener) {
         std::scoped_lock lock{g_elements_mutex};
         WatchPieces();
     }
+    // Loading leaves the sound off, like a pause does.
+    bool stood_still = options.load_slot != 0;
+    const std::string load_error =
+        options.load_slot != 0 ? LoadStateNow(options.load_slot, listener) : std::string{};
     listener.OnGameRunning();
+    if (!load_error.empty()) {
+        listener.OnStateDone(true, load_error);
+    }
 
-    bool stood_still = false;
     while (!g_stop) {
         if (std::unique_lock lock{g_pause_mutex}; g_pause_wanted) {
             if (!stood_still) {

@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #import <objc/runtime.h>
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/rows_controller.h"
 
@@ -58,6 +59,37 @@ char g_asker_key; ///< Where a text field keeps its TextFieldAsker
 
 - (instancetype)init {
     return [super initWithStyle:UITableViewStyleInsetGrouped];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    if (self.dressed) {
+        DressTable(self.tableView);
+    }
+}
+
+- (void)tableView:(UITableView*)table
+      willDisplayCell:(UITableViewCell*)cell
+    forRowAtIndexPath:(NSIndexPath*)path {
+    if (self.dressed) {
+        DressCell(cell);
+    }
+}
+
+- (void)tableView:(UITableView*)table
+    willDisplayHeaderView:(UIView*)view
+               forSection:(NSInteger)section {
+    if (self.dressed) {
+        DressHeader(view);
+    }
+}
+
+- (void)tableView:(UITableView*)table
+    willDisplayFooterView:(UIView*)view
+               forSection:(NSInteger)section {
+    if (self.dressed) {
+        DressHeader(view);
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {

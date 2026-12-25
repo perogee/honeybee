@@ -4,8 +4,10 @@
 
 #import <UIKit/UIKit.h>
 #import "honeybee/ios/diagnostics.h"
-#import "honeybee/ios/game_list_controller.h"
 #import "honeybee/ios/game_view_controller.h"
+#import "honeybee/ios/look.h"
+#import "honeybee/ios/main_screen.h"
+#import "honeybee/ios/sounds.h"
 #include "honeybee/session.h"
 
 // Only games can be turned. This has to say the same as them while one is there, because the
@@ -20,6 +22,14 @@
         return shown.supportedInterfaceOrientations;
     }
     return UIInterfaceOrientationMaskPortrait;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    // After a game. The main screen does this by itself when it's the one that's there.
+    if (self.topViewController != self.viewControllers.firstObject) {
+        StartMenuMusic();
+    }
 }
 @end
 
@@ -48,24 +58,26 @@
 @end
 
 @implementation SceneDelegate {
-    GameListController* _list;
+    MainScreen* _main;
 }
 
 - (void)scene:(UIScene*)scene
     willConnectToSession:(UISceneSession*)session
                  options:(UISceneConnectionOptions*)options {
-    _list = [[GameListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    _main = [[MainScreen alloc] init];
     self.window = [[UIWindow alloc] initWithWindowScene:static_cast<UIWindowScene*>(scene)];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.window.tintColor = [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
-    self.window.rootViewController = [[ListNavigation alloc] initWithRootViewController:_list];
+    ListNavigation* const navigation = [[ListNavigation alloc] initWithRootViewController:_main];
+    DressBar(navigation.navigationBar);
+    self.window.rootViewController = navigation;
     [self.window makeKeyAndVisible];
     [self scene:scene openURLContexts:options.URLContexts];
 }
 
 // "Share" or "Open in" from another app.
 - (void)scene:(UIScene*)scene openURLContexts:(NSSet<UIOpenURLContext*>*)contexts {
-    if (_list.presentedViewController) {
+    if (_main.presentedViewController) {
         return;
     }
     NSMutableArray<NSURL*>* files = [NSMutableArray array];
@@ -75,7 +87,7 @@
         }
     }
     if (files.count) {
-        [_list addFiles:files];
+        [_main addFiles:files];
     }
 }
 

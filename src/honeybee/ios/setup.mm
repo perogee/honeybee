@@ -1,0 +1,544 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#include <algorithm>
+#include <vector>
+#import "honeybee/ios/import_view.h"
+#import "honeybee/ios/look.h"
+#import "honeybee/ios/mii_maker.h"
+#import "honeybee/ios/online.h"
+#import "honeybee/ios/profile_card.h"
+#import "honeybee/ios/setup.h"
+#import "honeybee/ios/sounds.h"
+#include "honeybee/own_mii.h"
+
+namespace {
+
+NSString* const DoneKey = @"setup done";
+
+/// The design's page, in thirds of a point
+constexpr CGFloat PageWidth = 1320, PageHeight = 2868;
+
+struct Place {
+    UIView* view;
+    CGFloat x, y, width, height;
+};
+
+/// How a page comes
+enum class Change { None, Painted, Faded };
+
+} // Anonymous namespace
+
+bool SetupDone() {
+    return [NSUserDefaults.standardUserDefaults boolForKey:DoneKey];
+}
+
+/// One page of the setup. What's on it keeps its place in the design, for screens of any height.
+@interface SetupPage : UIView
+- (instancetype)initWithHoneycomb:(bool)honeycomb;
+/// The middle and size are in the design's pixels. A height of 0 fits the text.
+- (void)add:(UIView*)view x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width height:(CGFloat)height;
+@end
+
+@implementation SetupPage {
+    std::vector<Place> _places;
+    NSArray<UIView*>* _behind;
+}
+
+- (instancetype)initWithHoneycomb:(bool)honeycomb {
+    self = [super initWithFrame:CGRectZero];
+    self.backgroundColor = UIColor.blackColor;
+    if (honeycomb) {
+        _behind = @[ [[HoneycombBackground alloc] init], [[BottomFade alloc] init] ];
+        for (UIView* view in _behind) {
+            [self addSubview:view];
+        }
+    }
+    [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                       action:@selector(tapped)]];
+    return self;
+}
+
+- (void)tapped {
+    [self endEditing:YES];
+}
+
+- (void)add:(UIView*)view x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width height:(CGFloat)height {
+    view.translatesAutoresizingMaskIntoConstraints = YES;
+    [self addSubview:view];
+    _places.push_back({view, x, y, width, height});
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    const CGSize size = self.bounds.size;
+    for (UIView* view in _behind) {
+        view.frame = self.bounds;
+    }
+    const CGFloat scale = std::min(DesignScale(size.width), size.width / 440) / 3;
+    for (const Place& place : _places) {
+        CGSize fitting = CGSizeMake(place.width * scale, place.height * scale);
+        if (place.height == 0) {
+            const CGSize room = CGSizeMake(fitting.width, CGFLOAT_MAX);
+            fitting.height = [place.view sizeThatFits:room].height;
+        }
+        place.view.bounds = CGRectMake(0, 0, fitting.width, fitting.height);
+        place.view.center = CGPointMake(size.width / 2 + (place.x - PageWidth / 2) * scale,
+                                        size.height * place.y / PageHeight);
+    }
+}
+
+@end
+
+@interface SetupController : UIViewController
+- (instancetype)initOnlyAsking:(bool)only_asking done:(void (^)(void))done;
+@end
+
+/// Only upright, also with the Mii maker in it
+@interface SetupNavigation : UINavigationController
+@end
+
+@implementation SetupNavigation
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskPortrait;
+}
+@end
+
+@implementation SetupController {
+    void (^_done)(void);
+    bool _only_asking;
+    SetupPage* _page;
+    bool _welcomed;
+    ProfileCard* _card;
+    LookButton* _saveCard;
+}
+
+- (instancetype)initOnlyAsking:(bool)only_asking done:(void (^)(void))done {
+    self = [super initWithNibName:nil bundle:nil];
+    _done = [done copy];
+    _only_asking = only_asking;
+    return self;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskPortrait;
+}
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return UIStatusBarStyleLightContent;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.blackColor;
+    if (_only_asking) {
+        [self showOnline];
+    }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.navigationController setNavigationBarHidden:YES animated:animated];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!_page) {
+        [self showWelcome];
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    _page.frame = self.view.bounds;
+}
+
+- (void)turnTo:(SetupPage*)page change:(Change)change {
+    SetupPage* const before = _page;
+    before.userInteractionEnabled = NO;
+    _page = page;
+    page.frame = self.view.bounds;
+    [self.view addSubview:page];
+    [page layoutIfNeeded];
+    if (change == Change::Painted) {
+        PaintIn(page, 0, 0.7, ^{
+          [before removeFromSuperview];
+        });
+    } else if (change == Change::Faded && before) {
+        page.alpha = 0;
+        [UIView animateWithDuration:0.45
+            animations:^{
+              page.alpha = 1;
+            }
+            completion:^(BOOL) {
+              [before removeFromSuperview];
+            }];
+    } else {
+        [before removeFromSuperview];
+    }
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, page);
+}
+
+/// A text that can be tapped
+- (UIButton*)smallButton:(NSString*)title tapped:(void (^)(void))tapped {
+    UIButton* const button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setAttributedTitle:[[NSAttributedString alloc]
+                                   initWithString:title
+                                       attributes:@{
+                                           NSFontAttributeName : LookFont(14, LookRegular),
+                                           NSForegroundColorAttributeName : AmberColor(),
+                                       }]
+                      forState:UIControlStateNormal];
+    void (^const action)(void) = [tapped copy];
+    [button addAction:[UIAction actionWithHandler:^(UIAction*) {
+              PlaySound(SoundTap);
+              action();
+            }]
+        forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+// Welcome -----------------------------------------------------------------------------------------
+
+- (void)showWelcome {
+    SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
+    UIColor* const olive =
+        [UIColor colorWithRed:0x65 / 255.0 green:0x68 / 255.0 blue:0x10 / 255.0 alpha:1];
+    for (const bool upper : {true, false}) {
+        DashedLine* const line = [[DashedLine alloc] init];
+        line.lineWidth = 2.33;
+        line.color = olive;
+        line.toTheRight = upper;
+        [page add:line x:PageWidth / 2 y:upper ? 1156 : 1372 width:PageWidth height:12];
+    }
+    struct Word {
+        NSString* name;
+        CGFloat x, y, width, height;
+        UIColor* color;
+        MenuSound sound;
+    };
+    UIColor* const orange =
+        [UIColor colorWithRed:0xe2 / 255.0 green:0x93 / 255.0 blue:0x2d / 255.0 alpha:1];
+    const Word words[] = {
+        {@"word_welcome", 408, 955, 422, 121, orange, SoundTap},
+        {@"word_to", 574, 1076, 89, 63, orange, SoundBack},
+        {@"word_honeybee", 80, 978, 1171, 532, CreamColor(), SoundConfirm},
+    };
+    NSMutableArray<UIImageView*>* const views = [NSMutableArray array];
+    for (const Word& word : words) {
+        UIImageView* const view = [[UIImageView alloc] initWithImage:LookImage(word.name)];
+        view.tintColor = word.color;
+        view.hidden = YES;
+        view.isAccessibilityElement = NO;
+        [views addObject:view];
+        [page add:view
+                x:word.x + word.width / 2
+                y:word.y + word.height / 2
+            width:word.width
+           height:word.height];
+    }
+    page.isAccessibilityElement = YES;
+    page.accessibilityLabel = @"Welcome to Honeybee";
+    [self turnTo:page change:Change::None];
+
+    double at = 0.5;
+    for (NSUInteger i = 0; i < views.count; ++i) {
+        const double takes = i == 2 ? 0.5 : i == 0 ? 0.32 : 0.18;
+        UIImageView* const view = views[i];
+        const MenuSound sound = words[i].sound;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(at * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+                         PlaySound(sound);
+                         PaintIn(view, 0, takes, nil);
+                       });
+        at += takes + 0.12;
+    }
+    __weak SetupController* const weak_self = self;
+    at += 1.5;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(at * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     [weak_self showImport];
+                   });
+}
+
+// One stop shop -----------------------------------------------------------------------------------
+
+- (void)showImport {
+    if (_welcomed) {
+        return;
+    }
+    _welcomed = true;
+    SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
+    [page add:MakeLabel(@"One Stop Shop!", 42, LookRegular, CreamColor())
+             x:PageWidth / 2
+             y:952
+         width:1240
+        height:0];
+    UILabel* const text =
+        MakeLabel(@"Choose a directory and Honeybee will automatically detect games, updates, DLC "
+                  @"and Mii data for a smooth setup process!",
+                  14, LookRegular, AmberColor());
+    [page add:text x:PageWidth / 2 y:1137 width:1100 height:0];
+    ImportView* const bar = [[ImportView alloc] init];
+    bar.hidden = YES;
+    [page add:bar x:PageWidth / 2 y:1423 width:900 height:150];
+
+    __weak SetupController* const weak_self = self;
+    __weak UILabel* const weak_text = text;
+    __block __weak LookButton* weak_choose;
+    UIButton* const skip = [self smallButton:@"Skip"
+                                      tapped:^{
+                                        [weak_self showProfile];
+                                      }];
+    LookButton* const choose = [[LookButton alloc]
+        initWithTitle:@"Select Directory"
+                 main:false
+                 size:26
+               tapped:^{
+                 ChooseFiles(weak_self, true, ^(NSArray<NSURL*>* urls) {
+                   weak_choose.hidden = YES;
+                   skip.hidden = YES;
+                   bar.hidden = NO;
+                   ImportShownIn(bar, urls, ^(ImportResult* result) {
+                     bar.hidden = YES;
+                     [weak_self imported:result
+                                    text:weak_text
+                                   again:^{
+                                     weak_choose.hidden = NO;
+                                     skip.hidden = NO;
+                                   }];
+                   });
+                 });
+               }];
+    weak_choose = choose;
+    [page add:choose x:PageWidth / 2 y:1423 width:782 height:186];
+    [page add:skip x:PageWidth / 2 y:1590 width:500 height:130];
+    [self turnTo:page change:Change::Painted];
+}
+
+- (void)imported:(ImportResult*)result text:(UILabel*)text again:(void (^)(void))again {
+    NSString* const found = [result describe];
+    const bool useful = found || result.known > 0;
+    PlaySound(useful ? SoundConfirm : SoundBack);
+    if (found) {
+        text.text = [@"Found: " stringByAppendingString:found];
+    } else if (useful) {
+        text.text = @"Everything in it is already here.";
+    } else if (result.problems.count > 0) {
+        text.text = @"Nothing could be imported.";
+    } else {
+        text.text = @"There was nothing in it that Honeybee can use.";
+    }
+    [_page setNeedsLayout];
+    if (!useful) {
+        again();
+        TellProblems(self, result);
+        return;
+    }
+    __weak SetupController* const weak_self = self;
+    void (^const go_on)(void) = ^{
+      if (result.miiData) {
+          [weak_self showMiiPrompt];
+      } else {
+          [weak_self showProfile];
+      }
+    };
+    if (result.problems.count > 0) {
+        // They're read before it goes on.
+        LookButton* const next = [[LookButton alloc] initWithTitle:@"Continue"
+                                                              main:true
+                                                              size:26
+                                                            tapped:go_on];
+        [_page add:next x:PageWidth / 2 y:1423 width:782 height:186];
+        TellProblems(self, result);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(1.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), go_on);
+}
+
+// The Mii -----------------------------------------------------------------------------------------
+
+- (void)showMiiPrompt {
+    SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
+    [page add:MakeLabel(@"Let’s Make a Mii!", 42, LookRegular, CreamColor())
+             x:PageWidth / 2
+             y:952
+         width:1240
+        height:0];
+    [page add:MakeLabel(@"Set a Mii for everyone to see!", 14, LookRegular, AmberColor())
+             x:PageWidth / 2
+             y:1060
+         width:1100
+        height:0];
+    __weak SetupController* const weak_self = self;
+    LookButton* const create = [[LookButton alloc] initWithTitle:@"Create a Mii"
+                                                            main:false
+                                                            size:26
+                                                          tapped:^{
+                                                            [weak_self openMiiMaker];
+                                                          }];
+    [page add:create x:PageWidth / 2 y:1423 width:782 height:186];
+    [page add:[self smallButton:@"Skip and go directly to Profile Setup"
+                         tapped:^{
+                           [weak_self showProfile];
+                         }]
+             x:PageWidth / 2
+             y:1590
+         width:1000
+        height:130];
+    [self turnTo:page change:Change::Painted];
+}
+
+- (void)openMiiMaker {
+    __weak SetupController* const weak_self = self;
+    MiiMaker* const maker =
+        [[MiiMaker alloc] initWithMii:Honeybee::GetOwnMii()
+                                 done:^{
+                                   SetupController* const setup = weak_self;
+                                   [setup showProfile];
+                                   [setup.navigationController popToViewController:setup
+                                                                          animated:YES];
+                                 }];
+    [self.navigationController setNavigationBarHidden:NO animated:YES];
+    [self.navigationController pushViewController:maker animated:YES];
+}
+
+// The profile -------------------------------------------------------------------------------------
+
+- (void)showProfile {
+    SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:true];
+    [page add:MakeLabel(@"Setup Profile", 30, LookSemiBold, CreamColor())
+             x:PageWidth / 2
+             y:693
+         width:1240
+        height:0];
+    [page add:MakeLabel(@"Almost done! Tell us more about you!", 14, LookRegular, AmberColor())
+             x:PageWidth / 2
+             y:795
+         width:1100
+        height:0];
+    __weak SetupController* const weak_self = self;
+    ProfileCard* const card = [[ProfileCard alloc] initWithWidth:self.view.bounds.size.width];
+    card.changed = ^{
+      [weak_self cardChanged];
+    };
+    _card = card;
+    [page add:card x:PageWidth / 2 y:1218 width:1191 height:588];
+    _saveCard = [[LookButton alloc] initWithTitle:@"Done!"
+                                             main:true
+                                             size:29
+                                           tapped:^{
+                                             [weak_self saveCard];
+                                           }];
+    [page add:_saveCard x:PageWidth / 2 y:1789 width:782 height:187];
+    [self cardChanged];
+    [self turnTo:page change:Change::Faded];
+    [card slideIn];
+}
+
+- (void)cardChanged {
+    _saveCard.enabled = _card.complete;
+}
+
+- (void)saveCard {
+    [self.view endEditing:YES];
+    if (![_card saveOn:self]) {
+        return;
+    }
+    if (OnlineAsked()) {
+        [self finish];
+    } else {
+        [self showOnline];
+    }
+}
+
+// The question ------------------------------------------------------------------------------------
+
+- (void)showOnline {
+    SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:true];
+    [page add:MakeLabel(@"One last thing....", 30, LookSemiBold, CreamColor())
+             x:PageWidth / 2
+             y:693
+         width:1240
+        height:0];
+    UILabel* const text = MakeLabel(@"Honeybee needs your OK so we can enable online features for "
+                                    @"you!\n(We’ll never collect your data, promise!)",
+                                    14, LookRegular, AmberColor());
+    [page add:text x:PageWidth / 2 y:880 width:1160 height:0];
+    __weak SetupController* const weak_self = self;
+    const auto answer = ^(bool allowed) {
+      SetOnlineAllowed(allowed);
+      [weak_self finish];
+    };
+    [page add:[[LookButton alloc] initWithTitle:@"Yes!"
+                                           main:true
+                                           size:19
+                                         tapped:^{
+                                           answer(true);
+                                         }]
+             x:367
+             y:1290
+         width:499
+        height:120];
+    [page add:[[LookButton alloc] initWithTitle:@"No thanks"
+                                           main:false
+                                           size:19
+                                         tapped:^{
+                                           answer(false);
+                                         }]
+             x:953
+             y:1290
+         width:499
+        height:120];
+    __weak SetupPage* const weak_page = page;
+    __weak UILabel* const weak_text = text;
+    __block __weak UIView* weak_more;
+    LookButton* const more = [[LookButton alloc]
+        initWithTitle:@"More Info"
+                 main:false
+                 size:19
+               tapped:^{
+                 weak_text.text = @"Honeybee currently only connects online for the shared "
+                                  @"honeycomb database. When new online features are added, "
+                                  @"Honeybee will ask permission once more. We will never collect "
+                                  @"any data about you.";
+                 weak_more.hidden = YES;
+                 [weak_page setNeedsLayout];
+               }];
+    weak_more = more;
+    [page add:more x:PageWidth / 2 y:1476 width:499 height:120];
+    [self turnTo:page change:Change::Faded];
+}
+
+- (void)finish {
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:DoneKey];
+    self.view.userInteractionEnabled = NO;
+    void (^const done)(void) = _done;
+    _done = nil;
+    [self.presentingViewController dismissViewControllerAnimated:YES completion:done];
+}
+
+@end
+
+namespace {
+
+UIViewController* Wrap(SetupController* setup) {
+    SetupNavigation* const navigation =
+        [[SetupNavigation alloc] initWithRootViewController:setup];
+    navigation.modalPresentationStyle = UIModalPresentationFullScreen;
+    navigation.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    return navigation;
+}
+
+} // Anonymous namespace
+
+UIViewController* MakeSetup(void (^done)(void)) {
+    return Wrap([[SetupController alloc] initOnlyAsking:false done:done]);
+}
+
+UIViewController* MakeOnlineQuestion(void (^done)(void)) {
+    return Wrap([[SetupController alloc] initOnlyAsking:true done:done]);
+}

@@ -19,6 +19,7 @@
 #import "honeybee/ios/game_view_controller.h"
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/mirror_mask.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
@@ -316,21 +317,14 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     };
 
     // The loading screen
-    UILabel* title = [[UILabel alloc] init];
-    title.text = _path.lastPathComponent.stringByDeletingPathExtension;
-    title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-    title.textColor = UIColor.whiteColor;
-    title.numberOfLines = 0;
-    title.textAlignment = NSTextAlignmentCenter;
-
-    _stageLabel = [[UILabel alloc] init];
-    _stageLabel.text = @"Loading...";
-    _stageLabel.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
-    _stageLabel.textColor = UIColor.lightGrayColor;
-    _stageLabel.textAlignment = NSTextAlignmentCenter;
+    UILabel* title =
+        MakeLabel(self.gameTitle ?: _path.lastPathComponent.stringByDeletingPathExtension, 27,
+                  LookRegular, CreamColor());
+    _stageLabel = MakeLabel(@"Loading...", 15, LookRegular, AmberColor());
 
     _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    _progress.progressTintColor = [UIColor colorWithRed:0.97 green:0.70 blue:0.17 alpha:1];
+    _progress.progressTintColor = AmberColor();
+    _progress.trackTintColor = BrownColor();
 
     UIStackView* stack =
         [[UIStackView alloc] initWithArrangedSubviews:@[ title, _stageLabel, _progress ]];
@@ -572,6 +566,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     options.surface = (__bridge void*)layer;
     options.screens = screens;
     options.resolution = _resolution ? _resolution : AutomaticResolution(screens);
+    options.load_slot = self.stateToLoad;
     Honeybee::Start(options, GetListener());
 }
 

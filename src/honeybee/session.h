@@ -86,6 +86,7 @@ struct Options {
     Screens screens;
     unsigned resolution;  ///< Times the 3DS's own resolution.
     bool use_jit = false; ///< Only for tests on a PC; iOS doesn't allow it.
+    unsigned load_slot{}; ///< The save state to start from, or 0 for the game's beginning
 };
 
 /// Save states, per game. The first QuickSlots are the quick saves.
