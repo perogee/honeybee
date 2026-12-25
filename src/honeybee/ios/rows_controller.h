@@ -9,6 +9,8 @@
 
 /// A list whose rows are made by `fill`, for settings
 @interface RowsController : UITableViewController
+/// In the look of the menus outside of games. To be set before it's shown
+@property(nonatomic) bool dressed;
 /// Subclasses add their sections and rows here.
 - (void)fill;
 /// Makes all rows anew.

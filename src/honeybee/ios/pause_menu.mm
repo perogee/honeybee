@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/pause_menu.h"
 
 using Honeybee::SavedState;
@@ -33,18 +34,6 @@ namespace {
 
 constexpr CGFloat Gap = 24;
 
-UIColor* HoneyColor() {
-    return [UIColor colorWithRed:0.94 green:0.62 blue:0.15 alpha:1];
-}
-
-UIColor* HoneyTextColor() {
-    return [UIColor colorWithRed:0.25 green:0.14 blue:0.01 alpha:1];
-}
-
-UIColor* ButtonColor() {
-    return [UIColor colorWithWhite:0.17 alpha:1];
-}
-
 UIImage* PictureOf(const SavedState& state) {
     if (state.picture.empty()) {
         return nil;
@@ -58,23 +47,13 @@ const SavedState* StateIn(const std::vector<SavedState>& states, unsigned slot) 
     return found == states.end() ? nullptr : &*found;
 }
 
-UIButton* MakeMenuButton(NSString* title, UIColor* color) {
-    UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setTitle:title forState:UIControlStateNormal];
-    button.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    button.tintColor = color;
-    button.backgroundColor = ButtonColor();
-    button.layer.cornerRadius = 12;
-    return button;
-}
-
 /// The dark strip at the bottom of a picture, with what's known about the state
 UILabel* MakeStrip(CGFloat size) {
     UILabel* strip = [[StripLabel alloc] init];
     strip.numberOfLines = 0;
     strip.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
-    strip.font = [UIFont systemFontOfSize:size];
-    strip.textColor = UIColor.whiteColor;
+    strip.font = LookFont(size, LookRegular);
+    strip.textColor = CreamColor();
     return strip;
 }
 
@@ -82,7 +61,7 @@ UILabel* MakeStrip(CGFloat size) {
 CAShapeLayer* MakeDashes() {
     CAShapeLayer* dashes = [CAShapeLayer layer];
     dashes.fillColor = nil;
-    dashes.strokeColor = [UIColor colorWithWhite:0.45 alpha:1].CGColor;
+    dashes.strokeColor = [CreamColor() colorWithAlphaComponent:0.4].CGColor;
     dashes.lineWidth = 2;
     dashes.lineDashPattern = @[ @8, @6 ];
     return dashes;
@@ -98,13 +77,13 @@ void PlaceDashes(CAShapeLayer* dashes, CGRect bounds, CGFloat radius) {
 NSAttributedString* StripText(NSString* heading, NSArray<NSString*>* lines, NSString* tag,
                               CGFloat size) {
     NSMutableAttributedString* text = [[NSMutableAttributedString alloc] init];
-    NSDictionary* plain = @{NSFontAttributeName : [UIFont systemFontOfSize:size]};
+    NSDictionary* plain = @{NSFontAttributeName : LookFont(size, LookRegular)};
     if (heading) {
         [text appendAttributedString:[[NSAttributedString alloc]
                                          initWithString:heading
                                              attributes:@{
                                                  NSFontAttributeName :
-                                                     [UIFont boldSystemFontOfSize:size]
+                                                     LookFont(size, LookSemiBold)
                                              }]];
     }
     for (NSString* line in lines) {
@@ -118,8 +97,8 @@ NSAttributedString* StripText(NSString* heading, NSArray<NSString*>* lines, NSSt
                                          initWithString:[@"\n" stringByAppendingString:tag]
                                              attributes:@{
                                                  NSFontAttributeName :
-                                                     [UIFont systemFontOfSize:size],
-                                                 NSForegroundColorAttributeName : HoneyColor()
+                                                     LookFont(size, LookRegular),
+                                                 NSForegroundColorAttributeName : AmberColor()
                                              }]];
     }
     return text;
@@ -175,7 +154,7 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
     UIImageView* _picture;
     UILabel* _strip;
     CAShapeLayer* _dashes;
-    UIButton* _quickSave;
+    LookButton* _quickSave;
     UIView* _menu;
     bool _filled;
 }
@@ -184,7 +163,7 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
     if (!(self = [super initWithFrame:frame])) {
         return nil;
     }
-    self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.7];
 
     _square = [[UIView alloc] init];
     _square.layer.cornerRadius = 20;
@@ -201,42 +180,49 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
     _dashes = MakeDashes();
     [_square.layer addSublayer:_dashes];
 
-    _quickSave = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_quickSave setTitle:@"Create Quick Save" forState:UIControlStateNormal];
-    _quickSave.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    _quickSave.tintColor = HoneyTextColor();
-    _quickSave.backgroundColor = HoneyColor();
-    _quickSave.layer.cornerRadius = 14;
-    _quickSave.contentEdgeInsets = UIEdgeInsetsMake(12, 18, 12, 18);
-    [_quickSave addTarget:self
-                   action:@selector(tapQuickSave)
-         forControlEvents:UIControlEventTouchUpInside];
+    __weak PauseMenuView* const weak_self = self;
+    _quickSave = [[LookButton alloc] initWithTitle:@"Create Quick Save"
+                                              main:true
+                                              size:17
+                                            tapped:^{
+                                              [weak_self tapQuickSave];
+                                            }];
+    _quickSave.translatesAutoresizingMaskIntoConstraints = YES;
+    _quickSave.backgroundColor = [GoldColor() colorWithAlphaComponent:0.95];
+    _quickSave.contentEdgeInsets = UIEdgeInsetsMake(12, 20, 12, 20);
     [_square addSubview:_quickSave];
     [self addSubview:_square];
 
-    UILabel* title = [[UILabel alloc] init];
-    title.text = @"Paused";
-    title.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
-    title.textColor = UIColor.whiteColor;
-    title.textAlignment = NSTextAlignmentCenter;
+    UILabel* const title = MakeLabel(@"Paused", 24, LookSemiBold, CreamColor());
     NSMutableArray<UIView*>* rows = [NSMutableArray arrayWithObject:title];
-    const struct {
-        NSString* title;
-        SEL action;
-        UIColor* color;
-    } buttons[] = {
-        {@"Continue", @selector(tapContinue), UIColor.whiteColor},
-        {@"Save States", @selector(tapSaveStates), UIColor.whiteColor},
-        {@"Edit Honeycomb", @selector(tapEdit), UIColor.whiteColor},
-        {@"Quit Game", @selector(tapQuit), [UIColor colorWithRed:1 green:0.45 blue:0.42 alpha:1]},
+    const auto add = [&](NSString* text, bool main, void (^tapped)(void)) {
+        LookButton* const button = [[LookButton alloc] initWithTitle:text
+                                                                main:main
+                                                                size:19
+                                                              tapped:tapped];
+        if (!main) {
+            // Not see-through, or the game's own buttons mix with the text.
+            button.backgroundColor =
+                [UIColor colorWithRed:42 / 255.0 green:33 / 255.0 blue:18 / 255.0 alpha:1];
+        }
+        [rows addObject:button];
+        return button;
     };
-    for (const auto& button : buttons) {
-        UIButton* made = MakeMenuButton(button.title, button.color);
-        [made addTarget:self action:button.action forControlEvents:UIControlEventTouchUpInside];
-        [rows addObject:made];
-    }
+    add(@"Continue", true, ^{
+      [weak_self tapContinue];
+    });
+    add(@"Save States", false, ^{
+      [weak_self tapSaveStates];
+    });
+    add(@"Edit Honeycomb", false, ^{
+      [weak_self tapEdit];
+    });
+    add(@"Quit Game", false, ^{
+      [weak_self tapQuit];
+    }).textColor = [UIColor colorWithRed:1 green:0.55 blue:0.42 alpha:1];
     _menu = [[UIView alloc] init];
     for (UIView* row in rows) {
+        row.translatesAutoresizingMaskIntoConstraints = YES;
         [_menu addSubview:row];
     }
     [self addSubview:_menu];
@@ -309,7 +295,7 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
 
 - (void)setBusy:(BOOL)busy {
     _quickSave.enabled = !busy;
-    [_quickSave setTitle:busy ? @"Saving..." : @"Create Quick Save" forState:UIControlStateNormal];
+    _quickSave.text = busy ? @"Saving..." : @"Create Quick Save";
     [self setNeedsLayout];
 }
 
@@ -382,8 +368,8 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
     [self addSubview:_strip];
     _empty = [[UILabel alloc] init];
     _empty.text = @"Empty";
-    _empty.font = [UIFont systemFontOfSize:14];
-    _empty.textColor = [UIColor colorWithWhite:0.6 alpha:1];
+    _empty.font = LookFont(14, LookRegular);
+    _empty.textColor = [CreamColor() colorWithAlphaComponent:0.6];
     _empty.textAlignment = NSTextAlignmentCenter;
     [self addSubview:_empty];
     _dashes = MakeDashes();
@@ -407,7 +393,7 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
     _empty.hidden = _filled;
     _dashes.hidden = _filled;
     self.layer.borderWidth = _filled && quick ? 3 : 0;
-    self.layer.borderColor = HoneyColor().CGColor;
+    self.layer.borderColor = AmberColor().CGColor;
     if (state) {
         _picture.image = PictureOf(*state);
         _strip.attributedText = StripText(
@@ -435,8 +421,7 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
 
 @implementation SaveStatesView {
     NSArray<StateTile*>* _tiles;
-    UIView* _bar;
-    UIButton* _exit;
+    LookButton* _exit;
     bool _busy;
 }
 
@@ -461,16 +446,16 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
     }
     _tiles = tiles;
 
-    _bar = [[UIView alloc] init];
-    _bar.backgroundColor = [UIColor colorWithWhite:0.13 alpha:0.96];
-    _bar.layer.cornerRadius = 12;
-    _exit = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_exit setTitle:@"Exit" forState:UIControlStateNormal];
-    _exit.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    _exit.tintColor = UIColor.whiteColor;
-    [_exit addTarget:self action:@selector(tapExit) forControlEvents:UIControlEventTouchUpInside];
-    [_bar addSubview:_exit];
-    [self addSubview:_bar];
+    __weak SaveStatesView* const weak_self = self;
+    _exit = [[LookButton alloc] initWithTitle:@"Exit"
+                                         main:false
+                                         size:17
+                                       tapped:^{
+                                         [weak_self tapExit];
+                                       }];
+    _exit.sound = SoundBack;
+    _exit.translatesAutoresizingMaskIntoConstraints = YES;
+    [self addSubview:_exit];
     return self;
 }
 
@@ -498,9 +483,8 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
         _tiles[i].frame = CGRectMake(left + (i % columns) * (side + Gap),
                                      top + (i / columns) * (side + Gap), side, side);
     }
-    _bar.frame = CGRectMake(CGRectGetMidX(area) - 60, CGRectGetMaxY(area) - BarHeight, 120,
-                            BarHeight);
-    _exit.frame = _bar.bounds;
+    _exit.frame = CGRectMake(CGRectGetMidX(area) - 60, CGRectGetMaxY(area) - BarHeight, 120,
+                             BarHeight);
 }
 
 - (void)showStates:(const std::vector<SavedState>&)states {

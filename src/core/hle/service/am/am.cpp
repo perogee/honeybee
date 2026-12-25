@@ -1090,6 +1090,10 @@ InstallStatus InstallCIA(const std::string& path,
         std::size_t total_bytes_read = 0;
         while (total_bytes_read != file_size) {
             std::size_t bytes_read = in_file->ReadBytes(buffer.data(), buffer.size());
+            if (bytes_read == 0 || bytes_read > buffer.size()) {
+                LOG_ERROR(Service_AM, "CIA file {} couldn't be read to its end", path);
+                return InstallStatus::ErrorAborted;
+            }
             auto result = installFile.Write(static_cast<u64>(total_bytes_read), bytes_read, true,
                                             false, static_cast<u8*>(buffer.data()));
 

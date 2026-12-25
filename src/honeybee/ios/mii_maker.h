@@ -2,29 +2,15 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#pragma once
+
 #import <UIKit/UIKit.h>
 #include "honeybee/own_mii.h"
 
-/// A drawing of a Mii, made here. Games draw it their own way.
-@interface MiiFaceView : UIView
-@property(nonatomic) Honeybee::MiiLook look;
-@end
-
-/**
- * Makes or changes the player's Mii: its look, then its name and birthday, which the 3DS gets
- * too. `done` runs after it's saved.
- */
+/// Makes or changes how the player's Mii looks. `done` runs after it's saved. After the page that
+/// asks for a Mii, that page's title slides up to become this one's.
 @interface MiiMaker : UIViewController
-- (instancetype)initWithMii:(const Honeybee::MiiLook&)mii done:(void (^)(void))done;
+- (instancetype)initWithMii:(const Honeybee::MiiLook&)mii
+                  afterPage:(bool)after_page
+                       done:(void (^)(void))done;
 @end
-
-/// Asks for the player's Mii data (CFL_Res.dat from their 3DS) and imports it. `done` gets
-/// whether it was.
-void ChooseMiiData(UIViewController* from, void (^done)(bool imported));
-/// The name and birthday alone, for those without Mii data
-UIViewController* MakeMiiNamePage(void (^done)(void));
-
-/// The pages shown the first time Honeybee starts, which end with the Mii maker
-UIViewController* MakeWelcome(void (^done)(void));
-/// Whether they were shown
-bool WelcomeShown();

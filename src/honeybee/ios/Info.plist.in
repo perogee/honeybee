@@ -56,6 +56,13 @@
             </array>
         </dict>
     </dict>
+    <key>UIAppFonts</key>
+    <array>
+        <string>Cabin-Regular.ttf</string>
+        <string>Cabin-Medium.ttf</string>
+        <string>Cabin-SemiBold.ttf</string>
+        <string>Ignotum-Regular.ttf</string>
+    </array>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>
@@ -84,9 +91,6 @@
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.games</string>
     <key>CADisableMinimumFrameDurationOnPhone</key>
-    <true/>
-    <!-- The Mii's colors are blended as the 3DS blends them. -->
-    <key>SCNDisableLinearSpaceRendering</key>
     <true/>
     <key>GCSupportsGameMode</key>
     <true/>

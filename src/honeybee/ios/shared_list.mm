@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <memory>
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/shared_list.h"
 
@@ -68,6 +69,7 @@ NSString* DownloadsText(NSInteger downloads) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    DressTable(self.tableView);
     self.refreshControl = [[UIRefreshControl alloc] init];
     [self.refreshControl addTarget:self
                             action:@selector(load)
@@ -96,6 +98,24 @@ NSString* DownloadsText(NSInteger downloads) {
     return _message ? 1 : static_cast<NSInteger>(_list.count);
 }
 
+- (void)tableView:(UITableView*)tableView
+      willDisplayCell:(UITableViewCell*)cell
+    forRowAtIndexPath:(NSIndexPath*)indexPath {
+    DressCell(cell);
+}
+
+- (void)tableView:(UITableView*)tableView
+    willDisplayHeaderView:(UIView*)view
+               forSection:(NSInteger)section {
+    DressHeader(view);
+}
+
+- (void)tableView:(UITableView*)tableView
+    willDisplayFooterView:(UIView*)view
+               forSection:(NSInteger)section {
+    DressHeader(view);
+}
+
 - (UITableViewCell*)tableView:(UITableView*)tableView
         cellForRowAtIndexPath:(NSIndexPath*)indexPath {
     if (_message) {
@@ -111,13 +131,11 @@ NSString* DownloadsText(NSInteger downloads) {
     UITableViewCell* const cell =
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.text = shared.name;
-    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     NSString* const downloads = DownloadsText(shared.downloads);
     cell.detailTextLabel.text =
         shared.summary.length > 0 ? [NSString stringWithFormat:@"%@\n%@", downloads, shared.summary]
                                   : downloads;
     cell.detailTextLabel.numberOfLines = 0;
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     if ([_loading isEqualToString:shared.identifier]) {
         UIActivityIndicatorView* const spinner = [[UIActivityIndicatorView alloc]
             initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];

@@ -253,7 +253,7 @@ void TitleMetadata::Print() const {
         LOG_DEBUG(Service_FS, "Content chunks for content info index {}:", i);
         for (u16 j = index; j < index + count; j++) {
             // Don't attempt to print content we don't have
-            if (j > tmd_body.content_count)
+            if (j >= tmd_body.content_count)
                 break;
 
             const ContentChunk& chunk = tmd_chunks[j];

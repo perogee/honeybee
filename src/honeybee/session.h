@@ -86,6 +86,7 @@ struct Options {
     Screens screens;
     unsigned resolution;  ///< Times the 3DS's own resolution.
     bool use_jit = false; ///< Only for tests on a PC; iOS doesn't allow it.
+    unsigned load_slot{}; ///< The save state to start from, or 0 for the game's beginning
 };
 
 /// Save states, per game. The first QuickSlots are the quick saves.
@@ -172,7 +173,7 @@ void SetPaused(bool paused);
 void SetScreens(const Screens& screens);
 
 /// The save states of a game, by slot
-std::vector<SavedState> ListStates(u64 game);
+std::vector<SavedState> ListStates(u64 game, bool with_pictures = true);
 
 void DeleteState(u64 game, unsigned slot);
 

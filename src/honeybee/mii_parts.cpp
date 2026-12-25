@@ -148,26 +148,11 @@ bool Load() {
         return false;
     }
     std::vector<u8> data(static_cast<std::size_t>(file.GetSize()));
-    if (data.size() < 4 + 4 * SectionCount ||
-        file.ReadBytes(data.data(), data.size()) != data.size()) {
+    if (file.ReadBytes(data.data(), data.size()) != data.size()) {
         return false;
     }
-    u32 magic;
-    std::memcpy(&magic, data.data(), sizeof(magic));
-    if (magic != Magic) {
+    if (!IsWhole(data)) {
         return false;
-    }
-    for (int i = 0; i < SectionCount; i++) {
-        u32 start;
-        std::memcpy(&start, data.data() + 4 + 4 * i, sizeof(start));
-        if (std::size_t{start} + 8 > data.size()) {
-            return false;
-        }
-        u32 count;
-        std::memcpy(&count, data.data() + start, sizeof(count));
-        if (start + 8 + 4 * std::size_t{count & 0xFFFF} > data.size()) {
-            return false; // Its table doesn't fit.
-        }
     }
     g_data = std::move(data);
     return true;
@@ -179,9 +164,28 @@ void Forget() {
     g_data.shrink_to_fit();
 }
 
-bool IsLoaded() {
-    std::scoped_lock lock{g_lock};
-    return !g_data.empty();
+bool IsWhole(const std::vector<u8>& file) {
+    const auto read = [&](std::size_t at) {
+        u32 value;
+        std::memcpy(&value, file.data() + at, sizeof(value));
+        return value;
+    };
+    if (file.size() < 4 + 4 * SectionCount || read(0) != Magic) {
+        return false;
+    }
+    for (int i = 0; i < SectionCount; i++) {
+        const std::size_t start = read(4 + 4 * i);
+        if (start + 8 > file.size()) {
+            return false;
+        }
+        const std::size_t count = read(start) & 0xFFFF;
+        const std::size_t table_end = start + 8 + 4 * count;
+        if (table_end > file.size() ||
+            table_end + (read(table_end - 4) & OffsetMask) > file.size()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::optional<Shape> GetShape(ShapeKind kind, int index) {
@@ -224,6 +228,10 @@ std::optional<Picture> GetPicture(PictureKind kind, int index) {
     Picture picture;
     picture.used_width = Read16(range.begin);
     picture.used_height = Read16(range.begin + 2);
+    constexpr int LargestSide = 1024;
+    if (std::max(picture.used_width, picture.used_height) > LargestSide) {
+        return std::nullopt;
+    }
     const u8 format = g_data[range.begin + 5];
     const auto padded = [](int size) {
         int value = 8;

@@ -711,9 +711,15 @@ std::string Run(const Options& options, Listener& listener) {
         std::scoped_lock lock{g_elements_mutex};
         WatchPieces();
     }
+    // Loading leaves the sound off, like a pause does.
+    bool stood_still = options.load_slot != 0;
+    const std::string load_error =
+        options.load_slot != 0 ? LoadStateNow(options.load_slot, listener) : std::string{};
     listener.OnGameRunning();
+    if (!load_error.empty()) {
+        listener.OnStateDone(true, load_error);
+    }
 
-    bool stood_still = false;
     while (!g_stop) {
         if (std::unique_lock lock{g_pause_mutex}; g_pause_wanted) {
             if (!stood_still) {
@@ -938,7 +944,7 @@ void SetScreens(const Screens& screens) {
     g_pause_changed.notify_all();
 }
 
-std::vector<SavedState> ListStates(u64 game) {
+std::vector<SavedState> ListStates(u64 game, bool with_pictures) {
     std::vector<SavedState> states;
     for (unsigned slot = 1; slot <= StateSlots; ++slot) {
         const std::string path = StatePath(game, slot);
@@ -952,8 +958,10 @@ std::vector<SavedState> ListStates(u64 game) {
             state.saved_at = info.value("saved at", s64{});
             state.play_seconds = info.value("play seconds", u64{});
         }
-        std::ifstream picture{path + ".png", std::ios::binary};
-        state.picture.assign(std::istreambuf_iterator<char>{picture}, {});
+        if (with_pictures) {
+            std::ifstream picture{path + ".png", std::ios::binary};
+            state.picture.assign(std::istreambuf_iterator<char>{picture}, {});
+        }
         states.push_back(std::move(state));
     }
     return states;

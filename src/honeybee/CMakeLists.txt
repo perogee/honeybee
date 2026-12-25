@@ -2,14 +2,20 @@
 add_library(honeybee_session STATIC
     archive.cpp
     archive.h
+    banner.cpp
+    banner.h
     cell_input.cpp
     cell_input.h
     editor.cpp
     editor.h
+    game_files.cpp
+    game_files.h
     game_things.cpp
     game_things.h
     honeycomb.cpp
     honeycomb.h
+    mii_figure.cpp
+    mii_figure.h
     mii_head.cpp
     mii_head.h
     mii_list.cpp
