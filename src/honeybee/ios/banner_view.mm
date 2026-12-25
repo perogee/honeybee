@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
+#include <cstdint>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -50,24 +52,40 @@ struct Light {
     float3 place;
     int kind;
 };
-struct Curve {
-    int row, angle;
-    float scale;
-    int above_zero;
-};
-struct Stage {
-    float4 own_color;
-    uint sources, operands, combine, scale;
-};
 struct Material {
     float4 emission, ambient, diffuse, shine0, shine1, kept;
-    Stage stages[6];
-    Curve curves[6];
-    int sides[3];
-    uint keeps, alpha_test;
-    int lit, edge_of_light, edge_of_shine, shine_needs_light, soft_shine0, soft_shine1;
-    int bumps, bumps_need_height, solid;
+    float4 own_colors[6];
+    int curve_rows[6];
+    float curve_scales[6];
 };
+
+// A material's settings, which never change. Known when the program is made for it, so that no
+// pixel spends time on what the material doesn't use.
+
+/// Sources, operands, how to combine, scale
+constant uint4 stage0 [[function_constant(0)]];
+constant uint4 stage1 [[function_constant(1)]];
+constant uint4 stage2 [[function_constant(2)]];
+constant uint4 stage3 [[function_constant(3)]];
+constant uint4 stage4 [[function_constant(4)]];
+constant uint4 stage5 [[function_constant(5)]];
+/// 5 bits each: used, only above zero, angle
+constant uint curve_uses [[function_constant(6)]];
+/// 4 bits each. 0 = no picture
+constant uint picture_sides [[function_constant(7)]];
+constant uint keeps [[function_constant(8)]];
+constant uint alpha_test [[function_constant(9)]];
+/// Which picture has the surface's directions. 3 = none
+constant uint bumps [[function_constant(10)]];
+constant bool lit [[function_constant(11)]];
+constant bool edge_of_light [[function_constant(12)]];
+constant bool edge_of_shine [[function_constant(13)]];
+constant bool shine_needs_light [[function_constant(14)]];
+constant bool soft_shine0 [[function_constant(15)]];
+constant bool soft_shine1 [[function_constant(16)]];
+constant bool bumps_need_height [[function_constant(17)]];
+constant bool solid [[function_constant(18)]];
+
 struct Shown {
     float4 at [[position]];
     float3 position, normal, tangent, mirrored;
@@ -93,7 +111,8 @@ vertex Shown Put(uint i [[vertex_id]], const device Corner* corners [[buffer(0)]
     return shown;
 }
 
-float4 Sampled(texture2d_array<float> picture, sampler smooth, int sides, float2 uv, float3 way) {
+float4 Sampled(int which, texture2d_array<float> picture, sampler smooth, float2 uv, float3 way) {
+    const uint sides = (picture_sides >> (4 * which)) & 15;
     if (sides == 0) {
         return float4(0, 0, 0, 1);
     }
@@ -154,15 +173,20 @@ float3 Combined(uint how, float3 a, float3 b, float3 c) {
     }
 }
 
+bool HasCurve(int which) {
+    return (curve_uses >> (5 * which)) & 1;
+}
+
 /// `cosines` are of the angles normal to half, viewer to half, normal to viewer, light to normal.
-float Strength(constant Curve& curve, texture2d<float> curves, float4 cosines) {
-    if (curve.row < 0) {
+float Strength(int which, constant Material& material, texture2d<float> curves, float4 cosines) {
+    if (!HasCurve(which)) {
         return 1;
     }
-    const float cosine = curve.angle < 4 ? cosines[curve.angle] : 0;
+    const uint angle = (curve_uses >> (5 * which + 2)) & 7;
+    const float cosine = angle < 4 ? cosines[angle] : 0;
     int index;
     float past;
-    if (curve.above_zero) {
+    if ((curve_uses >> (5 * which + 1)) & 1) {
         const float place = max(cosine, 0.0) * 256;
         index = clamp(int(floor(place)), 0, 255);
         past = place - index;
@@ -172,14 +196,14 @@ float Strength(constant Curve& curve, texture2d<float> curves, float4 cosines) {
         past = place - whole;
         index = whole & 255;
     }
-    const float2 value = curves.read(uint2(index, curve.row)).xy;
-    return curve.scale * (value.x + value.y * past);
+    const float2 value = curves.read(uint2(index, material.curve_rows[which])).xy;
+    return material.curve_scales[which] * (value.x + value.y * past);
 }
 
-bool Passes(uint test, float alpha) {
-    const float limit = float((test >> 8) & 255);
+bool Passes(float alpha) {
+    const float limit = float((alpha_test >> 8) & 255);
     const float value = round(alpha * 255);
-    switch ((test >> 4) & 7) {
+    switch ((alpha_test >> 4) & 7) {
     case 0: return false;
     case 2: return value == limit;
     case 3: return value != limit;
@@ -191,6 +215,55 @@ bool Passes(uint test, float alpha) {
     }
 }
 
+/// What the stages can take their colors from
+struct Given {
+    float4 color, light, shine, pictures[3], own, before, kept, next_kept;
+};
+
+float4 Source(uint4 stage, int shift, thread const Given& given) {
+    switch ((stage.x >> shift) & 15) {
+    case 0: return given.color;
+    case 1: return given.light;
+    case 2: return given.shine;
+    case 3: return given.pictures[0];
+    case 4: return given.pictures[1];
+    case 5: return given.pictures[2];
+    case 13: return given.kept;
+    case 14: return given.own;
+    case 15: return given.before;
+    default: return 0;
+    }
+}
+
+void Combine(int which, uint4 stage, float4 own, thread Given& given) {
+    given.own = own;
+    const uint how = stage.z & 15;
+    float4 result;
+    result.rgb = Combined(how, Operand(Source(stage, 0, given), stage.y & 15),
+                          Operand(Source(stage, 4, given), (stage.y >> 4) & 15),
+                          Operand(Source(stage, 8, given), (stage.y >> 8) & 15));
+    if (how == 7) {
+        result.a = result.r;
+    } else {
+        result.a = Combined((stage.z >> 16) & 15,
+                            AlphaOperand(Source(stage, 16, given), (stage.y >> 12) & 7),
+                            AlphaOperand(Source(stage, 20, given), (stage.y >> 16) & 7),
+                            AlphaOperand(Source(stage, 24, given), (stage.y >> 20) & 7)).r;
+    }
+    result = saturate(result);
+    result.rgb *= float(1 << (stage.w & 3));
+    result.a *= float(1 << ((stage.w >> 16) & 3));
+    result = saturate(result);
+    given.kept = given.next_kept;
+    if ((keeps >> (8 + which)) & 1) {
+        given.next_kept.rgb = result.rgb;
+    }
+    if ((keeps >> (12 + which)) & 1) {
+        given.next_kept.a = result.a;
+    }
+    given.before = result;
+}
+
 fragment float4 Colored(Shown shown [[stage_in]], constant View& view [[buffer(1)]],
                         constant Material& material [[buffer(2)]],
                         constant Light* lights [[buffer(3)]],
@@ -199,20 +272,21 @@ fragment float4 Colored(Shown shown [[stage_in]], constant View& view [[buffer(1
                         texture2d_array<float> picture2 [[texture(2)]],
                         texture2d<float> curves [[texture(3)]], sampler smooth0 [[sampler(0)]],
                         sampler smooth1 [[sampler(1)]], sampler smooth2 [[sampler(2)]]) {
-    float4 pictures[3];
-    pictures[0] = Sampled(picture0, smooth0, material.sides[0], shown.uv0, shown.mirrored);
-    pictures[1] = Sampled(picture1, smooth1, material.sides[1], shown.uv1, shown.mirrored);
-    pictures[2] = Sampled(picture2, smooth2, material.sides[2], shown.uv2, shown.mirrored);
+    Given given;
+    given.color = shown.color;
+    given.pictures[0] = Sampled(0, picture0, smooth0, shown.uv0, shown.mirrored);
+    given.pictures[1] = Sampled(1, picture1, smooth1, shown.uv1, shown.mirrored);
+    given.pictures[2] = Sampled(2, picture2, smooth2, shown.uv2, shown.mirrored);
 
     float4 light = float4(material.emission.rgb, 1);
     float4 shine = float4(0, 0, 0, 1);
-    if (material.lit) {
+    if (lit) {
         float3 normal = normalize(shown.normal);
-        if (material.bumps >= 0) {
+        if (bumps < 3) {
             const float3 tangent =
                 normalize(shown.tangent - normal * dot(normal, shown.tangent) + float3(1e-6, 0, 0));
-            float3 bump = pictures[material.bumps].xyz * 2 - 1;
-            if (material.bumps_need_height) {
+            float3 bump = given.pictures[bumps].xyz * 2 - 1;
+            if (bumps_need_height) {
                 bump.z = sqrt(max(1 - dot(bump.xy, bump.xy), 0.0));
             }
             normal = tangent * bump.x + cross(normal, tangent) * bump.y + normal * bump.z;
@@ -232,83 +306,48 @@ fragment float4 Colored(Shown shown [[stage_in]], constant View& view [[buffer(1
             const float facing = max(dot(normal, to), 0.0);
             const float4 cosines = float4(dot(normal, half_unit), dot(viewer, half_unit),
                                           normal_viewer, facing);
-            float strengths[6];
-            for (int k = 0; k < 6; ++k) {
-                strengths[k] = Strength(material.curves[k], curves, cosines);
-            }
             const float soft = length2 > 0 ? min(facing / length2, 1.0) : 0;
-            const float strength0 = strengths[3] * (material.soft_shine0 ? soft : 1);
-            const float strength1 = strengths[4] * (material.soft_shine1 ? soft : 1);
+            const float strength0 =
+                Strength(3, material, curves, cosines) * (soft_shine0 ? soft : 1);
+            const float strength1 =
+                Strength(4, material, curves, cosines) * (soft_shine1 ? soft : 1);
             float3 tint = material.shine1.rgb;
-            if (material.curves[0].row >= 0) {
-                tint = strengths[0];
-                tint.g = material.curves[1].row >= 0 ? strengths[1] : tint.r;
-                tint.b = material.curves[2].row >= 0 ? strengths[2] : tint.r;
+            if (HasCurve(0)) {
+                tint = Strength(0, material, curves, cosines);
+                tint.g = HasCurve(1) ? Strength(1, material, curves, cosines) : tint.r;
+                tint.b = HasCurve(2) ? Strength(2, material, curves, cosines) : tint.r;
             }
             light.rgb += one.diffuse.rgb * material.diffuse.rgb * facing;
-            if (facing > 0 || !material.shine_needs_light) {
+            if (facing > 0 || !shine_needs_light) {
                 shine.rgb += strength0 * one.shine0.rgb * material.shine0.rgb +
                              strength1 * one.shine1.rgb * tint;
             }
             if (i == view.lights - 1) {
-                light.a = material.edge_of_light ? strengths[5] : 1;
-                shine.a = material.edge_of_shine ? strengths[5] : 1;
+                const float edge = Strength(5, material, curves, cosines);
+                light.a = edge_of_light ? edge : 1;
+                shine.a = edge_of_shine ? edge : 1;
             }
         }
         light = saturate(light);
         shine = saturate(shine);
     }
 
-    float4 before = 0;
-    float4 kept = material.kept;
-    float4 next_kept = kept;
-    for (int i = 0; i < 6; ++i) {
-        constant Stage& stage = material.stages[i];
-        float3 colors[3];
-        float alphas[3];
-        for (uint k = 0; k < 6; ++k) {
-            float4 source;
-            switch ((stage.sources >> (k < 3 ? 4 * k : 4 * k + 4)) & 15) {
-            case 0: source = shown.color; break;
-            case 1: source = light; break;
-            case 2: source = shine; break;
-            case 3: source = pictures[0]; break;
-            case 4: source = pictures[1]; break;
-            case 5: source = pictures[2]; break;
-            case 13: source = kept; break;
-            case 14: source = stage.own_color; break;
-            case 15: source = before; break;
-            default: source = 0; break;
-            }
-            if (k < 3) {
-                colors[k] = Operand(source, (stage.operands >> (4 * k)) & 15);
-            } else {
-                alphas[k - 3] = AlphaOperand(source, (stage.operands >> (4 * k)) & 7);
-            }
-        }
-        const uint how = stage.combine & 15;
-        float4 result;
-        result.rgb = Combined(how, colors[0], colors[1], colors[2]);
-        result.a = how == 7 ? result.r
-                            : Combined((stage.combine >> 16) & 15, alphas[0], alphas[1],
-                                       alphas[2]).r;
-        result = saturate(result);
-        result.rgb *= float(1 << (stage.scale & 3));
-        result.a *= float(1 << ((stage.scale >> 16) & 3));
-        result = saturate(result);
-        kept = next_kept;
-        if ((material.keeps >> (8 + i)) & 1) {
-            next_kept.rgb = result.rgb;
-        }
-        if ((material.keeps >> (12 + i)) & 1) {
-            next_kept.a = result.a;
-        }
-        before = result;
-    }
-    if ((material.alpha_test & 1) && !Passes(material.alpha_test, before.a)) {
+    given.light = light;
+    given.shine = shine;
+    given.before = 0;
+    given.kept = material.kept;
+    given.next_kept = material.kept;
+    Combine(0, stage0, material.own_colors[0], given);
+    Combine(1, stage1, material.own_colors[1], given);
+    Combine(2, stage2, material.own_colors[2], given);
+    Combine(3, stage3, material.own_colors[3], given);
+    Combine(4, stage4, material.own_colors[4], given);
+    Combine(5, stage5, material.own_colors[5], given);
+    const float4 color = given.before;
+    if ((alpha_test & 1) && !Passes(color.a)) {
         discard_fragment();
     }
-    return material.solid ? float4(before.rgb, 1) : before;
+    return solid ? float4(color.rgb, 1) : color;
 }
 )";
 
@@ -332,25 +371,11 @@ struct Light {
     int kind;
 };
 
-struct Curve {
-    int row, angle;
-    float scale;
-    int above_zero;
-};
-
-struct Stage {
-    simd_float4 constant;
-    std::uint32_t sources, operands, combine, scale;
-};
-
 struct Material {
     simd_float4 emission, ambient, diffuse, shine0, shine1, kept;
-    Stage stages[6];
-    Curve curves[6];
-    int sides[3];
-    std::uint32_t keeps, alpha_test;
-    int lit, edge_of_light, edge_of_shine, shine_needs_light, soft_shine0, soft_shine1;
-    int bumps, bumps_need_height, solid;
+    simd_float4 own_colors[6];
+    int curve_rows[6];
+    float curve_scales[6];
 };
 
 simd_float4 ToSimd(const Honeybee::Color4& color) {
@@ -424,10 +449,71 @@ bool IsSolid(const BannerMaterial& material) {
     return !material.blends || (SourceFactor(material) == 1 && BackFactor(material) == 0);
 }
 
-id<MTLRenderPipelineState> MakePipeline(const Tools& tools, const BannerMaterial& material) {
+/// What a material's program is made for: the shader's constants, in their order
+struct Settings {
+    std::array<std::uint32_t, 4 * 6> stages;
+    std::array<std::uint32_t, 5> numbers;
+    std::array<bool, 8> switches;
+    std::uint32_t blend; ///< Not in the shader
+
+    auto operator<=>(const Settings&) const = default;
+};
+
+Settings SettingsOf(const Banner& banner, const BannerMaterial& material) {
+    Settings settings{};
+    for (std::size_t i = 0; i < material.stages.size(); ++i) {
+        const auto& stage = material.stages[i];
+        settings.stages[4 * i] = stage.sources;
+        settings.stages[4 * i + 1] = stage.operands;
+        settings.stages[4 * i + 2] = stage.combine;
+        settings.stages[4 * i + 3] = stage.scale;
+    }
+    const auto& light = material.light;
+    std::uint32_t curves = 0;
+    for (std::size_t i = 0; i < light.curves.size(); ++i) {
+        const auto& use = light.curves[i];
+        if (use.curve >= 0) {
+            const std::uint32_t above_zero = banner.light_curves[use.curve].above_zero ? 1 : 0;
+            curves |= (1 | above_zero << 1 | (use.angle & 7) << 2) << (5 * i);
+        }
+    }
+    std::uint32_t sides = 0;
+    for (std::size_t i = 0; i < material.textures.size(); ++i) {
+        const int index = material.textures[i].index;
+        sides |= (index < 0 ? 0 : banner.textures[index].sides) << (4 * i);
+    }
+    const bool has_bumps = light.bumps >= 0 && light.bumps < 3;
+    settings.numbers = {curves, sides, material.buffer_updates, material.alpha_test,
+                        has_bumps ? static_cast<std::uint32_t>(light.bumps) : 3};
+    settings.switches = {material.lit,           light.edge_of_light, light.edge_of_shine,
+                         light.shine_needs_light, light.soft_shine0,   light.soft_shine1,
+                         light.bumps_need_height, IsSolid(material)};
+    settings.blend = material.blend_factors;
+    return settings;
+}
+
+id<MTLRenderPipelineState> MakePipeline(const Tools& tools, const BannerMaterial& material,
+                                        const Settings& settings) {
+    MTLFunctionConstantValues* const values = [[MTLFunctionConstantValues alloc] init];
+    [values setConstantValues:settings.stages.data()
+                         type:MTLDataTypeUInt4
+                    withRange:NSMakeRange(0, 6)];
+    [values setConstantValues:settings.numbers.data()
+                         type:MTLDataTypeUInt
+                    withRange:NSMakeRange(6, 5)];
+    [values setConstantValues:settings.switches.data()
+                         type:MTLDataTypeBool
+                    withRange:NSMakeRange(11, 8)];
+    NSError* error = nil;
     MTLRenderPipelineDescriptor* const state = [[MTLRenderPipelineDescriptor alloc] init];
     state.vertexFunction = [tools.library newFunctionWithName:@"Put"];
-    state.fragmentFunction = [tools.library newFunctionWithName:@"Colored"];
+    state.fragmentFunction = [tools.library newFunctionWithName:@"Colored"
+                                                 constantValues:values
+                                                          error:&error];
+    if (!state.fragmentFunction) {
+        NSLog(@"3D icon shader: %@", error);
+        return nil;
+    }
     state.rasterSampleCount = Samples;
     state.depthAttachmentPixelFormat = DepthFormat;
     MTLRenderPipelineColorAttachmentDescriptor* const color = state.colorAttachments[0];
@@ -443,7 +529,6 @@ id<MTLRenderPipelineState> MakePipeline(const Tools& tools, const BannerMaterial
         color.destinationAlphaBlendFactor =
             only_light ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
     }
-    NSError* error = nil;
     id<MTLRenderPipelineState> const pipeline =
         [tools.device newRenderPipelineStateWithDescriptor:state error:&error];
     if (!pipeline) {
@@ -550,13 +635,29 @@ std::shared_ptr<Scene> ReadScene(NSString* path) {
     if (scene->extent.half[0] <= 0 || scene->extent.half[1] <= 0) {
         return nullptr;
     }
-    std::map<std::pair<bool, std::uint32_t>, id<MTLRenderPipelineState>> pipelines;
+    // Many materials share their settings. The rest are made side by side.
+    struct Program {
+        const BannerMaterial* material;
+        id<MTLRenderPipelineState> pipeline;
+    };
+    std::map<Settings, Program> programs;
     for (const auto& model : scene->banner.models) {
         for (const BannerMaterial& material : model.materials) {
-            auto& pipeline = pipelines[{IsSolid(material), material.blend_factors}];
-            if (!pipeline) {
-                pipeline = MakePipeline(*tools, material);
-            }
+            programs.try_emplace(SettingsOf(scene->banner, material), Program{&material, nil});
+        }
+    }
+    std::vector<std::pair<const Settings, Program>*> wanted;
+    for (auto& program : programs) {
+        wanted.push_back(&program);
+    }
+    auto* const each = wanted.data();
+    dispatch_apply(wanted.size(), DISPATCH_APPLY_AUTO, ^(size_t i) {
+      each[i]->second.pipeline = MakePipeline(*tools, *each[i]->second.material, each[i]->first);
+    });
+    for (const auto& model : scene->banner.models) {
+        for (const BannerMaterial& material : model.materials) {
+            id<MTLRenderPipelineState> const pipeline =
+                programs.at(SettingsOf(scene->banner, material)).pipeline;
             if (!pipeline) {
                 return nullptr;
             }
@@ -582,7 +683,7 @@ std::shared_ptr<Scene> ReadScene(NSString* path) {
     return scene;
 }
 
-Material MaterialOf(const Scene& scene, const BannerPart& part) {
+Material MaterialOf(const BannerPart& part) {
     const BannerMaterial& from = *part.material;
     Material material{};
     material.emission = ToSimd(part.colors[BannerMaterial::Emission]);
@@ -594,31 +695,12 @@ Material MaterialOf(const Scene& scene, const BannerPart& part) {
         material.kept[i] = ((from.buffer_color >> (8 * i)) & 255) / 255.0f;
     }
     for (std::size_t i = 0; i < from.stages.size(); ++i) {
-        const auto& stage = from.stages[i];
-        material.stages[i] = {ToSimd(part.colors[stage.constant]), stage.sources, stage.operands,
-                              stage.combine, stage.scale};
+        material.own_colors[i] = ToSimd(part.colors[from.stages[i].constant]);
     }
     for (std::size_t i = 0; i < from.light.curves.size(); ++i) {
-        const auto& use = from.light.curves[i];
-        material.curves[i] = {
-            use.curve, use.angle, use.scale,
-            use.curve >= 0 && scene.banner.light_curves[use.curve].above_zero ? 1 : 0};
+        material.curve_rows[i] = std::max(from.light.curves[i].curve, 0);
+        material.curve_scales[i] = from.light.curves[i].scale;
     }
-    for (std::size_t i = 0; i < from.textures.size(); ++i) {
-        const int index = from.textures[i].index;
-        material.sides[i] = index < 0 ? 0 : scene.banner.textures[index].sides;
-    }
-    material.keeps = from.buffer_updates;
-    material.alpha_test = from.alpha_test;
-    material.lit = from.lit;
-    material.edge_of_light = from.light.edge_of_light;
-    material.edge_of_shine = from.light.edge_of_shine;
-    material.shine_needs_light = from.light.shine_needs_light;
-    material.soft_shine0 = from.light.soft_shine0;
-    material.soft_shine1 = from.light.soft_shine1;
-    material.bumps = from.light.bumps;
-    material.bumps_need_height = from.light.bumps_need_height;
-    material.solid = IsSolid(from);
     return material;
 }
 
@@ -671,7 +753,7 @@ void Draw(id<MTLRenderCommandEncoder> encoder, const Tools& tools, const Scene& 
             *to++ = corner;
         }
         const Scene::Look& look = scene.looks.at(part.material);
-        const Material material = MaterialOf(scene, part);
+        const Material material = MaterialOf(part);
         [encoder setRenderPipelineState:look.pipeline];
         [encoder setDepthStencilState:look.depth];
         [encoder setCullMode:part.material->cull == 1   ? MTLCullModeFront
