@@ -6,6 +6,7 @@
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/rows_controller.h"
+#import "honeybee/ios/sounds.h"
 
 // A row and what happens when it's tapped
 @interface Row : NSObject
@@ -292,6 +293,7 @@ char g_asker_key; ///< Where a text field keeps its TextFieldAsker
     view.on = on;
     [view addAction:[UIAction actionWithHandler:^(UIAction* action) {
             changed(static_cast<UISwitch*>(action.sender).on);
+            PlaySound(SoundSwitch);
           }]
         forControlEvents:UIControlEventValueChanged];
     UITableViewCell* cell = [self cellWithText:text detail:nil];

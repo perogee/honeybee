@@ -16,6 +16,11 @@
 @end
 
 @implementation ListNavigation
+- (UIViewController*)popViewControllerAnimated:(BOOL)animated {
+    PlaySound(SoundBack);
+    return [super popViewControllerAnimated:animated];
+}
+
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     UIViewController* const shown = self.presentedViewController;
     if ([shown isKindOfClass:GameViewController.class] && !shown.beingDismissed) {

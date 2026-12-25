@@ -5,6 +5,7 @@
 #pragma once
 
 #import <UIKit/UIKit.h>
+#import "honeybee/ios/sounds.h"
 
 // How Honeybee's menus look: colors, fonts, buttons and the dashed lines that move.
 
@@ -39,6 +40,7 @@ UILabel* MakeLabel(NSString* text, CGFloat size, LookWeight weight, UIColor* col
 @property(nonatomic, copy) NSString* detail;
 @property(nonatomic, copy) NSString* text; ///< The title
 @property(nonatomic) UIColor* textColor;
+@property(nonatomic) MenuSound sound; ///< For a touch
 @end
 
 /// Dashes that run around a rounded rectangle, a little unsteady as if drawn by hand

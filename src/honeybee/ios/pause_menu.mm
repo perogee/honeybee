@@ -453,6 +453,7 @@ unsigned NextQuickSlot(const std::vector<SavedState>& states) {
                                        tapped:^{
                                          [weak_self tapExit];
                                        }];
+    _exit.sound = SoundBack;
     _exit.translatesAutoresizingMaskIntoConstraints = YES;
     [self addSubview:_exit];
     return self;

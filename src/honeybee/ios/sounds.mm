@@ -36,9 +36,19 @@ NSString* FileOf(MenuSound sound) {
     case SoundSelect:
         return @"bloop4";
     case SoundBack:
+        return @"back";
+    case SoundSwitch:
         return @"bloop2";
     case SoundDial:
         return @"dial";
+    case SoundPencil1:
+        return @"pencil1";
+    case SoundPencil2:
+        return @"pencil2";
+    case SoundPencil3:
+        return @"pencil3";
+    case SoundPencil4:
+        return @"pencil4";
     }
     return nil;
 }
@@ -54,8 +64,7 @@ void UseMenuAudio() {
 }
 
 void PlayMusic() {
-    if (!g_music_wanted || !MenuMusicOn() ||
-        AVAudioSession.sharedInstance.secondaryAudioShouldBeSilencedHint) {
+    if (!g_music_wanted || !MenuMusicOn()) {
         return;
     }
     if (!g_music) {
@@ -97,7 +106,9 @@ void PlaySound(MenuSound sound) {
     if (!MenuSoundsOn()) {
         return;
     }
-    if (sound == SoundDial) {
+    if (sound >= SoundPencil1) {
+        // Drawn by itself, so there's nothing to feel.
+    } else if (sound == SoundDial) {
         static UISelectionFeedbackGenerator* const step =
             [[UISelectionFeedbackGenerator alloc] init];
         [step selectionChanged];

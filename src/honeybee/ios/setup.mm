@@ -23,6 +23,7 @@ constexpr CGFloat PageWidth = 1320, PageHeight = 2868;
 struct Place {
     UIView* view;
     CGFloat x, y, width, height;
+    CGFloat anchor; ///< Moves with the screen's height; `y` keeps its distance to it
 };
 
 /// How a page comes
@@ -37,6 +38,9 @@ bool SetupDone() {
 /// One page of the setup. What's on it keeps its place in the design, for screens of any height.
 @interface SetupPage : UIView
 - (instancetype)initWithHoneycomb:(bool)honeycomb;
+/// What's added next keeps its distance to this height in the design, however high the screen is,
+/// for things that belong together. 0 ends that.
+@property(nonatomic) CGFloat anchor;
 /// The middle and size are in the design's pixels. A height of 0 fits the text.
 - (void)add:(UIView*)view x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width height:(CGFloat)height;
 @end
@@ -67,7 +71,7 @@ bool SetupDone() {
 - (void)add:(UIView*)view x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width height:(CGFloat)height {
     view.translatesAutoresizingMaskIntoConstraints = YES;
     [self addSubview:view];
-    _places.push_back({view, x, y, width, height});
+    _places.push_back({view, x, y, width, height, _anchor == 0 ? y : _anchor});
     [self setNeedsLayout];
 }
 
@@ -86,7 +90,8 @@ bool SetupDone() {
         }
         place.view.bounds = CGRectMake(0, 0, fitting.width, fitting.height);
         place.view.center = CGPointMake(size.width / 2 + (place.x - PageWidth / 2) * scale,
-                                        size.height * place.y / PageHeight);
+                                        size.height * place.anchor / PageHeight +
+                                            (place.y - place.anchor) * scale);
     }
 }
 
@@ -101,6 +106,11 @@ bool SetupDone() {
 @end
 
 @implementation SetupNavigation
+- (UIViewController*)popViewControllerAnimated:(BOOL)animated {
+    PlaySound(SoundBack);
+    return [super popViewControllerAnimated:animated];
+}
+
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     return UIInterfaceOrientationMaskPortrait;
 }
@@ -163,6 +173,7 @@ bool SetupDone() {
     [self.view addSubview:page];
     [page layoutIfNeeded];
     if (change == Change::Painted) {
+        PlaySound(SoundPencil2);
         PaintIn(page, 0, 0.7, ^{
           [before removeFromSuperview];
         });
@@ -204,6 +215,7 @@ bool SetupDone() {
 
 - (void)showWelcome {
     SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
+    page.anchor = 1264; // Between the lines
     UIColor* const olive =
         [UIColor colorWithRed:0x65 / 255.0 green:0x68 / 255.0 blue:0x10 / 255.0 alpha:1];
     for (const bool upper : {true, false}) {
@@ -222,9 +234,9 @@ bool SetupDone() {
     UIColor* const orange =
         [UIColor colorWithRed:0xff / 255.0 green:0xc1 / 255.0 blue:0x49 / 255.0 alpha:1];
     const Word words[] = {
-        {@"word_welcome", 408, 955, 422, 121, orange, SoundTap},
-        {@"word_to", 574, 1076, 89, 63, orange, SoundBack},
-        {@"word_honeybee", 80, 978, 1171, 532, CreamColor(), SoundConfirm},
+        {@"word_welcome", 408, 955, 422, 121, orange, SoundPencil3},
+        {@"word_to", 574, 1076, 89, 63, orange, SoundPencil4},
+        {@"word_honeybee", 80, 978, 1171, 532, CreamColor(), SoundPencil1},
     };
     NSMutableArray<UIImageView*>* const views = [NSMutableArray array];
     for (const Word& word : words) {
@@ -245,7 +257,7 @@ bool SetupDone() {
 
     double at = 0.5;
     for (NSUInteger i = 0; i < views.count; ++i) {
-        const double takes = i == 2 ? 0.5 : i == 0 ? 0.32 : 0.18;
+        const double takes = i == 2 ? 0.65 : i == 0 ? 0.42 : 0.26;
         UIImageView* const view = views[i];
         const MenuSound sound = words[i].sound;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(at * NSEC_PER_SEC)),

@@ -173,9 +173,11 @@ UILabel* MakeLabel(NSString* text, CGFloat size, LookWeight weight, UIColor* col
     self.titleLabel.adjustsFontSizeToFitWidth = YES;
     self.titleLabel.minimumScaleFactor = 0.6;
     [self showTitle];
+    _sound = main ? SoundConfirm : SoundTap;
+    __weak LookButton* const weak_self = self;
     void (^const action)(void) = [tapped copy];
     [self addAction:[UIAction actionWithHandler:^(UIAction*) {
-            PlaySound(main ? SoundConfirm : SoundTap);
+            PlaySound(weak_self.sound);
             action();
           }]
         forControlEvents:UIControlEventTouchUpInside];
