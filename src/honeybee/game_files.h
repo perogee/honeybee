@@ -35,6 +35,8 @@ struct GameInfo {
     static constexpr unsigned IconSize = 48;
     std::vector<u8> icon; ///< RGBA, IconSize squared. Empty if there's none.
 };
+/// Whether a file is a game, by its name
+bool IsGameName(const std::string& name);
 /// Nothing if it isn't a game
 std::optional<GameInfo> ReadGameInfo(const std::string& path);
 
@@ -54,11 +56,14 @@ std::optional<FoundFile> LookAtFile(const std::string& path);
 std::vector<FoundFile> FindFiles(const std::string& folder);
 
 using Progress = std::function<void(std::size_t done, std::size_t total)>;
-/**
- * Installs an update or DLC for its game. A game is put in `games_folder`, like other games.
- * Returns why it couldn't, or an empty string. Not while a game runs.
- */
-std::string InstallPackage(const std::string& path, const std::string& games_folder,
+struct InstalledPackage {
+    std::string problem; ///< Why it couldn't be installed, or empty
+    std::string game;    ///< The game's file, if a game came out of it
+    bool known = false;  ///< The game was there already.
+};
+/// Installs an update or DLC for its game. A game is put in `games_folder`, like other games.
+/// Not while a game runs.
+InstalledPackage InstallPackage(const std::string& path, const std::string& games_folder,
                            const Progress& progress);
 
 } // namespace Honeybee

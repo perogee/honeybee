@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 #include <vector>
+#import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include "honeybee/game_files.h"
@@ -25,8 +26,7 @@ NSString* GamesFolder() {
 }
 
 bool IsGame(NSString* name) {
-    return [@[ @"3ds", @"cci", @"cxi", @"3dsx", @"app" ]
-        containsObject:name.pathExtension.lowercaseString];
+    return Honeybee::IsGameName(name.UTF8String);
 }
 
 @implementation ImportResult
@@ -56,9 +56,12 @@ u64 SizeOf(NSString* path) {
     return [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileSize;
 }
 
-NSArray<NSString*>* GamesHere() {
-    NSFileManager* const files = [[NSFileManager alloc] init];
-    return [files contentsOfDirectoryAtPath:GamesFolder() error:nil] ?: @[];
+/// What a game is called while it's copied. It isn't a game yet, by its name.
+NSString* const OnItsWay = @"importing";
+
+NSString* PlaceOnItsWay(NSString* name) {
+    return [[GamesFolder() stringByAppendingPathComponent:name]
+        stringByAppendingPathExtension:OnItsWay];
 }
 
 /// Why it couldn't be copied, or nil
@@ -77,10 +80,13 @@ NSString* CopyGame(const Honeybee::FoundFile& file, bool own_copy, bool& added) 
     if (info->encrypted) {
         return @"It's encrypted. Honeybee needs decrypted games.";
     }
+    NSString* const on_its_way = PlaceOnItsWay(path.lastPathComponent);
+    [files removeItemAtPath:on_its_way error:nil];
     NSError* error = nil;
-    if (!(own_copy && [files moveItemAtPath:path toPath:target error:nil]) &&
-        ![files copyItemAtPath:path toPath:target error:&error]) {
-        [files removeItemAtPath:target error:nil]; // Might be half a game.
+    if ((!(own_copy && [files moveItemAtPath:path toPath:on_its_way error:nil]) &&
+         ![files copyItemAtPath:path toPath:on_its_way error:&error]) ||
+        ![files moveItemAtPath:on_its_way toPath:target error:&error]) {
+        [files removeItemAtPath:on_its_way error:nil]; // Might be half a game.
         return error.localizedDescription ?: @"It couldn't be copied.";
     }
     added = true;
@@ -96,6 +102,24 @@ bool IsOwnCopy(NSString* path) {
 }
 
 } // Anonymous namespace
+
+void DeleteHalfGames() {
+    NSFileManager* const files = NSFileManager.defaultManager;
+    for (NSString* name in [files contentsOfDirectoryAtPath:GamesFolder() error:nil]) {
+        if ([name.pathExtension isEqualToString:OnItsWay]) {
+            [files removeItemAtPath:[GamesFolder() stringByAppendingPathComponent:name]
+                              error:nil];
+        }
+    }
+}
+
+void DeleteSharedCopies(NSArray<NSURL*>* urls) {
+    for (NSURL* url in urls) {
+        if (IsOwnCopy(url.path)) {
+            [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        }
+    }
+}
 
 void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float part),
                  void (^done)(ImportResult* result)) {
@@ -170,7 +194,7 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
           switch (file.kind) {
           case Honeybee::FileKind::Game: {
               // Copying doesn't say how far it is, but the copy grows.
-              NSString* const target = [GamesFolder() stringByAppendingPathComponent:name];
+              NSString* const copy = PlaceOnItsWay(name);
               const dispatch_source_t timer =
                   dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
                                          dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
@@ -178,7 +202,7 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
                                         NSEC_PER_SEC / 20);
               const u64 size = file.size;
               dispatch_source_set_event_handler(timer, ^{
-                tell(name, start + std::min(SizeOf(target), size));
+                tell(name, start + std::min(SizeOf(copy), size));
               });
               dispatch_resume(timer);
               bool added = false;
@@ -194,21 +218,30 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
               break;
           }
           case Honeybee::FileKind::Package: {
-              NSArray<NSString*>* const games_before = GamesHere();
-              const std::string error = Honeybee::InstallPackage(
+              CFTimeInterval told = 0;
+              const auto package = Honeybee::InstallPackage(
                   file.path, GamesFolder().fileSystemRepresentation,
-                  [&](std::size_t bytes, std::size_t) { tell(name, start + bytes); });
-              if (error.empty()) {
-                  result.packages += 1;
-              } else {
-                  problem = @(error.c_str());
-              }
-              NSMutableArray<NSString*>* const new_games = GamesHere().mutableCopy;
-              [new_games removeObjectsInArray:games_before];
-              if (NSString* const game = new_games.firstObject) {
-                  prepare(game);
+                  [&](std::size_t bytes, std::size_t) {
+                      // It says so far more often than anyone could see.
+                      constexpr CFTimeInterval Between = 0.1;
+                      const CFTimeInterval now = CACurrentMediaTime();
+                      if (now - told >= Between) {
+                          told = now;
+                          tell(name, start + bytes);
+                      }
+                  });
+              if (!package.game.empty()) {
+                  result.games += 1;
+                  prepare(@(package.game.c_str()));
               } else {
                   ++*icons;
+                  if (package.known) {
+                      result.known += 1;
+                  } else if (package.problem.empty()) {
+                      result.packages += 1;
+                  } else {
+                      problem = @(package.problem.c_str());
+                  }
               }
               break;
           }
@@ -230,6 +263,7 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
       for (NSURL* url in opened) {
           [url stopAccessingSecurityScopedResource];
       }
+      DeleteSharedCopies(urls);
       if (dispatch_group_wait(preparing, DISPATCH_TIME_NOW) != 0) {
           tell(@"3D icons", total);
           // Not forever: the games are here either way.

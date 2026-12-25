@@ -143,6 +143,11 @@ void SetOnlineAllowed(bool allowed) {
     [NSUserDefaults.standardUserDefaults setBool:allowed forKey:AllowedKey];
 }
 
+NSString* const OnlineFacts =
+    @"Honeybee currently only connects online for the shared honeycomb database. "
+    @"When new online features are added, Honeybee will ask permission once more. We will never "
+    @"collect any data about you.";
+
 void AskAboutOnline(UIViewController* from, void (^then)(bool allowed)) {
     void (^const answered)(bool) = [then copy];
     UIAlertController* const alert =
@@ -152,12 +157,7 @@ void AskAboutOnline(UIViewController* from, void (^then)(bool allowed)) {
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction*) {
                                               UIAlertController* const more = Question(
-                                                  @"Honeybee currently only connects online for "
-                                                  @"the shared honeycomb database. When new online "
-                                                  @"features are added, Honeybee will ask "
-                                                  @"permission once more. We will never collect "
-                                                  @"any data about you.",
-                                                  answered);
+                                                  OnlineFacts, answered);
                                               [weak_from presentViewController:more
                                                                       animated:YES
                                                                     completion:nil];

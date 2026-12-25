@@ -47,6 +47,8 @@ struct MiiBodyPart {
 std::vector<MiiBodyPart> BuildMiiBody(const MiiLook& look, const MiiMotion& motion);
 /// The point the head turns around
 constexpr MiiPoint MiiNeck{0, 4, -4};
+/// Where the middle of the body is, front to back
+constexpr float MiiBodyDepth = -4;
 
 constexpr std::array<float, 3> MiiLegsColor{0x3c / 255.0f, 0x3d / 255.0f, 0x43 / 255.0f};
 

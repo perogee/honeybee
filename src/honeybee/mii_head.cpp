@@ -72,7 +72,7 @@ constexpr float NoseDepth = 3.9033f;
 constexpr float NoseScale = 1.0832f;
 constexpr float NoseScaleStep = 0.1613f;
 
-// The colors before the light falls on them (MiiLight)
+// The colors before the light falls on them
 constexpr std::array<std::array<std::uint8_t, 3>, 8> HairColors{{{30, 26, 24},
                                                                  {64, 32, 16},
                                                                  {92, 24, 10},

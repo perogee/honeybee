@@ -216,6 +216,7 @@ UILabel* MakeLabel(NSString* text, CGFloat size, LookWeight weight, UIColor* col
     }
     [self setAttributedTitle:text forState:UIControlStateNormal];
     self.accessibilityLabel = _text;
+    self.accessibilityValue = _detail;
 }
 
 - (void)layoutSubviews {
@@ -247,6 +248,10 @@ UILabel* MakeLabel(NSString* text, CGFloat size, LookWeight weight, UIColor* col
 
 // Dashed lines -----------------------------------------------------------------------------------
 
+namespace {
+
+/// Three versions of a line through these points, each a little different. Shown in turns, they
+/// look alive. With dashes, every dash is a piece of its own.
 NSArray* UnsteadyPaths(const CGPoint* points, size_t count, bool closed, CGFloat strength,
                        CGFloat dash, CGFloat gap) {
     NSMutableArray* const paths = [NSMutableArray array];
@@ -296,6 +301,7 @@ NSArray* UnsteadyPaths(const CGPoint* points, size_t count, bool closed, CGFloat
     return paths;
 }
 
+/// Shows the paths in turns, forever.
 void ShowInTurns(CAShapeLayer* layer, NSArray* paths) {
     layer.path = (__bridge CGPathRef)paths.firstObject;
     if (UIAccessibilityIsReduceMotionEnabled()) {
@@ -309,6 +315,8 @@ void ShowInTurns(CAShapeLayer* layer, NSArray* paths) {
     turns.removedOnCompletion = NO;
     [layer addAnimation:turns forKey:@"turns"];
 }
+
+} // Anonymous namespace
 
 @implementation DashedRing {
     CGSize _drawn;
@@ -735,6 +743,37 @@ void DressBar(UINavigationBar* bar) {
     bar.compactAppearance = appearance;
     bar.scrollEdgeAppearance = appearance;
     bar.tintColor = AmberColor();
+}
+
+void AskBeforeLeaving(UIViewController* page, bool (^changed)(void)) {
+    __weak UIViewController* const weak_page = page;
+    page.navigationItem.backAction = [UIAction actionWithHandler:^(UIAction*) {
+      UIViewController* const left = weak_page;
+      if (!changed()) {
+          [left.navigationController popViewControllerAnimated:YES];
+          return;
+      }
+      UIAlertController* const alert =
+          [UIAlertController alertControllerWithTitle:nil
+                                              message:@"Leave without saving?"
+                                       preferredStyle:UIAlertControllerStyleAlert];
+      [alert addAction:[UIAlertAction
+                           actionWithTitle:@"Leave"
+                                     style:UIAlertActionStyleDestructive
+                                   handler:^(UIAlertAction*) {
+                                     [weak_page.navigationController
+                                         popViewControllerAnimated:YES];
+                                   }]];
+      [alert addAction:[UIAlertAction actionWithTitle:@"Not Yet"
+                                                style:UIAlertActionStyleCancel
+                                              handler:nil]];
+      [left presentViewController:alert animated:YES completion:nil];
+    }];
+}
+
+void SetSwipesBack(UIViewController* page, bool on) {
+    page.navigationController.interactivePopGestureRecognizer.enabled = on;
+    page.navigationController.interactiveContentPopGestureRecognizer.enabled = on;
 }
 
 // Painting ---------------------------------------------------------------------------------------

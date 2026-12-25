@@ -44,6 +44,15 @@ void Do(NSString* what, NSString* with) {
         NSLog(@"LOOK tap %@: %@", with, control);
         [static_cast<UIControl*>(control)
             sendActionsForControlEvents:UIControlEventTouchUpInside];
+    } else if ([what isEqualToString:@"touch"]) {
+        // The page of the setup or the welcome, anywhere
+        [Find(window, ^bool(UIView* view) {
+          return [view isKindOfClass:NSClassFromString(@"SetupPage")];
+        }) performSelector:NSSelectorFromString(@"tapped")
+                withObject:nil
+                afterDelay:0];
+    } else if ([what isEqualToString:@"leave"]) {
+        [root.topViewController.navigationItem.backAction performWithSender:nil target:nil];
     } else if ([what isEqualToString:@"tile"]) {
         UICollectionView* const tiles =
             static_cast<UICollectionView*>(Find(window, ^bool(UIView* view) {
@@ -85,7 +94,8 @@ void Do(NSString* what, NSString* with) {
         MainScreen* const main = static_cast<MainScreen*>(root.viewControllers.firstObject);
         [main addFiles:@[
             [NSURL fileURLWithPath:[documents stringByAppendingPathComponent:with]]
-        ]];
+        ]
+                 then:nil];
     }
 }
 

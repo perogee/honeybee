@@ -11,7 +11,7 @@
 /// The part of the view that the scene is fit to. It can stick out of it.
 @property(nonatomic) CGRect room;
 /// Shows the scene of the game at `path` as soon as it's read. `done` learns if it has one, unless
-/// another game was asked for in the meantime. Nil shows nothing.
+/// another game was asked for in the meantime.
 - (void)showGame:(NSString*)path done:(void (^)(bool has_scene))done;
 @end
 

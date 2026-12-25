@@ -187,7 +187,9 @@ NSString* NameOfRegion(GameRegion region) {
     const CGFloat scale = DesignScale(screen_width) / 3;
     self = [super initWithFrame:CGRectMake(0, 0, CardWidth * scale, CardHeight * scale)];
     _scale = scale;
-    _mii = Honeybee::GetOwnMii();
+    if (Honeybee::HasOwnMii()) {
+        _mii = Honeybee::GetOwnMii();
+    }
     _region = ChosenRegion();
 
     // The paper, with a colored band at the top
@@ -327,7 +329,7 @@ NSString* NameOfRegion(GameRegion region) {
 
 - (void)showMii {
     const Honeybee::MiiLook saved = Honeybee::GetOwnMii();
-    const bool shown = Honeybee::HasMiiData() && Honeybee::HasOwnMii();
+    const bool shown = Honeybee::HasMiiData() && Honeybee::HasOwnLook();
     _face.hidden = !shown;
     for (UIView* piece in _nobody) {
         piece.hidden = shown;
@@ -378,6 +380,16 @@ NSString* NameOfRegion(GameRegion region) {
 
 - (bool)complete {
     return self.trimmedName.length > 0;
+}
+
+- (bool)edited {
+    Honeybee::MiiLook before;
+    if (Honeybee::HasOwnMii()) {
+        before = Honeybee::GetOwnMii();
+    }
+    return ![self.trimmedName isEqualToString:@(before.name.c_str()) ?: @""] ||
+           _mii.birthday_month != before.birthday_month ||
+           _mii.birthday_day != before.birthday_day || _region != ChosenRegion();
 }
 
 - (void)nameChanged {
@@ -458,8 +470,13 @@ NSString* NameOfRegion(GameRegion region) {
 }
 
 - (void)takeName:(NSString*)name {
-    _name.text = name.length > Honeybee::MaxMiiName ? [name substringToIndex:Honeybee::MaxMiiName]
-                                                    : name;
+    if (name.length > Honeybee::MaxMiiName) {
+        // Not through the middle of a character
+        name = [name substringToIndex:[name rangeOfComposedCharacterSequenceAtIndex:
+                                                Honeybee::MaxMiiName]
+                                          .location];
+    }
+    _name.text = name;
     [self nameChanged];
 }
 
@@ -493,7 +510,11 @@ NSString* NameOfRegion(GameRegion region) {
     if (component == 1) {
         return [NSString stringWithFormat:@"%ld", static_cast<long>(row + 1)];
     }
-    NSDateFormatter* const formatter = [[NSDateFormatter alloc] init];
+    static NSDateFormatter* const formatter = [] {
+        NSDateFormatter* const made = [[NSDateFormatter alloc] init];
+        made.calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+        return made;
+    }();
     return formatter.standaloneMonthSymbols[static_cast<NSUInteger>(row)];
 }
 
@@ -543,6 +564,21 @@ NSString* NameOfRegion(GameRegion region) {
     [self.view addGestureRecognizer:[[UITapGestureRecognizer alloc]
                                         initWithTarget:self
                                                 action:@selector(stopEditing)]];
+    __weak ProfilePage* const weak_self = self;
+    AskBeforeLeaving(self, ^bool {
+      ProfilePage* const page = weak_self;
+      return page && page->_card.edited;
+    });
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    SetSwipesBack(self, false); // It couldn't ask.
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    SetSwipesBack(self, true);
 }
 
 - (void)viewDidLayoutSubviews {

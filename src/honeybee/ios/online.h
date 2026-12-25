@@ -14,6 +14,9 @@ bool OnlineAsked();
 bool OnlineAllowed();
 void SetOnlineAllowed(bool allowed);
 
+/// What Honeybee goes online for, for the player
+extern NSString* const OnlineFacts;
+
 /// The question, with More Info. `then` gets the answer, or isn't called if it was put away.
 void AskAboutOnline(UIViewController* from, void (^then)(bool allowed));
 

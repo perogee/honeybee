@@ -491,7 +491,7 @@ Settings SettingsOf(const Banner& banner, const BannerMaterial& material) {
     settings.switches = {material.lit,           light.edge_of_light, light.edge_of_shine,
                          light.shine_needs_light, light.soft_shine0,   light.soft_shine1,
                          light.bumps_need_height, IsSolid(material)};
-    settings.blend = material.blend_factors;
+    settings.blend = IsSolid(material) ? 0 : material.blend_factors;
     return settings;
 }
 
@@ -818,7 +818,7 @@ bool TakeUnprepared(NSString* name) {
     if ([[saved stringForKey:PreparedByKey] isEqualToString:Preparer()]) {
         prepared = [saved stringArrayForKey:PreparedKey] ?: @[];
     }
-    // A file that's still on its way here is another one once it's whole.
+    // Another file with the same name is another game.
     NSString* const path = [GamesFolder() stringByAppendingPathComponent:name];
     NSFileManager* const files = [[NSFileManager alloc] init];
     const auto size = [files attributesOfItemAtPath:path error:nil].fileSize;
@@ -880,7 +880,7 @@ void StopPreparingBanners() {
 
 @implementation BannerView {
     std::shared_ptr<Scene> _scene;
-    int _asked; // Only the last one counts.
+    std::shared_ptr<std::atomic<int>> _asked; // Only the last one counts.
     id<MTLTexture> _color;
     id<MTLTexture> _depth;
     CADisplayLink* _clock;
@@ -897,6 +897,7 @@ void StopPreparingBanners() {
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
+    _asked = std::make_shared<std::atomic<int>>(0);
     CAMetalLayer* const layer = (CAMetalLayer*)self.layer;
     layer.pixelFormat = ColorFormat;
     layer.opaque = NO;
@@ -922,18 +923,17 @@ void StopPreparingBanners() {
 }
 
 - (void)showGame:(NSString*)path done:(void (^)(bool))done {
-    const int asked = ++_asked;
-    if (!path) {
-        _scene = nullptr;
-        self.alpha = 0;
-        return;
-    }
+    const int asked = ++*_asked;
+    const auto latest = _asked;
     __weak BannerView* const weak_self = self;
     dispatch_async(ReadQueue(), ^{
+      if (*latest != asked) {
+          return;
+      }
       const auto scene = ReadScene(path);
       dispatch_async(dispatch_get_main_queue(), ^{
         BannerView* const view = weak_self;
-        if (!view || view->_asked != asked) {
+        if (!view || *latest != asked) {
             return;
         }
         view->_scene = scene;

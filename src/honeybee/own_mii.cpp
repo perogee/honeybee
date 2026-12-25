@@ -86,7 +86,11 @@ MiiLook ToLook(const Mii::MiiData& data) {
 void SetName(Mii::Nickname& field, const std::string& text) {
     field.fill(0);
     const std::u16string name = Common::UTF8ToUTF16(text);
-    std::copy_n(name.begin(), std::min(name.size(), field.size()), field.begin());
+    std::size_t size = std::min(name.size(), field.size());
+    if (size < name.size() && size > 0 && (name[size - 1] & 0xFC00) == 0xD800) {
+        --size; // Half of a pair would be no character.
+    }
+    std::copy_n(name.begin(), size, field.begin());
 }
 
 Mii::MiiData ToData(const MiiLook& mii, Mii::MiiData data) {
@@ -274,31 +278,6 @@ const std::vector<MiiSetting>& GetMiiSettings() {
     return settings;
 }
 
-const char* NameOf(MiiPart part) {
-    switch (part) {
-    case MiiPart::Body:
-        return "Body";
-    case MiiPart::Face:
-        return "Face";
-    case MiiPart::Hair:
-        return "Hair";
-    case MiiPart::Eyes:
-        return "Eyes";
-    case MiiPart::Eyebrows:
-        return "Brows";
-    case MiiPart::Nose:
-        return "Nose";
-    case MiiPart::Mouth:
-        return "Mouth";
-    case MiiPart::Beard:
-        return "Beard";
-    case MiiPart::Glasses:
-        return "Glasses";
-    default:
-        return "Mole";
-    }
-}
-
 MiiLook GetOwnMii() {
     return ToLook(Mii::GetOwnMii());
 }
@@ -307,8 +286,26 @@ bool HasOwnMii() {
     return Mii::LoadOwnMii().has_value();
 }
 
+bool HasOwnLook() {
+    const auto saved = Mii::LoadOwnMii();
+    if (!saved) {
+        return false;
+    }
+    const MiiLook own = ToLook(*saved);
+    const MiiLook stand_in = ToLook(Mii::MakeStandInMii());
+    return std::ranges::any_of(GetMiiSettings(), [&](const MiiSetting& setting) {
+        return own.*(setting.value) != stand_in.*(setting.value);
+    });
+}
+
 MiiLook RandomMii() {
     MiiLook mii = GetOwnMii();
+    if (!HasOwnMii()) {
+        // Those are the stand-in's.
+        mii.name.clear();
+        mii.birthday_month = 0;
+        mii.birthday_day = 0;
+    }
     std::mt19937 random{std::random_device{}()};
     const auto any = [&](int MiiLook::* value) {
         for (const MiiSetting& setting : GetMiiSettings()) {
@@ -361,6 +358,9 @@ std::string ImportMiiData(const std::string& path) {
     }
     if (data.size() < MinMiiDataSize) {
         return "That's a stand-in without the real Mii parts.";
+    }
+    if (!MiiParts::IsWhole(data)) {
+        return "The Mii data is damaged.";
     }
     const std::string target = Mii::GetImportedMiiPartsPath();
     FileUtil::CreateFullPath(target);

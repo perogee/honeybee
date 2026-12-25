@@ -131,13 +131,11 @@ NSString* DownloadsText(NSInteger downloads) {
     UITableViewCell* const cell =
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.text = shared.name;
-    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     NSString* const downloads = DownloadsText(shared.downloads);
     cell.detailTextLabel.text =
         shared.summary.length > 0 ? [NSString stringWithFormat:@"%@\n%@", downloads, shared.summary]
                                   : downloads;
     cell.detailTextLabel.numberOfLines = 0;
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     if ([_loading isEqualToString:shared.identifier]) {
         UIActivityIndicatorView* const spinner = [[UIActivityIndicatorView alloc]
             initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];

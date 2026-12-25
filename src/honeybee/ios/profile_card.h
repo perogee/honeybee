@@ -25,6 +25,8 @@ NSString* NameOfRegion(Honeybee::GameRegion region);
 @property(nonatomic, copy) void (^changed)(void);
 /// Whether there's a name
 @property(nonatomic, readonly) bool complete;
+/// Whether something on it isn't saved
+@property(nonatomic, readonly) bool edited;
 /// Shows the Mii as it's saved.
 - (void)showMii;
 /// Returns whether it could be saved. If not, `page` tells about it.

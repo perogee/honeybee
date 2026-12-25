@@ -961,7 +961,7 @@ void SetScreens(const Screens& screens) {
     g_pause_changed.notify_all();
 }
 
-std::vector<SavedState> ListStates(u64 game) {
+std::vector<SavedState> ListStates(u64 game, bool with_pictures) {
     std::vector<SavedState> states;
     for (unsigned slot = 1; slot <= StateSlots; ++slot) {
         const std::string path = StatePath(game, slot);
@@ -975,8 +975,10 @@ std::vector<SavedState> ListStates(u64 game) {
             state.saved_at = info.value("saved at", s64{});
             state.play_seconds = info.value("play seconds", u64{});
         }
-        std::ifstream picture{path + ".png", std::ios::binary};
-        state.picture.assign(std::istreambuf_iterator<char>{picture}, {});
+        if (with_pictures) {
+            std::ifstream picture{path + ".png", std::ios::binary};
+            state.picture.assign(std::istreambuf_iterator<char>{picture}, {});
+        }
         states.push_back(std::move(state));
     }
     return states;

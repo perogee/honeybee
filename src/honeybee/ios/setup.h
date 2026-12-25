@@ -11,13 +11,13 @@ bool SetupDone();
 
 /**
  * The first setup: a welcome, importing, the player's Mii and profile, and the question about
- * online features. It covers the screen, and `done` runs once, at its end.
+ * online features. It covers the screen, and closes itself at its end.
  */
-UIViewController* MakeSetup(void (^done)(void));
+UIViewController* MakeSetup();
 
 /// Only its welcome, for every later start. `menu` is painted over it then, and has to be there
 /// already.
 void WelcomeTo(UIView* menu, void (^done)(void));
 
 /// Only its last page, for when there are new online features to ask about
-UIViewController* MakeOnlineQuestion(void (^done)(void));
+UIViewController* MakeOnlineQuestion();

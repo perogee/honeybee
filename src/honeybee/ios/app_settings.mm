@@ -3,8 +3,10 @@
 // Refer to the license.txt file included.
 
 #import "honeybee/ios/app_settings.h"
-#import "honeybee/ios/import_view.h"
+#import "honeybee/ios/importer.h"
+#import "honeybee/ios/main_screen.h"
 #import "honeybee/ios/mii_maker.h"
+#import "honeybee/ios/mii_view.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/profile_card.h"
 #import "honeybee/ios/sounds.h"
@@ -41,13 +43,12 @@
     PlaySound(SoundTap);
     __weak AppSettings* const weak_self = self;
     ChooseFiles(self, false, ^(NSArray<NSURL*>* urls) {
-      ImportShownIn(nil, urls, ^(ImportResult* result) {
-        PlaySound(result.miiData ? SoundConfirm : SoundBack);
-        [weak_self rebuild];
-        if (AppSettings* const settings = weak_self) {
-            TellProblems(settings, result);
-        }
-      });
+      MainScreen* const main =
+          static_cast<MainScreen*>(weak_self.navigationController.viewControllers.firstObject);
+      [main addFiles:urls
+                then:^{
+                  [weak_self rebuild];
+                }];
     });
 }
 
@@ -65,13 +66,14 @@
             }];
     // The Mii maker draws with the Mii data.
     if (Honeybee::HasMiiData()) {
+        PrepareMiis();
         UITableViewCell* const mii = [self cellWithText:@"Mii Editor" detail:nil];
         mii.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         [self addRowTo:player
                   cell:mii
                 tapped:^{
                   AppSettings* const settings = weak_self;
-                  [settings open:[[MiiMaker alloc] initWithMii:Honeybee::HasOwnMii()
+                  [settings open:[[MiiMaker alloc] initWithMii:Honeybee::HasOwnLook()
                                                                        ? Honeybee::GetOwnMii()
                                                                        : Honeybee::RandomMii()
                                                      afterPage:false
@@ -99,11 +101,7 @@
                 SetMenuSoundsOn(on);
               }];
 
-    RowsSection* const online = [self
-        addSection:nil
-            footer:@"Honeybee currently only connects online for the shared honeycomb database. "
-                   @"When new online features are added, Honeybee will ask permission once "
-                   @"more. We will never collect any data about you."];
+    RowsSection* const online = [self addSection:nil footer:OnlineFacts];
     [self addSwitchTo:online
                  text:@"Online Features"
                    on:OnlineAllowed()

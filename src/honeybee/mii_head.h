@@ -39,19 +39,6 @@ struct MiiHead {
     int face = -1; ///< The image with the eyes, brows and mouth, which MakeMiiFace makes
 };
 
-/// Mii Maker's light, the same for every part: with n the way the surface faces (z towards the
-/// viewer) and h halfway between `from` and the viewer, what shows is
-/// color * (ambient + diffuse * n.from) + glow + soft * n.from + shine * n.h ^ shine_power
-struct MiiLight {
-    static constexpr std::array<float, 3> from{-0.527f, 0.459f, 0.715f};
-    static constexpr float ambient = 0.9286f;
-    static constexpr float diffuse = 0.0816f;
-    static constexpr float glow = 0.0051f;
-    static constexpr float soft = 0.0042f;
-    static constexpr float shine = 0.3176f;
-    static constexpr float shine_power = 9.54f;
-};
-
 /// What the face does
 enum class MiiFace { Own, Blinking, Thinking, Happy, Count };
 

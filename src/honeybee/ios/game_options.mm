@@ -180,9 +180,11 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
         cell.textLabel.text = texts[indexPath.row];
         const bool own = !IsDefaultHoneycomb(_honeycombId);
         const bool possible = indexPath.row <= ImportRow || own;
-        cell.textLabel.textColor = !possible                    ? UIColor.secondaryLabelColor
-                                   : indexPath.row == DeleteRow ? UIColor.systemRedColor
-                                                                : self.view.tintColor;
+        if (!possible) {
+            cell.textLabel.textColor = UIColor.secondaryLabelColor;
+        } else if (indexPath.row == DeleteRow) {
+            cell.textLabel.textColor = UIColor.systemRedColor;
+        }
         cell.selectionStyle =
             possible ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
         return cell;
@@ -192,7 +194,9 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
                                                        reuseIdentifier:nil];
         cell.textLabel.text = @"Send Log";
         const bool possible = HasGameLogs(_game);
-        cell.textLabel.textColor = possible ? self.view.tintColor : UIColor.secondaryLabelColor;
+        if (!possible) {
+            cell.textLabel.textColor = UIColor.secondaryLabelColor;
+        }
         cell.selectionStyle =
             possible ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
         return cell;
@@ -209,8 +213,6 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
                                                        reuseIdentifier:nil];
         cell.textLabel.text = @"Resolution";
         cell.detailTextLabel.text = NameOfResolution(ResolutionOf(_game));
-        cell.detailTextLabel.textColor =
-            _picking ? self.view.tintColor : UIColor.secondaryLabelColor;
         return cell;
     }
     UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault

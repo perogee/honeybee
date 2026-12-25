@@ -6,7 +6,7 @@
 
 #import <Foundation/Foundation.h>
 
-// The sounds and the music of the menus. The silent switch turns them off.
+// The sounds and the music of the menus. Outside of games, the silent switch turns them off.
 
 typedef NS_ENUM(NSInteger, MenuSound) {
     SoundTap,     ///< A button
@@ -23,7 +23,10 @@ typedef NS_ENUM(NSInteger, MenuSound) {
 
 void PlaySound(MenuSound sound);
 
-/// Plays the music until it's stopped, unless it's turned off.
+/// Lets the sound of other apps go on. Not while a game plays, which has the sound for itself.
+void UseMenuAudio();
+
+/// Plays the music until it's stopped, unless it's turned off or another app plays something.
 void StartMenuMusic();
 void StopMenuMusic();
 

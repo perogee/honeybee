@@ -69,8 +69,34 @@ void ImportShownIn(ImportView* view, NSArray<NSURL*>* urls, void (^done)(ImportR
         });
 }
 
-void TellProblems(UIViewController* from, ImportResult* result) {
+void Tell(UIViewController* from, NSString* title, NSString* text, void (^then)(void)) {
+    UIViewController* const there = from.presentedViewController;
+    if (there.beingDismissed || [there isKindOfClass:UIDocumentPickerViewController.class]) {
+        constexpr int64_t Moment = NSEC_PER_SEC / 10;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, Moment), dispatch_get_main_queue(), ^{
+          Tell(from, title, text, then);
+        });
+        return;
+    }
+    UIAlertController* const alert =
+        [UIAlertController alertControllerWithTitle:title
+                                            message:text
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction*) {
+                                              if (then) {
+                                                  then();
+                                              }
+                                            }]];
+    [from presentViewController:alert animated:YES completion:nil];
+}
+
+void TellProblems(UIViewController* from, ImportResult* result, void (^then)(void)) {
     if (result.problems.count == 0) {
+        if (then) {
+            then();
+        }
         return;
     }
     constexpr NSUInteger Most = 8; // More wouldn't fit on the screen.
@@ -81,12 +107,5 @@ void TellProblems(UIViewController* from, ImportResult* result) {
             arrayByAddingObject:[NSString stringWithFormat:@"And %lu more",
                                                            static_cast<unsigned long>(rest)]];
     }
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:@"Not everything was imported"
-                                            message:[shown componentsJoinedByString:@"\n\n"]
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                              style:UIAlertActionStyleDefault
-                                            handler:nil]];
-    [from presentViewController:alert animated:YES completion:nil];
+    Tell(from, @"Not everything was imported", [shown componentsJoinedByString:@"\n\n"], then);
 }

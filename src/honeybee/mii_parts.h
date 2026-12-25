@@ -74,7 +74,8 @@ struct FaceLinePlaces {
 bool Load();
 /// Lets go of it, for a new file
 void Forget();
-bool IsLoaded();
+/// Whether the file has everything that its tables say. Part of it can't be used.
+bool IsWhole(const std::vector<std::uint8_t>& file);
 
 std::optional<Shape> GetShape(ShapeKind kind, int index);
 std::optional<Picture> GetPicture(PictureKind kind, int index);

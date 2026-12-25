@@ -11,6 +11,11 @@ NSString* GamesFolder();
 /// Whether a file in there is a game, by its name
 bool IsGame(NSString* name);
 
+/// Deletes what's left of copies that were cut off. Not during an import.
+void DeleteHalfGames();
+/// Deletes the copies that other apps handed over; files elsewhere stay.
+void DeleteSharedCopies(NSArray<NSURL*>* urls);
+
 /// What came out of importing
 @interface ImportResult : NSObject
 @property(nonatomic) NSUInteger games;
@@ -24,7 +29,7 @@ bool IsGame(NSString* name);
 
 /**
  * Takes games, updates, DLC and Mii data from files and whole folders. Nothing changes where they
- * are.
+ * are, except that copies that other apps handed over are deleted.
  * @param progress Gets the file it's at, and how much of everything is done, from 0 to 1
  */
 void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float part),

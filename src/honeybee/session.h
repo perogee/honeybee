@@ -173,7 +173,7 @@ void SetPaused(bool paused);
 void SetScreens(const Screens& screens);
 
 /// The save states of a game, by slot
-std::vector<SavedState> ListStates(u64 game);
+std::vector<SavedState> ListStates(u64 game, bool with_pictures = true);
 
 void DeleteState(u64 game, unsigned slot);
 

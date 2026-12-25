@@ -5,6 +5,7 @@
 #import <UIKit/UIKit.h>
 #import "honeybee/ios/diagnostics.h"
 #import "honeybee/ios/game_view_controller.h"
+#import "honeybee/ios/importer.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/main_screen.h"
 #import "honeybee/ios/sounds.h"
@@ -54,6 +55,8 @@ void StartLookDriver();
     Honeybee::Initialize([folder stringByAppendingString:@"/"].fileSystemRepresentation);
 
     Honeybee::Log(DescribeApp().UTF8String);
+    DeleteHalfGames();
+    UseMenuAudio();
 
     return YES;
 }
@@ -85,17 +88,16 @@ void StartLookDriver();
 
 // "Share" or "Open in" from another app.
 - (void)scene:(UIScene*)scene openURLContexts:(NSSet<UIOpenURLContext*>*)contexts {
-    if (_main.presentedViewController) {
-        return;
-    }
     NSMutableArray<NSURL*>* files = [NSMutableArray array];
     for (UIOpenURLContext* context in contexts) {
         if (context.URL.fileURL) {
             [files addObject:context.URL];
         }
     }
-    if (files.count) {
-        [_main addFiles:files];
+    if (_main.presentedViewController) {
+        DeleteSharedCopies(files); // A game or the setup is there.
+    } else if (files.count) {
+        [_main addFiles:files then:nil];
     }
 }
 

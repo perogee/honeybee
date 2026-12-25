@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <map>
 #include <string_view>
 #include "core/loader/loader.h"
 #include "honeybee/banner.h"
@@ -25,6 +24,9 @@ constexpr u32 MostCorners = 65536;
 constexpr std::size_t MostMeshes = 256;
 constexpr std::size_t MostAttributes = 16;
 constexpr std::size_t MostKeys = 65536;
+constexpr std::size_t MostLightCurves = 1024;
+constexpr std::size_t MostLetters = 256;
+constexpr std::size_t MostWork = 128 * 1024 * 1024; ///< About as many bytes of results
 
 // Reading -----------------------------------------------------------------------------------------
 
@@ -56,6 +58,12 @@ public:
         }
         return values;
     }
+    /// Takes from what a scene may cost in all, since its lists can name the same thing again and
+    /// again. False once that's used up.
+    bool Spend(std::size_t work) const {
+        left = work <= left ? left - work : 0;
+        return left > 0;
+    }
     /// Offsets count from where they are. 0 is nothing.
     std::size_t Follow(std::size_t at) const {
         const s32 offset = Get<s32>(at);
@@ -63,7 +71,7 @@ public:
     }
     std::string Text(std::size_t at) const {
         std::string text;
-        while (at != 0 && at < data.size() && data[at] != 0) {
+        while (at != 0 && at < data.size() && data[at] != 0 && text.size() < MostLetters) {
             text.push_back(static_cast<char>(data[at++]));
         }
         return text;
@@ -73,7 +81,7 @@ public:
         std::vector<std::size_t> items;
         const u32 count = Word(at);
         const std::size_t first = Follow(at + 4);
-        if (first != 0 && count <= MostEntries) {
+        if (first != 0 && count <= MostEntries && Spend(count * sizeof(items[0]))) {
             for (u32 i = 0; i < count; ++i) {
                 items.push_back(Follow(first + 4 * i));
             }
@@ -89,7 +97,8 @@ public:
         std::vector<Named> items;
         const u32 count = Word(at);
         const std::size_t start = Follow(at + 4);
-        if (start != 0 && count <= MostEntries && Is(start, "DICT")) {
+        if (start != 0 && count <= MostEntries && Is(start, "DICT") &&
+            Spend(count * (sizeof(Named) + MostLetters))) {
             for (u32 i = 0; i < count; ++i) {
                 const std::size_t entry = start + 0x1C + 0x10 * i;
                 items.push_back({Text(Follow(entry + 8)), Follow(entry + 12)});
@@ -111,6 +120,7 @@ public:
 
 private:
     const std::vector<u8>& data;
+    mutable std::size_t left = MostWork;
 };
 
 /// Undoes the compression of a banner's scenes; empty if something's wrong with it.
@@ -186,7 +196,11 @@ std::optional<BannerTexture> ReadTexture(const Reader& in, std::size_t at,
     info.SetDefaultStride();
     BannerTexture texture{name, static_cast<int>(info.width), static_cast<int>(info.height),
                           type == Image ? 1 : 6, {}};
-    texture.rgba.reserve(std::size_t{4} * info.width * info.height * texture.sides);
+    const std::size_t size = std::size_t{4} * info.width * info.height * texture.sides;
+    if (!in.Spend(size)) {
+        return std::nullopt;
+    }
+    texture.rgba.reserve(size);
     for (int side = 0; side < texture.sides; ++side) {
         const std::size_t pixels = type == Image ? at + 0x3C : in.Follow(at + 0x38 + 4 * side);
         const std::size_t start = in.Follow(pixels + 0x0C);
@@ -419,6 +433,9 @@ void ReadShape(const Reader& in, std::size_t at, BannerMesh& mesh) {
     }
     const Vec3 offset = in.Floats<3>(at + 0x20);
     const Corners corners = ReadAttributes(in, at + 0x38);
+    if (!in.Spend(corners.count * sizeof(BannerCorner))) {
+        return;
+    }
     mesh.corners.resize(corners.count);
     enum { Position, Normal, Tangent, Color, Uv0, Uv1, Uv2, Bones, Weights };
     bool has_bones = false;
@@ -489,6 +506,9 @@ void ReadShape(const Reader& in, std::size_t at, BannerMesh& mesh) {
                 const u32 bytes =
                     static_cast<u32>(std::min<std::size_t>(in.Word(run + 8), in.Left(start)));
                 const u32 count = bytes / (wide ? 2 : 1);
+                if (!in.Spend(count)) {
+                    return;
+                }
                 const auto index = [&](u32 i) -> u32 {
                     return wide ? in.Get<u16>(start + 2 * i) : in.Get<u8>(start + i);
                 };
@@ -605,6 +625,9 @@ BannerCurve ReadCurve(const Reader& in, std::size_t at) {
         const std::size_t keys = place + 0x14;
         const u32 count = static_cast<u32>(
             std::min<std::size_t>(in.Word(place + 0xC), in.Left(keys) / sizeof(u32)));
+        if (!in.Spend(count * sizeof(BannerCurve::Key))) {
+            return curve;
+        }
         const float scale = in.Float(keys);
         const float offset = in.Float(keys + 4);
         for (u32 i = 0; i < count; ++i) {
@@ -703,6 +726,9 @@ void ReadBakedBone(const Reader& in, std::size_t element, BannerBone& bone) {
         const auto most = static_cast<float>(in.Left(list) / 0x10);
         const u32 frames =
             constant ? 1 : static_cast<u32>(std::clamp(length, 1.0f, std::max(most, 1.0f)));
+        if (!in.Spend(frames * sizeof(Vec3))) {
+            return;
+        }
         std::vector<Vec3> values;
         for (u32 frame = 0; frame < frames; ++frame) {
             if (turns) {
@@ -851,6 +877,9 @@ void ReadTextures(const Reader& in, std::vector<BannerTexture>& textures) {
 void ReadLightCurves(const Reader& in, std::vector<BannerLightCurve>& curves) {
     for (const auto& [set, list] : in.Dictionary(ListAt(LightCurves))) {
         for (const auto& [name, place] : in.Dictionary(list + 0x18)) {
+            if (curves.size() >= MostLightCurves) {
+                return;
+            }
             BannerLightCurve curve{set + "/" + name, in.Word(place + 8) != 0, {}};
             const u32 words = std::min(in.Word(place + 0xC) / 4, MostEntries);
             const std::size_t commands = in.Follow(place + 0x10);
@@ -1211,6 +1240,10 @@ std::vector<BannerLight> BannerLightsAt(const Banner& banner, const BannerView& 
             lights.push_back(light);
         }
     }
+    // The edges of things follow the last light, which has to come from somewhere for that.
+    std::ranges::stable_partition(lights, [](const BannerLight& light) {
+        return light.kind != BannerLight::Kind::FarAway && light.kind != BannerLight::Kind::Near;
+    });
     return lights;
 }
 

@@ -8,6 +8,7 @@
 #import "honeybee/ios/import_view.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/mii_maker.h"
+#import "honeybee/ios/mii_view.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/profile_card.h"
 #import "honeybee/ios/setup.h"
@@ -181,7 +182,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 } // Anonymous namespace
 
 @interface SetupController : UIViewController
-- (instancetype)initOnlyAsking:(bool)only_asking done:(void (^)(void))done;
+- (instancetype)initOnlyAsking:(bool)only_asking;
 @end
 
 /// Only upright, also with the Mii maker in it
@@ -200,7 +201,6 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 @end
 
 @implementation SetupController {
-    void (^_done)(void);
     bool _only_asking;
     SetupPage* _page;
     bool _welcomed;
@@ -208,9 +208,8 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     LookButton* _saveCard;
 }
 
-- (instancetype)initOnlyAsking:(bool)only_asking done:(void (^)(void))done {
+- (instancetype)initOnlyAsking:(bool)only_asking {
     self = [super initWithNibName:nil bundle:nil];
-    _done = [done copy];
     _only_asking = only_asking;
     return self;
 }
@@ -377,7 +376,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     [_page setNeedsLayout];
     if (!useful) {
         again();
-        TellProblems(self, result);
+        TellProblems(self, result, nil);
         return;
     }
     __weak SetupController* const weak_self = self;
@@ -395,7 +394,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
                                                               size:26
                                                             tapped:go_on];
         [_page add:next x:PageWidth / 2 y:1423 width:782 height:186];
-        TellProblems(self, result);
+        TellProblems(self, result, nil);
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(1.6 * NSEC_PER_SEC)),
@@ -405,6 +404,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 // The Mii -----------------------------------------------------------------------------------------
 
 - (void)showMiiPrompt {
+    PrepareMiis();
     SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
     [page add:MakeLabel(@"Let’s Make a Mii!", 42, LookRegular, CreamColor())
              x:PageWidth / 2
@@ -438,8 +438,8 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 - (void)openMiiMaker {
     __weak SetupController* const weak_self = self;
     MiiMaker* const maker =
-        [[MiiMaker alloc] initWithMii:Honeybee::HasOwnMii() ? Honeybee::GetOwnMii()
-                                                            : Honeybee::RandomMii()
+        [[MiiMaker alloc] initWithMii:Honeybee::HasOwnLook() ? Honeybee::GetOwnMii()
+                                                             : Honeybee::RandomMii()
                             afterPage:true
                                  done:^{
                                    SetupController* const setup = weak_self;
@@ -546,10 +546,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
                  main:false
                  size:19
                tapped:^{
-                 weak_text.text = @"Honeybee currently only connects online for the shared "
-                                  @"honeycomb database. When new online features are added, "
-                                  @"Honeybee will ask permission once more. We will never collect "
-                                  @"any data about you.";
+                 weak_text.text = OnlineFacts;
                  weak_more.hidden = YES;
                  [weak_page setNeedsLayout];
                }];
@@ -561,9 +558,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 - (void)finish {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:DoneKey];
     self.view.userInteractionEnabled = NO;
-    void (^const done)(void) = _done;
-    _done = nil;
-    [self.presentingViewController dismissViewControllerAnimated:YES completion:done];
+    [self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
 }
 
 @end
@@ -580,8 +575,8 @@ UIViewController* Wrap(SetupController* setup) {
 
 } // Anonymous namespace
 
-UIViewController* MakeSetup(void (^done)(void)) {
-    return Wrap([[SetupController alloc] initOnlyAsking:false done:done]);
+UIViewController* MakeSetup() {
+    return Wrap([[SetupController alloc] initOnlyAsking:false]);
 }
 
 void WelcomeTo(UIView* menu, void (^done)(void)) {
@@ -604,6 +599,6 @@ void WelcomeTo(UIView* menu, void (^done)(void)) {
     UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, page);
 }
 
-UIViewController* MakeOnlineQuestion(void (^done)(void)) {
-    return Wrap([[SetupController alloc] initOnlyAsking:true done:done]);
+UIViewController* MakeOnlineQuestion() {
+    return Wrap([[SetupController alloc] initOnlyAsking:true]);
 }

@@ -13,8 +13,7 @@ namespace {
 
 constexpr float Pi = std::numbers::pi_v<float>;
 constexpr int Sides = 24;
-constexpr float BodyDepth = -4; ///< Where the middle of the body is, front to back
-constexpr MiiPoint Shoulder{11.5f, -9, BodyDepth};
+constexpr MiiPoint Shoulder{11.5f, -9, MiiBodyDepth};
 constexpr float ArmRadius = 4;
 constexpr float HandRadius = 5.8f;
 constexpr float HemHeight = -44.5f;
@@ -194,7 +193,7 @@ std::vector<MiiBodyPart> BuildMiiBody(const MiiLook& look, const MiiMotion& moti
         const float across = (width + extra * flare) * wide * chest;
         // The top stays in the head's neck, whatever the height.
         const float height = (y > 0 ? y : y * tall) + motion.rise * (1 - y / HemHeight);
-        return Ring{{0, height, BodyDepth}, across, across * 0.78f};
+        return Ring{{0, height, MiiBodyDepth}, across, across * 0.78f};
     };
     AddUpright(shirt, {ring(5, 0, 0), ring(5, 8, 0), ring(1, 8.6f, 0), ring(-1.5f, 10.4f, 0),
                        ring(-5, 12.6f, 0), ring(-10, 13.4f, 0), ring(-21, 13.4f, 0),
@@ -219,11 +218,13 @@ std::vector<MiiBodyPart> BuildMiiBody(const MiiLook& look, const MiiMotion& moti
     for (const float to_side : {-1.0f, 1.0f}) {
         const float x = to_side * LegsX * (0.35f + 0.65f * wide);
         const float thick = 0.4f + 0.6f * wide;
-        AddUpright(legs, {{{x, -36 * tall, BodyDepth}, 5.5f * thick, 5.5f * thick},
-                          {{x, HemHeight * tall, BodyDepth}, 5.4f * thick, 5.4f * thick},
-                          {{x, AnkleHeight * tall, BodyDepth}, 4.6f * thick, 4.6f * thick},
-                          {{x, (AnkleHeight - 3) * tall, BodyDepth}, 4.6f * thick, 4.6f * thick}});
-        AddBall(legs, {x + to_side * 0.2f, AnkleHeight * tall - 3.2f, BodyDepth + 3},
+        AddUpright(legs, {{{x, -36 * tall, MiiBodyDepth}, 5.5f * thick, 5.5f * thick},
+                          {{x, HemHeight * tall, MiiBodyDepth}, 5.4f * thick, 5.4f * thick},
+                          {{x, AnkleHeight * tall, MiiBodyDepth}, 4.6f * thick, 4.6f * thick},
+                          {{x, (AnkleHeight - 3) * tall, MiiBodyDepth},
+                           4.6f * thick,
+                           4.6f * thick}});
+        AddBall(legs, {x + to_side * 0.2f, AnkleHeight * tall - 3.2f, MiiBodyDepth + 3},
                 {5.4f * thick, 4.9f, 8.4f});
     }
     parts.push_back(std::move(legs));

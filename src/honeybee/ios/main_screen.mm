@@ -122,7 +122,7 @@ unsigned LatestSlot(u64 game) {
     if (game == 0) {
         return 0;
     }
-    const std::vector<Honeybee::SavedState> states = Honeybee::ListStates(game);
+    const std::vector<Honeybee::SavedState> states = Honeybee::ListStates(game, false);
     const auto latest = std::ranges::max_element(states, {}, &Honeybee::SavedState::saved_at);
     return latest == states.end() ? 0 : latest->slot;
 }
@@ -467,6 +467,8 @@ unsigned LatestSlot(u64 game) {
 @implementation MainScreen {
     NSArray<GameEntry*>* _games;
     NSMutableDictionary<NSString*, GameEntry*>* _read; ///< By file, size and date
+    bool _reading;
+    bool _changed; ///< There may be other games since the reading began.
     NSString* _chosen;                                 ///< The file of the chosen game
     bool _importing;
 
@@ -571,10 +573,7 @@ unsigned LatestSlot(u64 game) {
     _gear = [UIButton buttonWithType:UIButtonTypeCustom];
     [_gear setImage:LookImage(@"gear") forState:UIControlStateNormal];
     _gear.tintColor = CreamColor();
-    _gear.backgroundColor = [UIColor colorWithRed:0x27 / 255.0
-                                            green:0x20 / 255.0
-                                             blue:0x10 / 255.0
-                                            alpha:0.49];
+    _gear.backgroundColor = [PanelColor() colorWithAlphaComponent:0.49];
     _gear.accessibilityLabel = @"Settings";
     [_gear addAction:[UIAction actionWithHandler:^(UIAction*) {
              PlaySound(SoundTap);
@@ -626,6 +625,10 @@ unsigned LatestSlot(u64 game) {
     if (self.presentedViewController || _importing) {
         return;
     }
+    if (self.navigationController.topViewController != self) {
+        StartMenuMusic(); // The rest waits until this screen is there.
+        return;
+    }
     // For tests over the cable: HONEYBEE_AUTOPLAY names a game in Games, which starts right away,
     // without any questions.
     static bool autoplayed = false;
@@ -641,7 +644,7 @@ unsigned LatestSlot(u64 game) {
     }
     if (!SetupDone()) {
         _welcomed = true; // It starts with it.
-        [self presentViewController:MakeSetup(nil) animated:NO completion:nil];
+        [self presentViewController:MakeSetup() animated:NO completion:nil];
         return;
     }
     if (!_welcomed) {
@@ -654,7 +657,7 @@ unsigned LatestSlot(u64 game) {
         return;
     }
     if (!OnlineAsked()) {
-        [self presentViewController:MakeOnlineQuestion(nil) animated:YES completion:nil];
+        [self presentViewController:MakeOnlineQuestion() animated:YES completion:nil];
         return;
     }
     StartMenuMusic();
@@ -719,6 +722,10 @@ unsigned LatestSlot(u64 game) {
 // Games ------------------------------------------------------------------------------------------
 
 - (void)reload {
+    if (_reading) {
+        _changed = true;
+        return;
+    }
     NSFileManager* const files = NSFileManager.defaultManager;
     NSMutableArray<NSString*>* const names = [NSMutableArray array];
     for (NSString* name in [files contentsOfDirectoryAtPath:GamesFolder() error:nil]) {
@@ -745,6 +752,7 @@ unsigned LatestSlot(u64 game) {
         [self showGames:keys];
         return;
     }
+    _reading = true;
     __weak MainScreen* const weak_self = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       NSMutableDictionary<NSString*, GameEntry*>* const read = [NSMutableDictionary dictionary];
@@ -754,7 +762,13 @@ unsigned LatestSlot(u64 game) {
       dispatch_async(dispatch_get_main_queue(), ^{
         if (MainScreen* const screen = weak_self) {
             [screen->_read addEntriesFromDictionary:read];
-            [screen showGames:keys];
+            screen->_reading = false;
+            if (screen->_changed) {
+                screen->_changed = false;
+                [screen reload];
+            } else {
+                [screen showGames:keys];
+            }
         }
       });
     });
@@ -1012,12 +1026,13 @@ unsigned LatestSlot(u64 game) {
 - (void)pickFiles {
     __weak MainScreen* const weak_self = self;
     ChooseFiles(self, false, ^(NSArray<NSURL*>* urls) {
-      [weak_self addFiles:urls];
+      [weak_self addFiles:urls then:nil];
     });
 }
 
-- (void)addFiles:(NSArray<NSURL*>*)urls {
+- (void)addFiles:(NSArray<NSURL*>*)urls then:(void (^)(void))then {
     if (_importing) {
+        DeleteSharedCopies(urls);
         return;
     }
     _importing = true;
@@ -1061,6 +1076,9 @@ unsigned LatestSlot(u64 game) {
             [over removeFromSuperview];
           }];
       [self imported:result];
+      if (then) {
+          then();
+      }
     });
 }
 
@@ -1069,29 +1087,23 @@ unsigned LatestSlot(u64 game) {
     NSString* const found = [result describe];
     PlaySound(found ? SoundConfirm : SoundBack);
     [self reload];
-    if (!SetupDone()) {
-        [self startUp]; // It waited for this.
-        return;
-    }
-    StartMenuMusic(); // If the import came first, this waited too.
-    if (result.problems.count > 0) {
-        TellProblems(self, result);
-    } else if (!found || result.packages > 0 || result.miiData) {
+    // What the import came before goes on once everything was told.
+    UIViewController* const top = self.navigationController.topViewController;
+    __weak MainScreen* const weak_self = self;
+    void (^const go_on)(void) = ^{
+      [weak_self startUp];
+    };
+    if (!SetupDone() || result.problems.count > 0) {
+        TellProblems(top, result, go_on);
+    } else if (!found && result.known == 0) {
+        Tell(top, nil, @"There was nothing in it that Honeybee can use.", go_on);
+    } else if (!found) {
+        Tell(top, nil, @"It's already here.", go_on);
+    } else if (result.packages > 0 || result.miiData) {
         // Games can be seen, the rest can't.
-        NSString* text = @"There was nothing in it that Honeybee can use.";
-        if (found) {
-            text = [@"Imported: " stringByAppendingString:found];
-        } else if (result.known > 0) {
-            text = @"It's already here.";
-        }
-        UIAlertController* const alert =
-            [UIAlertController alertControllerWithTitle:nil
-                                                message:text
-                                         preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                                  style:UIAlertActionStyleDefault
-                                                handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
+        Tell(top, nil, [@"Imported: " stringByAppendingString:found], go_on);
+    } else {
+        [self startUp];
     }
 }
 

@@ -57,13 +57,6 @@ UILabel* MakeLabel(NSString* text, CGFloat size, LookWeight weight, UIColor* col
 @property(nonatomic) bool toTheRight;
 @end
 
-/// Three versions of a line through these points, each a little different. Shown in turns, they
-/// look alive. With dashes, every dash is a piece of its own.
-NSArray* UnsteadyPaths(const CGPoint* points, size_t count, bool closed, CGFloat strength,
-                       CGFloat dash, CGFloat gap);
-/// Shows the paths in turns, forever.
-void ShowInTurns(CAShapeLayer* layer, NSArray* paths);
-
 /// The honeycomb behind the menus, which moves slowly, with a bee now and then
 @interface HoneycombBackground : UIView
 @end
@@ -79,6 +72,13 @@ void DressCell(UITableViewCell* cell);
 /// From willDisplayHeaderView and willDisplayFooterView
 void DressHeader(UIView* view);
 void DressBar(UINavigationBar* bar);
+
+/// The back button asks first if `changed` says that something would be lost. Swiping back is off
+/// from SetSwipesBack on.
+void AskBeforeLeaving(UIViewController* page, bool (^changed)(void));
+/// Whether a page can be left by swiping, which some need for themselves. For viewDidAppear and
+/// viewWillDisappear.
+void SetSwipesBack(UIViewController* page, bool on);
 
 /// Shows the view as if it was painted with a brush, from left to right.
 void PaintIn(UIView* view, NSTimeInterval delay, NSTimeInterval duration, void (^done)(void));

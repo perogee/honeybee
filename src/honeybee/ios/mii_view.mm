@@ -31,7 +31,6 @@ constexpr float InkWidth = 0.7f;     ///< Between an arm and what's behind it
 constexpr float InkShade = 0.72f;
 constexpr float DepthRange = 400;
 constexpr float Tilt = 0.056f; ///< Seen from slightly above
-constexpr float BodyDepth = -4;
 
 /// The outline is the figure itself drawn many times, each moved a little in another direction:
 /// 24 times at its full width and 12 times at half of it.
@@ -318,7 +317,7 @@ void Draw(id<MTLRenderCommandEncoder> encoder, const Tools& tools, const Model& 
                                             1 - 2 * stand.chin.y / stand.size.height, 0.5f, 1);
     const simd_float4x4 body_place =
         simd_mul(simd_mul(to_screen, Turned(1, 2, Tilt)),
-                 simd_mul(Turned(2, 0, stand.turn), Moved(0, 0, -BodyDepth)));
+                 simd_mul(Turned(2, 0, stand.turn), Moved(0, 0, -Honeybee::MiiBodyDepth)));
     constexpr auto& neck = Honeybee::MiiNeck;
     const simd_float4x4 turns =
         simd_mul(Turned(0, 1, motion.head[2]),
@@ -521,6 +520,12 @@ UIImage* MiiPicture(const MiiLook& look, float middle, float half, int pixels, U
     return image;
 }
 
+void PrepareMiis() {
+    dispatch_async(BuildQueue(), ^{
+      GetTools();
+    });
+}
+
 // ---------------------------------------------------------------------------------------------
 
 @implementation MiiFaceView {
@@ -640,7 +645,17 @@ UIImage* MiiPicture(const MiiLook& look, float middle, float half, int pixels, U
 }
 
 - (void)setLook:(MiiLook)look {
+    // Its size is only the body's, which is drawn from the look itself. The rest is made anew.
+    MiiLook resized = _look;
+    resized.height = look.height;
+    resized.width = look.width;
+    const bool only_size = _model && resized == look;
     _look = look;
+    if (only_size) {
+        _model->look.height = look.height;
+        _model->look.width = look.width;
+        return;
+    }
     _changed = true;
     [self build];
 }
@@ -682,6 +697,8 @@ UIImage* MiiPicture(const MiiLook& look, float middle, float half, int pixels, U
     if (!model) {
         return;
     }
+    model->look.height = _look.height;
+    model->look.width = _look.width;
     if (_spin_wanted) {
         _spin_wanted = false;
         _spin_began = CACurrentMediaTime();
@@ -744,6 +761,9 @@ UIImage* MiiPicture(const MiiLook& look, float middle, float half, int pixels, U
     constexpr float MoodChange = 0.4f;
     const float part = Eased(std::clamp(static_cast<float>(in_mood) / MoodChange, 0.0f, 1.0f));
     _now = Honeybee::Blend(_before, Honeybee::MotionOf(_mood, in_mood), part);
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        _now.jump = 0;
+    }
 
     const Tools* const tools = GetTools();
     if (!tools || !_model || !_canvas.color || _unit <= 0 || _spin_wanted) {

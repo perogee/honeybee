@@ -85,21 +85,6 @@ bool Matters(const MiiSetting& setting, const MiiLook& look) {
     return true;
 }
 
-/// How many colors a setting chooses from
-int ColorCount(int MiiLook::* value) {
-    if (value == &MiiLook::skin_color || value == &MiiLook::eye_color ||
-        value == &MiiLook::glasses_color) {
-        return 6;
-    }
-    if (value == &MiiLook::mouth_color) {
-        return 5;
-    }
-    if (value == &MiiLook::favorite_color) {
-        return 12;
-    }
-    return 8;
-}
-
 UIColor* ColorOf(int MiiLook::* value, int index) {
     std::array<std::uint8_t, 3> rgb;
     if (value == &MiiLook::favorite_color) {
@@ -147,6 +132,8 @@ const PictureSetting* PictureSettingOf(int MiiLook::* value) {
 void Mark(UIView* view, bool chosen) {
     view.layer.borderColor = (chosen ? AmberColor() : CreamColor()).CGColor;
     view.layer.borderWidth = chosen ? 3.5 : 1;
+    view.accessibilityTraits =
+        UIAccessibilityTraitButton | (chosen ? UIAccessibilityTraitSelected : 0);
 }
 
 } // Anonymous namespace
@@ -290,6 +277,7 @@ void Mark(UIView* view, bool chosen) {
 
 @implementation MiiMaker {
     MiiLook _mii;
+    MiiLook _before; ///< As it was when this was opened
     void (^_done)(void);
     bool _after_page;
     bool _appeared;
@@ -319,6 +307,7 @@ void Mark(UIView* view, bool chosen) {
                        done:(void (^)(void))done {
     self = [super initWithNibName:nil bundle:nil];
     _mii = mii;
+    _before = mii;
     _after_page = after_page;
     _done = [done copy];
     _category = NoCategory;
@@ -338,6 +327,10 @@ void Mark(UIView* view, bool chosen) {
     self.view.backgroundColor = UIColor.blackColor;
     self.view.clipsToBounds = YES;
     __weak MiiMaker* const weak_self = self;
+    AskBeforeLeaving(self, ^bool {
+      MiiMaker* const maker = weak_self;
+      return maker && !(maker->_mii == maker->_before);
+    });
 
     _background = [[HoneycombBackground alloc] init];
     [self.view addSubview:_background];
@@ -436,16 +429,23 @@ void Mark(UIView* view, bool chosen) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    SetSwipesBack(self, false); // The Mii is turned that way.
     if (!_appeared) {
         _appeared = true;
         [self enter];
     }
 }
 
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    SetSwipesBack(self, true);
+}
+
 // Coming in ---------------------------------------------------------------------------------------
 
 - (void)hideBeforeEntrance {
-    const CGFloat away = self.view.bounds.size.width / 3;
+    const CGFloat away =
+        UIAccessibilityIsReduceMotionEnabled() ? 0 : self.view.bounds.size.width / 3;
     for (UIButton* tile in _tiles) {
         tile.transform = CGAffineTransformMakeTranslation(away, 0);
     }
@@ -464,8 +464,10 @@ void Mark(UIView* view, bool chosen) {
         constexpr CGFloat SizeBefore = 42.0 / 29;
         const CGFloat down =
             self.view.bounds.size.height * TitleBefore / PageHeight - _title.center.y;
-        _title.transform = CGAffineTransformScale(CGAffineTransformMakeTranslation(0, down),
-                                                  SizeBefore, SizeBefore);
+        if (!UIAccessibilityIsReduceMotionEnabled()) {
+            _title.transform = CGAffineTransformScale(CGAffineTransformMakeTranslation(0, down),
+                                                      SizeBefore, SizeBefore);
+        }
         _title.alpha = 1;
     }
     [UIView animateWithDuration:0.8
@@ -681,6 +683,8 @@ static void Put(UIView* view, CGRect frame) {
         UIButton* const chip = (UIButton*)_chips.arrangedSubviews[i];
         const bool chosen = _shown[i] == _setting;
         chip.backgroundColor = chosen ? AmberColor() : UIColor.clearColor;
+        chip.accessibilityTraits =
+            UIAccessibilityTraitButton | (chosen ? UIAccessibilityTraitSelected : 0);
         [chip setTitleColor:chosen ? TileColor() : CreamColor() forState:UIControlStateNormal];
         if (chosen) {
             [_strip scrollRectToVisible:CGRectInset(chip.frame, -30, 0) animated:YES];
@@ -704,6 +708,9 @@ static void Put(UIView* view, CGRect frame) {
     }
     _mii.*(setting->value) = fitting;
     _figure.look = _mii;
+    if (_category == NoCategory) {
+        return; // A finger was still on a slider when its category was closed.
+    }
     // Some settings only matter with others.
     std::size_t matter = 0;
     for (const MiiPart part : PartGroups()[_category].parts) {
@@ -840,13 +847,13 @@ static void Put(UIView* view, CGRect frame) {
 /// Colors to choose from, in one or two rows
 - (UIView*)swatchesFor:(const MiiSetting*)setting {
     constexpr int MostInRow = 6;
-    const int count = ColorCount(setting->value);
+    const int count = setting->max + 1;
     const int in_row = count <= MostInRow ? count : (count + 1) / 2;
     UIStackView* const rows = [[UIStackView alloc] init];
     rows.axis = UILayoutConstraintAxisVertical;
     rows.spacing = 14;
     rows.alignment = UIStackViewAlignmentCenter;
-    NSMutableArray<UIButton*>* const all = [NSMutableArray array];
+    __weak UIStackView* const weak_rows = rows;
     __weak MiiMaker* const weak_self = self;
     UIStackView* row = nil;
     for (int i = 0; i < count; ++i) {
@@ -864,14 +871,15 @@ static void Put(UIView* view, CGRect frame) {
         [swatch.widthAnchor constraintEqualToConstant:Size].active = YES;
         [swatch.heightAnchor constraintEqualToConstant:Size].active = YES;
         [swatch addAction:[UIAction actionWithHandler:^(UIAction* action) {
-                  for (UIButton* other in all) {
-                      Mark(other, other == action.sender);
+                  for (UIStackView* line in weak_rows.arrangedSubviews) {
+                      for (UIView* other in line.arrangedSubviews) {
+                          Mark(other, other == action.sender);
+                      }
                   }
                   PlaySound(SoundTap);
                   [weak_self set:setting to:i];
                 }]
             forControlEvents:UIControlEventTouchUpInside];
-        [all addObject:swatch];
         [row addArrangedSubview:swatch];
     }
     return rows;

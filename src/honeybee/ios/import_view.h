@@ -15,5 +15,7 @@
 /// Imports while `view` shows how far it is. The phone stays on.
 void ImportShownIn(ImportView* view, NSArray<NSURL*>* urls, void (^done)(ImportResult* result));
 
-/// Tells what couldn't be imported, if anything.
-void TellProblems(UIViewController* from, ImportResult* result);
+/// Tells something, also when a page that was just used is still closing. `then` can be nil.
+void Tell(UIViewController* from, NSString* title, NSString* text, void (^then)(void));
+/// Tells what couldn't be imported. If there's nothing, `then` runs right away.
+void TellProblems(UIViewController* from, ImportResult* result, void (^then)(void));

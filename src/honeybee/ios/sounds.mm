@@ -58,11 +58,6 @@ AVAudioPlayer* MakePlayer(NSString* name, NSString* type) {
     return url ? [[AVAudioPlayer alloc] initWithContentsOfURL:url error:nil] : nil;
 }
 
-/// Only while no game plays; a game has the sound for itself.
-void UseMenuAudio() {
-    [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryAmbient error:nil];
-}
-
 void PlayMusic() {
     if (!g_music_wanted || !MenuMusicOn()) {
         return;
@@ -71,7 +66,7 @@ void PlayMusic() {
         g_music = MakePlayer(@"menu_music", @"flac");
         g_music.numberOfLoops = -1;
     }
-    if (g_music.playing) {
+    if (g_music.playing || AVAudioSession.sharedInstance.secondaryAudioShouldBeSilencedHint) {
         return;
     }
     UseMenuAudio();
@@ -141,6 +136,10 @@ void PlaySound(MenuSound sound) {
       player.currentTime = 0;
       [player play];
     });
+}
+
+void UseMenuAudio() {
+    [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryAmbient error:nil];
 }
 
 void StartMenuMusic() {

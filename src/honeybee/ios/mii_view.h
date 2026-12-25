@@ -11,6 +11,9 @@
 // Miis in the menus: flat colors with an outline. Games draw them their own way. Without the
 // player's Mii data, there's nothing to see.
 
+/// Gets ready to draw Miis, in the background, so that the first one doesn't have to wait.
+void PrepareMiis();
+
 /// A Mii from head to toe that breathes and blinks, and turns when it's dragged
 @interface MiiFigureView : UIView
 @property(nonatomic) Honeybee::MiiLook look;

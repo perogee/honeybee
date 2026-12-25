@@ -138,24 +138,36 @@ std::string ToFileName(std::string title) {
 }
 
 /// Takes an installed game's program out of the 3DS's SD card.
-std::string MoveToGames(u64 id, const std::string& games_folder) {
+InstalledPackage MoveToGames(u64 id, const std::string& games_folder) {
     const auto media = Service::AM::GetTitleMediaType(id);
     const std::string program = Service::AM::GetTitleContentPath(media, id);
     const auto info = ReadGameInfo(program);
+    InstalledPackage result;
     if (!info) {
-        return "There's no game in it.";
+        result.problem = "There's no game in it.";
+    } else {
+        std::string name =
+            (info->title.empty() ? fmt::format("{:016X}", id) : ToFileName(info->title)) + ".app";
+        if (FileUtil::Exists(games_folder + "/" + name)) {
+            const auto other = ReadGameInfo(games_folder + "/" + name);
+            result.known = other && other->id == id;
+            if (!result.known) {
+                // The same title from another region
+                name = fmt::format("{} ({:016X}).app", name.substr(0, name.size() - 4), id);
+                result.known = FileUtil::Exists(games_folder + "/" + name);
+            }
+        }
+        if (!result.known) {
+            if (FileUtil::Rename(program, games_folder + "/" + name)) {
+                result.game = name;
+            } else {
+                result.problem = "It couldn't be saved.";
+            }
+        }
     }
-    const std::string name =
-        info->title.empty() ? fmt::format("{:016X}", id) : ToFileName(info->title);
-    const std::string target = games_folder + "/" + name + ".app";
-    std::string error;
-    if (FileUtil::Exists(target)) {
-        error = "It's already there.";
-    } else if (!FileUtil::Rename(program, target)) {
-        error = "It couldn't be saved.";
-    }
-    FileUtil::DeleteDirRecursively(Service::AM::GetTitlePath(media, id));
-    return error;
+    // Only the content: the game's saves are next to it.
+    FileUtil::DeleteDirRecursively(Service::AM::GetTitlePath(media, id) + "content/");
+    return result;
 }
 
 void FindFilesIn(const std::string& folder, unsigned depth, std::vector<FoundFile>& found) {
@@ -178,6 +190,11 @@ void FindFilesIn(const std::string& folder, unsigned depth, std::vector<FoundFil
 }
 
 } // Anonymous namespace
+
+bool IsGameName(const std::string& name) {
+    constexpr std::array Games{"3ds", "cci", "cxi", "3dsx", "app"};
+    return std::find(Games.begin(), Games.end(), LowerExtension(name)) != Games.end();
+}
 
 std::optional<GameInfo> ReadGameInfo(const std::string& path) {
     const auto loader = Loader::GetLoader(path);
@@ -210,8 +227,7 @@ std::optional<FoundFile> LookAtFile(const std::string& path) {
         }
         return is(*id == MiiDataTitle ? FileKind::MiiData : FileKind::Package);
     }
-    constexpr std::array Games{"3ds", "cci", "cxi", "3dsx", "app"};
-    if (std::find(Games.begin(), Games.end(), extension) == Games.end()) {
+    if (!IsGameName(path)) {
         return std::nullopt;
     }
     // The Mii data is an app too, but nothing to play.
@@ -237,11 +253,11 @@ std::vector<FoundFile> FindFiles(const std::string& folder) {
     return found;
 }
 
-std::string InstallPackage(const std::string& path, const std::string& games_folder,
-                           const Progress& progress) {
+InstalledPackage InstallPackage(const std::string& path, const std::string& games_folder,
+                                const Progress& progress) {
     const auto id = ReadPackageId(path);
     if (!id) {
-        return "It isn't a cia file.";
+        return {"It isn't a cia file."};
     }
     switch (Service::AM::InstallCIA(path, [&progress](std::size_t done, std::size_t total) {
         if (progress) {
@@ -251,12 +267,12 @@ std::string InstallPackage(const std::string& path, const std::string& games_fol
     case Service::AM::InstallStatus::Success:
         break;
     case Service::AM::InstallStatus::ErrorEncrypted:
-        return "It's encrypted.";
+        return {"It's encrypted."};
     case Service::AM::InstallStatus::ErrorFailedToOpenFile:
     case Service::AM::InstallStatus::ErrorFileNotFound:
-        return "The file couldn't be opened.";
+        return {"The file couldn't be opened."};
     default:
-        return "It couldn't be installed.";
+        return {"It couldn't be installed."};
     }
     if (static_cast<u32>(*id >> 32) == GameTitles) {
         return MoveToGames(*id, games_folder);

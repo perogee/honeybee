@@ -12,7 +12,7 @@
 namespace Honeybee {
 
 struct MiiLook {
-    std::string name;       ///< Up to MaxMiiName characters
+    std::string name;       ///< Up to MaxMiiName units of UTF-16
     int birthday_month = 0; ///< 1 to 12, or 0 for none
     int birthday_day = 0;
     int gender = 0; ///< 0 = male, 1 = female
@@ -70,6 +70,8 @@ struct MiiLook {
     int mole_scale = 0;
     int mole_x = 0;
     int mole_y = 0;
+
+    bool operator==(const MiiLook&) const = default;
 };
 
 constexpr std::size_t MaxMiiName = 10;
@@ -87,13 +89,14 @@ struct MiiSetting {
 };
 
 const std::vector<MiiSetting>& GetMiiSettings();
-const char* NameOf(MiiPart part);
 
 /// The one that's saved, or the stand-in that games get before one is made
 MiiLook GetOwnMii();
-/// Whether one was made
+/// Whether one was saved, at least with a name
 bool HasOwnMii();
-/// Somebody new, with the own Mii's name and birthday
+/// Whether somebody chose what it looks like
+bool HasOwnLook();
+/// Somebody new, with the own Mii's name and birthday if there are any
 MiiLook RandomMii();
 bool SaveOwnMii(const MiiLook& mii);
 
