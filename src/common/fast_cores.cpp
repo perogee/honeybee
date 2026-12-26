@@ -36,6 +36,7 @@ bool Has(std::string_view word) {
 }
 
 std::atomic<bool> warm{Has("warmup")};
+std::atomic<bool> cool{true}; ///< The device isn't getting hot.
 std::atomic<u64> exercise_us{0};
 std::atomic<u64> beside_queen_us{0};
 std::atomic<u32> queen_running{0};
@@ -101,6 +102,15 @@ bool MayExercise() {
     return WarmsUp() && !(ByQueen() && QueenRunning() + QueenWaiting() > 0);
 }
 
+bool WarmsUpGraphics() {
+    static const bool graphics = Has("graphics");
+    return graphics;
+}
+
+bool MayWarmUpGraphics() {
+    return WarmsUpGraphics() && cool.load(std::memory_order_relaxed);
+}
+
 void SetDrawingWarmUp(std::function<void()> start) {
     std::scoped_lock lock{drawing_mutex};
     drawing_warm_up = std::move(start);
@@ -163,6 +173,7 @@ void OnFrame(u64 cpu_us, u64 fast_us, u64 cycles, int heat) {
     static u32 frames = 0;
     static u32 slow_windows = 0;
     static u32 rest = 0;
+    cool = heat < 1;
     if (!Has("warmup") || ++frames < WindowFrames) {
         return;
     }

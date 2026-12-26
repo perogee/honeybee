@@ -524,7 +524,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     ivec4 light = u_lights[light_index];
     int num = light.x & 7;
     int flags = light.w;
-#ifdef USE_CONSTANTS
+#if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
     // The light's number is a constant here, so these read the uniforms directly.
 #define LIGHT_VEC(field) vec3(light_src[num].field)
 #define LIGHT_ATTEN_BIAS light_src[num].dist_atten_bias
@@ -716,7 +716,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     l.view_direction = vec3(normalize(view));
 
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
-    int src_num = clamp(u_light[0].y, 0, NUM_LIGHTS);
+    int src_num = clamp(u_light_count, 0, NUM_LIGHTS);
     for (int light_index = 0; light_index < src_num; ++light_index) {
         ApplyLight(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
                    geo_factor);
@@ -1038,7 +1038,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , const device float2* lut_lf [[buffer(BINDING_LUT_LF)]]
     , const device float2* lut_rg [[buffer(BINDING_LUT_RG)]]
     , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
-#ifndef USE_CONSTANTS
+#if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
     , constant UberLight* uber_lights [[buffer(BINDING_UBER_LIGHTS)]]
 #endif
@@ -1065,7 +1065,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     ) {
     Ctx c;
     c.fs = &fs_data;
-#ifndef USE_CONSTANTS
+#if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     c.u = &uber_cfg;
     c.lights = uber_lights;
 #endif
@@ -1247,6 +1247,7 @@ constexpr std::string_view BufferConfig = R"(
 #define u_tex (c.u->tex)
 #define u_tex2 (c.u->tex2)
 #define u_light (c.u->light)
+#define u_light_count (c.u->light[0].y)
 #define u_lut (c.u->lut)
 #define u_lut_scale (c.u->lut_scale)
 #define u_lights (c.u->lights)
@@ -1257,7 +1258,8 @@ constexpr std::string_view BufferConfig = R"(
 
 /// The same names for the configuration in function constants: arrays become structs that a
 /// switch indexes, so the compiler sees each value.
-std::string ConstantConfig() {
+/// @param material_only What ClearSceneSettings clears comes from the buffer instead.
+std::string ConstantConfig(bool material_only) {
     struct Member {
         std::string_view name;
         char type;
@@ -1285,6 +1287,19 @@ std::string ConstantConfig() {
     };
     for (const auto& [name, type, count] : members) {
         const std::string_view vector = type == 'u' ? "uint4" : type == 'i' ? "int4" : "float4";
+        if (material_only && name == "u_lights") {
+            id += count * 4;
+            out += "#define u_lights (c.u->lights)\n";
+            continue;
+        }
+        if (material_only && name == "u_tex") {
+            out += fmt::format("#define u_tex (int4({}.xyz, c.u->tex.w))\n", next_vector(type));
+            continue;
+        }
+        if (material_only && name == "u_tex2") {
+            out += fmt::format("#define u_tex2 (int4(c.u->tex2.x, {}.yzw))\n", next_vector(type));
+            continue;
+        }
         if (count == 0) {
             out += fmt::format("#define {} ({})\n", name, next_vector(type));
             continue;
@@ -1299,7 +1314,14 @@ std::string ConstantConfig() {
                             next_vector(type));
         }
         out += "        }\n    }\n};\n";
+        if (material_only && name == "u_light") {
+            // (One vector's component, so the rest stay constants)
+            out += "#define u_light_count (c.u->light[0].y)\n";
+        }
         out += fmt::format("#define {0} ({0}_t{{}})\n", name);
+    }
+    if (!material_only) {
+        out += "#define u_light_count (u_light[0].y)\n";
     }
     ASSERT(id == words);
     return out;
@@ -1334,6 +1356,19 @@ bool UsesSimpleCombiners(const GLSL::UberFSConfigData& config) {
     return true;
 }
 
+bool ClearSceneSettings(GLSL::UberFSConfigData& config) {
+    constexpr s32 FogDisabled = static_cast<s32>(TexturingRegs::FogMode::None);
+    constexpr s32 Fog = static_cast<s32>(TexturingRegs::FogMode::Fog);
+    if (config.tex[3] != FogDisabled && config.tex[3] != Fog) {
+        return false; // Gas needs a shader that has it.
+    }
+    config.tex[3] = FogDisabled;
+    config.tex2[0] = 0;
+    config.light[0][1] = 0;
+    config.lights = {};
+    return true;
+}
+
 u32 LightingTier(const GLSL::UberFSConfigData& config) {
     if (config.light[0][0] == 0 ||                            // Unlit
         config.light[0][2] != 0 || config.light[1][2] == 8 || // Bump/tangent map, tangent frame
@@ -1349,7 +1384,8 @@ u32 LightingTier(const GLSL::UberFSConfigData& config) {
 
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
-                                       bool shadow, u32 light_tier, bool simple_combiners) {
+                                       bool shadow, u32 light_tier, bool simple_combiners,
+                                       bool material_only) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
@@ -1399,10 +1435,13 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     if (use_constants) {
         out += "#define USE_CONSTANTS\n";
     }
+    if (material_only) {
+        out += "#define MATERIAL_ONLY\n";
+    }
     out += FSUniformsDef;
     out += HelpersDef;
     out += QuaternionDerivativesDef;
-    out += use_constants ? ConstantConfig() : std::string{BufferConfig};
+    out += use_constants ? ConstantConfig(material_only) : std::string{BufferConfig};
     out += UberBody;
     return out;
 }

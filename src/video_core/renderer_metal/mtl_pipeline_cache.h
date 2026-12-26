@@ -139,9 +139,13 @@ public:
      */
     id<MTLRenderPipelineState> GetPipeline(PipelineKey key);
 
-    /// Whether GetPipeline gave the ubershader's pipeline, which needs UberConfig().
-    bool UsingUbershader() const {
-        return using_ubershader;
+    /// Whether GetPipeline gave a pipeline that needs UberConfig(): the ubershader's or the
+    /// material's.
+    bool UsingUberConfig() const {
+        return using_ubershader || using_material;
+    }
+    bool UsingMaterial() const {
+        return using_material;
     }
 
     /// Changes when shaders or pipelines arrived, so a draw may get a better one than the last.
@@ -152,7 +156,7 @@ public:
     /// The last draw's pipeline draws once more.
     void CountRepeat() {
         if (using_ubershader) {
-            ++queen_draws[current_hash];
+            CountUberDraw();
         }
     }
 
@@ -172,6 +176,23 @@ private:
         bool uber_compatible = false;
         bool bloom = false; ///< Specialized from the Bloom library (else its own source)
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
+        u64 material = 0; ///< Its material's shader, 0 if it has none
+        /// Pipelines its draws asked for while it's compiled: they're started once it's there.
+        std::vector<PipelineKey> wanted;
+    };
+
+    /**
+     * Bloom's shader for a material: everything fixed but what a scene sets, which it reads like
+     * the ubershader (MSL::ClearSceneSettings). A new scene mostly brings known materials with
+     * other lights and fog, so its draws have this one until their own is made.
+     */
+    struct Material {
+        Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
+        id<MTLLibrary> library;
+        id<MTLFunction> function; ///< nil until it's specialized
+        bool failed = false;
+        u32 shaders = 0;               ///< Configurations that are this material
+        std::vector<PipelineKey> keys; ///< Every pipeline its draws needed so far
     };
 
     struct Pipeline {
@@ -337,7 +358,16 @@ private:
     void QueenPump();
     double QueenScore(const QueenJob& job) const;
 
+    void CountUberDraw();
+    /// The Bloom library that fits a configuration.
+    u32 BloomIndex(const Pica::Shader::FSConfig& config,
+                   const Pica::Shader::Generator::GLSL::UberFSConfigData& uber) const;
     void AddFragmentShader(const Pica::Shader::FSConfig& config, u64 hash);
+    /// The hash of the material a configuration is, new or known; 0 if it can't be split.
+    u64 AddMaterial(const Pica::Shader::Generator::GLSL::UberFSConfigData& config,
+                    u32 bloom_index);
+    /// The pipeline with the current shader's material, nil while it's made (which this starts).
+    id<MTLRenderPipelineState> GetMaterialPipeline(PipelineKey key);
     u64 AddVertexLayout(const VertexLayout& layout);
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
     /// @param fixed_blend The pipeline blends and masks (fixed function), not the shader.
@@ -393,13 +423,21 @@ private:
     static constexpr std::chrono::seconds StartupWait{15};
 
     /// Makes the shader for a configuration from the Bloom library, in the background.
-    void SpecializeInBackground(u64 hash, const FragmentShader& shader, id<MTLLibrary> library);
+    void SpecializeInBackground(u64 hash,
+                                const Pica::Shader::Generator::GLSL::UberFSConfigData& config,
+                                id<MTLLibrary> library);
+    static MTLFunctionDescriptor* DescribeBloom(
+        const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
+    bool use_materials = false;
+    bool only_materials = false; ///< Every draw that can has its material's, made at once
+    std::unordered_map<u64, Material> materials;
     FragmentShader* current = nullptr;
     u64 current_hash = 0;
     bool current_reads_destination = false;
 
     bool use_ubershaders = false;
     bool using_ubershader = false;
+    bool using_material = false;
     bool uber_self_blend = false;
     bool uber_logic_op = false; ///< A logic op only the shader can do
     s32 self_blend_state = 0;

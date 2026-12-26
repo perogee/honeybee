@@ -87,11 +87,20 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  * @param shadow The General ubershader for shadow rendering, which writes no color.
  * @param light_tier Without the lighting parts the tier leaves out (LightingTier).
  * @param simple_combiners Without the combiner operations UsesSimpleCombiners rules out.
+ * @param material_only With use_constants: what ClearSceneSettings clears comes from the buffers.
  */
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
                                        bool depth_output = true, bool shadow = false,
-                                       u32 light_tier = 0, bool simple_combiners = false);
+                                       u32 light_tier = 0, bool simple_combiners = false,
+                                       bool material_only = false);
+
+/**
+ * Clears what a scene sets rather than a material: the fog, how many lights there are and what each
+ * does. What's left is the same wherever a game uses the material. False if the configuration
+ * can't be split like that.
+ */
+bool ClearSceneSettings(GLSL::UberFSConfigData& config);
 
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
 /// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.

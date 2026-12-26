@@ -47,6 +47,10 @@ void Exercise(std::chrono::microseconds duration);
 /// True while a thread may exercise right now.
 bool MayExercise();
 
+/// Whether the GPU warms up before a scene, and whether it may right now.
+bool WarmsUpGraphics();
+bool MayWarmUpGraphics();
+
 /// The most a thread warms up in a frame
 std::chrono::microseconds Limit();
 

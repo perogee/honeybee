@@ -326,7 +326,7 @@ void RasterizerMetal::RepeatDraw() {
     VideoCore::Bump(counters.repeated_draws);
     pica.dirty_regs.Reset(); // All as it was
     pipeline_cache.CountRepeat();
-    CountUbershader(pipeline_cache.UsingUbershader());
+    CountUbershader(pipeline_cache.UsingUberConfig());
     if (accelerated.count == 0) {
         return;
     }
@@ -878,7 +878,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         bool pipeline, depth_stencil, viewport, scissor, cull, winding, blend, stencil;
         bool textures, samplers, vs, vs_pica, fs, luts, uber;
     };
-    const bool uses_uber = pipeline_cache.UsingUbershader();
+    const bool uses_uber = pipeline_cache.UsingUberConfig();
     const auto& uber = pipeline_cache.UberConfig();
     Changes changed{};
     changed.pipeline = pipeline != bound_pipeline;
@@ -1041,6 +1041,10 @@ void RasterizerMetal::CountUbershader(bool uses_uber) const {
     }
     const auto& uber = pipeline_cache.UberConfig();
     auto& counters = VideoCore::g_perf_counters;
+    if (pipeline_cache.UsingMaterial()) {
+        VideoCore::Bump(counters.material_draws);
+        return;
+    }
     VideoCore::Bump(counters.uber_draws);
     if (uber.light[0][0] != 0) {
         VideoCore::Bump(counters.uber_lit_draws);

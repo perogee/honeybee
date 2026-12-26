@@ -105,7 +105,10 @@ inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
 constexpr u32 BloomDepthLibrary = NumVariants;
 constexpr u32 BloomTierBase = NumVariants + 1;
 constexpr u32 BloomCombinerBase = BloomTierBase + 4;
-constexpr u32 NumBloomLibraries = BloomCombinerBase + 1;
+constexpr u32 NumBloomKinds = BloomCombinerBase + 1;
+/// Then all of them once more for materials: the scene's settings (MSL::ClearSceneSettings) come
+/// from the buffers.
+constexpr u32 NumBloomLibraries = NumBloomKinds * 2;
 
 constexpr u32 BloomTierLibrary(u32 tier, bool opaque) {
     return BloomTierBase + (tier - 1) * 2 + (opaque ? 1 : 0);
@@ -117,20 +120,22 @@ constexpr u32 BloomCombinerLibrary() {
 
 inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 variant) {
     using Pica::Shader::Generator::GLSL::UberVariant;
+    const bool material = variant >= NumBloomKinds;
+    variant %= NumBloomKinds;
     if (variant >= BloomCombinerBase) {
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, UberVariant::LeanUnlit, false, true, false, false, 0, true);
+            profile, UberVariant::LeanUnlit, false, true, false, false, 0, true, material);
     }
     if (variant >= BloomTierBase) {
         const u32 sub = variant - BloomTierBase;
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
             profile, (sub & 1) != 0 ? UberVariant::Opaque : UberVariant::Lean, false, true, false,
-            false, sub / 2 + 1);
+            false, sub / 2 + 1, false, material);
     }
     const bool depth_output = variant == BloomDepthLibrary;
     return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
         profile, depth_output ? UberVariant::General : static_cast<UberVariant>(variant), false,
-        true, depth_output);
+        true, depth_output, false, 0, false, material);
 }
 
 struct Library {

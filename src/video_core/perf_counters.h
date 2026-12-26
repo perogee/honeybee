@@ -195,6 +195,11 @@ struct PerfCounters {
     /// How often the vertex program's numbers were written for draws, and how many had changed.
     std::atomic<u64> numbers_placed{0};
     std::atomic<u64> numbers_changed{0};
+    /// Draws with their material's shader while their own was made
+    std::atomic<u64> material_draws{0};
+    /// The GPU's warm-ups: equal pieces of work, and the time they took it
+    std::atomic<u64> gpu_warmups{0};
+    std::atomic<u64> gpu_warmup_us{0};
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -299,6 +304,9 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(draw_data_bytes_kept);
     HONEYBEE_PERF_COUNTER(numbers_placed);
     HONEYBEE_PERF_COUNTER(numbers_changed);
+    HONEYBEE_PERF_COUNTER(material_draws);
+    HONEYBEE_PERF_COUNTER(gpu_warmups);
+    HONEYBEE_PERF_COUNTER(gpu_warmup_us);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }
