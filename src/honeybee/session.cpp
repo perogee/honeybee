@@ -851,6 +851,7 @@ void EmulationThread(const Options& options, Listener& listener) {
     if (!error.empty()) {
         LOG_ERROR(Frontend, "{}", error);
     }
+    TakeInstalledMiiData(); // It may have been a program that installs it.
     LOG_INFO(Frontend, "Game stopped");
     listener.OnStopped(error);
 }
@@ -873,6 +874,7 @@ void Initialize(const std::string& user_dir) {
     Input::RegisterFactory<Input::MotionDevice>("honeybee", std::make_shared<MotionFactory>());
     Input::RegisterFactory<Input::TouchDevice>("honeybee", std::make_shared<TouchFactory>());
     StopMotion();
+    TakeInstalledMiiData();
 }
 
 void Log(const std::string& text) {
