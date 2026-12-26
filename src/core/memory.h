@@ -681,9 +681,15 @@ public:
         PAddr start;
         u32 size;
         const u8* data;
+        /// The same slot and version: the same bytes, `slot_offset` into them. Slot 0: not known.
+        u64 slot = 0;
+        u64 version = 0;
+        u32 slot_offset = 0;
     };
     using GpuReadOverlay = std::vector<GpuReadCopy>;
     static void SetGpuReadOverlay(const GpuReadOverlay* overlay);
+    /// The copy the calling thread reads at an address, nullptr if it reads memory.
+    static const GpuReadCopy* FindGpuReadCopy(PAddr addr);
 
     /// For a rasterizer-accessible PAddr, gets a list of all possible VAddr
     std::vector<VAddr> PhysicalToVirtualAddressForRasterizer(PAddr addr);

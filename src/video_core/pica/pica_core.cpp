@@ -138,7 +138,7 @@ void PicaCore::LoadState(const std::string& state) {
         iarchive archive{stream, boost::archive::no_header};
         serialize(archive, 0);
     }
-    vs_setup.uniforms_dirty = true;
+    vs_setup.MarkUniformsWritten();
     vs_setup.cached_shader = nullptr;
     gs_setup.uniforms_dirty = true;
     gs_setup.cached_shader = nullptr;
@@ -1132,7 +1132,8 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
         // An earlier draw of this list may have copied it already.
         for (const auto& made : list_copies) {
             if (start - made.start < made.size && size <= made.size - (start - made.start)) {
-                copies->push_back({start, size, made.data + (start - made.start)});
+                copies->push_back({start, size, made.data + (start - made.start), made.slot,
+                                   made.version, made.slot_offset + (start - made.start)});
                 return;
             }
         }
@@ -1141,8 +1142,14 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
         }
         const u8* data = memory.GetPhysicalPointer(start);
         if (data && memory.GetPhysicalPointer(start + size - 1) == data + size - 1) {
-            const auto& bytes = copy_storage->emplace_back(data, data + size);
-            copies->push_back({start, size, bytes.data()});
+            if (data_keeper) {
+                const auto kept = data_keeper->Keep(start, {data, size});
+                copies->push_back({start, size, kept.bytes->data(), kept.slot, kept.version});
+                kept_storage->push_back(kept.bytes);
+            } else {
+                const auto& bytes = copy_storage->emplace_back(data, data + size);
+                copies->push_back({start, size, bytes.data()});
+            }
             list_copies.push_back(copies->back());
         }
     };

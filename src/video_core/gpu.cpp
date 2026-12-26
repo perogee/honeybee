@@ -111,6 +111,11 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
         if (hold && *hold == '1') {
             impl->swarm_hold = std::make_unique<SwarmHold>();
         }
+        // For tests: vertices and indices that stay the same are copied once.
+        const char* const keep = std::getenv("HONEYBEE_METAL_SWARM_VERTICES");
+        if (keep && *keep == '1') {
+            impl->data_keeper = std::make_unique<Pica::DrawDataKeeper>();
+        }
     }
 }
 
@@ -608,6 +613,7 @@ void GPU::SubmitCmdList(u32 index) {
         Pica::PicaCore::ListCopies lists;
         std::vector<Pica::PicaCore::DrawCopies> draws;
         std::deque<std::vector<u8>> copy_storage;
+        std::vector<Pica::DrawDataKeeper::Bytes> kept_storage;
     };
     auto work = std::make_shared<ListWork>();
     auto& front = impl->front;
@@ -631,6 +637,8 @@ void GPU::SubmitCmdList(u32 index) {
         };
         front.draw_copies = &work->draws;
         front.copy_storage = &work->copy_storage;
+        front.data_keeper = impl->data_keeper.get();
+        front.kept_storage = &work->kept_storage;
         front.before_copy = [this](PAddr region, u32 region_size) {
             // Vertices the GPU drew earlier (render to vertex buffer): like the draw's own flush.
             if (boost::icl::intersects(impl->gpu_written,
@@ -650,6 +658,8 @@ void GPU::SubmitCmdList(u32 index) {
     front.region_sink = nullptr;
     front.draw_copies = nullptr;
     front.copy_storage = nullptr;
+    front.data_keeper = nullptr;
+    front.kept_storage = nullptr;
     front.before_copy = nullptr;
     front.reports_textures = false;
     if (hold) {
@@ -843,6 +853,9 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
         impl->pica.element_finder.OnVBlank();
     }
 
+    if (impl->data_keeper) {
+        impl->data_keeper->OnRefresh();
+    }
     if (auto* const hold = impl->swarm_hold.get()) {
         std::array<SwarmHold::Range, 4> shown{};
         for (u32 screen = 0; screen < 2; ++screen) {
@@ -923,7 +936,7 @@ void GPU::RecreateRenderer(Frontend::EmuWindow& emu_window, Frontend::EmuWindow*
 
     // Also mark shader setups as dirty so uniforms get re-uploaded and
     // stale pointers to the old rasterizer's JIT cache are cleared.
-    impl->pica.vs_setup.uniforms_dirty = true;
+    impl->pica.vs_setup.MarkUniformsWritten();
     impl->pica.vs_setup.cached_shader = nullptr;
     impl->pica.gs_setup.uniforms_dirty = true;
     impl->pica.gs_setup.cached_shader = nullptr;

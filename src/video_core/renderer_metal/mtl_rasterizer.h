@@ -87,10 +87,14 @@ private:
     bool UseVertexInterpreter(const VertexLayout& layout);
     /// Copies the indices as 16 bits, from the first vertex used, and makes fans lists.
     void SetupIndices(const VertexArrayInfo& info, bool is_indexed);
-    /// Writes them (or the vertices' order, without indices), each plus an offset. Returns how
-    /// many: IndexCount.
-    u32 WriteIndices(const VertexArrayInfo& info, bool is_indexed, u16* out, u32 add) const;
-    u32 IndexCount() const;
+    /// Puts data a draw reads into vertex_buffer, or finds it there from an earlier draw, and
+    /// returns where. `how` is everything else that decides what `write` makes of it.
+    template <typename Write>
+    u32 PlaceDrawData(PAddr addr, u32 read_size, u32 size, const std::array<u64, 2>& how,
+                      Write&& write);
+    /// Brings vs_pica_data up to date for the draw.
+    void SyncProgramUniforms();
+    bool ProgramUniformsChanged() const; ///< Whether they aren't what is bound
 
     void CountUbershader(bool uses_uber) const;
 
@@ -105,14 +109,8 @@ private:
     void BindVertexBuffer(id<MTLRenderCommandEncoder> encoder, u32 index, u32 offset);
     void BindProgramUniforms(id<MTLRenderCommandEncoder> encoder);
     /// The draw itself, with everything bound.
-    void EncodeDraw(id<MTLRenderCommandEncoder> encoder, bool joinable);
+    void EncodeDraw(id<MTLRenderCommandEncoder> encoder);
 
-    /// Swarm: draws what waits to be joined, while its encoder is open.
-    void DrawJoined();
-    /// Joins the draw to the one that waits, if only its vertices are other ones.
-    bool JoinDraw();
-    /// Makes the draw the one that waits.
-    void StartJoined();
     bool Draw(bool accelerate);
 
     Device& device;
@@ -140,16 +138,11 @@ private:
         std::array<u32, 16> binding_offsets{};
         u32 binding_count = 0;
         u32 count = 0;        ///< Vertices or indices
-        bool joins = false;   ///< Its indices are among those of joined draws
         u32 index_offset = 0; ///< In vertex_buffer
         bool indexed = false; ///< 16-bit indices at index_offset
         bool strip = false;
         bool interpreter = false; ///< The vertex interpreter runs the program
         u32 interp_offset = 0;    ///< Its data, in vertex_buffer
-        std::array<u32, 16> strides{};
-        VertexArrayInfo info{}; ///< For the indices, when they're written last
-        bool is_indexed = false;
-        StreamBuffer::Mapping indices{}; ///< Room for them in join_indices
     };
     AcceleratedDraw accelerated{};
 
@@ -161,6 +154,21 @@ private:
         u64 tick = 0; ///< The ring keeps them until the GPU is done with this
     };
     FixedAttributes fixed_attributes{};
+
+    /// Where in vertex_buffer something is, and the lap it was written in
+    struct Placed {
+        u32 offset = 0;
+        u64 lap = 0; ///< 0: nowhere
+    };
+    Placed numbers{}; ///< vs_pica_data as it is now, with track_numbers
+
+    /// Vertices and indices in vertex_buffer, by the memory they come from and their layout
+    struct KeptData : Placed {
+        u64 version = 0;
+        u64 frame = 0; ///< Used last
+    };
+    std::unordered_map<u64, KeptData> kept_data;
+    u64 frame_number = 0;
     Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};
 
     /// What a draw binds to the fragment stage (see MSL::Binding).
@@ -195,6 +203,7 @@ private:
         std::array<u32, 16> vertex_offsets{};
         Pica::Shader::Generator::VSUniformData vs_data{};
         Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};
+        u32 numbers_offset = 0; ///< Of them in vertex_buffer, with track_numbers
         Pica::Shader::Generator::FSUniformData fs_data{};
         Pica::Shader::Generator::GLSL::UberFSConfigData uber_data{};
         std::array<id<MTLTexture>, 12> textures{};
@@ -202,11 +211,11 @@ private:
     };
     BoundState bound{};
     bool send_changes_only = false;
+    bool track_numbers = false;
 
     struct Repeat {
         bool valid = false;
         bool possible = false; ///< The draw being done can be repeated
-        bool shadow = false;   ///< It draws a shadow map, whose draws are never joined
         std::array<u32, Pica::RegsInternal::NUM_REGS> regs{};
         u64 program_hash = 0;
         u64 swizzle_hash = 0;
@@ -215,20 +224,6 @@ private:
         id<MTLRenderCommandEncoder> encoder;
     };
     Repeat repeat{};
-
-    /// Swarm: a draw that waits, so the ones after it with the same state can join it. Its state
-    /// is bound to the open encoder already.
-    struct Joined {
-        u32 count = 0; ///< Indices so far, 0 when none waits
-        u32 index_offset = 0;
-        bool strip = false;
-        u32 binding_count = 0;
-        std::array<u32, 16> offsets{};
-        std::array<u32, 16> strides{};
-    };
-    Joined joined{};
-    bool join_draws = false;
-    std::optional<StreamBuffer> join_indices; ///< Only indices, so joined draws' are in a row
 };
 
 } // namespace Metal

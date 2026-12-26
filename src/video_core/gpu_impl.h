@@ -70,6 +70,7 @@ struct GPU::Impl {
 
     /// Leaves out pictures that never reach the screen, when it's on.
     std::unique_ptr<SwarmHold> swarm_hold;
+    std::unique_ptr<Pica::DrawDataKeeper> data_keeper;
     SwarmHold::Range shown_top{}; ///< The top screen's picture at the last refresh
 
     // Last, so it stops before anything its work uses goes away. An OpenGL context belongs to one

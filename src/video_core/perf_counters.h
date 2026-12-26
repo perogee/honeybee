@@ -183,18 +183,18 @@ struct PerfCounters {
     std::atomic<u64> swarm_dropped_draws{0};
     std::atomic<u64> swarm_forced{0};
     std::atomic<u64> swarm_late{0};
-    /// Swarm: draws that kept the setup of the one before, encoder calls left out because nothing
-    /// changed, and draws joined to the one before.
+    /// Swarm: draws that kept the setup of the one before, and encoder calls left out because
+    /// nothing changed.
     std::atomic<u64> repeated_draws{0};
     std::atomic<u64> state_kept{0};
-    std::atomic<u64> joined_draws{0};
-    /// Draws that weren't, by the first thing that was different.
-    std::atomic<u64> join_no_pass{0};
-    std::atomic<u64> join_no_state{0};
-    std::atomic<u64> join_no_texture{0};
-    std::atomic<u64> join_no_vs{0};
-    std::atomic<u64> join_no_fs{0};
-    std::atomic<u64> join_no_vertices{0};
+    /// Vertices and indices for draws, and what of it was still there from earlier draws.
+    std::atomic<u64> draw_data{0};
+    std::atomic<u64> draw_data_kept{0};
+    std::atomic<u64> draw_data_bytes{0};
+    std::atomic<u64> draw_data_bytes_kept{0};
+    /// How often the vertex program's numbers were written for draws, and how many had changed.
+    std::atomic<u64> numbers_placed{0};
+    std::atomic<u64> numbers_changed{0};
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -293,13 +293,12 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(swarm_late);
     HONEYBEE_PERF_COUNTER(repeated_draws);
     HONEYBEE_PERF_COUNTER(state_kept);
-    HONEYBEE_PERF_COUNTER(joined_draws);
-    HONEYBEE_PERF_COUNTER(join_no_pass);
-    HONEYBEE_PERF_COUNTER(join_no_state);
-    HONEYBEE_PERF_COUNTER(join_no_texture);
-    HONEYBEE_PERF_COUNTER(join_no_vs);
-    HONEYBEE_PERF_COUNTER(join_no_fs);
-    HONEYBEE_PERF_COUNTER(join_no_vertices);
+    HONEYBEE_PERF_COUNTER(draw_data);
+    HONEYBEE_PERF_COUNTER(draw_data_kept);
+    HONEYBEE_PERF_COUNTER(draw_data_bytes);
+    HONEYBEE_PERF_COUNTER(draw_data_bytes_kept);
+    HONEYBEE_PERF_COUNTER(numbers_placed);
+    HONEYBEE_PERF_COUNTER(numbers_changed);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }

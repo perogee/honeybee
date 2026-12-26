@@ -143,12 +143,7 @@ MTLTextureUsage UsageFor(const FormatTraits& traits, PixelFormat format) {
 // RenderManager ------------------------------------------------------------------------------
 
 RenderManager::RenderManager(Scheduler& scheduler_) : scheduler{scheduler_} {
-    scheduler.SetOnEndRender([this] {
-        if (open && before_encoder_change) {
-            before_encoder_change();
-        }
-        open = false;
-    });
+    scheduler.SetOnEndRender([this] { open = false; });
 }
 
 bool RenderManager::MergesDepthOnly(const Framebuffer* framebuffer) const {
@@ -729,9 +724,6 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
         };
         if (slice == 0 && render_manager.Attached(texture, level, is_depth)) {
             // The open pass draws to it: cleared there, after what it drew so far.
-            if (render_manager.before_encoder_change) {
-                render_manager.before_encoder_change();
-            }
             DrawClear(render_manager.Encoder(), render_manager.ColorFormat(),
                       render_manager.DepthFormat(), render_manager.HasStencil(),
                       render_manager.Width(), render_manager.Height(), width, height, clear);

@@ -370,4 +370,24 @@ void StreamBuffer::Commit(u32 size) {
     cursor = mapped_offset + size;
 }
 
+bool StreamBuffer::Reuse(u32 offset, u32 size, u64 written_lap) {
+    // Not what is written over next: that would have to wait for the GPU then.
+    const u32 ahead = offset >= cursor ? offset - cursor : offset + total_size - cursor;
+    if (size == 0 || ahead < total_size / 4) {
+        return false;
+    }
+    const u32 first = offset / region_size;
+    const u32 last = std::min((offset + size - 1) / region_size, NumRegions - 1);
+    for (u32 region = first; region <= last; ++region) {
+        if (region_laps[region] != written_lap) {
+            return false;
+        }
+    }
+    const u64 tick = scheduler.CurrentTick();
+    for (u32 region = first; region <= last; ++region) {
+        region_ticks[region] = tick;
+    }
+    return true;
+}
+
 } // namespace Metal

@@ -14,6 +14,7 @@
 #include "core/hle/service/gsp/gsp_interrupt.h"
 #include "core/memory.h"
 #include "video_core/pica/dirty_regs.h"
+#include "video_core/pica/draw_data_keeper.h"
 #include "video_core/pica/element_finder.h"
 #include "video_core/pica/geometry_pipeline.h"
 #include "video_core/pica/packed_attribute.h"
@@ -429,6 +430,10 @@ public:
     using DrawCopies = Memory::MemorySystem::GpuReadOverlay;
     std::vector<DrawCopies>* draw_copies{};
     std::deque<std::vector<u8>>* copy_storage{};
+    /// With one, copies are shared between lists while the bytes stay the same (in kept_storage,
+    /// not copy_storage).
+    DrawDataKeeper* data_keeper{};
+    std::vector<DrawDataKeeper::Bytes>* kept_storage{};
     DrawCopies list_copies; ///< What this list copied so far
     /// Called before copying: GPU-written data there has to reach memory first.
     std::function<void(PAddr, u32)> before_copy;
