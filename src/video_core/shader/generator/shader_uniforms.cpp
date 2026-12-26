@@ -26,14 +26,14 @@ void VSPicaUniformData::SetFromRegs(const Pica::ShaderSetup& setup) {
     }
 }
 
-u32 VSPicaUniformData::SetWritten(Pica::ShaderSetup& setup) {
-    u32 changed = 0;
+bool VSPicaUniformData::SetWritten(Pica::ShaderSetup& setup) {
+    bool changed = false;
     // As bits: -0 is another number than 0 to a program.
     const auto set = [&changed](auto& to, const auto& value) {
         static_assert(sizeof(to) == sizeof(value));
         if (std::memcmp(&to, &value, sizeof(to)) != 0) {
             to = value;
-            ++changed;
+            changed = true;
         }
     };
     if (std::exchange(setup.others_written, false)) {

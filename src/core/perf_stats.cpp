@@ -11,9 +11,9 @@
 #include <thread>
 #include <fmt/chrono.h>
 #include <fmt/format.h>
-#include "common/fast_cores.h"
 #include "common/file_util.h"
 #include "common/settings.h"
+#include "common/warm_up.h"
 #include "core/core_timing.h"
 #include "core/perf_stats.h"
 #include "video_core/perf_counters.h"
@@ -59,13 +59,13 @@ void Sleep(microseconds duration) {
 void SleepAndWarmUp(std::chrono::steady_clock::time_point end) {
     using Clock = std::chrono::steady_clock;
     // The longer a sleep, the later it can end, so the last ones are short.
-    const auto warm_up = end - Common::FastCores::Left();
+    const auto warm_up = end - Common::WarmUp::Left();
     for (auto left = warm_up - Clock::now(); left > 200us; left = warm_up - Clock::now()) {
         Sleep(duration_cast<microseconds>(left) * 2 / 3);
     }
     if (const auto left = end - Clock::now(); left > left.zero()) {
-        Common::FastCores::StartDrawingWarmUp();
-        Common::FastCores::Exercise(duration_cast<microseconds>(left));
+        Common::WarmUp::StartDrawing();
+        Common::WarmUp::Run(duration_cast<microseconds>(left));
     }
     if (const auto left = end - Clock::now(); left > left.zero()) {
         Sleep(duration_cast<microseconds>(left)); // It ended early.
@@ -73,15 +73,10 @@ void SleepAndWarmUp(std::chrono::steady_clock::time_point end) {
 }
 
 void SleepPrecisely(microseconds duration) {
-    const auto end = std::chrono::steady_clock::now() + duration;
-    if (Common::FastCores::WarmsUp()) {
-        SleepAndWarmUp(end);
+    if (Common::WarmUp::IsOn()) {
+        SleepAndWarmUp(std::chrono::steady_clock::now() + duration);
     } else {
         Sleep(duration);
-    }
-    if (const auto late = std::chrono::steady_clock::now() - end; late > late.zero()) {
-        VideoCore::Bump(VideoCore::g_perf_counters.sleep_late_us,
-                        static_cast<u64>(duration_cast<microseconds>(late).count()));
     }
 }
 

@@ -428,8 +428,6 @@ private:
                                 id<MTLLibrary> library);
     static MTLFunctionDescriptor* DescribeBloom(
         const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
-    bool use_materials = false;
-    bool only_materials = false; ///< Every draw that can has its material's, made at once
     std::unordered_map<u64, Material> materials;
     FragmentShader* current = nullptr;
     u64 current_hash = 0;

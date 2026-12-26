@@ -55,6 +55,9 @@ SwarmHold::Picture* SwarmHold::Current() {
 SwarmHold::FatePtr SwarmHold::OnList(ListKind kind, bool allowed, bool may_hold) {
     in_picture_list = kind != ListKind::Other;
     seen.clear();
+    if (Picture* const picture = Current(); picture && kind == ListKind::Picture && allowed) {
+        picture->left_out = false;
+    }
     if (kind == ListKind::NewPicture) {
         constexpr std::size_t Kept = 24;
         const auto undecided =
@@ -64,6 +67,7 @@ SwarmHold::FatePtr SwarmHold::OnList(ListKind kind, bool allowed, bool may_hold)
         picture.id = next_id++;
         picture.key = (history & 0xFF) << 3 | static_cast<u32>(std::min<long long>(undecided, 7));
         picture.refresh = refreshes;
+        picture.left_out = !allowed;
         current_id = picture.id;
         // While one waits, so does everything after it: those may turn out dead as well.
         if (allowed && may_hold && cooldown == 0 && proof >= MinProof &&
@@ -84,12 +88,21 @@ SwarmHold::FatePtr SwarmHold::OnList(ListKind kind, bool allowed, bool may_hold)
     return picture ? picture->fate : nullptr;
 }
 
+void SwarmHold::OnListLeftOut(Range target) {
+    Picture* const picture = in_picture_list ? Current() : nullptr;
+    if (picture && picture->left_out && target.start < target.end) {
+        // What an earlier picture left there isn't part of this one.
+        Overwrite(target.start, target.end);
+        AddWritten(*picture, target.start, target.end);
+    }
+}
+
 void SwarmHold::OnListEnd(std::size_t draws) {
     if (Picture* const picture = in_picture_list ? Current() : nullptr) {
         picture->draws += draws;
         refresh_draws += draws;
         const float now = static_cast<float>(refresh_draws);
-        if (at_scenes && refresh_draws >= MinDraws &&
+        if (refresh_draws >= MinDraws &&
             (static_cast<float>(last_draws) < usual_draws * 0.25f || now > usual_draws * 2.0f)) {
             scene_until = refreshes + SceneRefreshes;
         }
@@ -180,6 +193,38 @@ void SwarmHold::OnFill(Range filled) {
     }
 }
 
+void SwarmHold::Replace(const Lines& to) {
+    // Some games draw their pictures in parts and copy them next to each other, so between the
+    // lines is something else. Only the same lines are overwritten then.
+    if (to.gap == 0) {
+        Overwrite(to.range.start, to.range.end);
+        return;
+    }
+    for (Picture& picture : pictures) {
+        std::erase(picture.lines, to);
+    }
+}
+
+void SwarmHold::AddCopied(Picture& picture, const Lines& to) {
+    if (to.range.start >= to.range.end) {
+        return;
+    }
+    if (to.gap == 0) {
+        AddWritten(picture, to.range.start, to.range.end);
+    } else {
+        picture.lines.push_back(to);
+        MarkPages(to.range.start, to.range.end);
+    }
+}
+
+void SwarmHold::OnCopyLeftOut(Range source, const Lines& to) {
+    Picture* const picture = Current();
+    if (picture && picture->left_out && Touches(*picture, source.start, source.end)) {
+        Replace(to);
+        AddCopied(*picture, to);
+    }
+}
+
 SwarmHold::Fates SwarmHold::OnCopy(Range source, const Lines& to) {
     const Range dest = to.range;
     if (holding && dest.start < dest.end) {
@@ -191,15 +236,7 @@ SwarmHold::Fates SwarmHold::OnCopy(Range source, const Lines& to) {
             copied.push_back(&picture);
         }
     }
-    // Some games draw their pictures in parts and copy them next to each other, so between the
-    // lines is something else. Only the same lines are overwritten then.
-    if (to.gap == 0) {
-        Overwrite(dest.start, dest.end);
-    } else {
-        for (Picture& picture : pictures) {
-            std::erase(picture.lines, to);
-        }
-    }
+    Replace(to);
     Fates fates;
     for (Picture* const picture : copied) {
         for (const Picture* const other : copied) {
@@ -212,13 +249,10 @@ SwarmHold::Fates SwarmHold::OnCopy(Range source, const Lines& to) {
             LateUse(*picture);
             picture->used = true;
         }
-        if (dest.start < dest.end && to.gap == 0) {
-            AddWritten(*picture, dest.start, dest.end);
-        } else if (dest.start < dest.end) {
-            picture->lines.push_back(to);
-            MarkPages(dest.start, dest.end);
+        AddCopied(*picture, to);
+        if (!picture->left_out) {
+            fates.push_back(picture->fate);
         }
-        fates.push_back(picture->fate);
     }
     return fates;
 }
@@ -361,7 +395,7 @@ void SwarmHold::DropDead() {
                 picture.together.begin(), picture.together.end(), [this](u64 id) {
                     const auto it = std::find_if(pictures.begin(), pictures.end(),
                                                  [id](const Picture& p) { return p.id == id; });
-                    return it != pictures.end() && !it->dropped;
+                    return it != pictures.end() && !it->dropped && !it->left_out;
                 });
             if (drawn) {
                 picture.dropped = false;

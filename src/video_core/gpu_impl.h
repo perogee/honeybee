@@ -68,8 +68,9 @@ struct GPU::Impl {
     using Interval = boost::icl::right_open_interval<PAddr>;
     boost::icl::interval_set<PAddr, std::less, Interval> gpu_written;
 
-    /// Leaves out pictures that never reach the screen, when it's on.
+    /// Leaves out pictures that never reach the screen (null without a PICA thread, like the next).
     std::unique_ptr<SwarmHold> swarm_hold;
+    /// Shares the copies of vertices and indices that stay the same.
     std::unique_ptr<Pica::DrawDataKeeper> data_keeper;
     SwarmHold::Range shown_top{}; ///< The top screen's picture at the last refresh
 

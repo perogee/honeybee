@@ -24,7 +24,6 @@
 #include "video_core/pixel_watch.h"
 #include "video_core/renderer_metal/mtl_rasterizer.h"
 #include "video_core/renderer_metal/mtl_recorder.h"
-#include "video_core/renderer_metal/mtl_warm_up.h"
 #include "video_core/renderer_metal/renderer_metal.h"
 
 extern "C" void* objc_autoreleasePoolPush(void);
@@ -426,7 +425,6 @@ struct RendererMetal::State {
     Scheduler scheduler;
     RenderManager render_manager;
     RasterizerMetal rasterizer;
-    WarmUp warm_up{device, scheduler};
     CAMetalLayer* layer;
     id<MTLRenderPipelineState> present;
     id<MTLRenderPipelineState> present_rcas;
@@ -1096,7 +1094,6 @@ void RendererMetal::SwapBuffers() {
         }
     }
     s.rasterizer.TickFrame();
-    s.warm_up.OnFrame();
     system.perf_stats->EndSwap();
     EndFrame();
 

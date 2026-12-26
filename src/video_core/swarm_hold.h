@@ -28,9 +28,6 @@ namespace VideoCore {
  */
 class SwarmHold {
 public:
-    /// @param at_scenes Pictures also wait where a scene begins, whatever happened last time.
-    explicit SwarmHold(bool at_scenes_ = false) : at_scenes{at_scenes_} {}
-
     /// Shared with the picture's jobs, which read it when they run.
     struct Fate {
         bool drop = false;
@@ -55,6 +52,8 @@ public:
 
     /// A list is about to be read. Returns its picture's fate if the picture waits.
     FatePtr OnList(ListKind kind, bool allowed, bool may_hold);
+    /// A list that is left out for other reasons would have drawn there.
+    void OnListLeftOut(Range target);
     /// The list has been read, with that many draws.
     void OnListEnd(std::size_t draws);
     /// What its draws use
@@ -71,6 +70,8 @@ public:
     };
     /// Returns the fates of the pictures that are copied.
     Fates OnCopy(Range source, const Lines& dest);
+    /// A copy that is left out with the lists that drew its source
+    void OnCopyLeftOut(Range source, const Lines& dest);
     void OnCpuRead(PAddr addr, u32 size);
     void OnCpuWrite(PAddr addr, u32 size);
 
@@ -108,6 +109,7 @@ private:
         bool decided = false;
         bool dead = false; ///< Decided: nothing needed it
         bool dropped = false;
+        bool left_out = false; ///< Never drawn anyway, for other reasons
         bool proven = false; ///< Dead, and nothing touched what it drew for a while
     };
 
@@ -122,6 +124,9 @@ private:
     /// Something other than its own draws needs what pictures drew there.
     void Use(PAddr start, PAddr end, bool by_current);
     void Overwrite(PAddr start, PAddr end);
+    /// Forgets what a copy replaces, and notes what it puts there instead.
+    void Replace(const Lines& dest);
+    void AddCopied(Picture& picture, const Lines& dest);
     /// Whether all that is left of what it drew is in the screens' buffers: anything else, later
     /// pictures may still use.
     bool OnlyScreensLeft(const Picture& picture) const;
@@ -161,7 +166,6 @@ private:
 
     /// A scene begins with many draws after next to none, or far more than usual. Its first
     /// pictures often come faster than the screen is refreshed, which `waits` can't know yet.
-    bool at_scenes = false;
     std::size_t refresh_draws = 0; ///< The pictures' since the last refresh
     std::size_t last_draws = 0;    ///< Those of the refresh before
     float usual_draws = 0.0f;      ///< Per refresh, lately

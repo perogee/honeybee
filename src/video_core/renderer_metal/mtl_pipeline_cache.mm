@@ -4,14 +4,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
-#include <ranges>
 #include <thread>
 #include <fmt/format.h>
-#include "common/fast_cores.h"
 #include "common/hash.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
+#include "common/warm_up.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/shader_setup.h"
 #include "video_core/renderer_metal/mtl_pipeline_cache.h"
@@ -174,10 +174,6 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* sync = std::getenv("HONEYBEE_METAL_SYNC"); sync && *sync == '1') {
         use_ubershaders = false; // Every draw with its own shader: exact pictures
     }
-    if (const char* value = std::getenv("HONEYBEE_METAL_BLOOM_MATERIALS")) {
-        use_materials = *value == '1' || *value == '2';
-        only_materials = *value == '2';
-    }
     if ([device.Get() supportsFamily:MTLGPUFamilyMetal4]) {
         NSError* error = nil;
         const auto make = [&] {
@@ -270,8 +266,7 @@ void PipelineCache::Register(id<MTLFunction> function, id<MTLLibrary> library, N
 
 void PipelineCache::StartUbershaders() {
     using Pica::Shader::Generator::GLSL::UberVariant;
-    const u32 bloom_count = use_materials ? Libraries::NumBloomLibraries : Libraries::NumBloomKinds;
-    for (u32 variant = 0; variant < bloom_count; ++variant) {
+    for (u32 variant = 0; variant < Libraries::NumBloomLibraries; ++variant) {
         const std::string source = Libraries::BloomLibrary(profile, variant);
         if (id<MTLLibrary> library = Prebuilt(fmt::format("bloom_{}", variant), source)) {
             std::scoped_lock lock{finished->mutex};
@@ -418,10 +413,7 @@ void PipelineCache::CollectFinished() {
     // Each background compile gives one shader back.
     compiles_in_flight -= std::min<std::size_t>(compiles_in_flight, shaders.size() + vertex.size());
     if (!startup_ready && std::ranges::all_of(ubershaders, [](id f) { return f != nil; }) &&
-        std::ranges::all_of(bloom_libraries | std::views::take(use_materials
-                                                                    ? Libraries::NumBloomLibraries
-                                                                    : Libraries::NumBloomKinds),
-                            [](id l) { return l != nil; }) &&
+        std::ranges::all_of(bloom_libraries, [](id l) { return l != nil; }) &&
         vertex_shaders[InterpreterHash].function) {
         startup_ready = true;
         LOG_INFO(
@@ -820,18 +812,6 @@ void PipelineCache::AddFragmentShader(const Pica::Shader::FSConfig& config, u64 
     } else {
         shader.function = Compile(FragmentSource(config), false);
         shader.failed = shader.function == nil;
-        if (only_materials && !shader.reads_destination && !config.framebuffer.shadow_rendering &&
-            Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile)) {
-            Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, shader.uber);
-            const u32 index = BloomIndex(config, shader.uber);
-            const u32 library = Libraries::NumBloomKinds + index;
-            if (!bloom_libraries[library]) {
-                bloom_libraries[library] =
-                    Prebuilt(fmt::format("bloom_{}", library),
-                             Libraries::BloomLibrary(profile, library));
-            }
-            shader.material = AddMaterial(shader.uber, index);
-        }
     }
     fragment_shaders.insert_or_assign(hash, std::move(shader));
 }
@@ -843,8 +823,7 @@ u64 PipelineCache::AddMaterial(const Pica::Shader::Generator::GLSL::UberFSConfig
         Pica::Shader::Generator::GLSL::UberFSConfigData uber;
         u32 library;
     } key{config, bloom_index};
-    if (!use_materials || !library ||
-        !Pica::Shader::Generator::MSL::ClearSceneSettings(key.uber)) {
+    if (!library || !Pica::Shader::Generator::MSL::ClearSceneSettings(key.uber)) {
         return 0;
     }
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
@@ -853,9 +832,7 @@ u64 PipelineCache::AddMaterial(const Pica::Shader::Generator::GLSL::UberFSConfig
     if (is_new) {
         it->second.uber = key.uber;
         it->second.library = library;
-        if (!only_materials) {
-            SpecializeInBackground(hash, key.uber, library);
-        }
+        SpecializeInBackground(hash, key.uber, library);
     }
     return hash;
 }
@@ -872,25 +849,6 @@ id<MTLRenderPipelineState> PipelineCache::GetMaterialPipeline(PipelineKey key) {
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     if (const auto it = pipelines.find(hash); it != pipelines.end()) {
         return it->second.state;
-    }
-    if (only_materials) {
-        @autoreleasepool {
-            if (!material.function) {
-                NSError* error = nil;
-                material.function =
-                    [material.library newFunctionWithDescriptor:DescribeBloom(material.uber)
-                                                          error:&error];
-                material.failed = material.function == nil;
-                if (material.failed) {
-                    LOG_ERROR(Render, "Metal: material {:016x} failed: {}", current->material,
-                              error ? error.localizedDescription.UTF8String : "");
-                    return nil;
-                }
-            }
-            id<MTLRenderPipelineState> state = BuildNowFor(material.function, key);
-            pipelines.emplace(hash, Pipeline{state, false});
-            return state;
-        }
     }
     if (material.function) {
         pipelines.emplace(hash, Pipeline{nil, true});
@@ -1082,8 +1040,7 @@ void PipelineCache::QueenPump() {
         }
         dispatch_async(BackgroundQueue(), job.start);
     }
-    Common::FastCores::QueenHas(static_cast<u32>(queen_running.size()),
-                                static_cast<u32>(queen_queue.size()));
+    Common::WarmUp::SetQueenBusy(!queen_running.empty() || !queen_queue.empty());
 }
 
 MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragment,
@@ -1541,19 +1498,6 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     // A draw with its vertex program on the GPU never waits for a pipeline: until its pipeline
     // is made, its vertices go through the CPU, with pipelines that are there already.
     const bool wait = key.vs_hash == 0 || !use_ubershaders;
-    const auto use_material = [&]() -> id<MTLRenderPipelineState> {
-        id<MTLRenderPipelineState> state = GetMaterialPipeline(key);
-        if (state) {
-            using_material = true;
-            uber_config = shader.uber;
-        }
-        return state;
-    };
-    if (only_materials) {
-        if (id<MTLRenderPipelineState> state = use_material()) {
-            return state;
-        }
-    }
     PipelineKey own = key;
     own.fs_hash = current_hash;
     if (shader.function) {
@@ -1575,12 +1519,13 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
         }
     } else if (shader.failed) {
         return nil;
-    } else if (use_materials && shader.compiling &&
-               std::ranges::find(shader.wanted, own) == shader.wanted.end()) {
+    } else if (shader.compiling && std::ranges::find(shader.wanted, own) == shader.wanted.end()) {
         shader.wanted.push_back(own);
     }
     if (shader.uber_compatible) {
-        if (id<MTLRenderPipelineState> state = use_material()) {
+        if (id<MTLRenderPipelineState> state = GetMaterialPipeline(key)) {
+            using_material = true;
+            uber_config = shader.uber;
             return state;
         }
         if (id<MTLRenderPipelineState> state = GetUberPipeline(key, wait)) {

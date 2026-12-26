@@ -160,7 +160,7 @@ private:
         u32 offset = 0;
         u64 lap = 0; ///< 0: nowhere
     };
-    Placed numbers{}; ///< vs_pica_data as it is now, with track_numbers
+    Placed program_uniforms{}; ///< vs_pica_data as it is now
 
     /// Vertices and indices in vertex_buffer, by the memory they come from and their layout
     struct KeptData : Placed {
@@ -181,7 +181,7 @@ private:
     id<MTLRenderPipelineState> bound_pipeline;
     id<MTLDepthStencilState> bound_depth_stencil;
 
-    /// Swarm: the rest of it, so a draw sends only what changed.
+    /// The rest of it, so a draw sends only what changed.
     struct BoundState {
         bool output = false; ///< Whether the next six are set
         MTLViewport viewport{};
@@ -197,21 +197,16 @@ private:
         bool uber = false;
         bool luts = false;
         bool vertex_data = false; ///< The interpreter's
-        bool interp = false;
-        u32 interp_offset = 0;
         u32 vertex_buffers = 0; ///< One bit for each that is bound
         std::array<u32, 16> vertex_offsets{};
         Pica::Shader::Generator::VSUniformData vs_data{};
-        Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};
-        u32 numbers_offset = 0; ///< Of them in vertex_buffer, with track_numbers
+        u32 vs_pica_offset = 0; ///< Of vs_pica_data in vertex_buffer
         Pica::Shader::Generator::FSUniformData fs_data{};
         Pica::Shader::Generator::GLSL::UberFSConfigData uber_data{};
         std::array<id<MTLTexture>, 12> textures{};
         std::array<id<MTLSamplerState>, 3> samplers{};
     };
     BoundState bound{};
-    bool send_changes_only = false;
-    bool track_numbers = false;
 
     struct Repeat {
         bool valid = false;

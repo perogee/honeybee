@@ -3,10 +3,9 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
-#include <cstdlib>
 #include "common/archives.h"
-#include "common/hacks/hack_manager.h"
 #include "common/hash.h"
+#include "common/hacks/hack_manager.h"
 #include "common/microprofile.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -106,16 +105,8 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
     if (impl->pica_thread->IsOn()) {
         impl->memory.SetGpuThread(impl->pica_thread->Id());
         impl->renderer->SetFrameEndElsewhere(true);
-        // For tests: leaves out pictures that never reach the screen (2: also where scenes begin).
-        const char* const hold = std::getenv("HONEYBEE_METAL_SWARM_HOLD");
-        if (hold && (*hold == '1' || *hold == '2')) {
-            impl->swarm_hold = std::make_unique<SwarmHold>(*hold == '2');
-        }
-        // For tests: vertices and indices that stay the same are copied once.
-        const char* const keep = std::getenv("HONEYBEE_METAL_SWARM_VERTICES");
-        if (keep && *keep == '1') {
-            impl->data_keeper = std::make_unique<Pica::DrawDataKeeper>();
-        }
+        impl->swarm_hold = std::make_unique<SwarmHold>();
+        impl->data_keeper = std::make_unique<Pica::DrawDataKeeper>();
     }
 }
 
@@ -662,13 +653,17 @@ void GPU::SubmitCmdList(u32 index) {
     front.kept_storage = nullptr;
     front.before_copy = nullptr;
     front.reports_textures = false;
-    if (hold) {
-        hold->OnListEnd(work->draws.size());
-    }
     {
         const auto& fb = front.regs.internal.framebuffer.framebuffer;
         const PAddr color = fb.GetColorBufferPhysicalAddress();
-        right_eye_disabler->OnListRan(color, color + fb.GetWidth() * fb.GetHeight() * 4);
+        const PAddr color_end = color + fb.GetWidth() * fb.GetHeight() * 4;
+        right_eye_disabler->OnListRan(color, color_end);
+        if (hold && !allowed) {
+            hold->OnListLeftOut({color, color_end});
+        }
+    }
+    if (hold) {
+        hold->OnListEnd(work->draws.size());
     }
     PushWork([this, work, addr, size, allowed, index, fate] {
         MICROPROFILE_SCOPE(GPU_CmdlistProcessing);
@@ -767,16 +762,18 @@ void GPU::MemoryTransfer() {
         const PAddr dst = config.GetPhysicalOutputAddress();
         const u32 src_size = span(config.texture_copy.input_width, config.texture_copy.input_gap);
         const u32 dst_size = span(config.texture_copy.output_width, config.texture_copy.output_gap);
+        const SwarmHold::Lines lines{{dst, dst + dst_size},
+                                     config.texture_copy.output_width,
+                                     config.texture_copy.output_gap};
         if (!right_eye_disabler->SkipCopy(src, src + src_size, dst, dst + dst_size)) {
             run = true;
             Hold(src, src_size, Pica::RegionUse::CopySource);
             Hold(dst, dst_size, Pica::RegionUse::Output);
             if (impl->swarm_hold) {
-                fates = impl->swarm_hold->OnCopy({src, src + src_size},
-                                                 {{dst, dst + dst_size},
-                                                  config.texture_copy.output_width,
-                                                  config.texture_copy.output_gap});
+                fates = impl->swarm_hold->OnCopy({src, src + src_size}, lines);
             }
+        } else if (impl->swarm_hold) {
+            impl->swarm_hold->OnCopyLeftOut({src, src + src_size}, lines);
         }
         right_eye_disabler->OnCopy(src, src + src_size, dst, dst + dst_size);
         delay = DelayGenerator::CalculateDelayNanoseconds(
@@ -793,23 +790,25 @@ void GPU::MemoryTransfer() {
                 config.input_width * config.input_height * BytesPerPixel(config.input_format);
             const u32 dst_size =
                 config.output_width * config.output_height * BytesPerPixel(config.output_format);
+            // Where it really goes, as RasterizerCache::AccelerateDisplayTransfer does it
+            const u32 pixel = BytesPerPixel(config.output_format);
+            const u32 width = config.output_width >> (config.scaling != config.NoScale);
+            const u32 height = config.output_height >> (config.scaling == config.ScaleXY);
+            PAddr start = dst;
+            if (config.flip_vertically && config.crop_input_lines) {
+                start += (config.input_width - config.output_width) * (config.output_height - 1) *
+                         pixel;
+            }
+            const SwarmHold::Lines lines{{start, start + width * height * pixel}};
             if (!right_eye_disabler->SkipCopy(src, src + src_size, dst, dst + dst_size)) {
                 run = true;
                 Hold(src, src_size, Pica::RegionUse::CopySource);
                 Hold(dst, dst_size, Pica::RegionUse::Output);
                 if (impl->swarm_hold) {
-                    // Where it really goes, as RasterizerCache::AccelerateDisplayTransfer does it
-                    const u32 pixel = BytesPerPixel(config.output_format);
-                    const u32 width = config.output_width >> (config.scaling != config.NoScale);
-                    const u32 height = config.output_height >> (config.scaling == config.ScaleXY);
-                    PAddr start = dst;
-                    if (config.flip_vertically && config.crop_input_lines) {
-                        start += (config.input_width - config.output_width) *
-                                 (config.output_height - 1) * pixel;
-                    }
-                    fates = impl->swarm_hold->OnCopy({src, src + src_size},
-                                                     {{start, start + width * height * pixel}});
+                    fates = impl->swarm_hold->OnCopy({src, src + src_size}, lines);
                 }
+            } else if (impl->swarm_hold) {
+                impl->swarm_hold->OnCopyLeftOut({src, src + src_size}, lines);
             }
             right_eye_disabler->OnCopy(src, src + src_size, dst, dst + dst_size);
         }

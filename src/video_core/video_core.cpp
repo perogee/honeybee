@@ -13,7 +13,6 @@
 #include <unistd.h>
 #include "common/apple_utils.h"
 #endif
-#include "common/fast_cores.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
 #include "video_core/gpu.h"
@@ -65,7 +64,7 @@ std::FILE* OpenPerfLog() {
         ForEachCounter([f](const char* name, u64) { std::fprintf(f, ",%s", name); });
         // qpc_us: when the frame ended, on steady_clock (QueryPerformanceCounter on Windows),
         // so rows can be aligned with recordings and PresentMon captures.
-        std::fputs(",queen_running,queen_waiting,heat,qpc_us\n", f);
+        std::fputs(",heat,qpc_us\n", f);
     }
     return f;
 }
@@ -90,8 +89,6 @@ void CountCpuUse() {
     c.cpu_fast_cycles = use.ri_pcycles;
     c.cpu_instructions = use.ri_instructions;
 #endif
-    g_perf_counters.warmup_us = Common::FastCores::ExerciseUs();
-    g_perf_counters.warmup_queen_us = Common::FastCores::ExerciseBesideQueenUs();
 }
 
 /// How hot the device is: 0 (normal) to 3 (too hot).
@@ -136,11 +133,6 @@ void LogFramePerf(u64 work_us) {
     }
 
     CountCpuUse();
-    Common::FastCores::NextFrame();
-#ifdef __APPLE__
-    Common::FastCores::OnFrame(g_perf_counters.cpu_us, g_perf_counters.cpu_fast_us,
-                               g_perf_counters.cpu_cycles, HeatLevel());
-#endif
     std::vector<u64> now_values;
     ForEachCounter([&now_values](const char*, u64 value) { now_values.push_back(value); });
     g_perf_last.resize(now_values.size());
@@ -157,8 +149,7 @@ void LogFramePerf(u64 work_us) {
                      static_cast<unsigned long long>(now_values[i] - g_perf_last[i]));
     }
     std::fprintf(
-        file, ",%u,%u,%d,%lld\n", Common::FastCores::QueenRunning(),
-        Common::FastCores::QueenWaiting(), HeatLevel(),
+        file, ",%d,%lld\n", HeatLevel(),
         static_cast<long long>(
             std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count()));
     g_perf_last = std::move(now_values);

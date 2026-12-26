@@ -80,8 +80,6 @@ struct PerfCounters {
     std::atomic<u64> draws{0};
     /// Emulation-thread time (us) spent processing PICA command lists (includes draws).
     std::atomic<u64> cmdlist_us{0};
-    /// CPU time (us) of the PICA thread, which runs the lists and draws (Apple only)
-    std::atomic<u64> pica_thread_cpu_us{0};
     /**
      * The whole app, on all threads (Apple only): CPU time (us), the part of it on the fast cores,
      * and the cycles and instructions they ran. Cycles over time is the clock.
@@ -91,9 +89,6 @@ struct PerfCounters {
     std::atomic<u64> cpu_cycles{0};
     std::atomic<u64> cpu_fast_cycles{0};
     std::atomic<u64> cpu_instructions{0};
-    std::atomic<u64> warmup_us{0}; ///< The part of cpu_us spent on warm-ups (HONEYBEE_FAST_CORES)
-    std::atomic<u64> sleep_late_us{0};   ///< How much too late the frame limiter woke up
-    std::atomic<u64> warmup_queen_us{0}; ///< The part of warmup_us while Queen had work
     /// Emulation-thread time (us) decoding + staging guest textures for upload.
     std::atomic<u64> upload_us{0};
     /// Number of surface uploads.
@@ -183,23 +178,10 @@ struct PerfCounters {
     std::atomic<u64> swarm_dropped_draws{0};
     std::atomic<u64> swarm_forced{0};
     std::atomic<u64> swarm_late{0};
-    /// Swarm: draws that kept the setup of the one before, and encoder calls left out because
-    /// nothing changed.
+    /// Swarm: draws that kept the setup of the one before.
     std::atomic<u64> repeated_draws{0};
-    std::atomic<u64> state_kept{0};
-    /// Vertices and indices for draws, and what of it was still there from earlier draws.
-    std::atomic<u64> draw_data{0};
-    std::atomic<u64> draw_data_kept{0};
-    std::atomic<u64> draw_data_bytes{0};
-    std::atomic<u64> draw_data_bytes_kept{0};
-    /// How often the vertex program's numbers were written for draws, and how many had changed.
-    std::atomic<u64> numbers_placed{0};
-    std::atomic<u64> numbers_changed{0};
     /// Draws with their material's shader while their own was made
     std::atomic<u64> material_draws{0};
-    /// The GPU's warm-ups: equal pieces of work, and the time they took it
-    std::atomic<u64> gpu_warmups{0};
-    std::atomic<u64> gpu_warmup_us{0};
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -237,15 +219,11 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(stride_copies);
     HONEYBEE_PERF_COUNTER(draws);
     HONEYBEE_PERF_COUNTER(cmdlist_us);
-    HONEYBEE_PERF_COUNTER(pica_thread_cpu_us);
     HONEYBEE_PERF_COUNTER(cpu_us);
     HONEYBEE_PERF_COUNTER(cpu_fast_us);
     HONEYBEE_PERF_COUNTER(cpu_cycles);
     HONEYBEE_PERF_COUNTER(cpu_fast_cycles);
     HONEYBEE_PERF_COUNTER(cpu_instructions);
-    HONEYBEE_PERF_COUNTER(warmup_us);
-    HONEYBEE_PERF_COUNTER(warmup_queen_us);
-    HONEYBEE_PERF_COUNTER(sleep_late_us);
     HONEYBEE_PERF_COUNTER(upload_us);
     HONEYBEE_PERF_COUNTER(uploads);
     HONEYBEE_PERF_COUNTER(download_us);
@@ -297,16 +275,7 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(swarm_forced);
     HONEYBEE_PERF_COUNTER(swarm_late);
     HONEYBEE_PERF_COUNTER(repeated_draws);
-    HONEYBEE_PERF_COUNTER(state_kept);
-    HONEYBEE_PERF_COUNTER(draw_data);
-    HONEYBEE_PERF_COUNTER(draw_data_kept);
-    HONEYBEE_PERF_COUNTER(draw_data_bytes);
-    HONEYBEE_PERF_COUNTER(draw_data_bytes_kept);
-    HONEYBEE_PERF_COUNTER(numbers_placed);
-    HONEYBEE_PERF_COUNTER(numbers_changed);
     HONEYBEE_PERF_COUNTER(material_draws);
-    HONEYBEE_PERF_COUNTER(gpu_warmups);
-    HONEYBEE_PERF_COUNTER(gpu_warmup_us);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }

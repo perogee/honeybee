@@ -79,7 +79,7 @@ private:
     std::vector<Work> parked_work;
     bool busy = false;
     bool sleeping = false; ///< The PICA thread waits for work
-    bool warm_up = false;  ///< It should warm up while it does (Common::FastCores)
+    bool warm_up = false;  ///< It should warm up while it does (Common::WarmUp)
     std::chrono::steady_clock::time_point last_wait_end{}; ///< Of WaitFrames, on its thread
 
     /// Waits like WaitFrames, with a warm-up right before the wait should end.
