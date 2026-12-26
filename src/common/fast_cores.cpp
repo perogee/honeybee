@@ -1,0 +1,123 @@
+// Copyright 2026 perogee
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#include <atomic>
+#include <cstdlib>
+#include <string_view>
+#include "common/fast_cores.h"
+#include "common/logging/log.h"
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <pthread.h>
+#include <sched.h>
+#endif
+
+namespace Common::FastCores {
+
+namespace {
+
+/// Frames the device is judged over
+constexpr u32 WindowFrames = 30;
+/// Slow windows in a row until a warm-up counts as no help
+constexpr u32 SlowWindows = 4;
+/// Windows it then rests for
+constexpr u32 RestWindows = 40;
+
+bool Has(std::string_view word) {
+    static const std::string_view asked = [] {
+        const char* value = std::getenv("HONEYBEE_FAST_CORES");
+        return std::string_view{value ? value : ""};
+    }();
+    return asked.find(word) != std::string_view::npos;
+}
+
+std::atomic<bool> warm{Has("warmup")};
+std::atomic<u64> exercise_us{0};
+
+} // namespace
+
+void AskFor() {
+#ifdef __APPLE__
+    if (Has("priority")) {
+        sched_param param{};
+        param.sched_priority = 45;
+        const int result = pthread_setschedparam(pthread_self(), SCHED_RR, &param);
+        LOG_INFO(Common, "Fixed priority: {}", result);
+    }
+    if (Has("deadline")) {
+        mach_timebase_info_data_t timebase{};
+        mach_timebase_info(&timebase);
+        const auto ticks = [&timebase](u64 us) {
+            return static_cast<u32>(us * 1000 * timebase.denom / timebase.numer);
+        };
+        thread_time_constraint_policy_data_t policy{};
+        policy.period = ticks(16'667);
+        policy.computation = ticks(10'000);
+        policy.constraint = ticks(16'000);
+        policy.preemptible = 1;
+        const kern_return_t result = thread_policy_set(
+            pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+            reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+        LOG_INFO(Common, "Frame deadline: {}", result);
+    }
+#endif
+}
+
+bool WarmsUp() {
+    return warm.load(std::memory_order_relaxed);
+}
+
+void Exercise(std::chrono::microseconds duration) {
+    const auto start = std::chrono::steady_clock::now();
+    auto now = start;
+    while (now - start < duration) {
+        for (int i = 0; i < 16; ++i) {
+#if defined(__aarch64__)
+            __asm__ volatile("isb sy"); // Waits without doing much.
+#endif
+        }
+        now = std::chrono::steady_clock::now();
+    }
+    exercise_us.fetch_add(
+        static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::microseconds>(now - start).count()),
+        std::memory_order_relaxed);
+}
+
+void OnFrame(u64 cpu_us, u64 fast_us, u64 cycles, int heat) {
+    static u64 last_cpu = 0;
+    static u64 last_fast = 0;
+    static u64 last_cycles = 0;
+    static u32 frames = 0;
+    static u32 slow_windows = 0;
+    static u32 rest = 0;
+    if (!Has("warmup") || ++frames < WindowFrames) {
+        return;
+    }
+    frames = 0;
+    const u64 cpu = cpu_us - last_cpu;
+    const u64 fast = fast_us - last_fast;
+    const u64 mhz = cpu ? (cycles - last_cycles) / cpu : 0;
+    last_cpu = cpu_us;
+    last_fast = fast_us;
+    last_cycles = cycles;
+    const bool slow = fast * 100 < cpu * 85 || mhz < 1500;
+    if (rest > 0) {
+        --rest;
+    } else {
+        slow_windows = slow ? slow_windows + 1 : 0;
+        if (slow_windows >= SlowWindows) {
+            slow_windows = 0;
+            rest = RestWindows;
+        }
+    }
+    warm = rest == 0 && heat < 2;
+}
+
+u64 ExerciseUs() {
+    return exercise_us.load(std::memory_order_relaxed);
+}
+
+} // namespace Common::FastCores

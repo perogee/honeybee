@@ -91,6 +91,7 @@ struct PerfCounters {
     std::atomic<u64> cpu_cycles{0};
     std::atomic<u64> cpu_fast_cycles{0};
     std::atomic<u64> cpu_instructions{0};
+    std::atomic<u64> warmup_us{0}; ///< The part of cpu_us spent on warm-ups (HONEYBEE_FAST_CORES)
     /// Emulation-thread time (us) decoding + staging guest textures for upload.
     std::atomic<u64> upload_us{0};
     /// Number of surface uploads.
@@ -235,6 +236,7 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(cpu_cycles);
     HONEYBEE_PERF_COUNTER(cpu_fast_cycles);
     HONEYBEE_PERF_COUNTER(cpu_instructions);
+    HONEYBEE_PERF_COUNTER(warmup_us);
     HONEYBEE_PERF_COUNTER(upload_us);
     HONEYBEE_PERF_COUNTER(uploads);
     HONEYBEE_PERF_COUNTER(download_us);

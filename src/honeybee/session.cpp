@@ -24,6 +24,7 @@
 #include <lodepng.h>
 #include "audio_core/dsp_interface.h"
 #include "common/color.h"
+#include "common/fast_cores.h"
 #include "common/file_util.h"
 #include "common/logging/backend.h"
 #include "common/logging/log.h"
@@ -827,6 +828,7 @@ std::string Run(const Options& options, Listener& listener) {
 
 void EmulationThread(const Options& options, Listener& listener) {
     Common::SetCurrentThreadName("Emulation");
+    Common::FastCores::AskFor();
     std::string error;
     try {
         error = Run(options, listener);

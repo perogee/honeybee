@@ -31,6 +31,8 @@ add_library(honeybee_common STATIC EXCLUDE_FROM_ALL
     dynamic_library/ffmpeg.h
     error.cpp
     error.h
+    fast_cores.cpp
+    fast_cores.h
     expected.h
     file_derived.cpp
     file_derived.h

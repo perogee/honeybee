@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include "common/fast_cores.h"
 #include "common/thread.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica_thread.h"
@@ -108,10 +109,17 @@ void PicaThread::Unpark() {
 void PicaThread::Loop() {
     Common::SetCurrentThreadName("PICA");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High); // Every frame waits for it.
+    Common::FastCores::AskFor();
     std::unique_lock lock{mutex};
     while (true) {
         if (!stop && queue.empty()) {
-            sleeping = true;
+            lock.unlock();
+            Common::FastCores::ExerciseUntil([this] {
+                std::scoped_lock inner{mutex};
+                return stop || !queue.empty();
+            });
+            lock.lock();
+            sleeping = queue.empty();
             work_ready.wait(lock, [this] { return stop || !queue.empty(); });
             sleeping = false;
         }
@@ -166,6 +174,10 @@ void PicaThread::WaitFrames(u64 frames) {
     if (!on) {
         return;
     }
+    Common::FastCores::ExerciseUntil([this, frames] {
+        std::scoped_lock lock{mutex};
+        return frames_done + frames >= frames_pushed;
+    });
     std::unique_lock lock{mutex};
     work_done.wait(lock, [this, frames] { return frames_done + frames >= frames_pushed; });
 }

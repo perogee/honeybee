@@ -12,6 +12,7 @@
 #include <sys/resource.h>
 #include <unistd.h>
 #include "common/apple_utils.h"
+#include "common/fast_cores.h"
 #endif
 #include "common/logging/log.h"
 #include "common/settings.h"
@@ -88,6 +89,7 @@ void CountCpuUse() {
     c.cpu_cycles = use.ri_cycles;
     c.cpu_fast_cycles = use.ri_pcycles;
     c.cpu_instructions = use.ri_instructions;
+    c.warmup_us = Common::FastCores::ExerciseUs();
 #endif
 }
 
@@ -133,6 +135,10 @@ void LogFramePerf(u64 work_us) {
     }
 
     CountCpuUse();
+#ifdef __APPLE__
+    Common::FastCores::OnFrame(g_perf_counters.cpu_us, g_perf_counters.cpu_fast_us,
+                               g_perf_counters.cpu_cycles, HeatLevel());
+#endif
     std::vector<u64> now_values;
     ForEachCounter([&now_values](const char*, u64 value) { now_values.push_back(value); });
     g_perf_last.resize(now_values.size());

@@ -11,6 +11,7 @@
 #include <thread>
 #include <fmt/chrono.h>
 #include <fmt/format.h>
+#include "common/fast_cores.h"
 #include "common/file_util.h"
 #include "common/settings.h"
 #include "core/core_timing.h"
@@ -39,6 +40,10 @@ namespace {
 
 /// Windows rounds a plain sleep up to its timer tick, about 15.6 ms, so frames came out uneven.
 void SleepPrecisely(microseconds duration) {
+    if (Common::FastCores::WarmsUp()) {
+        Common::FastCores::Exercise(duration);
+        return;
+    }
 #ifdef _WIN32
     thread_local const HANDLE timer = CreateWaitableTimerExW(
         nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
