@@ -193,6 +193,12 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
           NSString* problem = nil;
           switch (file.kind) {
           case Honeybee::FileKind::Game: {
+              // Homebrew can have the Mii data in it. Before the copying, which can move the file.
+              if (!Honeybee::HasMiiData() &&
+                  [name.pathExtension.lowercaseString isEqualToString:@"3dsx"] &&
+                  Honeybee::ImportMiiData(file.path).empty()) {
+                  result.miiData = true;
+              }
               // Copying doesn't say how far it is, but the copy grows.
               NSString* const copy = PlaceOnItsWay(name);
               const dispatch_source_t timer =

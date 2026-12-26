@@ -107,6 +107,8 @@ add_library(honeybee_common STATIC EXCLUDE_FROM_ALL
     x64/xbyak_abi.h
     x64/xbyak_util.h
     zstd_compression.cpp
+    warm_up.cpp
+    warm_up.h
     zstd_compression.h
 )
 

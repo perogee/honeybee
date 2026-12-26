@@ -238,6 +238,14 @@ public:
     Mapping Map(u32 size, u32 alignment);
     void Commit(u32 size);
 
+    /// The lap that is being written.
+    u64 Lap() const {
+        return lap;
+    }
+    /// Keeps something written in an earlier or this lap for what the GPU does next. False if it
+    /// isn't there anymore, or its place is needed again soon.
+    bool Reuse(u32 offset, u32 size, u64 written_lap);
+
     id<MTLBuffer> Handle() const {
         return buffer;
     }

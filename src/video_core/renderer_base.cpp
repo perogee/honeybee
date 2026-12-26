@@ -5,6 +5,7 @@
 #include <string>
 #include "common/logging/log.h"
 #include "common/settings.h"
+#include "common/warm_up.h"
 #include "core/core.h"
 #include "core/frontend/emu_window.h"
 #include "core/tracer/recorder.h"
@@ -56,6 +57,7 @@ void RendererBase::EndFrame() {
         static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                              std::chrono::steady_clock::duration{now - frame_work_start.load()})
                              .count()));
+    Common::WarmUp::NextFrame();
     render_window.PollEvents();
     if (!elsewhere) {
         FinishFrame();

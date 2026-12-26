@@ -9,10 +9,13 @@
 #include <random>
 #include <string_view>
 #include "common/file_util.h"
+#include "common/logging/log.h"
 #include "common/string_util.h"
 #include "core/core.h"
 #include "core/hle/mii.h"
+#include "core/hle/service/am/am.h"
 #include "core/hle/service/cfg/cfg.h"
+#include "core/hle/service/fs/archive.h"
 #include "honeybee/mii_list.h"
 #include "honeybee/mii_parts.h"
 #include "honeybee/own_mii.h"
@@ -375,6 +378,20 @@ std::string ImportMiiData(const std::string& path) {
 
 bool HasMiiData() {
     return FileUtil::Exists(Mii::GetImportedMiiPartsPath());
+}
+
+void TakeInstalledMiiData() {
+    if (HasMiiData()) {
+        return;
+    }
+    constexpr u64 MiiDataTitle = 0x0004009B00010202;
+    const std::string path =
+        Service::AM::GetTitleContentPath(Service::FS::MediaType::NAND, MiiDataTitle);
+    if (!FileUtil::Exists(path)) {
+        return;
+    }
+    const std::string error = ImportMiiData(path);
+    LOG_INFO(Frontend, "Mii data from the installed title: {}", error.empty() ? "taken" : error);
 }
 
 void GiveMiiToSystem() {

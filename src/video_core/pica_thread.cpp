@@ -2,7 +2,9 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <utility>
 #include "common/thread.h"
+#include "common/warm_up.h"
 #include "video_core/pica_thread.h"
 
 namespace VideoCore {
@@ -10,6 +12,13 @@ namespace VideoCore {
 PicaThread::PicaThread(bool on_) : on{on_} {
     if (on) {
         thread = std::thread([this] { Loop(); });
+        Common::WarmUp::SetDrawingStart([this] {
+            {
+                std::scoped_lock lock{mutex};
+                warm_up = true;
+            }
+            work_ready.notify_one();
+        });
     }
 }
 
@@ -17,6 +26,7 @@ PicaThread::~PicaThread() {
     if (!on) {
         return;
     }
+    Common::WarmUp::SetDrawingStart({});
     {
         std::scoped_lock lock{mutex};
         stop = true;
@@ -38,7 +48,11 @@ void PicaThread::Push(std::function<void()> work, JobKind kind) {
         return;
     }
     const bool frame_end = kind == JobKind::FrameEnd;
-    if (kind == JobKind::Small) {
+    if (parked && !frame_end && kind != JobKind::Ahead) {
+        parked_work.push_back({std::move(work), false});
+        return;
+    }
+    if (kind == JobKind::Small || kind == JobKind::Ahead) {
         pending.push_back({std::move(work), false});
         return;
     }
@@ -57,6 +71,34 @@ void PicaThread::Push(std::function<void()> work, JobKind kind) {
     }
 }
 
+void PicaThread::Park() {
+    if (on && !parked) {
+        parked = true;
+        parker.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    }
+}
+
+void PicaThread::Unpark() {
+    parked = false;
+    parker.store({}, std::memory_order_relaxed);
+    if (parked_work.empty()) {
+        return;
+    }
+    bool wake;
+    {
+        std::scoped_lock lock{mutex};
+        TakePending();
+        for (Work& work : parked_work) {
+            queue.push_back(std::move(work));
+        }
+        wake = sleeping;
+    }
+    parked_work.clear();
+    if (wake) {
+        work_ready.notify_one();
+    }
+}
+
 void PicaThread::Loop() {
     Common::SetCurrentThreadName("PICA");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High); // Every frame waits for it.
@@ -64,8 +106,17 @@ void PicaThread::Loop() {
     while (true) {
         if (!stop && queue.empty()) {
             sleeping = true;
-            work_ready.wait(lock, [this] { return stop || !queue.empty(); });
+            work_ready.wait(lock, [this] { return stop || !queue.empty() || warm_up; });
             sleeping = false;
+            if (std::exchange(warm_up, false) && !stop && queue.empty()) {
+                lock.unlock();
+                Common::WarmUp::RunUntil([this] {
+                    std::scoped_lock inner{mutex};
+                    return stop || !queue.empty();
+                });
+                lock.lock();
+                continue;
+            }
         }
         if (stop) {
             return;
@@ -104,7 +155,7 @@ bool PicaThread::IsIdle() {
     if (!on) {
         return true;
     }
-    if (!pending.empty()) {
+    if (!pending.empty() || !parked_work.empty()) {
         return false;
     }
     std::scoped_lock lock{mutex};
@@ -116,7 +167,37 @@ void PicaThread::WaitFrames(u64 frames) {
         return;
     }
     std::unique_lock lock{mutex};
-    work_done.wait(lock, [this, frames] { return frames_done + frames >= frames_pushed; });
+    const auto done = [this, frames] { return frames_done + frames >= frames_pushed; };
+    if (Common::WarmUp::IsOn()) {
+        WarmUpBefore(lock, done);
+    }
+    work_done.wait(lock, done);
+}
+
+template <typename Done>
+void PicaThread::WarmUpBefore(std::unique_lock<std::mutex>& lock, const Done& done) {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    // The display sets the pace, so this wait should end a refresh after the last one did. The
+    // longer a sleep, the later it can end, so the last ones are short.
+    const auto start = last_wait_end + 16667us - Common::WarmUp::Left();
+    while (!done()) {
+        const auto left = start - Clock::now();
+        if (left <= 200us) {
+            break;
+        }
+        work_done.wait_for(lock, left * 2 / 3, done);
+    }
+    if (!done()) {
+        lock.unlock();
+        Common::WarmUp::RunUntil([this, &done] {
+            std::scoped_lock inner{mutex};
+            return done();
+        });
+        lock.lock();
+        work_done.wait(lock, done);
+    }
+    last_wait_end = Clock::now();
 }
 
 } // namespace VideoCore

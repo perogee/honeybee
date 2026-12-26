@@ -86,6 +86,8 @@ static_assert(sizeof(VSUniformData) < 16384,
  */
 struct VSPicaUniformData {
     void SetFromRegs(const ShaderSetup& setup);
+    /// Only those written since the last call. Returns whether any changed.
+    bool SetWritten(ShaderSetup& setup);
 
     u32 b;
     alignas(16) std::array<Common::Vec4u, 4> i;

@@ -74,14 +74,25 @@ layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
  #define outAU4 out AU4
 // AMD ----------------------------------------------------------------------------------------------
 
+// As textureGather at p, but only ever from the screen: more may be stored next to it.
+AF4 Gather(AF2 p, int channel) {
+    ivec2 first = ivec2(round(input_rect.xy));
+    ivec2 last = ivec2(round(input_rect.xy + input_rect.zw)) - 1;
+    ivec2 at = ivec2(round(p * sizes.xy));
+    return AF4(texelFetch(screen_textures[0], clamp(at + ivec2(-1, 0), first, last), 0)[channel],
+               texelFetch(screen_textures[0], clamp(at, first, last), 0)[channel],
+               texelFetch(screen_textures[0], clamp(at + ivec2(0, -1), first, last), 0)[channel],
+               texelFetch(screen_textures[0], clamp(at + ivec2(-1, -1), first, last), 0)[channel]);
+}
+
 AF4 FsrEasuRF(AF2 p) {
-    return textureGather(screen_textures[0], p, 0);
+    return Gather(p, 0);
 }
 AF4 FsrEasuGF(AF2 p) {
-    return textureGather(screen_textures[0], p, 1);
+    return Gather(p, 1);
 }
 AF4 FsrEasuBF(AF2 p) {
-    return textureGather(screen_textures[0], p, 2);
+    return Gather(p, 2);
 }
 
 // AMD: ffx_fsr1.h ----------------------------------------------------------------------------------

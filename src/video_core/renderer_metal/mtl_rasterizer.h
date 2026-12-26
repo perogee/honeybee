@@ -86,6 +86,30 @@ private:
     bool UseVertexInterpreter(const VertexLayout& layout);
     /// Copies the indices as 16 bits, from the first vertex used, and makes fans lists.
     void SetupIndices(const VertexArrayInfo& info, bool is_indexed);
+    /// Puts data a draw reads into vertex_buffer, or finds it there from an earlier draw, and
+    /// returns where. `how` is everything else that decides what `write` makes of it.
+    template <typename Write>
+    u32 PlaceDrawData(PAddr addr, u32 read_size, u32 size, const std::array<u64, 2>& how,
+                      Write&& write);
+    /// Brings vs_pica_data up to date for the draw.
+    void SyncProgramUniforms();
+    bool ProgramUniformsChanged() const; ///< Whether they aren't what is bound
+
+    void CountUbershader(bool uses_uber) const;
+
+    /// Swarm: whether a draw needs the same setup as the one before, all but its vertices and its
+    /// program's uniforms; and draws it that way.
+    bool RepeatsLast();
+    void RepeatDraw();
+    /// Keeps what the draw just done was made from, for RepeatsLast.
+    void KeepForRepeats(u64 arrivals);
+
+    void BindVertices(id<MTLRenderCommandEncoder> encoder);
+    void BindVertexBuffer(id<MTLRenderCommandEncoder> encoder, u32 index, u32 offset);
+    void BindProgramUniforms(id<MTLRenderCommandEncoder> encoder);
+    /// The draw itself, with everything bound.
+    void EncodeDraw(id<MTLRenderCommandEncoder> encoder);
+
     bool Draw(bool accelerate);
 
     Device& device;
@@ -120,16 +144,80 @@ private:
         u32 interp_offset = 0;    ///< Its data, in vertex_buffer
     };
     AcceleratedDraw accelerated{};
+
+    /// The fixed attributes written last, used again while nothing changes
+    struct FixedAttributes {
+        std::array<float, 17 * 4> data{};
+        u32 size = 0;
+        u32 offset = 0;
+        u64 tick = 0; ///< The ring keeps them until the GPU is done with this
+    };
+    FixedAttributes fixed_attributes{};
+
+    /// Where in vertex_buffer something is, and the lap it was written in
+    struct Placed {
+        u32 offset = 0;
+        u64 lap = 0; ///< 0: nowhere
+    };
+    Placed program_uniforms{}; ///< vs_pica_data as it is now
+
+    /// Vertices and indices in vertex_buffer, by the memory they come from and their layout
+    struct KeptData : Placed {
+        u64 version = 0;
+        u64 frame = 0; ///< Used last
+    };
+    std::unordered_map<u64, KeptData> kept_data;
+    u64 frame_number = 0;
     Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};
 
     /// What a draw binds to the fragment stage (see MSL::Binding).
     std::array<id<MTLTexture>, 12> textures{};
     std::array<id<MTLSamplerState>, 3> samplers{};
+    bool reads_target = false; ///< One of the textures is what it draws to
 
     /// What is bound to the render encoder, so a new one gets everything bound again.
     u64 bound_pass = ~0ULL;
     id<MTLRenderPipelineState> bound_pipeline;
     id<MTLDepthStencilState> bound_depth_stencil;
+
+    /// The rest of it, so a draw sends only what changed.
+    struct BoundState {
+        bool output = false; ///< Whether the next six are set
+        MTLViewport viewport{};
+        MTLScissorRect scissor{};
+        MTLCullMode cull = MTLCullModeNone;
+        MTLWinding winding = MTLWindingClockwise;
+        u32 blend_color = 0;
+        u8 stencil_reference = 0;
+
+        bool vs = false;
+        bool vs_pica = false;
+        bool fs = false;
+        bool uber = false;
+        bool luts = false;
+        bool vertex_data = false; ///< The interpreter's
+        u32 vertex_buffers = 0; ///< One bit for each that is bound
+        std::array<u32, 16> vertex_offsets{};
+        Pica::Shader::Generator::VSUniformData vs_data{};
+        u32 vs_pica_offset = 0; ///< Of vs_pica_data in vertex_buffer
+        Pica::Shader::Generator::FSUniformData fs_data{};
+        Pica::Shader::Generator::GLSL::UberFSConfigData uber_data{};
+        std::array<id<MTLTexture>, 12> textures{};
+        std::array<id<MTLSamplerState>, 3> samplers{};
+    };
+    BoundState bound{};
+
+    struct Repeat {
+        bool valid = false;
+        bool possible = false; ///< The draw being done can be repeated
+        std::array<u32, Pica::RegsInternal::NUM_REGS> regs{};
+        u64 program_hash = 0;
+        u64 swizzle_hash = 0;
+        u64 arrivals = 0;
+        u64 pass = 0;
+        id<MTLRenderCommandEncoder> encoder;
+    };
+    Repeat repeat{};
 };
 
 } // namespace Metal

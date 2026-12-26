@@ -550,6 +550,8 @@ vec4 secondary_fragment_color = vec4(0.0);
                "vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);\n"
                "vec3 light_vector = vec3(0.0);\n"
                "float light_distance = 0.0;\n"
+               "float dist_atten = 1.0;\n"
+               "float spot_atten = 1.0;\n"
                "vec3 refl_value = vec3(0.0);\n"
                "vec3 spot_dir = vec3(0.0);\n"
                "vec3 half_vector = vec3(0.0);\n"
@@ -685,6 +687,28 @@ vec4 secondary_fragment_color = vec4(0.0);
                 dist_atten = fmt::format("LookupLightingLUTUnsigned(c, {}, {})", sampler, index);
             }
 
+            // The last light's alpha, wherever it reaches.
+            if (light_index == lighting.src_num - 1 && lighting.lut_fr.enable &&
+                LightingRegs::IsLightingSamplerSupported(lighting.config,
+                                                         LightingRegs::LightingSampler::Fresnel)) {
+                std::string value =
+                    get_lut_value(LightingRegs::LightingSampler::Fresnel, light_config.num,
+                                  lighting.lut_fr.type, lighting.lut_fr.abs_input);
+                value = fmt::format("({:#} * {})", lighting.lut_fr.GetScale(), value);
+                if (lighting.enable_primary_alpha) {
+                    out += fmt::format("diffuse_sum.a = {};\n", value);
+                }
+                if (lighting.enable_secondary_alpha) {
+                    out += fmt::format("specular_sum.a = {};\n", value);
+                }
+            }
+
+            // Everything else is multiplied by both attenuations: where one of them is 0, the
+            // light adds nothing and its other tables aren't read.
+            out += fmt::format("dist_atten = {};\n", dist_atten);
+            out += fmt::format("spot_atten = dist_atten == 0.0 ? 0.0 : {};\n", spot_atten);
+            out += "if (spot_atten != 0.0) {\n";
+
             if (light_config.geometric_factor_0 || light_config.geometric_factor_1) {
                 out += "geo_factor = dot(half_vector, half_vector);\n"
                        "geo_factor = geo_factor == 0.0 ? 0.0 : min("
@@ -757,21 +781,6 @@ vec4 secondary_fragment_color = vec4(0.0);
                 specular_1 = fmt::format("({} * geo_factor)", specular_1);
             }
 
-            if (light_index == lighting.src_num - 1 && lighting.lut_fr.enable &&
-                LightingRegs::IsLightingSamplerSupported(lighting.config,
-                                                         LightingRegs::LightingSampler::Fresnel)) {
-                std::string value =
-                    get_lut_value(LightingRegs::LightingSampler::Fresnel, light_config.num,
-                                  lighting.lut_fr.type, lighting.lut_fr.abs_input);
-                value = fmt::format("({:#} * {})", lighting.lut_fr.GetScale(), value);
-                if (lighting.enable_primary_alpha) {
-                    out += fmt::format("diffuse_sum.a = {};\n", value);
-                }
-                if (lighting.enable_secondary_alpha) {
-                    out += fmt::format("specular_sum.a = {};\n", value);
-                }
-            }
-
             const bool shadow_primary_enable =
                 lighting.shadow_primary && light_config.shadow_enable;
             const bool shadow_secondary_enable =
@@ -780,10 +789,11 @@ vec4 secondary_fragment_color = vec4(0.0);
             const auto shadow_secondary = shadow_secondary_enable ? " * shadow.rgb" : "";
 
             out += fmt::format("diffuse_sum.rgb += ((vec3({}.diffuse) * dot_product{}) + "
-                               "vec3({}.ambient)) * {} * {};\n",
-                               light_src, shadow_primary, light_src, dist_atten, spot_atten);
-            out += fmt::format("specular_sum.rgb += ({} + {}) * clamp_highlights * {} * {}{};\n",
-                               specular_0, specular_1, dist_atten, spot_atten, shadow_secondary);
+                               "vec3({}.ambient)) * dist_atten * spot_atten;\n",
+                               light_src, shadow_primary, light_src);
+            out += fmt::format("specular_sum.rgb += ({} + {}) * clamp_highlights * dist_atten * "
+                               "spot_atten{};\n}}\n",
+                               specular_0, specular_1, shadow_secondary);
         }
 
         if (lighting.shadow_alpha) {

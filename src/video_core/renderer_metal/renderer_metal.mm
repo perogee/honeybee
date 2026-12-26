@@ -55,6 +55,7 @@ struct Quad {
     float2 uv[4]; // at the top left, top right, bottom left and bottom right corners
     float4 info;  // For mirrors: width, height, radius, fade
     float4 more;  // For mirrors: opacity, round, mask layer (or -1)
+    float4 part;  // The whole screen in its texture: left, top, right, bottom
 };
 
 struct Out {
@@ -72,9 +73,16 @@ vertex Out screen_vertex(uint id [[vertex_id]], constant Quad& quad [[buffer(0)]
     return out;
 }
 
-fragment float4 screen_fragment(Out in [[stage_in]], texture2d<float> picture [[texture(0)]],
+// More may be stored next to the screen in its texture: its edges must not be mixed with that.
+float4 SampleScreen(texture2d<float> picture, sampler sample, float2 uv, float4 part) {
+    const float2 half_texel = 0.5 / float2(picture.get_width(), picture.get_height());
+    return picture.sample(sample, clamp(uv, part.xy + half_texel, part.zw - half_texel));
+}
+
+fragment float4 screen_fragment(Out in [[stage_in]], constant Quad& quad [[buffer(0)]],
+                                texture2d<float> picture [[texture(0)]],
                                 sampler sample [[sampler(0)]]) {
-    return float4(picture.sample(sample, in.uv).rgb, 1.0);
+    return float4(SampleScreen(picture, sample, in.uv, quad.part).rgb, 1.0);
 }
 
 fragment float4 mirror_fragment(Out in [[stage_in]], constant Quad& quad [[buffer(0)]],
@@ -103,7 +111,7 @@ fragment float4 mirror_fragment(Out in [[stage_in]], constant Quad& quad [[buffe
     if (quad.more.z >= 0.0) {
         alpha *= masks.sample(mask_sample, in.place / size, uint(quad.more.z)).r;
     }
-    return float4(picture.sample(sample, in.uv).rgb, alpha * quad.more.x);
+    return float4(SampleScreen(picture, sample, in.uv, quad.part).rgb, alpha * quad.more.x);
 }
 
 vertex float4 cursor_vertex(uint id [[vertex_id]], constant float2* points [[buffer(0)]]) {
@@ -184,57 +192,51 @@ void FsrEasuSetF(thread float2& dir, thread float& len, float2 pp, bool biS, boo
     len += lenY * w;
 }
 
+float3 FsrEasuLoadF(texture2d<float> picture, int2 p, int2 first, int2 last) {
+    return picture.read(uint2(clamp(p, first, last))).rgb;
+}
+
 fragment float4 easu_fragment(float4 frag_coord [[position]], constant FsrInfo& info [[buffer(0)]],
-                              texture2d<float> picture [[texture(0)]],
-                              sampler sample [[sampler(0)]]) {
+                              texture2d<float> picture [[texture(0)]]) {
     // FsrEasuConOffset
     const float4 con0 = float4(info.input_rect.z * ARcpF1(info.sizes.z),
                                info.input_rect.w * ARcpF1(info.sizes.w),
                                0.5 * info.input_rect.z * ARcpF1(info.sizes.z) - 0.5 + info.input_rect.x,
                                0.5 * info.input_rect.w * ARcpF1(info.sizes.w) - 0.5 + info.input_rect.y);
-    const float4 con1 = float4(ARcpF1(info.sizes.x), ARcpF1(info.sizes.y),
-                               1.0 * ARcpF1(info.sizes.x), -1.0 * ARcpF1(info.sizes.y));
-    const float4 con2 = float4(-1.0 * ARcpF1(info.sizes.x), 2.0 * ARcpF1(info.sizes.y),
-                               1.0 * ARcpF1(info.sizes.x), 2.0 * ARcpF1(info.sizes.y));
-    const float4 con3 = float4(0.0 * ARcpF1(info.sizes.x), 4.0 * ARcpF1(info.sizes.y), 0.0, 0.0);
 
     // FsrEasuF
     const float2 ip = float2(uint2(frag_coord.xy));
     float2 pp = ip * con0.xy + con0.zw;
     const float2 fp = floor(pp);
     pp -= fp;
-    const float2 p0 = fp * con1.xy + con1.zw;
-    const float2 p1 = p0 + con2.xy;
-    const float2 p2 = p0 + con2.zw;
-    const float2 p3 = p0 + con3.xy;
-    const float4 bczzR = picture.gather(sample, p0, int2(0), component::x);
-    const float4 bczzG = picture.gather(sample, p0, int2(0), component::y);
-    const float4 bczzB = picture.gather(sample, p0, int2(0), component::z);
-    const float4 ijfeR = picture.gather(sample, p1, int2(0), component::x);
-    const float4 ijfeG = picture.gather(sample, p1, int2(0), component::y);
-    const float4 ijfeB = picture.gather(sample, p1, int2(0), component::z);
-    const float4 klhgR = picture.gather(sample, p2, int2(0), component::x);
-    const float4 klhgG = picture.gather(sample, p2, int2(0), component::y);
-    const float4 klhgB = picture.gather(sample, p2, int2(0), component::z);
-    const float4 zzonR = picture.gather(sample, p3, int2(0), component::x);
-    const float4 zzonG = picture.gather(sample, p3, int2(0), component::y);
-    const float4 zzonB = picture.gather(sample, p3, int2(0), component::z);
-    const float4 bczzL = bczzB * 0.5 + (bczzR * 0.5 + bczzG);
-    const float4 ijfeL = ijfeB * 0.5 + (ijfeR * 0.5 + ijfeG);
-    const float4 klhgL = klhgB * 0.5 + (klhgR * 0.5 + klhgG);
-    const float4 zzonL = zzonB * 0.5 + (zzonR * 0.5 + zzonG);
-    const float bL = bczzL.x;
-    const float cL = bczzL.y;
-    const float iL = ijfeL.x;
-    const float jL = ijfeL.y;
-    const float fL = ijfeL.z;
-    const float eL = ijfeL.w;
-    const float kL = klhgL.x;
-    const float lL = klhgL.y;
-    const float hL = klhgL.z;
-    const float gL = klhgL.w;
-    const float oL = zzonL.z;
-    const float nL = zzonL.w;
+    // The texels around it, only ever the screen's own: more may be stored next to it.
+    const int2 first = int2(round(info.input_rect.xy));
+    const int2 last = int2(round(info.input_rect.xy + info.input_rect.zw)) - 1;
+    const int2 at = int2(fp);
+    const float3 b = FsrEasuLoadF(picture, at + int2(0, -1), first, last);
+    const float3 c = FsrEasuLoadF(picture, at + int2(1, -1), first, last);
+    const float3 e = FsrEasuLoadF(picture, at + int2(-1, 0), first, last);
+    const float3 f = FsrEasuLoadF(picture, at + int2(0, 0), first, last);
+    const float3 g = FsrEasuLoadF(picture, at + int2(1, 0), first, last);
+    const float3 h = FsrEasuLoadF(picture, at + int2(2, 0), first, last);
+    const float3 i = FsrEasuLoadF(picture, at + int2(-1, 1), first, last);
+    const float3 j = FsrEasuLoadF(picture, at + int2(0, 1), first, last);
+    const float3 k = FsrEasuLoadF(picture, at + int2(1, 1), first, last);
+    const float3 l = FsrEasuLoadF(picture, at + int2(2, 1), first, last);
+    const float3 n = FsrEasuLoadF(picture, at + int2(0, 2), first, last);
+    const float3 o = FsrEasuLoadF(picture, at + int2(1, 2), first, last);
+    const float bL = b.b * 0.5 + (b.r * 0.5 + b.g);
+    const float cL = c.b * 0.5 + (c.r * 0.5 + c.g);
+    const float eL = e.b * 0.5 + (e.r * 0.5 + e.g);
+    const float fL = f.b * 0.5 + (f.r * 0.5 + f.g);
+    const float gL = g.b * 0.5 + (g.r * 0.5 + g.g);
+    const float hL = h.b * 0.5 + (h.r * 0.5 + h.g);
+    const float iL = i.b * 0.5 + (i.r * 0.5 + i.g);
+    const float jL = j.b * 0.5 + (j.r * 0.5 + j.g);
+    const float kL = k.b * 0.5 + (k.r * 0.5 + k.g);
+    const float lL = l.b * 0.5 + (l.r * 0.5 + l.g);
+    const float nL = n.b * 0.5 + (n.r * 0.5 + n.g);
+    const float oL = o.b * 0.5 + (o.r * 0.5 + o.g);
     float2 dir = float2(0.0);
     float len = 0.0;
     FsrEasuSetF(dir, len, pp, true, false, false, false, bL, eL, fL, gL, jL);
@@ -254,28 +256,22 @@ fragment float4 easu_fragment(float4 frag_coord [[position]], constant FsrInfo& 
     const float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 + -0.5 * len);
     const float lob = 0.5 + float((1.0 / 4.0 - 0.04) - 0.5) * len;
     const float clp = APrxLoRcpF1(lob);
-    const float3 min4 = min(AMin3F3(float3(ijfeR.z, ijfeG.z, ijfeB.z),
-                                    float3(klhgR.w, klhgG.w, klhgB.w),
-                                    float3(ijfeR.y, ijfeG.y, ijfeB.y)),
-                            float3(klhgR.x, klhgG.x, klhgB.x));
-    const float3 max4 = max(AMax3F3(float3(ijfeR.z, ijfeG.z, ijfeB.z),
-                                    float3(klhgR.w, klhgG.w, klhgB.w),
-                                    float3(ijfeR.y, ijfeG.y, ijfeB.y)),
-                            float3(klhgR.x, klhgG.x, klhgB.x));
+    const float3 min4 = min(AMin3F3(f, g, j), k);
+    const float3 max4 = max(AMax3F3(f, g, j), k);
     float3 aC = float3(0.0);
     float aW = 0.0;
-    FsrEasuTapF(aC, aW, float2(0.0, -1.0) - pp, dir, len2, lob, clp, float3(bczzR.x, bczzG.x, bczzB.x));
-    FsrEasuTapF(aC, aW, float2(1.0, -1.0) - pp, dir, len2, lob, clp, float3(bczzR.y, bczzG.y, bczzB.y));
-    FsrEasuTapF(aC, aW, float2(-1.0, 1.0) - pp, dir, len2, lob, clp, float3(ijfeR.x, ijfeG.x, ijfeB.x));
-    FsrEasuTapF(aC, aW, float2(0.0, 1.0) - pp, dir, len2, lob, clp, float3(ijfeR.y, ijfeG.y, ijfeB.y));
-    FsrEasuTapF(aC, aW, float2(0.0, 0.0) - pp, dir, len2, lob, clp, float3(ijfeR.z, ijfeG.z, ijfeB.z));
-    FsrEasuTapF(aC, aW, float2(-1.0, 0.0) - pp, dir, len2, lob, clp, float3(ijfeR.w, ijfeG.w, ijfeB.w));
-    FsrEasuTapF(aC, aW, float2(1.0, 1.0) - pp, dir, len2, lob, clp, float3(klhgR.x, klhgG.x, klhgB.x));
-    FsrEasuTapF(aC, aW, float2(2.0, 1.0) - pp, dir, len2, lob, clp, float3(klhgR.y, klhgG.y, klhgB.y));
-    FsrEasuTapF(aC, aW, float2(2.0, 0.0) - pp, dir, len2, lob, clp, float3(klhgR.z, klhgG.z, klhgB.z));
-    FsrEasuTapF(aC, aW, float2(1.0, 0.0) - pp, dir, len2, lob, clp, float3(klhgR.w, klhgG.w, klhgB.w));
-    FsrEasuTapF(aC, aW, float2(1.0, 2.0) - pp, dir, len2, lob, clp, float3(zzonR.z, zzonG.z, zzonB.z));
-    FsrEasuTapF(aC, aW, float2(0.0, 2.0) - pp, dir, len2, lob, clp, float3(zzonR.w, zzonG.w, zzonB.w));
+    FsrEasuTapF(aC, aW, float2(0.0, -1.0) - pp, dir, len2, lob, clp, b);
+    FsrEasuTapF(aC, aW, float2(1.0, -1.0) - pp, dir, len2, lob, clp, c);
+    FsrEasuTapF(aC, aW, float2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);
+    FsrEasuTapF(aC, aW, float2(0.0, 1.0) - pp, dir, len2, lob, clp, j);
+    FsrEasuTapF(aC, aW, float2(0.0, 0.0) - pp, dir, len2, lob, clp, f);
+    FsrEasuTapF(aC, aW, float2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);
+    FsrEasuTapF(aC, aW, float2(1.0, 1.0) - pp, dir, len2, lob, clp, k);
+    FsrEasuTapF(aC, aW, float2(2.0, 1.0) - pp, dir, len2, lob, clp, l);
+    FsrEasuTapF(aC, aW, float2(2.0, 0.0) - pp, dir, len2, lob, clp, h);
+    FsrEasuTapF(aC, aW, float2(1.0, 0.0) - pp, dir, len2, lob, clp, g);
+    FsrEasuTapF(aC, aW, float2(1.0, 2.0) - pp, dir, len2, lob, clp, o);
+    FsrEasuTapF(aC, aW, float2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
     const float3 pix = min(max4, max(min4, aC * float3(ARcpF1(aW))));
     return float4(pix, 1.0);
 }
@@ -322,6 +318,7 @@ struct Quad {
     float uv[4][2];
     float info[4];
     float more[4];
+    float part[4];
 };
 
 /// What to show for a screen.
@@ -341,6 +338,16 @@ struct Screen {
             return {std::lerp(t.bottom, t.top, y), std::lerp(t.left, t.right, x)};
         }
         return {std::lerp(t.left, t.right, x), std::lerp(t.top, t.bottom, y)};
+    }
+
+    /// Where the whole screen is in its texture, for Quad::part.
+    void WritePart(Quad& quad) const {
+        const auto from = At(0, 0);
+        const auto to = At(1, 1);
+        for (std::size_t i = 0; i < 2; ++i) {
+            quad.part[i] = std::min(from[i], to[i]);
+            quad.part[2 + i] = std::max(from[i], to[i]);
+        }
     }
 };
 
@@ -675,9 +682,11 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
             quad.uv[corner][0] = uv[0];
             quad.uv[corner][1] = uv[1];
         }
+        screen.WritePart(quad);
         [encoder setRenderPipelineState:screen.rcas ? s.present_rcas : s.present];
         [encoder setBlendColorRed:0 green:0 blue:0 alpha:std::clamp(opacity, 0.0f, 1.0f)];
         [encoder setVertexBytes:&quad length:sizeof(quad) atIndex:0];
+        [encoder setFragmentBytes:&quad length:sizeof(quad) atIndex:0];
         [encoder setFragmentTexture:screen.texture atIndex:0];
         [encoder setFragmentSamplerState:sampler atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
@@ -725,6 +734,7 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
             const auto& mirror = layout.mirrors[i];
             Quad quad{};
             place(mirror.place, quad);
+            bottom.WritePart(quad);
             const std::array<std::array<float, 2>, 4> corners{{{0, 0}, {1, 0}, {0, 1}, {1, 1}}};
             for (std::size_t corner = 0; corner < 4; ++corner) {
                 const float part_x =
@@ -835,7 +845,6 @@ void Upscale(RendererMetal::State& s, Screen& screen, FsrTexture& fsr, u32 width
     [encoder setRenderPipelineState:s.easu];
     [encoder setFragmentBytes:info.data() length:sizeof(info) atIndex:0];
     [encoder setFragmentTexture:screen.texture atIndex:0];
-    [encoder setFragmentSamplerState:s.linear atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     s.scheduler.EndEncoding();
 

@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <array>
 #include <unordered_map>
 #include <unordered_set>
 #include <boost/icl/interval_set.hpp>
@@ -25,6 +26,7 @@
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_software/sw_blitter.h"
 #include "video_core/right_eye_disabler.h"
+#include "video_core/swarm_hold.h"
 #include "video_core/video_core.h"
 
 namespace VideoCore {
@@ -66,6 +68,13 @@ struct GPU::Impl {
     /// page leaves when the CPU touches it while neither pending work nor the cache holds it.
     using Interval = boost::icl::right_open_interval<PAddr>;
     boost::icl::interval_set<PAddr, std::less, Interval> gpu_written;
+
+    /// Leaves out pictures that never reach the screen (null without a PICA thread, like the next).
+    std::unique_ptr<SwarmHold> swarm_hold;
+    /// Shares the copies of vertices and indices that stay the same.
+    std::unique_ptr<Pica::DrawDataKeeper> data_keeper;
+    /// The top screen's pictures at the last refresh: the left and the right eye's
+    std::array<SwarmHold::Range, 2> shown_top{};
 
     // Last, so it stops before anything its work uses goes away. An OpenGL context belongs to one
     // thread, so that renderer draws on the emulation thread.

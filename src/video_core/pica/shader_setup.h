@@ -161,6 +161,16 @@ public:
     u32 entry_point{};
     const void* cached_shader{};
     bool uniforms_dirty = true;
+    /// Which were written, the same value or not, since they were last looked at
+    std::array<u64, 2> floats_written{~u64{0}, ~u64{0}};
+    bool others_written = true; ///< Booleans and integers
+
+    /// After they were replaced as a whole
+    void MarkUniformsWritten() {
+        uniforms_dirty = true;
+        floats_written.fill(~u64{0});
+        others_written = true;
+    }
 
     // bool requires_fixup = false;
     // bool has_fixup = false;
@@ -200,7 +210,7 @@ private:
         // ar & requires_fixup;
         // ar & has_fixup;
         if (Archive::is_loading::value) {
-            uniforms_dirty = true;
+            MarkUniformsWritten();
         }
     }
 };

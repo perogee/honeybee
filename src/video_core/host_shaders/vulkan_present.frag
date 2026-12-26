@@ -10,7 +10,7 @@ layout (location = 0) out vec4 color;
 
 layout (push_constant, std140) uniform DrawInfo {
     mat4 modelview_matrix;
-    vec4 i_resolution;
+    vec4 i_resolution; ///< The screen in its texture: left, top, right, bottom
     vec4 o_resolution;
     int screen_id_l;
     int screen_id_r;
@@ -20,17 +20,23 @@ layout (push_constant, std140) uniform DrawInfo {
 
 layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
 
+// More may be stored next to the screen in its texture: its edges must not be mixed with that.
+#define HALF_TEXEL(id) (0.5 / vec2(textureSize(screen_textures[id], 0)))
+#define PLACE(id)                                                                                  \
+    clamp(frag_tex_coord, i_resolution.xy + HALF_TEXEL(id), i_resolution.zw - HALF_TEXEL(id))
+#define SAMPLE_SCREEN(id) texture(screen_textures[id], PLACE(id))
+
 vec4 GetScreen(int screen_id) {
 #ifdef ARRAY_DYNAMIC_INDEX
-    return texture(screen_textures[screen_id], frag_tex_coord);
+    return SAMPLE_SCREEN(screen_id);
 #else
     switch (screen_id) {
     case 0:
-        return texture(screen_textures[0], frag_tex_coord);
+        return SAMPLE_SCREEN(0);
     case 1:
-        return texture(screen_textures[1], frag_tex_coord);
+        return SAMPLE_SCREEN(1);
     case 2:
-        return texture(screen_textures[2], frag_tex_coord);
+        return SAMPLE_SCREEN(2);
     }
 #endif
 }

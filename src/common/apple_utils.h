@@ -7,5 +7,7 @@ namespace AppleUtils {
 float GetRefreshRate();
 int IsLowPowerModeEnabled();
 bool IsRunningFromTerminal();
+/// How hot the device is: 0 (normal), 1 (warm), 2 (hot) or 3 (too hot).
+int HeatLevel();
 
 } // namespace AppleUtils

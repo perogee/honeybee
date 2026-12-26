@@ -295,6 +295,19 @@ struct FramebufferRegs {
         return framebuffer.depth_format == DepthFormat::D24S8;
     };
 
+    /// Whether draws read or write the depth buffer, or only name one.
+    [[nodiscard]] bool UsesDepthStencil() const {
+        const auto& stencil = output_merger.stencil_test;
+        return !IsShadowRendering() &&
+               (output_merger.depth_test_enable != 0 ||
+                (framebuffer.allow_depth_stencil_write != 0 &&
+                 output_merger.depth_write_enable != 0) ||
+                (HasStencil() &&
+                 (stencil.enable != 0 || stencil.action_stencil_fail != StencilAction::Keep ||
+                  stencil.action_depth_fail != StencilAction::Keep ||
+                  stencil.action_depth_pass != StencilAction::Keep)));
+    }
+
     INSERT_PADDING_WORDS(0x10); // Gas related registers
 
     union {

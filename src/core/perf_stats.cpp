@@ -13,6 +13,7 @@
 #include <fmt/format.h>
 #include "common/file_util.h"
 #include "common/settings.h"
+#include "common/warm_up.h"
 #include "core/core_timing.h"
 #include "core/perf_stats.h"
 #include "video_core/perf_counters.h"
@@ -38,7 +39,7 @@ constexpr std::size_t IgnoreFrames = 5;
 namespace {
 
 /// Windows rounds a plain sleep up to its timer tick, about 15.6 ms, so frames came out uneven.
-void SleepPrecisely(microseconds duration) {
+void Sleep(microseconds duration) {
 #ifdef _WIN32
     thread_local const HANDLE timer = CreateWaitableTimerExW(
         nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -52,6 +53,31 @@ void SleepPrecisely(microseconds duration) {
     }
 #endif
     std::this_thread::sleep_for(duration);
+}
+
+/// Sleeps until then, but wakes for a warm-up right before it.
+void SleepAndWarmUp(std::chrono::steady_clock::time_point end) {
+    using Clock = std::chrono::steady_clock;
+    // The longer a sleep, the later it can end, so the last ones are short.
+    const auto warm_up = end - Common::WarmUp::Left();
+    for (auto left = warm_up - Clock::now(); left > 200us; left = warm_up - Clock::now()) {
+        Sleep(duration_cast<microseconds>(left) * 2 / 3);
+    }
+    if (const auto left = end - Clock::now(); left > left.zero()) {
+        Common::WarmUp::StartDrawing();
+        Common::WarmUp::Run(duration_cast<microseconds>(left));
+    }
+    if (const auto left = end - Clock::now(); left > left.zero()) {
+        Sleep(duration_cast<microseconds>(left)); // It ended early.
+    }
+}
+
+void SleepPrecisely(microseconds duration) {
+    if (Common::WarmUp::IsOn()) {
+        SleepAndWarmUp(std::chrono::steady_clock::now() + duration);
+    } else {
+        Sleep(duration);
+    }
 }
 
 } // Anonymous namespace

@@ -13,6 +13,7 @@ namespace VideoCore {
 
 bool RightEyeDisabler::ShouldAllowCmdQueueTrigger(PAddr addr, u32 size) {
     list_skipped = false;
+    last_list = SwarmHold::ListKind::Other;
     if (!enabled || !enable_for_frame)
         return true;
 
@@ -94,7 +95,9 @@ bool RightEyeDisabler::UnseenRenderList(u32 size, bool top_screen, PAddr color) 
         return true;
     }
     auto& renders = frame_renders.back().second;
+    last_list = SwarmHold::ListKind::Picture;
     if (!in_render || color != render_color || color_cleared) {
+        last_list = SwarmHold::ListKind::NewPicture;
         const u32 index = static_cast<u32>(renders.size());
         skipping = cooldown == 0 && index < skip_plan.size() && skip_plan[index] == size;
         renders.push_back({.first_size = size, .skipped = skipping});
@@ -149,6 +152,7 @@ bool RightEyeDisabler::MarkOutputs(PAddr start, PAddr end, Mark mark) {
 }
 
 void RightEyeDisabler::HoldPicture(PAddr from, PAddr to, u32 size) {
+    gpu.ReleaseHeldWork(); // It's shown at the next refresh, so it can't wait.
     gpu.Hold(from, size, Pica::RegionUse::CopySource);
     gpu.Hold(to, size, Pica::RegionUse::Output);
     gpu.PushWork([this, from, to, size] {

@@ -6,6 +6,7 @@
 #include <bit>
 #include <cstring>
 #include "common/alignment.h"
+#include "common/hash.h"
 #include "common/literals.h"
 #include "common/logging/log.h"
 #include "common/math_util.h"
@@ -67,6 +68,37 @@ std::array<UberLight, 8> SlotLights(const Pica::Shader::Generator::FSUniformData
 constexpr u32 VertexBufferSize = 64_MiB;
 constexpr u32 TextureBufferSize = 16_MiB;
 
+/// Registers that only choose vertices, start something, or load data that is compared by itself:
+/// the rest is a draw's setup.
+constexpr std::array<u64, Pica::RegsInternal::NUM_REGS / 64> SetupRegisters = [] {
+    std::array<u64, Pica::RegsInternal::NUM_REGS / 64> masks{};
+    masks.fill(~0ULL);
+    const auto leave_out = [&masks](u32 first, u32 last) {
+        for (u32 reg = first; reg <= last; ++reg) {
+            masks[reg / 64] &= ~(1ULL << (reg % 64));
+        }
+    };
+    leave_out(0x010, 0x010); // Interrupt request
+    leave_out(0x0AF, 0x0B7); // Proctex table data
+    leave_out(0x0E6, 0x0EF); // Fog table data
+    leave_out(0x110, 0x111); // Framebuffer cache commands
+    leave_out(0x1C5, 0x1C5); // Lighting table data
+    leave_out(0x1C8, 0x1CF);
+    leave_out(0x200, 0x200); // Vertex data's base address
+    for (u32 loader = 0; loader < 12; ++loader) {
+        leave_out(0x203 + loader * 3, 0x203 + loader * 3); // And each buffer's place
+    }
+    leave_out(0x227, 0x228); // Indices, number of vertices
+    leave_out(0x22A, 0x22A); // First vertex
+    leave_out(0x22E, 0x22F); // Draw
+    leave_out(0x231, 0x23D); // Fixed attributes, command lists
+    leave_out(0x245, 0x245); // Drawing or configuring
+    leave_out(0x25F, 0x25F); // Restarts the primitive
+    leave_out(0x2B0, 0x2B4); // The vertex program's uniforms
+    leave_out(0x2BF, 0x2DD); // And its code
+    return masks;
+}();
+
 static_assert(sizeof(Pica::Shader::Generator::FSUniformData) == 0x530,
               "FSUniformData must match FSData in msl_shader_gen.cpp");
 static_assert(sizeof(Pica::Shader::Generator::VSUniformData) == 32,
@@ -106,11 +138,20 @@ RasterizerMetal::~RasterizerMetal() {
 }
 
 void RasterizerMetal::FlushSwarm() {
+    repeat.valid = false;
     runtime.GetBlitHelper().FlushPending();
 }
 
 void RasterizerMetal::TickFrame() {
+    repeat.valid = false;
     res_cache.TickFrame();
+    // What no draw used for a while
+    constexpr u64 Unused = 64;
+    if (++frame_number % Unused == 0) {
+        for (auto it = kept_data.begin(); it != kept_data.end();) {
+            it = it->second.frame + Unused < frame_number ? kept_data.erase(it) : std::next(it);
+        }
+    }
 }
 
 void RasterizerMetal::SyncDrawState() {
@@ -200,17 +241,24 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     if (!SetupVertexArray(info, layout)) {
         return false;
     }
-    const bool own_shader = pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout);
     accelerated.interpreter = false;
+    accelerated.strip = regs.pipeline.triangle_topology == TriangleTopology::Strip;
+    SetupIndices(info, is_indexed);
+    SyncProgramUniforms();
+    if (RepeatsLast()) {
+        RepeatDraw();
+        return true;
+    }
+    // One that arrives from here on may not be this draw's.
+    const u64 arrivals = pipeline_cache.Arrivals();
+    const bool own_shader = pipeline_cache.UseProgrammableVertexShader(regs, pica.vs_setup, layout);
     // While its own shader (or pipeline) is being made, the interpreter runs the program.
     if (!own_shader && !UseVertexInterpreter(layout)) {
         VideoCore::Bump(VideoCore::g_perf_counters.sw_fallback_draws);
         pipeline_cache.UseTrivialVertexShader();
         return false;
     }
-    SetupIndices(info, is_indexed);
-    accelerated.strip = regs.pipeline.triangle_topology == TriangleTopology::Strip;
-    vs_pica_data.SetFromRegs(pica.vs_setup);
+    const u64 others_changed = res_cache.others_changed;
     bool drawn = Draw(true);
     if (!drawn && own_shader && UseVertexInterpreter(layout)) {
         drawn = Draw(true);
@@ -222,7 +270,108 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
         VideoCore::Bump(VideoCore::g_perf_counters.sw_fallback_draws);
     }
     pipeline_cache.UseTrivialVertexShader();
+    // What a draw writes may be kept in another texture too, which the next has to make new.
+    if (drawn && repeat.possible && res_cache.others_changed == others_changed) {
+        KeepForRepeats(arrivals);
+    }
     return drawn;
+}
+
+bool RasterizerMetal::RepeatsLast() {
+    if (!repeat.valid) {
+        return false;
+    }
+    // Anything that ended the pass, or drew in it, needs it all again.
+    if (repeat.encoder != scheduler.RenderEncoder() ||
+        repeat.pass != render_manager.PassNumber() || bound_pass != repeat.pass ||
+        pica.lighting.lut_dirty || pica.fog.lut_dirty || pica.proctex.table_dirty) {
+        return false;
+    }
+    for (u32 word = 0; word < SetupRegisters.size(); ++word) {
+        for (u64 dirty = pica.dirty_regs.qwords[word] & SetupRegisters[word]; dirty != 0;
+             dirty &= dirty - 1) {
+            const u32 reg = word * 64 + static_cast<u32>(std::countr_zero(dirty));
+            if (regs.reg_array[reg] != repeat.regs[reg]) {
+                return false;
+            }
+        }
+    }
+    return repeat.program_hash == pica.vs_setup.GetProgramCodeHash() &&
+           repeat.swizzle_hash == pica.vs_setup.GetSwizzleDataHash() &&
+           repeat.arrivals == pipeline_cache.Arrivals();
+}
+
+void RasterizerMetal::KeepForRepeats(u64 arrivals) {
+    repeat.regs = regs.reg_array;
+    repeat.program_hash = pica.vs_setup.GetProgramCodeHash();
+    repeat.swizzle_hash = pica.vs_setup.GetSwizzleDataHash();
+    repeat.arrivals = arrivals;
+    repeat.pass = render_manager.PassNumber();
+    repeat.encoder = scheduler.RenderEncoder();
+    repeat.valid = true;
+}
+
+void RasterizerMetal::RepeatDraw() {
+    VideoCore::Bump(VideoCore::g_perf_counters.draws);
+    VideoCore::Bump(VideoCore::g_perf_counters.repeated_draws);
+    pica.dirty_regs.Reset(); // All as it was
+    pipeline_cache.CountRepeat();
+    CountUbershader(pipeline_cache.UsingUberConfig());
+    if (accelerated.count == 0) {
+        return;
+    }
+    id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
+    BindVertices(encoder);
+    if (ProgramUniformsChanged()) {
+        BindProgramUniforms(encoder);
+    }
+    EncodeDraw(encoder);
+}
+
+void RasterizerMetal::BindVertexBuffer(id<MTLRenderCommandEncoder> encoder, u32 index,
+                                       u32 offset) {
+    const u32 bit = 1u << index;
+    if ((bound.vertex_buffers & bit) == 0) {
+        [encoder setVertexBuffer:vertex_buffer.Handle()
+                          offset:offset
+                         atIndex:Binding::VertexBuffers + index];
+    } else if (bound.vertex_offsets[index] != offset) {
+        [encoder setVertexBufferOffset:offset atIndex:Binding::VertexBuffers + index];
+    }
+    bound.vertex_buffers |= bit;
+    bound.vertex_offsets[index] = offset;
+}
+
+void RasterizerMetal::BindVertices(id<MTLRenderCommandEncoder> encoder) {
+    for (u32 i = 0; i < accelerated.binding_count; ++i) {
+        BindVertexBuffer(encoder, i, accelerated.binding_offsets[i]);
+    }
+}
+
+void RasterizerMetal::BindProgramUniforms(id<MTLRenderCommandEncoder> encoder) {
+    if (bound.vs_pica) {
+        [encoder setVertexBufferOffset:program_uniforms.offset atIndex:Binding::VSPicaUniforms];
+    } else {
+        [encoder setVertexBuffer:vertex_buffer.Handle()
+                          offset:program_uniforms.offset
+                         atIndex:Binding::VSPicaUniforms];
+    }
+    bound.vs_pica = true;
+    bound.vs_pica_offset = program_uniforms.offset;
+}
+
+void RasterizerMetal::EncodeDraw(id<MTLRenderCommandEncoder> encoder) {
+    const MTLPrimitiveType type =
+        accelerated.strip ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle;
+    if (accelerated.indexed) {
+        [encoder drawIndexedPrimitives:type
+                            indexCount:accelerated.count
+                             indexType:MTLIndexTypeUInt16
+                           indexBuffer:vertex_buffer.Handle()
+                     indexBufferOffset:accelerated.index_offset];
+    } else {
+        [encoder drawPrimitives:type vertexStart:0 vertexCount:accelerated.count];
+    }
 }
 
 bool RasterizerMetal::UseVertexInterpreter(const VertexLayout& layout) {
@@ -331,34 +480,37 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
         if (!src) {
             return false;
         }
-        const auto mapping = vertex_buffer.Map(stride * vertex_num, 4);
-        u8* dst = mapping.data;
-        if (!moved && stride == loader.byte_count) {
-            std::memcpy(dst, src, data_size);
-        } else if (!moved) {
-            for (u32 vertex = 0; vertex < vertex_num; ++vertex) {
-                std::memcpy(dst + vertex * stride, src + vertex * loader.byte_count,
-                            loader.byte_count);
-            }
-        } else {
-            for (u32 vertex = 0; vertex < vertex_num; ++vertex) {
-                for (u32 part = 0; part < num_parts; ++part) {
-                    std::memcpy(dst + vertex * stride + parts[part].to,
-                                src + vertex * loader.byte_count + parts[part].from,
-                                parts[part].bytes);
+        const u32 size = stride * vertex_num;
+        const auto write = [&](u8* dst) {
+            if (!moved && stride == loader.byte_count) {
+                std::memcpy(dst, src, data_size);
+            } else if (!moved) {
+                for (u32 vertex = 0; vertex < vertex_num; ++vertex) {
+                    std::memcpy(dst + vertex * stride, src + vertex * loader.byte_count,
+                                loader.byte_count);
+                }
+            } else {
+                for (u32 vertex = 0; vertex < vertex_num; ++vertex) {
+                    for (u32 part = 0; part < num_parts; ++part) {
+                        std::memcpy(dst + vertex * stride + parts[part].to,
+                                    src + vertex * loader.byte_count + parts[part].from,
+                                    parts[part].bytes);
+                    }
                 }
             }
-        }
-        vertex_buffer.Commit(stride * vertex_num);
+        };
+        const u64 how =
+            moved ? Common::ComputeHash64(parts.data(), num_parts * sizeof(Part)) : u64{0};
+        accelerated.binding_offsets[binding] = PlaceDrawData(
+            data_addr, data_size, size, {u64{stride} << 32 | loader.byte_count, how}, write);
         layout.strides[binding] = stride;
-        accelerated.binding_offsets[binding] = mapping.offset;
         ++binding;
     }
 
     // The last binding holds the fixed attributes and the default one, the same for every vertex.
-    const auto mapping = vertex_buffer.Map(17 * sizeof(Common::Vec4f), 4);
+    std::array<float, 17 * 4> fixed{};
     static const Common::Vec4f default_attribute{0.f, 0.f, 0.f, 1.f};
-    std::memcpy(mapping.data, default_attribute.AsArray(), sizeof(Common::Vec4f));
+    std::memcpy(fixed.data(), default_attribute.AsArray(), sizeof(Common::Vec4f));
     u32 fixed_offset = sizeof(Common::Vec4f);
     for (u32 i = 0; i < 16; ++i) {
         if (!vertex_attributes.IsDefaultAttribute(i)) {
@@ -371,7 +523,7 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
         const auto& attr = pica.input_default_attributes[i];
         const std::array<float, 4> data = {attr.x.ToFloat32(), attr.y.ToFloat32(),
                                            attr.z.ToFloat32(), attr.w.ToFloat32()};
-        std::memcpy(mapping.data + fixed_offset, data.data(), sizeof(data));
+        std::memcpy(fixed.data() + fixed_offset / sizeof(float), data.data(), sizeof(data));
         layout.attributes[reg] = {
             .binding = static_cast<u8>(binding),
             .type = static_cast<u8>(Pica::PipelineRegs::VertexAttributeFormat::FLOAT),
@@ -391,9 +543,16 @@ bool RasterizerMetal::SetupVertexArray(const VertexArrayInfo& info, VertexLayout
             };
         }
     }
-    vertex_buffer.Commit(fixed_offset);
+    FixedAttributes& last = fixed_attributes;
+    if (last.tick != scheduler.CurrentTick() || last.size != fixed_offset ||
+        std::memcmp(last.data.data(), fixed.data(), last.size) != 0) {
+        const auto mapping = vertex_buffer.Map(fixed_offset, 4);
+        std::memcpy(mapping.data, fixed.data(), fixed_offset);
+        vertex_buffer.Commit(fixed_offset);
+        last = {fixed, fixed_offset, mapping.offset, scheduler.CurrentTick()};
+    }
     layout.strides[binding] = 0;
-    accelerated.binding_offsets[binding] = mapping.offset;
+    accelerated.binding_offsets[binding] = last.offset;
     layout.binding_count = binding + 1;
     accelerated.binding_count = binding + 1;
     return true;
@@ -407,14 +566,12 @@ void RasterizerMetal::SetupIndices(const VertexArrayInfo& info, bool is_indexed)
     if (!accelerated.indexed) {
         return;
     }
+    const PAddr address =
+        regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() + regs.pipeline.index_array.offset;
+    const u8* const data = is_indexed ? memory.GetPhysicalPointer(address) : nullptr;
+    const bool u8_indices = regs.pipeline.index_array.format == 0;
     // Every index as the place of its vertex in the copied data.
-    const auto index_at =
-        [&,
-         data = is_indexed ? memory.GetPhysicalPointer(
-                                 regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() +
-                                 regs.pipeline.index_array.offset)
-                           : nullptr,
-         u8_indices = regs.pipeline.index_array.format == 0](u32 i) -> u16 {
+    const auto index_at = [&](u32 i) -> u16 {
         if (!data) {
             return static_cast<u16>(i);
         }
@@ -423,26 +580,77 @@ void RasterizerMetal::SetupIndices(const VertexArrayInfo& info, bool is_indexed)
     };
     // Metal has no triangle fans: each triangle of one becomes three indices.
     const u32 out_count = fan ? (count >= 3 ? (count - 2) * 3 : 0) : count;
-    const auto mapping = vertex_buffer.Map(std::max(out_count, 1u) * sizeof(u16), 4);
-    u16* out = reinterpret_cast<u16*>(mapping.data);
-    if (fan) {
-        for (u32 i = 2; i < count; ++i) {
-            *out++ = index_at(0);
-            *out++ = index_at(i - 1);
-            *out++ = index_at(i);
+    const auto write = [&](u8* dst) {
+        u16* out = reinterpret_cast<u16*>(dst);
+        if (fan) {
+            for (u32 i = 2; i < count; ++i) {
+                *out++ = index_at(0);
+                *out++ = index_at(i - 1);
+                *out++ = index_at(i);
+            }
+        } else {
+            for (u32 i = 0; i < count; ++i) {
+                out[i] = index_at(i);
+            }
         }
-    } else {
-        for (u32 i = 0; i < count; ++i) {
-            out[i] = index_at(i);
+    };
+    const u32 size = std::max(out_count, 1u) * sizeof(u16);
+    const std::array<u64, 2> how{u64{info.vs_input_index_min} << 2 | u64{fan} << 1 | u8_indices,
+                                 ~u64{0}};
+    accelerated.index_offset =
+        PlaceDrawData(data ? address : 0, count * (u8_indices ? 1 : 2), size, how, write);
+    accelerated.count = out_count;
+}
+
+template <typename Write>
+u32 RasterizerMetal::PlaceDrawData(PAddr addr, u32 read_size, u32 size,
+                                   const std::array<u64, 2>& how, Write&& write) {
+    KeptData* kept = nullptr;
+    const auto* const copy = addr != 0 ? Memory::MemorySystem::FindGpuReadCopy(addr) : nullptr;
+    const u32 into = copy ? addr - copy->start : 0;
+    if (copy && copy->slot != 0 && read_size <= copy->size - into) {
+        const std::array<u64, 4> key{copy->slot, u64{copy->slot_offset + into} << 32 | read_size,
+                                     how[0], how[1]};
+        kept = &kept_data[Common::ComputeHash64(key.data(), sizeof(key))];
+        kept->frame = frame_number;
+        if (kept->version == copy->version &&
+            vertex_buffer.Reuse(kept->offset, size, kept->lap)) {
+            return kept->offset;
         }
     }
-    vertex_buffer.Commit(std::max(out_count, 1u) * sizeof(u16));
-    accelerated.index_offset = mapping.offset;
-    accelerated.count = out_count;
+    const auto mapping = vertex_buffer.Map(size, 4);
+    write(mapping.data);
+    vertex_buffer.Commit(size);
+    if (kept) {
+        kept->version = copy->version;
+        kept->offset = mapping.offset;
+        kept->lap = vertex_buffer.Lap();
+    }
+    return mapping.offset;
+}
+
+void RasterizerMetal::SyncProgramUniforms() {
+    const bool changed = vs_pica_data.SetWritten(pica.vs_setup);
+    // In the ring now: finding room may have to wait for the GPU, which ends the pass.
+    if (!changed && program_uniforms.lap != 0 &&
+        vertex_buffer.Reuse(program_uniforms.offset, sizeof(vs_pica_data),
+                            program_uniforms.lap)) {
+        return;
+    }
+    const auto mapping = vertex_buffer.Map(sizeof(vs_pica_data), 32);
+    std::memcpy(mapping.data, &vs_pica_data, sizeof(vs_pica_data));
+    vertex_buffer.Commit(sizeof(vs_pica_data));
+    program_uniforms = {mapping.offset, vertex_buffer.Lap()};
+}
+
+bool RasterizerMetal::ProgramUniformsChanged() const {
+    return !bound.vs_pica || bound.vs_pica_offset != program_uniforms.offset;
 }
 
 bool RasterizerMetal::Draw(bool accelerate) {
     VideoCore::Bump(VideoCore::g_perf_counters.draws);
+    repeat.valid = false;
+    repeat.possible = false;
     SyncDrawState();
 
     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
@@ -587,23 +795,10 @@ bool RasterizerMetal::Draw(bool accelerate) {
         bound_pass = render_manager.PassNumber();
         bound_pipeline = nil;
         bound_depth_stencil = nil;
+        bound = {};
         [encoder setDepthClipMode:MTLDepthClipModeClamp];
     }
-    if (pipeline != bound_pipeline) {
-        [encoder setRenderPipelineState:pipeline];
-        bound_pipeline = pipeline;
-    }
-    if (depth_stencil != bound_depth_stencil) {
-        [encoder setDepthStencilState:depth_stencil];
-        bound_depth_stencil = depth_stencil;
-    }
 
-    // The same viewport and winding as the Vulkan backend.
-    const auto viewport = fb_helper.Viewport();
-    [encoder
-        setViewport:MTLViewport{static_cast<double>(viewport.x), static_cast<double>(viewport.y),
-                                static_cast<double>(viewport.width),
-                                static_cast<double>(viewport.height), 0.0, 1.0}];
     const u32 fb_width = framebuffer->Width();
     const u32 fb_height = framebuffer->Height();
     const u32 scissor_left = std::min(scissor_rect.left, fb_width);
@@ -613,78 +808,133 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (scissor_right <= scissor_left || scissor_bottom <= scissor_top) {
         return true;
     }
-    [encoder setScissorRect:MTLScissorRect{scissor_left, scissor_top, scissor_right - scissor_left,
-                                           scissor_bottom - scissor_top}];
-
-    using CullMode = Pica::RasterizerRegs::CullMode;
-    switch (state.cull_mode) {
-    case CullMode::KeepClockWise:
-    case CullMode::KeepCounterClockWise:
-        [encoder setCullMode:state.flip_viewport ? MTLCullModeFront : MTLCullModeBack];
-        break;
-    default:
-        [encoder setCullMode:MTLCullModeNone];
-        break;
+    if (accelerate && accelerated.count == 0) {
+        return true;
     }
-    [encoder setFrontFacingWinding:state.cull_mode == CullMode::KeepCounterClockWise
-                                       ? MTLWindingClockwise
-                                       : MTLWindingCounterClockwise];
-    const Common::Vec4f blend{static_cast<float>(state.blend_color & 0xFF) / 255.0f,
-                              static_cast<float>((state.blend_color >> 8) & 0xFF) / 255.0f,
-                              static_cast<float>((state.blend_color >> 16) & 0xFF) / 255.0f,
-                              static_cast<float>((state.blend_color >> 24) & 0xFF) / 255.0f};
-    [encoder setBlendColorRed:blend.r() green:blend.g() blue:blend.b() alpha:blend.a()];
-    [encoder setStencilReferenceValue:state.stencil_reference];
 
-    [encoder setVertexBytes:&vs_data length:sizeof(vs_data) atIndex:Binding::VSUniforms];
+    // The same viewport and winding as the Vulkan backend.
+    const auto view = fb_helper.Viewport();
+    const MTLViewport viewport{static_cast<double>(view.x),
+                               static_cast<double>(view.y),
+                               static_cast<double>(view.width),
+                               static_cast<double>(view.height),
+                               0.0,
+                               1.0};
+    const MTLScissorRect scissor{scissor_left, scissor_top, scissor_right - scissor_left,
+                                 scissor_bottom - scissor_top};
+    using CullMode = Pica::RasterizerRegs::CullMode;
+    MTLCullMode cull = MTLCullModeNone;
+    if (state.cull_mode == CullMode::KeepClockWise ||
+        state.cull_mode == CullMode::KeepCounterClockWise) {
+        cull = state.flip_viewport ? MTLCullModeFront : MTLCullModeBack;
+    }
+    const MTLWinding winding = state.cull_mode == CullMode::KeepCounterClockWise
+                                   ? MTLWindingClockwise
+                                   : MTLWindingCounterClockwise;
+    const bool uses_uber = pipeline_cache.UsingUberConfig();
+    const auto& uber = pipeline_cache.UberConfig();
+
+    // Not when it reads what it draws to: each draw needs its own copy of that.
+    repeat.possible = accelerate && !accelerated.interpreter && !reads_target;
+
+    // Only what changed since the pass's last draw is sent.
+    const auto same_bytes = [](const auto& a, const auto& b) {
+        static_assert(sizeof(a) == sizeof(b));
+        return std::memcmp(&a, &b, sizeof(a)) == 0;
+    };
+    if (pipeline != bound_pipeline) {
+        [encoder setRenderPipelineState:pipeline];
+        bound_pipeline = pipeline;
+    }
+    if (depth_stencil != bound_depth_stencil) {
+        [encoder setDepthStencilState:depth_stencil];
+        bound_depth_stencil = depth_stencil;
+    }
+    if (!bound.output || !same_bytes(viewport, bound.viewport)) {
+        [encoder setViewport:viewport];
+        bound.viewport = viewport;
+    }
+    if (!bound.output || !same_bytes(scissor, bound.scissor)) {
+        [encoder setScissorRect:scissor];
+        bound.scissor = scissor;
+    }
+    if (!bound.output || cull != bound.cull) {
+        [encoder setCullMode:cull];
+        bound.cull = cull;
+    }
+    if (!bound.output || winding != bound.winding) {
+        [encoder setFrontFacingWinding:winding];
+        bound.winding = winding;
+    }
+    if (!bound.output || state.blend_color != bound.blend_color) {
+        const Common::Vec4f blend{static_cast<float>(state.blend_color & 0xFF) / 255.0f,
+                                  static_cast<float>((state.blend_color >> 8) & 0xFF) / 255.0f,
+                                  static_cast<float>((state.blend_color >> 16) & 0xFF) / 255.0f,
+                                  static_cast<float>((state.blend_color >> 24) & 0xFF) / 255.0f};
+        [encoder setBlendColorRed:blend.r() green:blend.g() blue:blend.b() alpha:blend.a()];
+        bound.blend_color = state.blend_color;
+    }
+    if (!bound.output || state.stencil_reference != bound.stencil_reference) {
+        [encoder setStencilReferenceValue:state.stencil_reference];
+        bound.stencil_reference = state.stencil_reference;
+    }
+    bound.output = true;
+
+    if (!bound.vs || !same_bytes(vs_data, bound.vs_data)) {
+        [encoder setVertexBytes:&vs_data length:sizeof(vs_data) atIndex:Binding::VSUniforms];
+        bound.vs_data = vs_data;
+        bound.vs = true;
+    }
     if (accelerate) {
-        for (u32 i = 0; i < accelerated.binding_count; ++i) {
-            [encoder setVertexBuffer:vertex_buffer.Handle()
-                              offset:accelerated.binding_offsets[i]
-                             atIndex:Binding::VertexBuffers + i];
+        BindVertices(encoder);
+        if (ProgramUniformsChanged()) {
+            BindProgramUniforms(encoder);
         }
-        [encoder setVertexBytes:&vs_pica_data
-                         length:sizeof(vs_pica_data)
-                        atIndex:Binding::VSPicaUniforms];
         if (accelerated.interpreter) {
             [encoder setVertexBuffer:vertex_buffer.Handle()
                               offset:accelerated.interp_offset
                              atIndex:Binding::VSInterpData];
-            [encoder setVertexBuffer:vertex_buffer.Handle() offset:0 atIndex:Binding::VertexData];
+            if (!bound.vertex_data) {
+                [encoder setVertexBuffer:vertex_buffer.Handle()
+                                  offset:0
+                                 atIndex:Binding::VertexData];
+                bound.vertex_data = true;
+            }
         }
     } else {
-        [encoder setVertexBuffer:vertex_buffer.Handle()
-                          offset:vertex_offset
-                         atIndex:Binding::VertexBuffers];
+        BindVertexBuffer(encoder, 0, vertex_offset);
     }
-    [encoder setFragmentBytes:&fs_data length:sizeof(fs_data) atIndex:Binding::FSUniforms];
-    [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
-    [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRG];
-    [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
-    if (pipeline_cache.UsingUbershader()) {
-        const auto& uber = pipeline_cache.UberConfig();
-        auto& counters = VideoCore::g_perf_counters;
-        VideoCore::Bump(counters.uber_draws);
-        if (uber.light[0][0] != 0) {
-            VideoCore::Bump(counters.uber_lit_draws);
-        }
-        if (uber.tex[3] != 0) {
-            VideoCore::Bump(counters.uber_fog_draws);
-        }
-        if ((uber.tex2[3] & 8) != 0 && uber.tex2[2] != 0) {
-            VideoCore::Bump(counters.uber_proctex_draws);
-        }
+    if (!bound.fs || !same_bytes(fs_data, bound.fs_data)) {
+        [encoder setFragmentBytes:&fs_data length:sizeof(fs_data) atIndex:Binding::FSUniforms];
+        bound.fs_data = fs_data;
+        bound.fs = true;
+        bound.uber = false; // Its lights are made from them too.
+    }
+    if (!bound.luts) {
+        [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
+        [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRG];
+        [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
+        bound.luts = true;
+    }
+    if (uses_uber && (!bound.uber || !same_bytes(uber, bound.uber_data))) {
         [encoder setFragmentBytes:&uber length:sizeof(uber) atIndex:Binding::UberConfig];
         const auto lights = SlotLights(fs_data, uber);
         [encoder setFragmentBytes:lights.data() length:sizeof(lights) atIndex:Binding::UberLights];
+        bound.uber_data = uber;
+        bound.uber = true;
     }
+    CountUbershader(uses_uber);
     for (u32 i = 0; i < textures.size(); ++i) {
-        if (textures[i]) {
+        if (textures[i] && textures[i] != bound.textures[i]) {
             [encoder setFragmentTexture:textures[i] atIndex:i];
+            bound.textures[i] = textures[i];
         }
     }
     for (u32 i = 0; i < samplers.size(); ++i) {
-        [encoder setFragmentSamplerState:samplers[i] atIndex:i];
+        if (samplers[i] != bound.samplers[i]) {
+            [encoder setFragmentSamplerState:samplers[i] atIndex:i];
+            bound.samplers[i] = samplers[i];
+        }
     }
     vs_data_dirty = false;
     fs_data_dirty = false;
@@ -693,21 +943,30 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertex_count];
         return true;
     }
-    const MTLPrimitiveType type =
-        accelerated.strip ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle;
-    if (accelerated.count == 0) {
-        return true;
-    }
-    if (accelerated.indexed) {
-        [encoder drawIndexedPrimitives:type
-                            indexCount:accelerated.count
-                             indexType:MTLIndexTypeUInt16
-                           indexBuffer:vertex_buffer.Handle()
-                     indexBufferOffset:accelerated.index_offset];
-    } else {
-        [encoder drawPrimitives:type vertexStart:0 vertexCount:accelerated.count];
-    }
+    EncodeDraw(encoder);
     return true;
+}
+
+void RasterizerMetal::CountUbershader(bool uses_uber) const {
+    if (!uses_uber) {
+        return;
+    }
+    const auto& uber = pipeline_cache.UberConfig();
+    auto& counters = VideoCore::g_perf_counters;
+    if (pipeline_cache.UsingMaterial()) {
+        VideoCore::Bump(counters.material_draws);
+        return;
+    }
+    VideoCore::Bump(counters.uber_draws);
+    if (uber.light[0][0] != 0) {
+        VideoCore::Bump(counters.uber_lit_draws);
+    }
+    if (uber.tex[3] != 0) {
+        VideoCore::Bump(counters.uber_fog_draws);
+    }
+    if ((uber.tex2[3] & 8) != 0 && uber.tex2[2] != 0) {
+        VideoCore::Bump(counters.uber_proctex_draws);
+    }
 }
 
 void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
@@ -717,6 +976,7 @@ void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
 void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
     using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
     textures.fill(nil);
+    reads_target = false;
 
     // Not a reference to the surface: getting a texture's surface can add surfaces, which moves
     // them all.
@@ -771,6 +1031,10 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
                     .levels = texture.config.lod.max_level + 1,
                     .format = texture.format,
                 };
+                const PAddr target = regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress();
+                reads_target |= target == config.px || target == config.nx ||
+                                target == config.py || target == config.ny ||
+                                target == config.pz || target == config.nz;
                 Surface& surface = res_cache.GetTextureCube(config);
                 textures[Binding::TextureCube] = surface.Texture();
                 samplers[0] = res_cache.GetSampler(texture.config).Handle();
@@ -786,6 +1050,7 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
         if (view && view == color_attachment) {
             // Drawing reads what it draws to: a copy of it as it is before the draw.
             view = surface.CopyTexture();
+            reads_target = true;
         }
         textures[index] = view;
         samplers[index] = sampler.Handle();
@@ -845,7 +1110,7 @@ void RasterizerMetal::SyncAndUploadLUTs() {
                                      sizeof(Common::Vec4f) * 256 +     // proctex
                                      sizeof(Common::Vec4f) * 256;      // proctex diff
 
-    if (!pica.proctex.lut_dirty) {
+    if (!pica.proctex.table_dirty) {
         return;
     }
 
@@ -898,41 +1163,50 @@ void RasterizerMetal::SyncAndUploadLUTs() {
 }
 
 void RasterizerMetal::FlushAll() {
+    repeat.valid = false;
     res_cache.FlushAll();
 }
 
 void RasterizerMetal::FlushRegion(PAddr addr, u32 size) {
+    // Changes no texture. If it has to read one back, that ends the pass, and repeats with it.
     res_cache.FlushRegion(addr, size);
 }
 
 void RasterizerMetal::InvalidateRegion(PAddr addr, u32 size) {
+    repeat.valid = false;
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerMetal::FlushAndInvalidateRegion(PAddr addr, u32 size) {
+    repeat.valid = false;
     res_cache.FlushRegion(addr, size);
     res_cache.InvalidateRegion(addr, size);
 }
 
 void RasterizerMetal::ClearAll(bool flush) {
+    repeat.valid = false;
     res_cache.ClearAll(flush);
 }
 
 bool RasterizerMetal::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
+    repeat.valid = false;
     return res_cache.AccelerateDisplayTransfer(config);
 }
 
 bool RasterizerMetal::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
+    repeat.valid = false;
     return res_cache.AccelerateTextureCopy(config);
 }
 
 bool RasterizerMetal::AccelerateFill(const Pica::MemoryFillConfig& config) {
+    repeat.valid = false;
     return res_cache.AccelerateFill(config);
 }
 
 bool RasterizerMetal::AccelerateDisplay(const Pica::FramebufferConfig& config,
                                         PAddr framebuffer_addr, u32 pixel_stride,
                                         ScreenTexture& screen) {
+    repeat.valid = false;
     if (framebuffer_addr == 0) [[unlikely]] {
         return false;
     }

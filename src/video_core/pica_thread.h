@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -17,7 +19,8 @@ namespace VideoCore {
 enum class JobKind : u8 {
     Normal,   ///< Wakes the PICA thread
     Small,    ///< Waits, without waking it, for the next normal job or a wait (register writes)
-    FrameEnd, ///< The swap that ends a frame
+    FrameEnd, ///< The swap that ends a frame; never held back
+    Ahead,    ///< Small, but never held back: what the next swap shows
 };
 
 /**
@@ -45,7 +48,15 @@ public:
     /// Queues work, to run in order. Only the emulation thread pushes.
     void Push(std::function<void()> work, JobKind kind = JobKind::Normal);
 
-    /// Waits until everything pushed so far has run.
+    /// Keeps back everything pushed from now on, but for the swaps, until Unpark.
+    void Park();
+    void Unpark();
+    /// Whether the calling thread keeps work back.
+    bool ParkedHere() const {
+        return parker.load(std::memory_order_relaxed) == std::this_thread::get_id();
+    }
+
+    /// Waits until everything pushed so far has run (with nothing kept back).
     void WaitIdle();
 
     /// True when everything pushed so far has run. Doesn't wait.
@@ -69,8 +80,17 @@ private:
     std::condition_variable work_done;
     std::deque<Work> queue;
     std::vector<Work> pending; ///< Small jobs, only for the pushing thread, until the next push
+    bool parked = false; ///< Only for the pushing thread, as its work
+    std::atomic<std::thread::id> parker{}; ///< That thread, while it's parked
+    std::vector<Work> parked_work;
     bool busy = false;
     bool sleeping = false; ///< The PICA thread waits for work
+    bool warm_up = false;  ///< It should warm up while it does (Common::WarmUp)
+    std::chrono::steady_clock::time_point last_wait_end{}; ///< Of WaitFrames, on its thread
+
+    /// Waits like WaitFrames, with a warm-up right before the wait should end.
+    template <typename Done>
+    void WarmUpBefore(std::unique_lock<std::mutex>& lock, const Done& done);
     bool stop = false;
     u64 frames_pushed = 0;
     u64 frames_done = 0;

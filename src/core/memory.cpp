@@ -1030,10 +1030,8 @@ MemorySystem::PhysMemRegionInfo MemorySystem::GetPhysMemRegionInfo(PAddr address
 u8* MemorySystem::GetPhysicalPointer(PAddr address) {
     if (t_gpu_read_overlay) [[unlikely]] {
         // A draw on the PICA thread reads the copy of its vertex data made when it was sent.
-        for (const auto& copy : *t_gpu_read_overlay) {
-            if (address - copy.start < copy.size) {
-                return const_cast<u8*>(copy.data) + (address - copy.start);
-            }
+        if (const GpuReadCopy* const copy = FindGpuReadCopy(address)) {
+            return const_cast<u8*>(copy->data) + (address - copy->start);
         }
     }
     auto target_mem = GetPhysMemRegionInfo(address);
@@ -1084,6 +1082,17 @@ std::vector<VAddr> MemorySystem::PhysicalToVirtualAddressForRasterizer(PAddr add
 
 void MemorySystem::SetGpuReadOverlay(const GpuReadOverlay* overlay) {
     t_gpu_read_overlay = overlay;
+}
+
+const MemorySystem::GpuReadCopy* MemorySystem::FindGpuReadCopy(PAddr addr) {
+    if (t_gpu_read_overlay) {
+        for (const auto& copy : *t_gpu_read_overlay) {
+            if (addr - copy.start < copy.size) {
+                return &copy;
+            }
+        }
+    }
+    return nullptr;
 }
 
 void MemorySystem::SetGpuThread(std::thread::id id) {

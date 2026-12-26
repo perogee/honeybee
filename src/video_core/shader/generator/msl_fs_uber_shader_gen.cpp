@@ -451,18 +451,11 @@ int LightingInputMask(thread const Ctx& c) {
 }
 #define NEEDS_INPUT(n) ((l.input_mask & (1 << (n))) != 0)
 
-void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
-    l.n_h = 0.0;
-    l.v_h = 0.0;
+// The inputs that only need the light's own direction.
+void LightInputs(thread const Ctx& c, thread Lv& l) {
     l.n_v = 0.0;
     l.l_n = 0.0;
     l.l_s = 0.0;
-    if (NEEDS_INPUT(0)) {
-        l.n_h = dot(l.normal, l.half_direction);
-    }
-    if (NEEDS_INPUT(1)) {
-        l.v_h = dot(l.view_direction, l.half_direction);
-    }
     if (NEEDS_INPUT(2)) {
         l.n_v = dot(l.normal, l.view_direction);
     }
@@ -471,6 +464,19 @@ void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
     }
     if (NEEDS_INPUT(4)) {
         l.l_s = dot(l.light_vector, l.spot_dir);
+    }
+}
+
+// The inputs from the direction halfway between the light and the viewer.
+void HalfwayInputs(thread const Ctx& c, thread Lv& l, vec3 half_vector) {
+    l.half_direction = normalize(half_vector);
+    l.n_h = 0.0;
+    l.v_h = 0.0;
+    if (NEEDS_INPUT(0)) {
+        l.n_h = dot(l.normal, l.half_direction);
+    }
+    if (NEEDS_INPUT(1)) {
+        l.v_h = dot(l.view_direction, l.half_direction);
     }
     l.t_h = 0.0;
 #ifndef LIGHT_NO_BUMP // (No tangent frame there)
@@ -524,7 +530,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     ivec4 light = u_lights[light_index];
     int num = light.x & 7;
     int flags = light.w;
-#ifdef USE_CONSTANTS
+#if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
     // The light's number is a constant here, so these read the uniforms directly.
 #define LIGHT_VEC(field) vec3(light_src[num].field)
 #define LIGHT_ATTEN_BIAS light_src[num].dist_atten_bias
@@ -545,18 +551,61 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #define TABLE(lut, sampler) \
     (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
 
+    // Zero colors make a part add exactly nothing: its table reads are left out.
+    bool has_specular = any(LIGHT_VEC(specular_0) != vec3(0.0)) ||
+                        any(LIGHT_VEC(specular_1) != vec3(0.0));
+    const bool has_diffuse = any(LIGHT_VEC(diffuse) != vec3(0.0)) ||
+                             any(LIGHT_VEC(ambient) != vec3(0.0));
+#ifndef LIGHT_NO_FRESNEL
+    // The last light's alpha, whatever its colors are and wherever it reaches.
+    const bool has_fresnel = light_index == src_num - 1 && u_lut[LUT_FR].x != 0;
+#else
+    const bool has_fresnel = false;
+#endif
+    if (!has_specular && !has_diffuse && !has_fresnel) {
+        return;
+    }
+
     vec3 light_vector = LIGHT_VEC(position);
     if (light.y == 0) {
         light_vector += view;
     }
     light_distance = length(light_vector);
-    l.light_vector = vec3(normalize(light_vector));
 
+    // Everything below is multiplied by both attenuations: a pixel the light doesn't reach is done
+    // as soon as one of them is 0, before the other tables are read.
+    float dist_atten = 1.0;
+    if ((flags & 1) != 0) {
+        float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
+        dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
+        if (dist_atten == 0.0 && !has_fresnel) {
+            return;
+        }
+    }
+
+    l.light_vector = vec3(normalize(light_vector));
     l.spot_dir = vec3(LIGHT_VEC(spot_direction));
     vec3 half_vector = l.view_direction + l.light_vector;
-    l.half_direction = normalize(half_vector);
+    LightInputs(c, l);
 
-    LightingLutInputs(c, l);
+    const bool has_spot = (flags & 2) != 0 && u_lut[LUT_SP].x != 0;
+    // Its table can also be read by one of the halfway inputs, which come later.
+    const bool spot_first = has_spot && u_lut[LUT_SP].z >= 2 && u_lut[LUT_SP].z <= 4;
+#define SPOT_ATTEN                                                                                \
+    (LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED))
+    float spot_atten = 1.0;
+    if (spot_first) {
+        spot_atten = SPOT_ATTEN;
+        if (spot_atten == 0.0 && !has_fresnel) {
+            return;
+        }
+    }
+
+    HalfwayInputs(c, l, half_vector);
+    if (has_spot && !spot_first) {
+        spot_atten = SPOT_ATTEN;
+    }
+#undef SPOT_ATTEN
 
     if (light.z != 0) {
         dot_product = abs(float(dot(l.light_vector, l.normal)));
@@ -569,7 +618,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 
 #ifndef LIGHT_NO_FRESNEL
-    if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
+    if (has_fresnel) {
         float value = TABLE(LUT_FR, SAMPLER_FR);
         if (u_light[1].w != 0) {
             diffuse_sum.a = value;
@@ -580,26 +629,10 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 #endif
 
-    // Zero colors make a part add exactly nothing: its table reads are left out.
-    const bool has_specular = any(LIGHT_VEC(specular_0) != vec3(0.0)) ||
-                              any(LIGHT_VEC(specular_1) != vec3(0.0));
-    const bool has_diffuse = any(LIGHT_VEC(diffuse) != vec3(0.0)) ||
-                             any(LIGHT_VEC(ambient) != vec3(0.0));
-    if (!has_specular && !has_diffuse) {
+    if (dist_atten == 0.0 || spot_atten == 0.0) {
         return;
     }
-
-    float spot_atten = 1.0;
-    if ((flags & 2) != 0 && u_lut[LUT_SP].x != 0) {
-        spot_atten = LutScale(c, LUT_SP) *
-                     LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED);
-    }
-
-    float dist_atten = 1.0;
-    if ((flags & 1) != 0) {
-        float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
-        dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
-    }
+    has_specular = has_specular && clamp_highlights != 0.0; // Facing away from the light
 
     if ((flags & 12) != 0) {
         geo_factor = dot(half_vector, half_vector);
@@ -716,7 +749,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     l.view_direction = vec3(normalize(view));
 
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
-    int src_num = clamp(u_light[0].y, 0, NUM_LIGHTS);
+    int src_num = clamp(u_light_count, 0, NUM_LIGHTS);
     for (int light_index = 0; light_index < src_num; ++light_index) {
         ApplyLight(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
                    geo_factor);
@@ -1038,7 +1071,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , const device float2* lut_lf [[buffer(BINDING_LUT_LF)]]
     , const device float2* lut_rg [[buffer(BINDING_LUT_RG)]]
     , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
-#ifndef USE_CONSTANTS
+#if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
     , constant UberLight* uber_lights [[buffer(BINDING_UBER_LIGHTS)]]
 #endif
@@ -1065,7 +1098,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     ) {
     Ctx c;
     c.fs = &fs_data;
-#ifndef USE_CONSTANTS
+#if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     c.u = &uber_cfg;
     c.lights = uber_lights;
 #endif
@@ -1247,6 +1280,7 @@ constexpr std::string_view BufferConfig = R"(
 #define u_tex (c.u->tex)
 #define u_tex2 (c.u->tex2)
 #define u_light (c.u->light)
+#define u_light_count (c.u->light[0].y)
 #define u_lut (c.u->lut)
 #define u_lut_scale (c.u->lut_scale)
 #define u_lights (c.u->lights)
@@ -1257,7 +1291,8 @@ constexpr std::string_view BufferConfig = R"(
 
 /// The same names for the configuration in function constants: arrays become structs that a
 /// switch indexes, so the compiler sees each value.
-std::string ConstantConfig() {
+/// @param material_only What ClearSceneSettings clears comes from the buffer instead.
+std::string ConstantConfig(bool material_only) {
     struct Member {
         std::string_view name;
         char type;
@@ -1285,6 +1320,19 @@ std::string ConstantConfig() {
     };
     for (const auto& [name, type, count] : members) {
         const std::string_view vector = type == 'u' ? "uint4" : type == 'i' ? "int4" : "float4";
+        if (material_only && name == "u_lights") {
+            id += count * 4;
+            out += "#define u_lights (c.u->lights)\n";
+            continue;
+        }
+        if (material_only && name == "u_tex") {
+            out += fmt::format("#define u_tex (int4({}.xyz, c.u->tex.w))\n", next_vector(type));
+            continue;
+        }
+        if (material_only && name == "u_tex2") {
+            out += fmt::format("#define u_tex2 (int4(c.u->tex2.x, {}.yzw))\n", next_vector(type));
+            continue;
+        }
         if (count == 0) {
             out += fmt::format("#define {} ({})\n", name, next_vector(type));
             continue;
@@ -1299,7 +1347,14 @@ std::string ConstantConfig() {
                             next_vector(type));
         }
         out += "        }\n    }\n};\n";
+        if (material_only && name == "u_light") {
+            // (One vector's component, so the rest stay constants)
+            out += "#define u_light_count (c.u->light[0].y)\n";
+        }
         out += fmt::format("#define {0} ({0}_t{{}})\n", name);
+    }
+    if (!material_only) {
+        out += "#define u_light_count (u_light[0].y)\n";
     }
     ASSERT(id == words);
     return out;
@@ -1334,6 +1389,19 @@ bool UsesSimpleCombiners(const GLSL::UberFSConfigData& config) {
     return true;
 }
 
+bool ClearSceneSettings(GLSL::UberFSConfigData& config) {
+    constexpr s32 FogDisabled = static_cast<s32>(TexturingRegs::FogMode::None);
+    constexpr s32 Fog = static_cast<s32>(TexturingRegs::FogMode::Fog);
+    if (config.tex[3] != FogDisabled && config.tex[3] != Fog) {
+        return false; // Gas needs a shader that has it.
+    }
+    config.tex[3] = FogDisabled;
+    config.tex2[0] = 0;
+    config.light[0][1] = 0;
+    config.lights = {};
+    return true;
+}
+
 u32 LightingTier(const GLSL::UberFSConfigData& config) {
     if (config.light[0][0] == 0 ||                            // Unlit
         config.light[0][2] != 0 || config.light[1][2] == 8 || // Bump/tangent map, tangent frame
@@ -1349,7 +1417,8 @@ u32 LightingTier(const GLSL::UberFSConfigData& config) {
 
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
-                                       bool shadow, u32 light_tier, bool simple_combiners) {
+                                       bool shadow, u32 light_tier, bool simple_combiners,
+                                       bool material_only) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
@@ -1399,10 +1468,13 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     if (use_constants) {
         out += "#define USE_CONSTANTS\n";
     }
+    if (material_only) {
+        out += "#define MATERIAL_ONLY\n";
+    }
     out += FSUniformsDef;
     out += HelpersDef;
     out += QuaternionDerivativesDef;
-    out += use_constants ? ConstantConfig() : std::string{BufferConfig};
+    out += use_constants ? ConstantConfig(material_only) : std::string{BufferConfig};
     out += UberBody;
     return out;
 }

@@ -1054,6 +1054,14 @@ void RendererVulkan::ReloadPipeline(Settings::StereoRenderOption render_3d) {
     }
 }
 
+/// Where the whole screen is in its texture: left, top, right, bottom
+static Common::Vec4f ScreenPart(const Common::Rectangle<f32>& texcoords) {
+    return Common::MakeVec(std::min(texcoords.top, texcoords.bottom),
+                           std::min(texcoords.left, texcoords.right),
+                           std::max(texcoords.top, texcoords.bottom),
+                           std::max(texcoords.left, texcoords.right));
+}
+
 void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, float h,
                                       Layout::DisplayOrientation orientation) {
     const ScreenInfo& screen_info = screen_infos[screen_id];
@@ -1112,12 +1120,7 @@ void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, 
     std::memcpy(data, vertices.data(), size);
     vertex_buffer.Commit(size);
 
-    const u32 scale_factor = GetResolutionScaleFactor();
-    draw_info.i_resolution =
-        Common::MakeVec(static_cast<f32>(screen_info.texture.width * scale_factor),
-                        static_cast<f32>(screen_info.texture.height * scale_factor),
-                        1.0f / static_cast<f32>(screen_info.texture.width * scale_factor),
-                        1.0f / static_cast<f32>(screen_info.texture.height * scale_factor));
+    draw_info.i_resolution = ScreenPart(texcoords);
     draw_info.o_resolution = Common::MakeVec(h, w, 1.0f / h, 1.0f / w);
     draw_info.screen_id_l = screen_id;
 
@@ -1905,12 +1908,7 @@ void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
         auto [data, offset, invalidate] = vertex_buffer.Map(size, 16);
         std::memcpy(data, vertices.data(), size);
         vertex_buffer.Commit(size);
-        const u32 scale_factor = GetResolutionScaleFactor();
-        draw_info.i_resolution =
-            Common::MakeVec(static_cast<f32>(screen_info.texture.width * scale_factor),
-                            static_cast<f32>(screen_info.texture.height * scale_factor),
-                            1.0f / static_cast<f32>(screen_info.texture.width * scale_factor),
-                            1.0f / static_cast<f32>(screen_info.texture.height * scale_factor));
+        draw_info.i_resolution = ScreenPart(all);
         draw_info.o_resolution = Common::MakeVec(h, w, 1.0f / h, 1.0f / w);
         draw_info.screen_id_l = 2;
         scheduler.Record(

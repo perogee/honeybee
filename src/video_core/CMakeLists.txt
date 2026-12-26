@@ -28,6 +28,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     pixel_watch.h
     pica/geometry_analysis.cpp
     pica/geometry_analysis.h
+    pica/draw_data_keeper.cpp
+    pica/draw_data_keeper.h
     pica/geometry_pipeline.cpp
     pica/geometry_pipeline.h
     pica/pica_core.cpp
@@ -109,6 +111,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     shader/shader_jit_a64_compiler.h
     shader/shader_jit_x64_compiler.cpp
     shader/shader_jit_x64_compiler.h
+    swarm_hold.cpp
+    swarm_hold.h
     texture/etc1.cpp
     texture/etc1.h
     texture/texture_decode.cpp

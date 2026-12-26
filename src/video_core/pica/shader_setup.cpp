@@ -40,6 +40,7 @@ ShaderSetup::~ShaderSetup() = default;
 
 void ShaderSetup::WriteUniformBoolReg(u32 value) {
     const auto bits = BitSet32(value);
+    others_written = true;
     for (u32 i = 0; i < uniforms.b.size(); ++i) {
         const bool prev = std::exchange(uniforms.b[i], bits[i]);
         uniforms_dirty |= prev != bits[i];
@@ -48,6 +49,7 @@ void ShaderSetup::WriteUniformBoolReg(u32 value) {
 
 void ShaderSetup::WriteUniformIntReg(u32 index, const Common::Vec4<u8> values) {
     ASSERT(index < uniforms.i.size());
+    others_written = true;
     const auto prev = std::exchange(uniforms.i[index], values);
     uniforms_dirty |= prev != values;
 }
@@ -68,6 +70,7 @@ std::optional<u32> ShaderSetup::WriteUniformFloatReg(ShaderRegs& config, u32 val
 
     const u32 index = uniform_setup.index.Value();
     const auto prev = std::exchange(uniforms.f[index], uniform);
+    floats_written[index / 64] |= u64{1} << (index % 64);
     uniforms_dirty |= prev != uniform;
     uniform_setup.index.Assign(index + 1);
     return index;
@@ -100,6 +103,7 @@ std::optional<ShaderSetup::UniformWriteRange> ShaderSetup::WriteUniformFloatRegR
 
         const u32 index = uniform_setup.index.Value();
         const auto prev = std::exchange(uniforms.f[index], uniform);
+        floats_written[index / 64] |= u64{1} << (index % 64);
         uniforms_dirty |= prev != uniform;
         uniform_setup.index.Assign(index + 1);
 
