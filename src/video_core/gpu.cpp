@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <utility>
 #include "common/archives.h"
 #include "common/hash.h"
 #include "common/hacks/hack_manager.h"
@@ -112,7 +113,7 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
 
 GPU::~GPU() {
     // Work still queued runs first: it uses the renderer and the rest of the GPU.
-    ReleaseHeldWork();
+    impl->pica_thread->Unpark();
     impl->pica_thread->WaitIdle();
     impl->pica_thread.reset();
     impl->memory.SetGpuThread({});
@@ -145,7 +146,8 @@ void GPU::Hold(PAddr addr, u32 size, Pica::RegionUse use) {
 }
 
 void GPU::ReleaseHeldWork() {
-    if (impl->swarm_hold && impl->swarm_hold->Holding() && !impl->pica_thread->InThread()) {
+    // Another thread leaves it to the emulation thread.
+    if (impl->pica_thread->ParkedHere()) {
         impl->swarm_hold->Release();
         impl->pica_thread->Unpark();
     }
@@ -870,14 +872,16 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
         if (refresh.release) {
             impl->pica_thread->Unpark();
         }
-        const auto& last = impl->shown_top;
-        const auto& now = shown[0];
-        if (refresh.late_shown && last.end - last.start == now.end - now.start &&
-            (last.end <= now.start || now.end <= last.start)) {
-            // A picture that was left out is shown after all: the last one stays instead.
-            right_eye_disabler->HoldPicture(last.start, now.start, now.end - now.start);
+        for (std::size_t eye = 0; eye < impl->shown_top.size(); ++eye) {
+            const auto last = std::exchange(impl->shown_top[eye], shown[eye]);
+            const auto& now = shown[eye];
+            if (refresh.late_shown[eye] && last.start != 0 &&
+                last.end - last.start == now.end - now.start &&
+                (last.end <= now.start || now.end <= last.start)) {
+                // A picture that was left out is shown after all: the last one stays instead.
+                right_eye_disabler->HoldPicture(last.start, now.start, now.end - now.start);
+            }
         }
-        impl->shown_top = now;
     }
 
     // Present renderered frame. The shown buffers are read when the work runs.

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -50,6 +51,10 @@ public:
     /// Keeps back everything pushed from now on, but for the swaps, until Unpark.
     void Park();
     void Unpark();
+    /// Whether the calling thread keeps work back.
+    bool ParkedHere() const {
+        return parker.load(std::memory_order_relaxed) == std::this_thread::get_id();
+    }
 
     /// Waits until everything pushed so far has run (with nothing kept back).
     void WaitIdle();
@@ -75,7 +80,8 @@ private:
     std::condition_variable work_done;
     std::deque<Work> queue;
     std::vector<Work> pending; ///< Small jobs, only for the pushing thread, until the next push
-    bool parked = false;       ///< Only for the pushing thread, as its work
+    bool parked = false; ///< Only for the pushing thread, as its work
+    std::atomic<std::thread::id> parker{}; ///< That thread, while it's parked
     std::vector<Work> parked_work;
     bool busy = false;
     bool sleeping = false; ///< The PICA thread waits for work

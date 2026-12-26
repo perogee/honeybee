@@ -4,7 +4,6 @@
 
 #include <atomic>
 #include <cstring>
-#include <iterator>
 #include "video_core/pica/draw_data_keeper.h"
 
 namespace Pica {
@@ -13,6 +12,7 @@ DrawDataKeeper::Kept DrawDataKeeper::Keep(PAddr start, std::span<const u8> data)
     Slot& slot = slots[u64{start} << 32 | static_cast<u32>(data.size())];
     if (slot.number == 0) {
         slot.number = ++last_number;
+        total_bytes += data.size();
     }
     slot.refresh = refresh;
     if (!slot.bytes || std::memcmp(slot.bytes->data(), data.data(), data.size()) != 0) {
@@ -30,11 +30,21 @@ DrawDataKeeper::Kept DrawDataKeeper::Keep(PAddr start, std::span<const u8> data)
 
 void DrawDataKeeper::OnRefresh() {
     constexpr u64 Unused = 64;
-    if (++refresh % Unused != 0) {
+    // Vertices that are somewhere else every time would pile up: then only the last few stay.
+    constexpr u64 UnusedWhenFull = 2;
+    constexpr std::size_t Full = 32 * 1024 * 1024;
+    const bool full = total_bytes > Full;
+    if (++refresh % Unused != 0 && !full) {
         return;
     }
+    const u64 unused = full ? UnusedWhenFull : Unused;
     for (auto it = slots.begin(); it != slots.end();) {
-        it = it->second.refresh + Unused < refresh ? slots.erase(it) : std::next(it);
+        if (it->second.refresh + unused < refresh) {
+            total_bytes -= it->second.bytes->size();
+            it = slots.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 

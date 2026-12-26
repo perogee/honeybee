@@ -82,7 +82,8 @@ public:
 
     struct Refresh {
         bool release = false;    ///< The held work runs now, by the fates set.
-        bool late_shown = false; ///< A picture that was left out is on the screen.
+        /// A picture that was left out is on the top screen: for the left and the right eye.
+        std::array<bool, 2> late_shown{};
     };
     /// The screen is refreshed with these pictures (the top screen's two, then the lower one's).
     Refresh OnRefresh(const std::array<Range, 4>& shown);
@@ -141,6 +142,8 @@ private:
     static constexpr u32 MinProof = 2;
     /// The longest a picture waits
     static constexpr u32 MaxHeldRefreshes = 2;
+    /// A buffer that wasn't shown in as many changes isn't a screen's anymore.
+    static constexpr u64 ScreenChanges = 8;
     /// Refreshes without waiting, after it went wrong
     static constexpr u32 Cooldown = 120;
     /// Pictures with fewer draws than this aren't worth the wait.
@@ -154,8 +157,20 @@ private:
     u64 next_id = 1;
     u64 current_id = 0; ///< The picture being drawn, 0 for none
     bool in_picture_list = false;
-    std::array<Range, 8> screens{}; ///< The buffers shown last
+
+    /// A buffer a screen showed
+    struct Screen {
+        Range range;
+        std::size_t place = 0; ///< Which of the four in OnRefresh showed it last
+        u64 change = 0;        ///< And when, in changes of what is shown there
+    };
+    std::array<Screen, 8> screens{}; ///< The buffers shown last
     std::size_t next_screen = 0;
+    std::array<Range, 4> last_shown{};
+    std::array<u64, 4> shown_changes{};
+    /// Forgets the screens' buffers there: they are used for something else now.
+    void ForgetScreens(PAddr start, PAddr end);
+
     std::unordered_set<u64> seen; ///< What this list's draws used already
     u64 refreshes = 0;
 

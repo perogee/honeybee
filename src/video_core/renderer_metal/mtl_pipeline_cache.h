@@ -188,11 +188,10 @@ private:
      */
     struct Material {
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
-        id<MTLLibrary> library;
         id<MTLFunction> function; ///< nil until it's specialized
         bool failed = false;
         u32 shaders = 0;               ///< Configurations that are this material
-        std::vector<PipelineKey> keys; ///< Every pipeline its draws needed so far
+        std::vector<PipelineKey> keys; ///< Pipelines its draws needed before it was there
     };
 
     struct Pipeline {

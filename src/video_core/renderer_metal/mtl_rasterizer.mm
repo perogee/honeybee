@@ -1031,6 +1031,10 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
                     .levels = texture.config.lod.max_level + 1,
                     .format = texture.format,
                 };
+                const PAddr target = regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress();
+                reads_target |= target == config.px || target == config.nx ||
+                                target == config.py || target == config.ny ||
+                                target == config.pz || target == config.nz;
                 Surface& surface = res_cache.GetTextureCube(config);
                 textures[Binding::TextureCube] = surface.Texture();
                 samplers[0] = res_cache.GetSampler(texture.config).Handle();

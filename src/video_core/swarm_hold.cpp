@@ -150,18 +150,31 @@ void SwarmHold::Overwrite(PAddr start, PAddr end) {
 }
 
 bool SwarmHold::OnlyScreensLeft(const Picture& picture) const {
+    const auto is_current = [this](const Screen& screen) {
+        return screen.range.start < screen.range.end &&
+               shown_changes[screen.place] - screen.change < ScreenChanges;
+    };
     Regions left = picture.written;
-    for (const Range& screen : screens) {
-        if (screen.start < screen.end) {
-            left.subtract(Interval{screen.start, screen.end});
+    for (const Screen& screen : screens) {
+        if (is_current(screen)) {
+            left.subtract(Interval{screen.range.start, screen.range.end});
         }
     }
     return left.empty() &&
-           std::all_of(picture.lines.begin(), picture.lines.end(), [this](const Lines& lines) {
-               return std::any_of(screens.begin(), screens.end(), [&](const Range& screen) {
-                   return screen.start < lines.range.end && lines.range.start < screen.end;
+           std::all_of(picture.lines.begin(), picture.lines.end(), [&](const Lines& lines) {
+               return std::any_of(screens.begin(), screens.end(), [&](const Screen& screen) {
+                   return is_current(screen) && screen.range.start < lines.range.end &&
+                          lines.range.start < screen.range.end;
                });
            });
+}
+
+void SwarmHold::ForgetScreens(PAddr start, PAddr end) {
+    for (Screen& screen : screens) {
+        if (screen.range.start < end && start < screen.range.end) {
+            screen = {};
+        }
+    }
 }
 
 void SwarmHold::OnTarget(PAddr addr, u32 size) {
@@ -169,6 +182,7 @@ void SwarmHold::OnTarget(PAddr addr, u32 size) {
         return;
     }
     Picture* const picture = in_picture_list ? Current() : nullptr;
+    ForgetScreens(addr, addr + size);
     // Whatever wasn't cleared may still show through.
     Use(addr, addr + size, picture != nullptr);
     if (picture) {
@@ -182,6 +196,7 @@ void SwarmHold::OnTarget(PAddr addr, u32 size) {
 void SwarmHold::OnTexture(PAddr addr, u32 size) {
     // Addresses are multiples of 8: the lowest bit tells textures from targets.
     if (addr != 0 && size != 0 && seen.insert(u64{addr | 1} << 32 | size).second) {
+        ForgetScreens(addr, addr + size);
         Use(addr, addr + size, in_picture_list && Current() != nullptr);
     }
 }
@@ -284,16 +299,26 @@ SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
         --cooldown;
     }
     Refresh result{};
-    for (const Range& range : shown) {
-        if (range.start < range.end &&
-            std::find(screens.begin(), screens.end(), range) == screens.end()) {
-            screens[next_screen++ % screens.size()] = range;
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        if (shown[i] != last_shown[i]) {
+            last_shown[i] = shown[i];
+            ++shown_changes[i];
         }
+        if (shown[i].start >= shown[i].end) {
+            continue;
+        }
+        const auto known = std::find_if(screens.begin(), screens.end(), [&](const Screen& screen) {
+            return screen.range == shown[i];
+        });
+        Screen& screen =
+            known != screens.end() ? *known : screens[next_screen++ % screens.size()];
+        screen = {shown[i], i, shown_changes[i]};
     }
 
     // The newest picture on the top screen. Older ones that aren't on a screen never will be.
     u64 newest = 0;
     for (Picture& picture : pictures) {
+        const bool shown_before = picture.shown;
         for (std::size_t i = 0; i < shown.size(); ++i) {
             if (!Touches(picture, shown[i].start, shown[i].end)) {
                 continue;
@@ -301,11 +326,11 @@ SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
             if (picture.dead && !picture.used) {
                 LateUse(picture);
                 picture.used = true;
-                result.late_shown |= picture.dropped && i < 2;
             }
             picture.shown = true;
             if (i < 2) {
                 newest = std::max(newest, picture.id);
+                result.late_shown[i] |= picture.dropped && !shown_before;
             }
         }
     }

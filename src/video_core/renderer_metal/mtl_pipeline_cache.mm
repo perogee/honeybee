@@ -831,7 +831,6 @@ u64 PipelineCache::AddMaterial(const Pica::Shader::Generator::GLSL::UberFSConfig
     ++it->second.shaders;
     if (is_new) {
         it->second.uber = key.uber;
-        it->second.library = library;
         SpecializeInBackground(hash, key.uber, library);
     }
     return hash;
@@ -1464,6 +1463,7 @@ id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
         // A compile in the background may still finish later; it's then the same shader.
         shader.function = Compile(FragmentSource(shader.config), false);
         shader.compiling = false;
+        shader.wanted.clear();
         shader.failed = shader.function == nil;
         if (shader.failed) {
             return nil;

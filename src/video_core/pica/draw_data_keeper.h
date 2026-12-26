@@ -40,6 +40,7 @@ private:
         u64 refresh = 0; ///< Used last
     };
     std::unordered_map<u64, Slot> slots;
+    std::size_t total_bytes = 0;
     u64 last_number = 0;
     u64 refresh = 0;
 };

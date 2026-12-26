@@ -72,11 +72,15 @@ void PicaThread::Push(std::function<void()> work, JobKind kind) {
 }
 
 void PicaThread::Park() {
-    parked = on;
+    if (on && !parked) {
+        parked = true;
+        parker.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    }
 }
 
 void PicaThread::Unpark() {
     parked = false;
+    parker.store({}, std::memory_order_relaxed);
     if (parked_work.empty()) {
         return;
     }

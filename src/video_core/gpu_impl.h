@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <array>
 #include <unordered_map>
 #include <unordered_set>
 #include <boost/icl/interval_set.hpp>
@@ -72,7 +73,8 @@ struct GPU::Impl {
     std::unique_ptr<SwarmHold> swarm_hold;
     /// Shares the copies of vertices and indices that stay the same.
     std::unique_ptr<Pica::DrawDataKeeper> data_keeper;
-    SwarmHold::Range shown_top{}; ///< The top screen's picture at the last refresh
+    /// The top screen's pictures at the last refresh: the left and the right eye's
+    std::array<SwarmHold::Range, 2> shown_top{};
 
     // Last, so it stops before anything its work uses goes away. An OpenGL context belongs to one
     // thread, so that renderer draws on the emulation thread.
