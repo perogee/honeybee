@@ -98,6 +98,7 @@ private:
         Regions written;          ///< What it drew that wasn't cleared or overwritten since
         std::vector<Lines> lines; ///< The same, of copies with gaps
         std::vector<u64> readers; ///< Later pictures that read it
+        std::vector<u64> together; ///< Those a copy had something of too: parts of one picture
         FatePtr fate;             ///< While it waits
         bool used = false;        ///< Read by anything else, or drawn over
         bool shown = false;
@@ -122,6 +123,9 @@ private:
     /// pictures may still use.
     bool OnlyScreensLeft(const Picture& picture) const;
     void LateUse(const Picture& picture);
+    /// Leaves out the waiting pictures that are dead. Parts of one picture only all at once: the
+    /// copies of those that are drawn need the others' to have been there.
+    void DropDead();
 
     /// Refreshes a dead picture is watched for before it counts as proof
     static constexpr u64 ProofRefreshes = 3;

@@ -206,6 +206,7 @@ private:
     struct Repeat {
         bool valid = false;
         bool possible = false; ///< The draw being done can be repeated
+        bool shadow = false;   ///< It draws a shadow map, whose draws are never joined
         std::array<u32, Pica::RegsInternal::NUM_REGS> regs{};
         u64 program_hash = 0;
         u64 swizzle_hash = 0;

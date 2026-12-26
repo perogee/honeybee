@@ -356,7 +356,7 @@ void RasterizerMetal::RepeatDraw() {
     if (uniforms) {
         BindProgramUniforms(encoder);
     }
-    EncodeDraw(encoder, true);
+    EncodeDraw(encoder, !repeat.shadow);
 }
 
 void RasterizerMetal::BindVertexBuffer(id<MTLRenderCommandEncoder> encoder, u32 index,
@@ -970,8 +970,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
     const bool joinable =
         accelerate && accelerated.joins && !accelerated.interpreter && !shadow_rendering;
     // Not when it reads what it draws to: each draw needs its own copy of that.
-    repeat.possible = send_changes_only && accelerate && !accelerated.interpreter &&
-                      !shadow_rendering && !reads_target;
+    repeat.possible =
+        send_changes_only && accelerate && !accelerated.interpreter && !reads_target;
+    repeat.shadow = shadow_rendering;
     if (joined.count != 0) {
         std::atomic<u64>* reason = nullptr;
         if (changed.pipeline || changed.depth_stencil || changed.viewport || changed.scissor ||

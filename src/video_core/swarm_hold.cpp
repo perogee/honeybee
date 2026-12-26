@@ -64,7 +64,9 @@ SwarmHold::FatePtr SwarmHold::OnList(ListKind kind, bool allowed, bool may_hold)
         picture.key = (history & 0xFF) << 3 | static_cast<u32>(std::min<long long>(undecided, 7));
         picture.refresh = refreshes;
         current_id = picture.id;
-        if (allowed && may_hold && cooldown == 0 && proof >= MinProof && waits[picture.key]) {
+        // While one waits, so does everything after it: those may turn out dead as well.
+        if (allowed && may_hold && cooldown == 0 && proof >= MinProof &&
+            (holding || waits[picture.key])) {
             picture.fate = std::make_shared<Fate>();
             if (!holding) {
                 holding = true;
@@ -193,6 +195,12 @@ SwarmHold::Fates SwarmHold::OnCopy(Range source, const Lines& to) {
     }
     Fates fates;
     for (Picture* const picture : copied) {
+        for (const Picture* const other : copied) {
+            if (other != picture && std::find(picture->together.begin(), picture->together.end(),
+                                              other->id) == picture->together.end()) {
+                picture->together.push_back(other->id);
+            }
+        }
         if (picture->dead && !picture->used) {
             LateUse(*picture);
             picture->used = true;
@@ -316,22 +324,48 @@ SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
                          return Touches(held_writes, range.start, range.end);
                      });
     if (result.release) {
+        if (proof >= MinProof && cooldown == 0) {
+            DropDead();
+        }
         for (Picture& picture : pictures) {
-            if (!picture.fate) {
-                continue;
-            }
-            if (picture.dead && proof >= MinProof && cooldown == 0) {
-                picture.fate->drop = true;
-                picture.dropped = true;
-                Bump(g_perf_counters.swarm_dropped);
-                Bump(g_perf_counters.swarm_dropped_draws, picture.draws);
-            }
             picture.fate = nullptr;
         }
         holding = false;
         releases_in_a_row = 0;
     }
     return result;
+}
+
+void SwarmHold::DropDead() {
+    for (Picture& picture : pictures) {
+        picture.dropped |= picture.fate && picture.dead;
+    }
+    // One that is drawn keeps those it belongs to, and they keep theirs.
+    for (bool again = true; again;) {
+        again = false;
+        for (Picture& picture : pictures) {
+            if (!picture.dropped || !picture.fate) {
+                continue;
+            }
+            const bool drawn = std::any_of(
+                picture.together.begin(), picture.together.end(), [this](u64 id) {
+                    const auto it = std::find_if(pictures.begin(), pictures.end(),
+                                                 [id](const Picture& p) { return p.id == id; });
+                    return it != pictures.end() && !it->dropped;
+                });
+            if (drawn) {
+                picture.dropped = false;
+                again = true;
+            }
+        }
+    }
+    for (const Picture& picture : pictures) {
+        if (picture.dropped && picture.fate) {
+            picture.fate->drop = true;
+            Bump(g_perf_counters.swarm_dropped);
+            Bump(g_perf_counters.swarm_dropped_draws, picture.draws);
+        }
+    }
 }
 
 void SwarmHold::Release() {
