@@ -7,6 +7,7 @@
 #include <cstring>
 #include <thread>
 #include <fmt/format.h>
+#include "common/fast_cores.h"
 #include "common/hash.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
@@ -947,6 +948,8 @@ void PipelineCache::QueenPump() {
         }
         dispatch_async(BackgroundQueue(), job.start);
     }
+    Common::FastCores::QueenHas(static_cast<u32>(queen_running.size()),
+                                static_cast<u32>(queen_queue.size()));
 }
 
 MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragment,

@@ -78,6 +78,7 @@ private:
     std::vector<Work> parked_work;
     bool busy = false;
     bool sleeping = false; ///< The PICA thread waits for work
+    bool warm_up = false;  ///< It should warm up while it does (Common::FastCores)
     bool stop = false;
     u64 frames_pushed = 0;
     u64 frames_done = 0;

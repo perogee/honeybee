@@ -4,7 +4,9 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <mutex>
 #include <string_view>
+#include <utility>
 #include "common/fast_cores.h"
 #include "common/logging/log.h"
 #ifdef __APPLE__
@@ -35,6 +37,11 @@ bool Has(std::string_view word) {
 
 std::atomic<bool> warm{Has("warmup")};
 std::atomic<u64> exercise_us{0};
+std::atomic<u64> beside_queen_us{0};
+std::atomic<u32> queen_running{0};
+std::atomic<u32> queen_waiting{0};
+std::mutex drawing_mutex;
+std::function<void()> drawing_warm_up;
 std::atomic<u64> frame_number{0};
 thread_local u64 counted_frame = 0;
 thread_local std::chrono::microseconds used{0}; ///< In counted_frame
@@ -72,6 +79,43 @@ bool WarmsUp() {
     return warm.load(std::memory_order_relaxed);
 }
 
+bool ByQueen() {
+    static const bool by_queen = Has("queen");
+    return by_queen;
+}
+
+void QueenHas(u32 running, u32 waiting) {
+    queen_running.store(running, std::memory_order_relaxed);
+    queen_waiting.store(waiting, std::memory_order_relaxed);
+}
+
+u32 QueenRunning() {
+    return queen_running.load(std::memory_order_relaxed);
+}
+
+u32 QueenWaiting() {
+    return queen_waiting.load(std::memory_order_relaxed);
+}
+
+bool MayExercise() {
+    return WarmsUp() && !(ByQueen() && QueenRunning() + QueenWaiting() > 0);
+}
+
+void SetDrawingWarmUp(std::function<void()> start) {
+    std::scoped_lock lock{drawing_mutex};
+    drawing_warm_up = std::move(start);
+}
+
+void StartDrawingWarmUp() {
+    if (!ByQueen() || !MayExercise()) {
+        return;
+    }
+    std::scoped_lock lock{drawing_mutex};
+    if (drawing_warm_up) {
+        drawing_warm_up();
+    }
+}
+
 std::chrono::microseconds Limit() {
     static const std::chrono::microseconds limit = [] {
         const char* value = std::getenv("HONEYBEE_WARMUP_US");
@@ -92,7 +136,7 @@ void Exercise(std::chrono::microseconds duration) {
     Left(); // Starts a new frame's count.
     const auto start = std::chrono::steady_clock::now();
     auto now = start;
-    while (now - start < duration) {
+    while (now - start < duration && MayExercise()) {
         for (int i = 0; i < 16; ++i) {
 #if defined(__aarch64__)
             __asm__ volatile("isb sy"); // Waits without doing much.
@@ -103,10 +147,16 @@ void Exercise(std::chrono::microseconds duration) {
     const auto spent = std::chrono::duration_cast<std::chrono::microseconds>(now - start);
     used += spent;
     exercise_us.fetch_add(static_cast<u64>(spent.count()), std::memory_order_relaxed);
+    if (QueenRunning() + QueenWaiting() > 0) {
+        beside_queen_us.fetch_add(static_cast<u64>(spent.count()), std::memory_order_relaxed);
+    }
+}
+
+void NextFrame() {
+    frame_number.fetch_add(1, std::memory_order_relaxed);
 }
 
 void OnFrame(u64 cpu_us, u64 fast_us, u64 cycles, int heat) {
-    frame_number.fetch_add(1, std::memory_order_relaxed);
     static u64 last_cpu = 0;
     static u64 last_fast = 0;
     static u64 last_cycles = 0;
@@ -133,11 +183,15 @@ void OnFrame(u64 cpu_us, u64 fast_us, u64 cycles, int heat) {
             rest = RestWindows;
         }
     }
-    warm = rest == 0 && heat < 2;
+    warm = rest == 0 && heat < (ByQueen() ? 1 : 2);
 }
 
 u64 ExerciseUs() {
     return exercise_us.load(std::memory_order_relaxed);
+}
+
+u64 ExerciseBesideQueenUs() {
+    return beside_queen_us.load(std::memory_order_relaxed);
 }
 
 } // namespace Common::FastCores

@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <utility>
 #include "common/fast_cores.h"
 #include "common/thread.h"
 #include "video_core/perf_counters.h"
@@ -31,6 +32,13 @@ void CountCpuTime() {
 PicaThread::PicaThread(bool on_) : on{on_} {
     if (on) {
         thread = std::thread([this] { Loop(); });
+        Common::FastCores::SetDrawingWarmUp([this] {
+            {
+                std::scoped_lock lock{mutex};
+                warm_up = true;
+            }
+            work_ready.notify_one();
+        });
     }
 }
 
@@ -38,6 +46,7 @@ PicaThread::~PicaThread() {
     if (!on) {
         return;
     }
+    Common::FastCores::SetDrawingWarmUp({});
     {
         std::scoped_lock lock{mutex};
         stop = true;
@@ -120,8 +129,17 @@ void PicaThread::Loop() {
             });
             lock.lock();
             sleeping = queue.empty();
-            work_ready.wait(lock, [this] { return stop || !queue.empty(); });
+            work_ready.wait(lock, [this] { return stop || !queue.empty() || warm_up; });
             sleeping = false;
+            if (std::exchange(warm_up, false) && !stop && queue.empty()) {
+                lock.unlock();
+                Common::FastCores::WarmUpUntil([this] {
+                    std::scoped_lock inner{mutex};
+                    return stop || !queue.empty();
+                });
+                lock.lock();
+                continue;
+            }
         }
         if (stop) {
             return;

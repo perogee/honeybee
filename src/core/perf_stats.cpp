@@ -49,7 +49,12 @@ void SleepPrecisely(microseconds duration) {
         }
         const auto left = duration_cast<microseconds>(end - std::chrono::steady_clock::now());
         if (left > microseconds::zero()) {
+            Common::FastCores::StartDrawingWarmUp();
             Common::FastCores::Exercise(left);
+            const auto rest = end - std::chrono::steady_clock::now();
+            if (rest > rest.zero()) {
+                std::this_thread::sleep_for(rest); // It ended early.
+            }
         }
         return;
     }
