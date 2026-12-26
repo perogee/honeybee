@@ -150,9 +150,12 @@ void SwarmHold::Overwrite(PAddr start, PAddr end) {
 }
 
 bool SwarmHold::OnlyScreensLeft(const Picture& picture) const {
+    // Not only those shown lately: one may be for pictures that are never shown.
     const auto is_current = [this](const Screen& screen) {
+        const u64 last_new = new_screens[screen.place];
         return screen.range.start < screen.range.end &&
-               shown_changes[screen.place] - screen.change < ScreenChanges;
+               (screen.change >= last_new ||
+                shown_changes[screen.place] - last_new < ScreenChanges);
     };
     Regions left = picture.written;
     for (const Screen& screen : screens) {
@@ -310,9 +313,12 @@ SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
         const auto known = std::find_if(screens.begin(), screens.end(), [&](const Screen& screen) {
             return screen.range == shown[i];
         });
-        Screen& screen =
-            known != screens.end() ? *known : screens[next_screen++ % screens.size()];
-        screen = {shown[i], i, shown_changes[i]};
+        if (known != screens.end()) {
+            *known = {shown[i], i, shown_changes[i]};
+        } else {
+            screens[next_screen++ % screens.size()] = {shown[i], i, shown_changes[i]};
+            new_screens[i] = shown_changes[i];
+        }
     }
 
     // The newest picture on the top screen. Older ones that aren't on a screen never will be.

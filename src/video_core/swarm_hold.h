@@ -81,7 +81,7 @@ public:
     }
 
     struct Refresh {
-        bool release = false;    ///< The held work runs now, by the fates set.
+        bool release = false; ///< The held work runs now, by the fates set.
         /// A picture that was left out is on the top screen: for the left and the right eye.
         std::array<bool, 2> late_shown{};
     };
@@ -142,7 +142,8 @@ private:
     static constexpr u32 MinProof = 2;
     /// The longest a picture waits
     static constexpr u32 MaxHeldRefreshes = 2;
-    /// A buffer that wasn't shown in as many changes isn't a screen's anymore.
+    /// Once a screen shows a new buffer, those it had before count as its own for as many changes,
+    /// unless they are shown again.
     static constexpr u64 ScreenChanges = 8;
     /// Refreshes without waiting, after it went wrong
     static constexpr u32 Cooldown = 120;
@@ -168,6 +169,7 @@ private:
     std::size_t next_screen = 0;
     std::array<Range, 4> last_shown{};
     std::array<u64, 4> shown_changes{};
+    std::array<u64, 4> new_screens{}; ///< The change that last showed a new buffer
     /// Forgets the screens' buffers there: they are used for something else now.
     void ForgetScreens(PAddr start, PAddr end);
 
