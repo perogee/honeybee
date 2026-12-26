@@ -146,6 +146,8 @@ if (ENABLE_METAL)
         renderer_metal/mtl_rasterizer.h
         renderer_metal/mtl_rasterizer.mm
         renderer_metal/mtl_rasterizer_cache.mm
+        renderer_metal/mtl_recorder.h
+        renderer_metal/mtl_recorder.mm
         renderer_metal/mtl_texture_runtime.h
         renderer_metal/mtl_texture_runtime.mm
         renderer_metal/renderer_metal.h
@@ -156,10 +158,13 @@ if (ENABLE_METAL)
         renderer_metal/mtl_pipeline_cache.mm
         renderer_metal/mtl_rasterizer.mm
         renderer_metal/mtl_rasterizer_cache.mm
+        renderer_metal/mtl_recorder.mm
         renderer_metal/mtl_texture_runtime.mm
         renderer_metal/renderer_metal.mm
         PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(video_core PRIVATE "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+    target_link_libraries(video_core PRIVATE "-framework Metal" "-framework QuartzCore"
+        "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia"
+        "-framework CoreVideo")
 endif()
 if (ENABLE_OPENGL)
     target_sources(video_core PRIVATE

@@ -17,10 +17,13 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/frontend/emu_window.h"
+#include "core/frontend/framebuffer_layout.h"
 #include "core/memory.h"
+#include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/pixel_watch.h"
 #include "video_core/renderer_metal/mtl_rasterizer.h"
+#include "video_core/renderer_metal/mtl_recorder.h"
 #include "video_core/renderer_metal/renderer_metal.h"
 
 extern "C" void* objc_autoreleasePoolPush(void);
@@ -433,6 +436,9 @@ struct RendererMetal::State {
     std::array<std::shared_ptr<const std::vector<u8>>, MaskLayers> uploaded_masks{};
     std::array<PixelCopy, PixelCopies> pixel_copies{};
     id<MTLBuffer> pixel_buffer;
+    bool recorder_tried = false;
+    std::unique_ptr<Recorder> recorder;
+    Layout::FramebufferLayout recorded_layout{}; ///< The same for the whole recording
 };
 
 id<MTLRenderPipelineState> RendererMetal::State::MakePipeline(id<MTLLibrary> library,
@@ -1013,6 +1019,28 @@ void RendererMetal::SwapBuffers() {
             id<MTLRenderCommandEncoder> encoder = s.scheduler.BeginRender(ClearingPass(screenshot));
             EncodePresent(s, encoder, layout, layout.width, layout.height, screens, render_window);
             s.scheduler.EndEncoding();
+        }
+
+        if (!s.recorder_tried) {
+            s.recorder_tried = true;
+            s.recorded_layout =
+                Layout::FrameLayoutFromResolutionScale(GetResolutionScaleFactor(), false);
+            s.recorder = Recorder::Create(s.device, s.scheduler, s.recorded_layout.width,
+                                          s.recorded_layout.height);
+        }
+        if (s.recorder) {
+            if (id<MTLTexture> picture = s.recorder->Begin()) {
+                const Layout::FramebufferLayout& layout = s.recorded_layout;
+                id<MTLRenderCommandEncoder> encoder =
+                    s.scheduler.BeginRender(ClearingPass(picture));
+                EncodePresent(s, encoder, layout, layout.width, layout.height, screens,
+                              render_window);
+                s.scheduler.EndEncoding();
+                // The perf log row this frame ends gets the same number.
+                s.recorder->End(VideoCore::g_perf_counters.frames_presented.load(
+                                    std::memory_order_relaxed) +
+                                1);
+            }
         }
 
         id<CAMetalDrawable> drawable = [s.layer nextDrawable];
