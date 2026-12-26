@@ -16,6 +16,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <source_location>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -25,6 +26,8 @@
 #include "video_core/rasterizer_cache/pixel_format.h"
 
 namespace Metal {
+
+class PassTimer;
 
 /// How a 3DS pixel format is kept in a Metal texture.
 struct FormatTraits {
@@ -71,6 +74,8 @@ private:
  */
 class Scheduler {
 public:
+    using Where = std::source_location; ///< Who begins a pass (for the pass times)
+
     explicit Scheduler(Device& device);
     ~Scheduler();
 
@@ -78,13 +83,14 @@ public:
     id<MTLCommandBuffer> CommandBuffer();
 
     /// A blit encoder in the current command buffer (ends a render or compute encoder).
-    id<MTLBlitCommandEncoder> BlitEncoder();
+    id<MTLBlitCommandEncoder> BlitEncoder(const Where& where = Where::current());
 
     /// A compute encoder in the current command buffer.
-    id<MTLComputeCommandEncoder> ComputeEncoder();
+    id<MTLComputeCommandEncoder> ComputeEncoder(const Where& where = Where::current());
 
     /// Starts a render encoder (ending whatever encoder was open).
-    id<MTLRenderCommandEncoder> BeginRender(MTLRenderPassDescriptor* pass);
+    id<MTLRenderCommandEncoder> BeginRender(MTLRenderPassDescriptor* pass,
+                                            const Where& where = Where::current());
 
     /// The render encoder that is open, if one is.
     id<MTLRenderCommandEncoder> RenderEncoder() const {
@@ -208,6 +214,7 @@ private:
     std::function<void()> on_end_render;
     std::vector<std::function<void(id<MTLCommandBuffer>)>> on_submit;
     std::vector<Clear> pending_clears;
+    std::unique_ptr<PassTimer> timer;
 
     /// Encodes the pending clears, but for the textures a pass is about to clear itself: those it
     /// clears as its load action, or returns for drawing as it begins.

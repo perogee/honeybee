@@ -147,6 +147,8 @@ if (ENABLE_METAL)
         renderer_metal/mtl_pipeline_cache.mm
         renderer_metal/mtl_rasterizer.h
         renderer_metal/mtl_rasterizer.mm
+        renderer_metal/mtl_pass_timer.h
+        renderer_metal/mtl_pass_timer.mm
         renderer_metal/mtl_rasterizer_cache.mm
         renderer_metal/mtl_recorder.h
         renderer_metal/mtl_recorder.mm
@@ -159,6 +161,7 @@ if (ENABLE_METAL)
     )
     set_source_files_properties(
         renderer_metal/mtl_core.mm
+        renderer_metal/mtl_pass_timer.mm
         renderer_metal/mtl_pipeline_cache.mm
         renderer_metal/mtl_rasterizer.mm
         renderer_metal/mtl_rasterizer_cache.mm

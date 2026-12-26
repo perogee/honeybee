@@ -10,6 +10,7 @@
 #include "common/logging/log.h"
 #include "video_core/perf_counters.h"
 #include "video_core/renderer_metal/mtl_common.h"
+#include "video_core/renderer_metal/mtl_pass_timer.h"
 
 namespace Metal {
 
@@ -80,7 +81,8 @@ const FormatTraits& Device::GetTraits(VideoCore::CustomPixelFormat format) const
 
 // Scheduler ----------------------------------------------------------------------------------
 
-Scheduler::Scheduler(Device& device_) : device{device_} {}
+Scheduler::Scheduler(Device& device_)
+    : device{device_}, timer{PassTimer::Make(device_.Get())} {}
 
 Scheduler::~Scheduler() {
     Finish();
@@ -207,6 +209,9 @@ std::vector<Scheduler::Clear> Scheduler::EncodePendingClears(MTLRenderPassDescri
                 pass.colorAttachments[0].clearColor = clear.color;
             }
             MarkWritten(clear.texture);
+            if (timer) {
+                timer->Time(pass, Where::current());
+            }
             id<MTLRenderCommandEncoder> encoder =
                 [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
             if (!clear.whole && clear_drawer) {
@@ -218,29 +223,38 @@ std::vector<Scheduler::Clear> Scheduler::EncodePendingClears(MTLRenderPassDescri
     return in_pass;
 }
 
-id<MTLBlitCommandEncoder> Scheduler::BlitEncoder() {
+id<MTLBlitCommandEncoder> Scheduler::BlitEncoder(const Where& where) {
     if (!blit_encoder) {
         EndEncoding();
         EncodePendingClears();
         @autoreleasepool {
-            blit_encoder = [CommandBuffer() blitCommandEncoder];
+            MTLBlitPassDescriptor* pass = [MTLBlitPassDescriptor blitPassDescriptor];
+            if (timer) {
+                timer->Time(pass, where);
+            }
+            blit_encoder = [CommandBuffer() blitCommandEncoderWithDescriptor:pass];
         }
     }
     return blit_encoder;
 }
 
-id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder() {
+id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder(const Where& where) {
     if (!compute_encoder) {
         EndEncoding();
         EncodePendingClears();
         @autoreleasepool {
-            compute_encoder = [CommandBuffer() computeCommandEncoder];
+            MTLComputePassDescriptor* pass = [MTLComputePassDescriptor computePassDescriptor];
+            if (timer) {
+                timer->Time(pass, where);
+            }
+            compute_encoder = [CommandBuffer() computeCommandEncoderWithDescriptor:pass];
         }
     }
     return compute_encoder;
 }
 
-id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass) {
+id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass,
+                                                   const Where& where) {
     VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
     EndEncoding();
     for (u32 i = 0; i < 4; ++i) {
@@ -249,6 +263,9 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
     MarkWritten(pass.depthAttachment.texture);
     MarkWritten(pass.stencilAttachment.texture);
     const std::vector<Clear> in_pass = EncodePendingClears(pass);
+    if (timer) {
+        timer->Time(pass, where);
+    }
     @autoreleasepool {
         render_encoder = [CommandBuffer() renderCommandEncoderWithDescriptor:pass];
     }
@@ -270,6 +287,9 @@ void Scheduler::Flush() {
     @autoreleasepool {
         for (const auto& callback : on_submit) {
             callback(command_buffer);
+        }
+        if (timer) {
+            timer->Submit(command_buffer);
         }
         [command_buffer commit];
     }

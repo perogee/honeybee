@@ -451,18 +451,11 @@ int LightingInputMask(thread const Ctx& c) {
 }
 #define NEEDS_INPUT(n) ((l.input_mask & (1 << (n))) != 0)
 
-void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
-    l.n_h = 0.0;
-    l.v_h = 0.0;
+// The inputs that only need the light's own direction.
+void LightInputs(thread const Ctx& c, thread Lv& l) {
     l.n_v = 0.0;
     l.l_n = 0.0;
     l.l_s = 0.0;
-    if (NEEDS_INPUT(0)) {
-        l.n_h = dot(l.normal, l.half_direction);
-    }
-    if (NEEDS_INPUT(1)) {
-        l.v_h = dot(l.view_direction, l.half_direction);
-    }
     if (NEEDS_INPUT(2)) {
         l.n_v = dot(l.normal, l.view_direction);
     }
@@ -471,6 +464,19 @@ void LightingLutInputs(thread const Ctx& c, thread Lv& l) {
     }
     if (NEEDS_INPUT(4)) {
         l.l_s = dot(l.light_vector, l.spot_dir);
+    }
+}
+
+// The inputs from the direction halfway between the light and the viewer.
+void HalfwayInputs(thread const Ctx& c, thread Lv& l, vec3 half_vector) {
+    l.half_direction = normalize(half_vector);
+    l.n_h = 0.0;
+    l.v_h = 0.0;
+    if (NEEDS_INPUT(0)) {
+        l.n_h = dot(l.normal, l.half_direction);
+    }
+    if (NEEDS_INPUT(1)) {
+        l.v_h = dot(l.view_direction, l.half_direction);
     }
     l.t_h = 0.0;
 #ifndef LIGHT_NO_BUMP // (No tangent frame there)
@@ -545,18 +551,61 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #define TABLE(lut, sampler) \
     (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
 
+    // Zero colors make a part add exactly nothing: its table reads are left out.
+    bool has_specular = any(LIGHT_VEC(specular_0) != vec3(0.0)) ||
+                        any(LIGHT_VEC(specular_1) != vec3(0.0));
+    const bool has_diffuse = any(LIGHT_VEC(diffuse) != vec3(0.0)) ||
+                             any(LIGHT_VEC(ambient) != vec3(0.0));
+#ifndef LIGHT_NO_FRESNEL
+    // The last light's alpha, whatever its colors are and wherever it reaches.
+    const bool has_fresnel = light_index == src_num - 1 && u_lut[LUT_FR].x != 0;
+#else
+    const bool has_fresnel = false;
+#endif
+    if (!has_specular && !has_diffuse && !has_fresnel) {
+        return;
+    }
+
     vec3 light_vector = LIGHT_VEC(position);
     if (light.y == 0) {
         light_vector += view;
     }
     light_distance = length(light_vector);
-    l.light_vector = vec3(normalize(light_vector));
 
+    // Everything below is multiplied by both attenuations: a pixel the light doesn't reach is done
+    // as soon as one of them is 0, before the other tables are read.
+    float dist_atten = 1.0;
+    if ((flags & 1) != 0) {
+        float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
+        dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
+        if (dist_atten == 0.0 && !has_fresnel) {
+            return;
+        }
+    }
+
+    l.light_vector = vec3(normalize(light_vector));
     l.spot_dir = vec3(LIGHT_VEC(spot_direction));
     vec3 half_vector = l.view_direction + l.light_vector;
-    l.half_direction = normalize(half_vector);
+    LightInputs(c, l);
 
-    LightingLutInputs(c, l);
+    const bool has_spot = (flags & 2) != 0 && u_lut[LUT_SP].x != 0;
+    // Its table can also be read by one of the halfway inputs, which come later.
+    const bool spot_first = has_spot && u_lut[LUT_SP].z >= 2 && u_lut[LUT_SP].z <= 4;
+#define SPOT_ATTEN                                                                                \
+    (LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED))
+    float spot_atten = 1.0;
+    if (spot_first) {
+        spot_atten = SPOT_ATTEN;
+        if (spot_atten == 0.0 && !has_fresnel) {
+            return;
+        }
+    }
+
+    HalfwayInputs(c, l, half_vector);
+    if (has_spot && !spot_first) {
+        spot_atten = SPOT_ATTEN;
+    }
+#undef SPOT_ATTEN
 
     if (light.z != 0) {
         dot_product = abs(float(dot(l.light_vector, l.normal)));
@@ -569,7 +618,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 
 #ifndef LIGHT_NO_FRESNEL
-    if (light_index == src_num - 1 && u_lut[LUT_FR].x != 0) {
+    if (has_fresnel) {
         float value = TABLE(LUT_FR, SAMPLER_FR);
         if (u_light[1].w != 0) {
             diffuse_sum.a = value;
@@ -580,26 +629,10 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 #endif
 
-    // Zero colors make a part add exactly nothing: its table reads are left out.
-    const bool has_specular = any(LIGHT_VEC(specular_0) != vec3(0.0)) ||
-                              any(LIGHT_VEC(specular_1) != vec3(0.0));
-    const bool has_diffuse = any(LIGHT_VEC(diffuse) != vec3(0.0)) ||
-                             any(LIGHT_VEC(ambient) != vec3(0.0));
-    if (!has_specular && !has_diffuse) {
+    if (dist_atten == 0.0 || spot_atten == 0.0) {
         return;
     }
-
-    float spot_atten = 1.0;
-    if ((flags & 2) != 0 && u_lut[LUT_SP].x != 0) {
-        spot_atten = LutScale(c, LUT_SP) *
-                     LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED);
-    }
-
-    float dist_atten = 1.0;
-    if ((flags & 1) != 0) {
-        float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
-        dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
-    }
+    has_specular = has_specular && clamp_highlights != 0.0; // Facing away from the light
 
     if ((flags & 12) != 0) {
         geo_factor = dot(half_vector, half_vector);
