@@ -13,9 +13,10 @@ import subprocess
 import sys
 
 failed = False
-for source in sorted(pathlib.Path("src/honeybee/ios").glob("*.mm")):
+folders = ["src/honeybee/ios", "src/video_core/renderer_metal"]
+for source in sorted(path for folder in folders for path in pathlib.Path(folder).glob("*.mm")):
     text = source.read_text(encoding="utf-8")
-    for shader in re.finditer(r'ShaderSource = @R"\((.*?)\)"', text, re.DOTALL):
+    for shader in re.finditer(r'ShaderSource = @?R"\((.*?)\)"', text, re.DOTALL):
         # Errors then name the line in the source file.
         line = text.count("\n", 0, shader.start(1)) + 1
         result = subprocess.run(
