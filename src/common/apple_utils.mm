@@ -3,10 +3,10 @@
 // Refer to the license.txt file included.
 
 #include <TargetConditionals.h>
+#import <Foundation/Foundation.h>
 #if !TARGET_OS_IPHONE
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
-#import <Foundation/Foundation.h>
 #endif
 
 namespace AppleUtils {
@@ -46,5 +46,9 @@ int IsLowPowerModeEnabled() {
 }
 
 #endif
+
+int HeatLevel() {
+    return static_cast<int>(NSProcessInfo.processInfo.thermalState);
+}
 
 } // namespace AppleUtils

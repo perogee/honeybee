@@ -7,6 +7,12 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#ifdef __APPLE__
+#include <mach/mach_time.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#include "common/apple_utils.h"
+#endif
 #include "common/logging/log.h"
 #include "common/settings.h"
 #include "video_core/gpu.h"
@@ -27,6 +33,10 @@
 
 #ifdef ENABLE_SDL2
 #include <SDL.h>
+#endif
+
+#ifdef __APPLE__
+extern "C" int proc_pid_rusage(int pid, int flavor, rusage_info_t* buffer);
 #endif
 
 namespace VideoCore {
@@ -54,9 +64,40 @@ std::FILE* OpenPerfLog() {
         ForEachCounter([f](const char* name, u64) { std::fprintf(f, ",%s", name); });
         // qpc_us: when the frame ended, on steady_clock (QueryPerformanceCounter on Windows),
         // so rows can be aligned with recordings and PresentMon captures.
-        std::fputs(",qpc_us\n", f);
+        std::fputs(",heat,qpc_us\n", f);
     }
     return f;
+}
+
+/// Brings the counters of the whole app's CPU use up to date.
+void CountCpuUse() {
+#ifdef __APPLE__
+    rusage_info_v6 use{};
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V6, reinterpret_cast<rusage_info_t*>(&use)) != 0) {
+        return;
+    }
+    static const mach_timebase_info_data_t timebase = [] {
+        mach_timebase_info_data_t info{};
+        mach_timebase_info(&info);
+        return info;
+    }();
+    const auto to_us = [](u64 ticks) { return ticks * timebase.numer / timebase.denom / 1000; };
+    auto& c = g_perf_counters;
+    c.cpu_us = to_us(use.ri_user_time + use.ri_system_time);
+    c.cpu_fast_us = to_us(use.ri_user_ptime + use.ri_system_ptime);
+    c.cpu_cycles = use.ri_cycles;
+    c.cpu_fast_cycles = use.ri_pcycles;
+    c.cpu_instructions = use.ri_instructions;
+#endif
+}
+
+/// How hot the device is: 0 (normal) to 3 (too hot).
+int HeatLevel() {
+#ifdef __APPLE__
+    return AppleUtils::HeatLevel();
+#else
+    return 0;
+#endif
 }
 
 } // Anonymous namespace
@@ -81,6 +122,7 @@ void LogFramePerf(u64 work_us) {
         g_perf_opened = true;
         g_perf_file = OpenPerfLog();
         g_perf_last_time = std::chrono::steady_clock::now();
+        CountCpuUse();
         // Rows show what changed in their frame, from where the counters are now.
         g_perf_last.clear();
         ForEachCounter([](const char*, u64 value) { g_perf_last.push_back(value); });
@@ -90,6 +132,7 @@ void LogFramePerf(u64 work_us) {
         return;
     }
 
+    CountCpuUse();
     std::vector<u64> now_values;
     ForEachCounter([&now_values](const char*, u64 value) { now_values.push_back(value); });
     g_perf_last.resize(now_values.size());
@@ -106,7 +149,7 @@ void LogFramePerf(u64 work_us) {
                      static_cast<unsigned long long>(now_values[i] - g_perf_last[i]));
     }
     std::fprintf(
-        file, ",%lld\n",
+        file, ",%d,%lld\n", HeatLevel(),
         static_cast<long long>(
             std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count()));
     g_perf_last = std::move(now_values);
