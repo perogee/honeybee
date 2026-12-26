@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -79,6 +80,11 @@ private:
     bool busy = false;
     bool sleeping = false; ///< The PICA thread waits for work
     bool warm_up = false;  ///< It should warm up while it does (Common::FastCores)
+    std::chrono::steady_clock::time_point last_wait_end{}; ///< Of WaitFrames, on its thread
+
+    /// Waits like WaitFrames, with a warm-up right before the wait should end.
+    template <typename Done>
+    void WarmUpBefore(std::unique_lock<std::mutex>& lock, const Done& done);
     bool stop = false;
     u64 frames_pushed = 0;
     u64 frames_done = 0;

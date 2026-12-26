@@ -197,7 +197,37 @@ void PicaThread::WaitFrames(u64 frames) {
         return frames_done + frames >= frames_pushed;
     });
     std::unique_lock lock{mutex};
-    work_done.wait(lock, [this, frames] { return frames_done + frames >= frames_pushed; });
+    const auto done = [this, frames] { return frames_done + frames >= frames_pushed; };
+    if (Common::FastCores::ByQueen()) {
+        WarmUpBefore(lock, done);
+    }
+    work_done.wait(lock, done);
+}
+
+template <typename Done>
+void PicaThread::WarmUpBefore(std::unique_lock<std::mutex>& lock, const Done& done) {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    // The display sets the pace, so this wait should end a refresh after the last one did. The
+    // longer a sleep, the later it can end, so the last ones are short.
+    const auto start = last_wait_end + 16667us - Common::FastCores::Left();
+    while (!done()) {
+        const auto left = start - Clock::now();
+        if (left <= 200us) {
+            break;
+        }
+        work_done.wait_for(lock, left * 2 / 3, done);
+    }
+    if (!done()) {
+        lock.unlock();
+        Common::FastCores::WarmUpUntil([this, &done] {
+            std::scoped_lock inner{mutex};
+            return done();
+        });
+        lock.lock();
+        work_done.wait(lock, done);
+    }
+    last_wait_end = Clock::now();
 }
 
 } // namespace VideoCore
