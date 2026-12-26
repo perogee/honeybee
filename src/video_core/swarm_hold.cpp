@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <utility>
 #include "video_core/perf_counters.h"
 #include "video_core/swarm_hold.h"
 
@@ -66,7 +67,7 @@ SwarmHold::FatePtr SwarmHold::OnList(ListKind kind, bool allowed, bool may_hold)
         current_id = picture.id;
         // While one waits, so does everything after it: those may turn out dead as well.
         if (allowed && may_hold && cooldown == 0 && proof >= MinProof &&
-            (holding || waits[picture.key])) {
+            (holding || waits[picture.key] || refreshes <= scene_until)) {
             picture.fate = std::make_shared<Fate>();
             if (!holding) {
                 holding = true;
@@ -86,6 +87,12 @@ SwarmHold::FatePtr SwarmHold::OnList(ListKind kind, bool allowed, bool may_hold)
 void SwarmHold::OnListEnd(std::size_t draws) {
     if (Picture* const picture = in_picture_list ? Current() : nullptr) {
         picture->draws += draws;
+        refresh_draws += draws;
+        const float now = static_cast<float>(refresh_draws);
+        if (at_scenes && refresh_draws >= MinDraws &&
+            (static_cast<float>(last_draws) < usual_draws * 0.25f || now > usual_draws * 2.0f)) {
+            scene_until = refreshes + SceneRefreshes;
+        }
     }
     in_picture_list = false;
 }
@@ -236,6 +243,9 @@ void SwarmHold::OnCpuWrite(PAddr addr, u32 size) {
 
 SwarmHold::Refresh SwarmHold::OnRefresh(const std::array<Range, 4>& shown) {
     ++refreshes;
+    const float drawn = static_cast<float>(refresh_draws);
+    usual_draws = usual_draws == 0.0f ? drawn : usual_draws * 0.9f + drawn * 0.1f;
+    last_draws = std::exchange(refresh_draws, 0);
     if (cooldown > 0) {
         --cooldown;
     }

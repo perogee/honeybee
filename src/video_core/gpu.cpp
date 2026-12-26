@@ -106,10 +106,10 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
     if (impl->pica_thread->IsOn()) {
         impl->memory.SetGpuThread(impl->pica_thread->Id());
         impl->renderer->SetFrameEndElsewhere(true);
-        // For tests: leaves out pictures that never reach the screen.
+        // For tests: leaves out pictures that never reach the screen (2: also where scenes begin).
         const char* const hold = std::getenv("HONEYBEE_METAL_SWARM_HOLD");
-        if (hold && *hold == '1') {
-            impl->swarm_hold = std::make_unique<SwarmHold>();
+        if (hold && (*hold == '1' || *hold == '2')) {
+            impl->swarm_hold = std::make_unique<SwarmHold>(*hold == '2');
         }
         // For tests: vertices and indices that stay the same are copied once.
         const char* const keep = std::getenv("HONEYBEE_METAL_SWARM_VERTICES");

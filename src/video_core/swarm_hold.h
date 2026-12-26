@@ -28,6 +28,9 @@ namespace VideoCore {
  */
 class SwarmHold {
 public:
+    /// @param at_scenes Pictures also wait where a scene begins, whatever happened last time.
+    explicit SwarmHold(bool at_scenes_ = false) : at_scenes{at_scenes_} {}
+
     /// Shared with the picture's jobs, which read it when they run.
     struct Fate {
         bool drop = false;
@@ -137,6 +140,8 @@ private:
     static constexpr u32 Cooldown = 120;
     /// Pictures with fewer draws than this aren't worth the wait.
     static constexpr std::size_t MinDraws = 64;
+    /// Refreshes pictures wait for once a scene begins
+    static constexpr u64 SceneRefreshes = 3;
 
     std::deque<Picture> pictures; ///< The last few, oldest first
     static constexpr u32 PageBits = 16;
@@ -153,6 +158,14 @@ private:
     /// and how many before it are undecided: what happened last time.
     std::array<bool, 2048> waits{};
     u32 history = 0;
+
+    /// A scene begins with many draws after next to none, or far more than usual. Its first
+    /// pictures often come faster than the screen is refreshed, which `waits` can't know yet.
+    bool at_scenes = false;
+    std::size_t refresh_draws = 0; ///< The pictures' since the last refresh
+    std::size_t last_draws = 0;    ///< Those of the refresh before
+    float usual_draws = 0.0f;      ///< Per refresh, lately
+    u64 scene_until = 0;           ///< The last refresh of a scene's beginning
 
     bool holding = false;
     u32 held_refreshes = 0;
