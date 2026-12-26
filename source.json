@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.25",
-          "buildVersion": "1.0.25",
-          "date": "2026-12-25T21:39:23Z",
-          "localizedDescription": "New look, first setup, 3D icons, new Mii maker\n\n- A whole new look for the menus, with a main screen that shows your games by their icons and opens up when you tap one\n- 3D icons: games show the same little animated scene as on the 3DS HOME Menu, read from your own games\n- Continue goes straight to your latest save state, and each game shows how long you've played it\n- First setup: choose one folder and Honeybee finds the games, updates, DLC and Mii data in it\n- Importing shows its progress, takes .cia games too, and says when something couldn't be used\n- New Mii maker: the whole Mii with height and build, in flat colors with an outline\n- Profile card with your name, birthday and region\n- Menu music and sounds, each with its own switch in Settings. Music from other apps keeps playing",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.25/Honeybee.ipa",
-          "size": 16100474,
+          "version": "1.0.26",
+          "buildVersion": "1.0.26",
+          "date": "2026-12-26T14:27:45Z",
+          "localizedDescription": "Less drawing work, steadier new scenes, Mii data from homebrew\n- Pictures a game draws but never shows are left out whole, also where a scene begins, so heavy scenes need far less drawing\n- Draws reuse the setup, vertices and settings of the ones before them when nothing changed\n- Lights that don't reach a pixel cost next to nothing\n- New scenes draw with fast shaders sooner: those made for one material also work when its lights or fog change\n- The processor stays awake between frames while the device is cool, so sudden heavy moments start at full speed\n- Choosing a program like errfix for Mii Data takes the Mii data in it, and Mii data that homebrew installed is found too",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.26/Honeybee.ipa",
+          "size": 16408788,
           "minOSVersion": "27.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.25",
-      "versionDate": "2026-12-25T21:39:23Z",
-      "versionDescription": "New look, first setup, 3D icons, new Mii maker\n\n- A whole new look for the menus, with a main screen that shows your games by their icons and opens up when you tap one\n- 3D icons: games show the same little animated scene as on the 3DS HOME Menu, read from your own games\n- Continue goes straight to your latest save state, and each game shows how long you've played it\n- First setup: choose one folder and Honeybee finds the games, updates, DLC and Mii data in it\n- Importing shows its progress, takes .cia games too, and says when something couldn't be used\n- New Mii maker: the whole Mii with height and build, in flat colors with an outline\n- Profile card with your name, birthday and region\n- Menu music and sounds, each with its own switch in Settings. Music from other apps keeps playing",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.25/Honeybee.ipa",
-      "size": 16100474
+      "version": "1.0.26",
+      "versionDate": "2026-12-26T14:27:45Z",
+      "versionDescription": "Less drawing work, steadier new scenes, Mii data from homebrew\n- Pictures a game draws but never shows are left out whole, also where a scene begins, so heavy scenes need far less drawing\n- Draws reuse the setup, vertices and settings of the ones before them when nothing changed\n- Lights that don't reach a pixel cost next to nothing\n- New scenes draw with fast shaders sooner: those made for one material also work when its lights or fog change\n- The processor stays awake between frames while the device is cool, so sudden heavy moments start at full speed\n- Choosing a program like errfix for Mii Data takes the Mii data in it, and Mii data that homebrew installed is found too",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.26/Honeybee.ipa",
+      "size": 16408788
     }
   ],
   "news": []
