@@ -1098,7 +1098,7 @@ unsigned LatestSlot(u64 game) {
     } else if (!found && result.known == 0) {
         Tell(top, nil, @"There was nothing in it that Honeybee can use.", go_on);
     } else if (!found) {
-        Tell(top, nil, @"It's already here.", go_on);
+        Tell(top, nil, @"Data already installed!", go_on);
     } else if (result.packages > 0 || result.miiData) {
         // Games can be seen, the rest can't.
         Tell(top, nil, [@"Imported: " stringByAppendingString:found], go_on);
