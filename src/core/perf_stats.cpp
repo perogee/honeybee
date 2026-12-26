@@ -39,25 +39,7 @@ constexpr std::size_t IgnoreFrames = 5;
 namespace {
 
 /// Windows rounds a plain sleep up to its timer tick, about 15.6 ms, so frames came out uneven.
-void SleepPrecisely(microseconds duration) {
-    if (Common::FastCores::WarmsUp()) {
-        // Right before the next frame's work, so the sleep comes first.
-        const auto end = std::chrono::steady_clock::now() + duration;
-        const auto sleep = duration - std::min(duration, Common::FastCores::Left());
-        if (sleep > microseconds::zero()) {
-            std::this_thread::sleep_for(sleep);
-        }
-        const auto left = duration_cast<microseconds>(end - std::chrono::steady_clock::now());
-        if (left > microseconds::zero()) {
-            Common::FastCores::StartDrawingWarmUp();
-            Common::FastCores::Exercise(left);
-            const auto rest = end - std::chrono::steady_clock::now();
-            if (rest > rest.zero()) {
-                std::this_thread::sleep_for(rest); // It ended early.
-            }
-        }
-        return;
-    }
+void Sleep(microseconds duration) {
 #ifdef _WIN32
     thread_local const HANDLE timer = CreateWaitableTimerExW(
         nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -71,6 +53,36 @@ void SleepPrecisely(microseconds duration) {
     }
 #endif
     std::this_thread::sleep_for(duration);
+}
+
+/// Sleeps until then, but wakes for a warm-up right before it.
+void SleepAndWarmUp(std::chrono::steady_clock::time_point end) {
+    using Clock = std::chrono::steady_clock;
+    // The longer a sleep, the later it can end, so the last ones are short.
+    const auto warm_up = end - Common::FastCores::Left();
+    for (auto left = warm_up - Clock::now(); left > 200us; left = warm_up - Clock::now()) {
+        Sleep(duration_cast<microseconds>(left) * 2 / 3);
+    }
+    if (const auto left = end - Clock::now(); left > left.zero()) {
+        Common::FastCores::StartDrawingWarmUp();
+        Common::FastCores::Exercise(duration_cast<microseconds>(left));
+    }
+    if (const auto left = end - Clock::now(); left > left.zero()) {
+        Sleep(duration_cast<microseconds>(left)); // It ended early.
+    }
+}
+
+void SleepPrecisely(microseconds duration) {
+    const auto end = std::chrono::steady_clock::now() + duration;
+    if (Common::FastCores::WarmsUp()) {
+        SleepAndWarmUp(end);
+    } else {
+        Sleep(duration);
+    }
+    if (const auto late = std::chrono::steady_clock::now() - end; late > late.zero()) {
+        VideoCore::Bump(VideoCore::g_perf_counters.sleep_late_us,
+                        static_cast<u64>(duration_cast<microseconds>(late).count()));
+    }
 }
 
 } // Anonymous namespace
