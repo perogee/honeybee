@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include "common/common_types.h"
 
@@ -13,7 +14,7 @@
  * - priority: a fixed priority that the system doesn't lower over time
  * - deadline: how much work each frame has, and by when it must be done
  * - warmup: the threads stay lightly busy where they would sleep. It stops while the device is hot,
- *   and for a while when it doesn't help.
+ *   and for a while when it doesn't help. HONEYBEE_WARMUP_US limits it for each thread and frame.
  */
 namespace Common::FastCores {
 
@@ -26,11 +27,19 @@ bool WarmsUp();
 /// Stays lightly busy for this long.
 void Exercise(std::chrono::microseconds duration);
 
-/// Waits lightly busy until `done` returns true, for 20 ms at most. Does nothing without warm-up.
+/// The most a thread warms up in a frame
+std::chrono::microseconds Limit();
+
+/// What's left of it for the calling thread in this frame
+std::chrono::microseconds Left();
+
+/// Waits lightly busy until `done` returns true, for 20 ms or what's left of the limit at most.
+/// Does nothing without warm-up.
 template <typename Func>
 void ExerciseUntil(Func&& done) {
     using namespace std::chrono_literals;
-    const auto end = std::chrono::steady_clock::now() + 20ms;
+    const auto end = std::chrono::steady_clock::now() +
+                     std::min<std::chrono::microseconds>(20ms, Left());
     while (WarmsUp() && !done() && std::chrono::steady_clock::now() < end) {
         Exercise(5us);
     }

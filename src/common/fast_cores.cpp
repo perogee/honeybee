@@ -35,6 +35,9 @@ bool Has(std::string_view word) {
 
 std::atomic<bool> warm{Has("warmup")};
 std::atomic<u64> exercise_us{0};
+std::atomic<u64> frame_number{0};
+thread_local u64 counted_frame = 0;
+thread_local std::chrono::microseconds used{0}; ///< In counted_frame
 
 } // namespace
 
@@ -69,7 +72,24 @@ bool WarmsUp() {
     return warm.load(std::memory_order_relaxed);
 }
 
+std::chrono::microseconds Limit() {
+    static const std::chrono::microseconds limit = [] {
+        const char* value = std::getenv("HONEYBEE_WARMUP_US");
+        return std::chrono::microseconds{value ? std::atoi(value) : 1'000'000};
+    }();
+    return limit;
+}
+
+std::chrono::microseconds Left() {
+    if (const u64 now = frame_number.load(std::memory_order_relaxed); now != counted_frame) {
+        counted_frame = now;
+        used = {};
+    }
+    return std::max(Limit() - used, std::chrono::microseconds{0});
+}
+
 void Exercise(std::chrono::microseconds duration) {
+    Left(); // Starts a new frame's count.
     const auto start = std::chrono::steady_clock::now();
     auto now = start;
     while (now - start < duration) {
@@ -80,13 +100,13 @@ void Exercise(std::chrono::microseconds duration) {
         }
         now = std::chrono::steady_clock::now();
     }
-    exercise_us.fetch_add(
-        static_cast<u64>(
-            std::chrono::duration_cast<std::chrono::microseconds>(now - start).count()),
-        std::memory_order_relaxed);
+    const auto spent = std::chrono::duration_cast<std::chrono::microseconds>(now - start);
+    used += spent;
+    exercise_us.fetch_add(static_cast<u64>(spent.count()), std::memory_order_relaxed);
 }
 
 void OnFrame(u64 cpu_us, u64 fast_us, u64 cycles, int heat) {
+    frame_number.fetch_add(1, std::memory_order_relaxed);
     static u64 last_cpu = 0;
     static u64 last_fast = 0;
     static u64 last_cycles = 0;
