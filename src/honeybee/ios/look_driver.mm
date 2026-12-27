@@ -83,10 +83,13 @@ void Do(NSString* what, NSString* with) {
             [setup.topViewController performSelector:show withObject:nil afterDelay:0];
         }
     } else if ([what isEqualToString:@"game"]) {
-        // Something the game's screen can do, by the name of the method
-        const SEL act = NSSelectorFromString(with);
+        // Something the game's screen can do, by the name of the method, and what it's done with
+        NSArray<NSString*>* const parts = [with componentsSeparatedByString:@" "];
+        const SEL act = NSSelectorFromString(parts.firstObject);
         if ([root.presentedViewController respondsToSelector:act]) {
-            [root.presentedViewController performSelector:act withObject:nil afterDelay:0];
+            [root.presentedViewController performSelector:act
+                                               withObject:parts.count > 1 ? parts[1] : nil
+                                               afterDelay:0];
         }
     } else if ([what isEqualToString:@"forget"]) {
         // A setting, so it's as if it was never made
