@@ -406,8 +406,10 @@ unsigned LatestSlot(u64 game) {
     // Things that move out of the 3D icon's place are seen up to the top of the screen.
     const CGFloat above = CGRectGetMinY(self.frame);
     _banner.frame = CGRectMake(0, -above, size.width, above + buttons - 6 * s);
-    _banner.room = CGRectMake(14 * s, above - 4 * s, size.width - 28 * s,
-                              CGRectGetMaxY(_title.frame) - 6 * s);
+    // In more room than a phone's, it's as high as it can be, so it ends above the title.
+    const bool wide = size.width > 500 * s;
+    const CGFloat end = wide ? CGRectGetMinY(_title.frame) : CGRectGetMaxY(_title.frame) - 6 * s;
+    _banner.room = CGRectMake(14 * s, above - 4 * s, size.width - 28 * s, end);
     const CGFloat glow = 380 * s;
     _glow.bounds = CGRectMake(0, 0, glow, glow);
     _glow.center = _floating.center;

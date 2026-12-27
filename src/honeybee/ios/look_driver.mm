@@ -82,6 +82,12 @@ void Do(NSString* what, NSString* with) {
             [NSObject cancelPreviousPerformRequestsWithTarget:setup.topViewController];
             [setup.topViewController performSelector:show withObject:nil afterDelay:0];
         }
+    } else if ([what isEqualToString:@"game"]) {
+        // Something the game's screen can do, by the name of the method
+        const SEL act = NSSelectorFromString(with);
+        if ([root.presentedViewController respondsToSelector:act]) {
+            [root.presentedViewController performSelector:act withObject:nil afterDelay:0];
+        }
     } else if ([what isEqualToString:@"forget"]) {
         // A setting, so it's as if it was never made
         [NSUserDefaults.standardUserDefaults removeObjectForKey:with];
