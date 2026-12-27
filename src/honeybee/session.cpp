@@ -553,6 +553,10 @@ void ApplySettings(const Options& options) {
     values.frame_limit = 100.0 * screen_hz * static_cast<double>(VideoCore::FRAME_TICKS) /
                          static_cast<double>(BASE_CLOCK_RATE_ARM11);
 #endif
+    // For tests: HONEYBEE_UNCAPPED=1 runs as fast as the device can.
+    if (const char* uncapped = std::getenv("HONEYBEE_UNCAPPED"); uncapped && *uncapped == '1') {
+        values.frame_limit = 0;
+    }
     values.resolution_factor = options.resolution;
     // Phones can't show the 3DS's 3D, so games only draw one picture.
     values.render_3d = Settings::StereoRenderOption::Off;

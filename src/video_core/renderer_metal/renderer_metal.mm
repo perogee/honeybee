@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -443,6 +444,8 @@ struct RendererMetal::State {
     std::array<std::shared_ptr<const std::vector<u8>>, MaskLayers> uploaded_masks{};
     std::array<PixelCopy, PixelCopies> pixel_copies{};
     id<MTLBuffer> pixel_buffer;
+    id<MTLTexture> unseen; ///< As big as the screen's pictures
+    std::chrono::steady_clock::time_point last_shown{};
     bool recorder_tried = false;
     std::unique_ptr<Recorder> recorder;
     Layout::FramebufferLayout recorded_layout{}; ///< The same for the whole recording
@@ -1052,8 +1055,30 @@ void RendererMetal::SwapBuffers() {
             }
         }
 
-        id<CAMetalDrawable> drawable = [s.layer nextDrawable];
-        id<MTLTexture> target = drawable.texture;
+        id<CAMetalDrawable> drawable = nil;
+        id<MTLTexture> target = nil;
+        // For tests without a speed limit: pictures that come faster than the screen can show them
+        // are drawn like all others, but not into the screen's, which would have to be waited for.
+        const auto now = std::chrono::steady_clock::now();
+        const bool uncapped = Settings::GetFrameLimit() == 0;
+        if (uncapped && s.unseen && now - s.last_shown < std::chrono::microseconds{16667}) {
+            target = s.unseen;
+        } else {
+            drawable = [s.layer nextDrawable];
+            target = drawable.texture;
+            s.last_shown = now;
+        }
+        if (uncapped && target &&
+            (s.unseen.width != target.width || s.unseen.height != target.height)) {
+            MTLTextureDescriptor* like_target =
+                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:target.pixelFormat
+                                                                   width:target.width
+                                                                  height:target.height
+                                                               mipmapped:NO];
+            like_target.usage = MTLTextureUsageRenderTarget;
+            like_target.storageMode = MTLStorageModePrivate;
+            s.unseen = [s.device.Get() newTextureWithDescriptor:like_target];
+        }
         if (target) {
             const u32 width = static_cast<u32>(target.width);
             const u32 height = static_cast<u32>(target.height);
@@ -1079,7 +1104,9 @@ void RendererMetal::SwapBuffers() {
             id<MTLRenderCommandEncoder> encoder = s.scheduler.BeginRender(ClearingPass(target));
             EncodePresent(s, encoder, window_layout, width, height, screens, render_window);
             s.scheduler.EndEncoding();
-            [s.scheduler.CommandBuffer() presentDrawable:drawable];
+            if (drawable) {
+                [s.scheduler.CommandBuffer() presentDrawable:drawable];
+            }
         }
         s.frame_ticks[s.frame] = s.scheduler.CurrentTick();
         if (screenshot) {
