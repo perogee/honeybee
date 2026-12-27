@@ -36,8 +36,8 @@
 
 namespace {
 
-constexpr NSInteger Columns = 3;
-constexpr NSInteger LeastTiles = 12;
+constexpr NSInteger LeastColumns = 3, MostColumns = 8;
+constexpr NSInteger LeastRows = 4;
 
 /// Sizes in the design, in points
 constexpr CGFloat PanelWidth = 1088.0 / 3;
@@ -478,6 +478,8 @@ unsigned LatestSlot(u64 game) {
     GameInfoView* _info;
     UIView* _panel;
     UICollectionView* _tiles;
+    NSInteger _columns;
+    CGFloat _tileScale;
     UIControl* _nothing; ///< Instead of the tiles while there are no games
     BottomFade* _fade;
     UIView* _cover; ///< Until the welcome or the first setup is there
@@ -485,7 +487,7 @@ unsigned LatestSlot(u64 game) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
@@ -676,14 +678,19 @@ unsigned LatestSlot(u64 game) {
 - (void)layOut {
     const CGSize size = self.view.bounds.size;
     const UIEdgeInsets safe = self.view.safeAreaInsets;
-    const CGFloat s = DesignScale(size.width);
+    const CGFloat s = DesignScale(size);
     const CGFloat top = std::max<CGFloat>(safe.top + 4, 16);
     _gear.frame = CGRectMake(size.width - 20 * s - GearSize * s, top, GearSize * s, GearSize * s);
     _gear.layer.cornerRadius = 12 * s;
     _heading.bounds = CGRectMake(0, 0, size.width - 2 * (GearSize + 24) * s, 40 * s);
     _heading.center = CGPointMake(size.width / 2, CGRectGetMidY(_gear.frame) + 6 * s);
 
-    const CGFloat width = std::min(PanelWidth * s, size.width - 24);
+    // Where there's room for more columns, the panel is wider by them.
+    const CGFloat most = size.width - 48 * s;
+    const NSInteger more = static_cast<NSInteger>((most - PanelWidth * s) / (ColumnPitch * s));
+    const NSInteger columns = std::clamp(LeastColumns + more, LeastColumns, MostColumns);
+    const CGFloat width =
+        std::min((PanelWidth + ColumnPitch * (columns - LeastColumns)) * s, size.width - 24);
     const CGFloat open = CGRectGetMaxY(_gear.frame) + 16 * s;
     const CGFloat lowered = std::max(size.height * 0.437, top + 260 * s);
     const CGFloat panel = _chosen ? lowered : open;
@@ -698,14 +705,20 @@ unsigned LatestSlot(u64 game) {
     _tiles.frame = _panel.bounds;
     UICollectionViewFlowLayout* const layout =
         static_cast<UICollectionViewFlowLayout*>(_tiles.collectionViewLayout);
-    const CGFloat column = std::floor(std::min(ColumnPitch * s, width / Columns));
+    const CGFloat column = std::floor(std::min(ColumnPitch * s, width / columns));
     const CGSize item = CGSizeMake(column, std::floor(RowPitch * s));
-    const CGFloat side = std::floor((width - column * Columns) / 2);
+    const CGFloat side = std::floor((width - column * columns) / 2);
     const UIEdgeInsets around = UIEdgeInsetsMake(28 * s, side, 0, side);
     if (!CGSizeEqualToSize(layout.itemSize, item) ||
         !UIEdgeInsetsEqualToEdgeInsets(layout.sectionInset, around)) {
         layout.itemSize = item;
         layout.sectionInset = around;
+    }
+    if (_columns != columns || _tileScale != s) {
+        _columns = columns;
+        _tileScale = s;
+        [_tiles reloadData];
+        [self markChosen];
     }
     // The last games can be scrolled out of the dark.
     _tiles.contentInset = UIEdgeInsetsMake(0, 0, size.height * 0.25, 0);
@@ -884,13 +897,14 @@ unsigned LatestSlot(u64 game) {
 - (NSInteger)collectionView:(UICollectionView*)view numberOfItemsInSection:(NSInteger)section {
     // The games, the plus, and empty places up to the end of the row
     const NSInteger filled = static_cast<NSInteger>(_games.count) + 1;
-    return std::max(LeastTiles, (filled + Columns - 1) / Columns * Columns);
+    const NSInteger columns = std::max(_columns, LeastColumns);
+    return std::max(LeastRows, (filled + columns - 1) / columns) * columns;
 }
 
 - (UICollectionViewCell*)collectionView:(UICollectionView*)view
                  cellForItemAtIndexPath:(NSIndexPath*)place {
     TileCell* const cell = [view dequeueReusableCellWithReuseIdentifier:@"tile" forIndexPath:place];
-    cell.scale = DesignScale(self.view.bounds.size.width);
+    cell.scale = _tileScale;
     const NSUInteger index = static_cast<NSUInteger>(place.item);
     if (index < _games.count) {
         [cell showGame:_games[index]];

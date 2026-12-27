@@ -9,8 +9,13 @@
 
 // How Honeybee's menus look: colors, fonts, buttons and the dashed lines that move.
 
-/// The design is drawn 440 points wide. What its sizes are multiplied with in this width
-CGFloat DesignScale(CGFloat width);
+/// The design is drawn for a phone, 440 points wide. What its sizes are multiplied with in this much
+/// room. On something wider than a phone, all of its height fits too.
+CGFloat DesignScale(CGSize size);
+
+bool OnPad();
+/// How the menus are held. An iPad can be upright either way.
+UIInterfaceOrientationMask Upright();
 
 UIColor* CreamColor(); ///< Titles, buttons, drawings
 UIColor* AmberColor(); ///< Smaller text, and what's chosen

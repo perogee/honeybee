@@ -194,8 +194,7 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
           switch (file.kind) {
           case Honeybee::FileKind::Game: {
               // Homebrew can have the Mii data in it. Before the copying, which can move the file.
-              if (!Honeybee::HasMiiData() &&
-                  [name.pathExtension.lowercaseString isEqualToString:@"3dsx"] &&
+              if (!Honeybee::HasMiiData() && file.homebrew &&
                   Honeybee::ImportMiiData(file.path).empty()) {
                   result.miiData = true;
               }
@@ -227,13 +226,15 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
               CFTimeInterval told = 0;
               const auto package = Honeybee::InstallPackage(
                   file.path, GamesFolder().fileSystemRepresentation,
-                  [&](std::size_t bytes, std::size_t) {
+                  [&](std::size_t bytes, std::size_t all) {
                       // It says so far more often than anyone could see.
                       constexpr CFTimeInterval Between = 0.1;
                       const CFTimeInterval now = CACurrentMediaTime();
                       if (now - told >= Between) {
                           told = now;
-                          tell(name, start + bytes);
+                          // A compressed one has more in it than its own size.
+                          const double part = static_cast<double>(bytes) / std::max<u64>(all, 1);
+                          tell(name, start + static_cast<u64>(part * file.size));
                       }
                   });
               if (!package.game.empty()) {

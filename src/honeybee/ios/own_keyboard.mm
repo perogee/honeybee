@@ -52,7 +52,16 @@ bool InsideOtherApp() {
     return inside;
 }
 
+/// There, a window of any shape is fine, and so is a small keyboard that floats.
+bool IsPadItself() {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
+           !InsideOtherApp();
+}
+
 bool NeedsOwnKeyboard(UIView* view) {
+    if (IsPadItself()) {
+        return false;
+    }
     UIWindow* const window = view.window;
     if (!window) {
         return Learned();
@@ -84,7 +93,7 @@ bool NeedsOwnKeyboard(UIView* view) {
 }
 
 void NoteSystemKeyboard(CGRect frame, UIWindow* window) {
-    if (!window || frame.size.height < 60) {
+    if (IsPadItself() || !window || frame.size.height < 60) {
         return; // Not a keyboard that's shown
     }
     const CGFloat width = window.bounds.size.width;

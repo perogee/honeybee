@@ -6,10 +6,15 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 #include "common/common_types.h"
+
+namespace FileUtil {
+class IOFileBase;
+}
 
 // What the menus have to know about files before a game runs
 namespace Honeybee {
@@ -35,6 +40,9 @@ struct GameInfo {
     static constexpr unsigned IconSize = 48;
     std::vector<u8> icon; ///< RGBA, IconSize squared. Empty if there's none.
 };
+/// Opens a file to read it. From a compressed one (Z3DS) comes what's in it.
+std::unique_ptr<FileUtil::IOFileBase> OpenToRead(const std::string& path);
+
 /// Whether a file is a game, by its name
 bool IsGameName(const std::string& name);
 /// Nothing if it isn't a game
@@ -49,6 +57,7 @@ struct FoundFile {
     std::string path;
     FileKind kind;
     u64 size;
+    bool homebrew = false; ///< A 3dsx file
 };
 /// Nothing for a file Honeybee has no use for
 std::optional<FoundFile> LookAtFile(const std::string& path);

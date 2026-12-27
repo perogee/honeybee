@@ -27,7 +27,7 @@
     if ([shown isKindOfClass:GameViewController.class] && !shown.beingDismissed) {
         return shown.supportedInterfaceOrientations;
     }
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 
 - (void)viewDidAppear:(BOOL)animated {

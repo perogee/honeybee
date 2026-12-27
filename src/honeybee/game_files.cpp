@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fmt/format.h>
 #include "common/color.h"
+#include "common/file_derived.h"
 #include "common/file_util.h"
 #include "common/logging/log.h"
 #include "common/string_util.h"
@@ -31,6 +32,32 @@ std::string LowerExtension(const std::string& path) {
         return {};
     }
     return Common::ToLower(path.substr(dot + 1));
+}
+
+/// The type of a game or package by its name, without the dot. For a compressed file it's the type
+/// of what's in it.
+std::string TypeOf(const std::string& path) {
+    constexpr std::array Compressed{"zcci", "zcxi", "z3dsx", "zcia", "z3ds"};
+    const std::string extension = LowerExtension(path);
+    if (std::find(Compressed.begin(), Compressed.end(), extension) == Compressed.end()) {
+        return extension;
+    }
+    FileUtil::IOFile file(path, "rb");
+    const auto inside =
+        file.IsOpen() ? FileUtil::Z3DSReadIOFile::GetUnderlyingFileMagic(&file) : std::nullopt;
+    if (inside == FileUtil::MakeMagic('N', 'C', 'S', 'D')) {
+        return "cci";
+    }
+    if (inside == FileUtil::MakeMagic('N', 'C', 'C', 'H')) {
+        return "cxi";
+    }
+    if (inside == FileUtil::MakeMagic('3', 'D', 'S', 'X')) {
+        return "3dsx";
+    }
+    if (inside == FileUtil::MakeMagic('C', 'I', 'A', '\0')) {
+        return "cia";
+    }
+    return {};
 }
 
 std::string NameOf(const std::string& path) {
@@ -121,9 +148,9 @@ void ReadSmdh(const std::vector<u8>& data, GameInfo& info) {
 }
 
 std::optional<u64> ReadPackageId(const std::string& path) {
-    FileUtil::IOFile file(path, "rb");
+    const auto file = OpenToRead(path);
     FileSys::CIAContainer container;
-    if (!file.IsOpen() || container.Load(&file) != Loader::ResultStatus::Success) {
+    if (!file->IsOpen() || container.Load(file.get()) != Loader::ResultStatus::Success) {
         return std::nullopt;
     }
     return container.GetTitleMetadata().GetTitleID();
@@ -191,8 +218,17 @@ void FindFilesIn(const std::string& folder, unsigned depth, std::vector<FoundFil
 
 } // Anonymous namespace
 
+std::unique_ptr<FileUtil::IOFileBase> OpenToRead(const std::string& path) {
+    auto file = std::make_unique<FileUtil::IOFile>(path, "rb");
+    if (file->IsOpen() && FileUtil::Z3DSReadIOFile::IsZ3DSIOFile(file.get())) {
+        return std::make_unique<FileUtil::Z3DSReadIOFile>(std::move(file));
+    }
+    return file;
+}
+
 bool IsGameName(const std::string& name) {
-    constexpr std::array Games{"3ds", "cci", "cxi", "3dsx", "app"};
+    constexpr std::array Games{"3ds",  "cci",  "cxi",   "3dsx", "app",
+                               "zcci", "zcxi", "z3dsx", "z3ds"};
     return std::find(Games.begin(), Games.end(), LowerExtension(name)) != Games.end();
 }
 
@@ -213,25 +249,25 @@ std::optional<GameInfo> ReadGameInfo(const std::string& path) {
 }
 
 std::optional<FoundFile> LookAtFile(const std::string& path) {
-    const std::string extension = LowerExtension(path);
+    const std::string type = TypeOf(path);
     const auto is = [&](FileKind kind) {
         return FoundFile{path, kind, FileUtil::GetSize(path)};
     };
     if (Common::ToLower(NameOf(path)) == "cfl_res.dat") {
         return is(FileKind::MiiData);
     }
-    if (extension == "cia") {
+    if (type == "cia") {
         const auto id = ReadPackageId(path);
         if (!id) {
             return std::nullopt;
         }
         return is(*id == MiiDataTitle ? FileKind::MiiData : FileKind::Package);
     }
-    if (!IsGameName(path)) {
+    if (type.empty() || !IsGameName(path)) {
         return std::nullopt;
     }
     // The Mii data is an app too, but nothing to play.
-    if (extension == "app" || extension == "cxi") {
+    if (type == "app" || type == "cxi") {
         const auto loader = Loader::GetLoader(path);
         u64 id = 0;
         if (loader && loader->ReadProgramId(id) == Loader::ResultStatus::Success &&
@@ -242,7 +278,9 @@ std::optional<FoundFile> LookAtFile(const std::string& path) {
             return std::nullopt;
         }
     }
-    return is(FileKind::Game);
+    FoundFile game = is(FileKind::Game);
+    game.homebrew = type == "3dsx";
+    return game;
 }
 
 std::vector<FoundFile> FindFiles(const std::string& folder) {

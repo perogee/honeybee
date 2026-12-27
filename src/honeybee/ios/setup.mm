@@ -88,14 +88,22 @@ bool SetupDone() {
     for (UIView* view in _behind) {
         view.frame = self.bounds;
     }
-    const CGFloat scale = std::min(DesignScale(size.width), size.width / 440) / 3;
+    const CGFloat scale = std::min(DesignScale(size), size.width / 440) / 3;
     for (const Place& place : _places) {
         CGSize fitting = CGSizeMake(place.width * scale, place.height * scale);
+        if (place.width == PageWidth) {
+            fitting.width = size.width; // From one edge to the other
+        }
         if (place.height == 0) {
             const CGSize room = CGSizeMake(fitting.width, CGFLOAT_MAX);
             fitting.height = [place.view sizeThatFits:room].height;
         }
-        place.view.bounds = CGRectMake(0, 0, fitting.width, fitting.height);
+        if ([place.view isKindOfClass:ProfileCard.class]) {
+            const CGFloat bigger = fitting.width / place.view.bounds.size.width;
+            place.view.transform = CGAffineTransformMakeScale(bigger, bigger);
+        } else {
+            place.view.bounds = CGRectMake(0, 0, fitting.width, fitting.height);
+        }
         place.view.center = CGPointMake(size.width / 2 + (place.x - PageWidth / 2) * scale,
                                         size.height * place.anchor / PageHeight +
                                             (place.y - place.anchor) * scale);
@@ -196,7 +204,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 @end
 
@@ -215,7 +223,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
@@ -466,7 +474,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
          width:1100
         height:0];
     __weak SetupController* const weak_self = self;
-    ProfileCard* const card = [[ProfileCard alloc] initWithWidth:self.view.bounds.size.width];
+    ProfileCard* const card = [[ProfileCard alloc] initForScreen:self.view.bounds.size];
     card.changed = ^{
       [weak_self cardChanged];
     };

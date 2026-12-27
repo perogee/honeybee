@@ -16,11 +16,11 @@ NSString* FlagOf(Honeybee::GameRegion region);
 NSString* NameOfRegion(Honeybee::GameRegion region);
 
 /**
- * The player's card, with their Mii, name, birthday and region, which can be changed on it. It's
- * as wide as the screen, and has its own height.
+ * The player's card, with their Mii, name, birthday and region, which can be changed on it. It has
+ * its own size, for a screen of this one.
  */
 @interface ProfileCard : UIView
-- (instancetype)initWithWidth:(CGFloat)screen_width;
+- (instancetype)initForScreen:(CGSize)screen;
 /// Called when the name changes
 @property(nonatomic, copy) void (^changed)(void);
 /// Whether there's a name

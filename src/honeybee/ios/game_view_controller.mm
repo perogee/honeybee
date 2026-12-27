@@ -373,6 +373,9 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 
 /// Whether the app is turned the way the honeycomb needs it.
 - (bool)isTurnedRight {
+    if (OnPad()) {
+        return true; // Its windows can have any shape, and a honeycomb fits in all of them.
+    }
     const CGSize size = self.view.bounds.size;
     return (size.width > size.height) == self.honeycomb.landscape;
 }
@@ -2242,7 +2245,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     return self.honeycomb.landscape ? UIInterfaceOrientationMaskLandscape
-                                    : UIInterfaceOrientationMaskPortrait;
+                                    : Upright();
 }
 
 - (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
