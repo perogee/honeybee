@@ -376,6 +376,11 @@ ResultStatus AppLoader_THREEDSX::ReadIcon(std::vector<u8>& buffer) {
 
     // Check if the 3DSX has a SMDH...
     if (hdr.smdh_offset != 0) {
+        // Far more than an SMDH has. Memory is allocated by this size.
+        constexpr u32 MaxSmdhSize = 1024 * 1024;
+        if (hdr.smdh_size > MaxSmdhSize)
+            return ResultStatus::Error;
+
         file->Seek(hdr.smdh_offset, SEEK_SET);
         buffer.resize(hdr.smdh_size);
 

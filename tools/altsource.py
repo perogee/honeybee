@@ -49,7 +49,7 @@ source = {
     "name": "Honeybee",
     "identifier": "io.github.perogee.honeybee.source",
     "sourceURL": f"{raw}/gh-pages/source.json",
-    "subtitle": "3DS emulator for iPhones",
+    "subtitle": "3DS emulator for iPhone and iPad",
     "description": description,
     "iconURL": icon,
     "website": "https://perogee.github.io/honeybee/",

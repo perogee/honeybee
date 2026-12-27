@@ -164,6 +164,12 @@ Loader::ResultStatus CIAContainer::LoadHeader(std::span<const u8> header_data, s
     }
 
     std::memcpy(&cia_header, header_data.data(), sizeof(CIAHeader));
+
+    // Far more than either can have. Memory is allocated by these sizes.
+    constexpr u32 MaxPartSize = 16 * 1024 * 1024;
+    if (cia_header.tik_size > MaxPartSize || cia_header.tmd_size > MaxPartSize)
+        return Loader::ResultStatus::Error;
+
     has_header = true;
 
     return Loader::ResultStatus::Success;

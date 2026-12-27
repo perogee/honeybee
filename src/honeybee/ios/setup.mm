@@ -28,6 +28,17 @@ struct Place {
     CGFloat anchor; ///< Moves with the screen's height; `y` keeps its distance to it
 };
 
+/// The pages are bigger on an iPad, so their text is too. In a window that's smaller than this
+/// scale, what's on them shrinks.
+constexpr CGFloat LeastPadScale = 1.1;
+CGFloat TextSize(CGFloat size) {
+    return OnPad() ? size * 1.2 : size;
+}
+
+UILabel* MakeText(NSString* text, CGFloat size, LookWeight weight, UIColor* color) {
+    return MakeLabel(text, TextSize(size), weight, color);
+}
+
 /// How a page comes
 enum class Change { None, Painted, Faded };
 
@@ -88,14 +99,27 @@ bool SetupDone() {
     for (UIView* view in _behind) {
         view.frame = self.bounds;
     }
-    const CGFloat scale = std::min(DesignScale(size.width), size.width / 440) / 3;
+    const CGFloat scale = std::min(DesignScale(size), size.width / 440) / 3;
+    const CGFloat shrunk = OnPad() ? std::min<CGFloat>(scale * 3 / LeastPadScale, 1) : 1;
     for (const Place& place : _places) {
         CGSize fitting = CGSizeMake(place.width * scale, place.height * scale);
-        if (place.height == 0) {
-            const CGSize room = CGSizeMake(fitting.width, CGFLOAT_MAX);
-            fitting.height = [place.view sizeThatFits:room].height;
+        if (place.width == PageWidth) {
+            fitting.width = size.width; // From one edge to the other
         }
-        place.view.bounds = CGRectMake(0, 0, fitting.width, fitting.height);
+        if (place.height == 0) {
+            const CGSize room = CGSizeMake(fitting.width / shrunk, CGFLOAT_MAX);
+            fitting.height = [place.view sizeThatFits:room].height * shrunk;
+        }
+        if ([place.view isKindOfClass:ProfileCard.class]) {
+            const CGFloat bigger = fitting.width / place.view.bounds.size.width;
+            place.view.transform = CGAffineTransformMakeScale(bigger, bigger);
+        } else {
+            place.view.bounds =
+                CGRectMake(0, 0, fitting.width / shrunk, fitting.height / shrunk);
+            if (OnPad()) {
+                place.view.transform = CGAffineTransformMakeScale(shrunk, shrunk);
+            }
+        }
         place.view.center = CGPointMake(size.width / 2 + (place.x - PageWidth / 2) * scale,
                                         size.height * place.anchor / PageHeight +
                                             (place.y - place.anchor) * scale);
@@ -196,7 +220,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 @end
 
@@ -215,7 +239,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
@@ -277,10 +301,11 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 /// A text that can be tapped
 - (UIButton*)smallButton:(NSString*)title tapped:(void (^)(void))tapped {
     UIButton* const button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIFont* const font = LookFont(TextSize(14), LookRegular);
     [button setAttributedTitle:[[NSAttributedString alloc]
                                    initWithString:title
                                        attributes:@{
-                                           NSFontAttributeName : LookFont(14, LookRegular),
+                                           NSFontAttributeName : font,
                                            NSForegroundColorAttributeName : AmberColor(),
                                        }]
                       forState:UIControlStateNormal];
@@ -312,15 +337,15 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     }
     _welcomed = true;
     SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
-    [page add:MakeLabel(@"One Stop Shop!", 42, LookRegular, CreamColor())
+    [page add:MakeText(@"One Stop Shop!", 42, LookRegular, CreamColor())
              x:PageWidth / 2
              y:952
          width:1240
         height:0];
     UILabel* const text =
-        MakeLabel(@"Choose a directory and Honeybee will automatically detect games, updates, DLC "
-                  @"and Mii data for a smooth setup process!",
-                  14, LookRegular, AmberColor());
+        MakeText(@"Choose a directory and Honeybee will automatically detect games, updates, DLC "
+                 @"and Mii data for a smooth setup process!",
+                 14, LookRegular, AmberColor());
     [page add:text x:PageWidth / 2 y:1137 width:1100 height:0];
     ImportView* const bar = [[ImportView alloc] init];
     bar.hidden = YES;
@@ -336,7 +361,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     LookButton* const choose = [[LookButton alloc]
         initWithTitle:@"Select Directory"
                  main:false
-                 size:26
+                 size:TextSize(26)
                tapped:^{
                  ChooseFiles(weak_self, true, ^(NSArray<NSURL*>* urls) {
                    weak_choose.hidden = YES;
@@ -391,7 +416,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
         // They're read before it goes on.
         LookButton* const next = [[LookButton alloc] initWithTitle:@"Continue"
                                                               main:true
-                                                              size:26
+                                                              size:TextSize(26)
                                                             tapped:go_on];
         [_page add:next x:PageWidth / 2 y:1423 width:782 height:186];
         TellProblems(self, result, nil);
@@ -406,12 +431,12 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 - (void)showMiiPrompt {
     PrepareMiis();
     SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:false];
-    [page add:MakeLabel(@"Let’s Make a Mii!", 42, LookRegular, CreamColor())
+    [page add:MakeText(@"Let’s Make a Mii!", 42, LookRegular, CreamColor())
              x:PageWidth / 2
              y:952
          width:1240
         height:0];
-    [page add:MakeLabel(@"Set a Mii for everyone to see!", 14, LookRegular, AmberColor())
+    [page add:MakeText(@"Set a Mii for everyone to see!", 14, LookRegular, AmberColor())
              x:PageWidth / 2
              y:1060
          width:1100
@@ -419,7 +444,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     __weak SetupController* const weak_self = self;
     LookButton* const create = [[LookButton alloc] initWithTitle:@"Create a Mii"
                                                             main:false
-                                                            size:26
+                                                            size:TextSize(26)
                                                           tapped:^{
                                                             [weak_self openMiiMaker];
                                                           }];
@@ -455,18 +480,18 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 
 - (void)showProfile {
     SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:true];
-    [page add:MakeLabel(@"Setup Profile", 30, LookSemiBold, CreamColor())
+    [page add:MakeText(@"Setup Profile", 30, LookSemiBold, CreamColor())
              x:PageWidth / 2
              y:693
          width:1240
         height:0];
-    [page add:MakeLabel(@"Almost done! Tell us more about you!", 14, LookRegular, AmberColor())
+    [page add:MakeText(@"Almost done! Tell us more about you!", 14, LookRegular, AmberColor())
              x:PageWidth / 2
              y:795
          width:1100
         height:0];
     __weak SetupController* const weak_self = self;
-    ProfileCard* const card = [[ProfileCard alloc] initWithWidth:self.view.bounds.size.width];
+    ProfileCard* const card = [[ProfileCard alloc] initForScreen:self.view.bounds.size];
     card.changed = ^{
       [weak_self cardChanged];
     };
@@ -474,7 +499,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     [page add:card x:PageWidth / 2 y:1218 width:1191 height:588];
     _saveCard = [[LookButton alloc] initWithTitle:@"Done!"
                                              main:true
-                                             size:29
+                                             size:TextSize(29)
                                            tapped:^{
                                              [weak_self saveCard];
                                            }];
@@ -504,14 +529,14 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 
 - (void)showOnline {
     SetupPage* const page = [[SetupPage alloc] initWithHoneycomb:true];
-    [page add:MakeLabel(@"One last thing....", 30, LookSemiBold, CreamColor())
+    [page add:MakeText(@"One last thing....", 30, LookSemiBold, CreamColor())
              x:PageWidth / 2
              y:693
          width:1240
         height:0];
-    UILabel* const text = MakeLabel(@"Honeybee needs your OK so we can enable online features for "
-                                    @"you!\n(We’ll never collect your data, promise!)",
-                                    12, LookRegular, AmberColor());
+    UILabel* const text = MakeText(@"Honeybee needs your OK so we can enable online features for "
+                                   @"you!\n(We’ll never collect your data, promise!)",
+                                   12, LookRegular, AmberColor());
     [page add:text x:PageWidth / 2 y:880 width:1160 height:0];
     __weak SetupController* const weak_self = self;
     const auto answer = ^(bool allowed) {
@@ -520,7 +545,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     };
     [page add:[[LookButton alloc] initWithTitle:@"Yes!"
                                            main:true
-                                           size:19
+                                           size:TextSize(19)
                                          tapped:^{
                                            answer(true);
                                          }]
@@ -530,7 +555,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
         height:120];
     [page add:[[LookButton alloc] initWithTitle:@"No thanks"
                                            main:false
-                                           size:19
+                                           size:TextSize(19)
                                          tapped:^{
                                            answer(false);
                                          }]
@@ -544,7 +569,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     LookButton* const more = [[LookButton alloc]
         initWithTitle:@"More Info"
                  main:false
-                 size:19
+                 size:TextSize(19)
                tapped:^{
                  weak_text.text = OnlineFacts;
                  weak_more.hidden = YES;

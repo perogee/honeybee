@@ -113,7 +113,7 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 
 - (void)viewDidLoad {

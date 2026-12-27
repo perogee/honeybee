@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/own_keyboard.h"
 #include "honeybee/session.h"
 
@@ -52,7 +53,15 @@ bool InsideOtherApp() {
     return inside;
 }
 
+/// On an iPad, a window of any shape is fine, and so is a small keyboard that floats.
+static bool IsPadItself() {
+    return OnPad() && !InsideOtherApp();
+}
+
 bool NeedsOwnKeyboard(UIView* view) {
+    if (IsPadItself()) {
+        return false;
+    }
     UIWindow* const window = view.window;
     if (!window) {
         return Learned();
@@ -84,7 +93,7 @@ bool NeedsOwnKeyboard(UIView* view) {
 }
 
 void NoteSystemKeyboard(CGRect frame, UIWindow* window) {
-    if (!window || frame.size.height < 60) {
+    if (IsPadItself() || !window || frame.size.height < 60) {
         return; // Not a keyboard that's shown
     }
     const CGFloat width = window.bounds.size.width;

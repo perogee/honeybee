@@ -315,7 +315,7 @@ void Mark(UIView* view, bool chosen) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
@@ -514,7 +514,7 @@ static void Put(UIView* view, CGRect frame) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     const CGSize size = self.view.bounds.size;
-    const CGFloat scale = std::min(DesignScale(size.width), size.width / 440) / 3;
+    const CGFloat scale = std::min(DesignScale(size), size.width / 440) / 3;
     const auto down = [size](CGFloat y) { return size.height * y / PageHeight; };
     _background.frame = self.view.bounds;
     _figure.frame = self.view.bounds;

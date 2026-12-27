@@ -16,6 +16,7 @@
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/cfg/cfg.h"
 #include "core/hle/service/fs/archive.h"
+#include "honeybee/game_files.h"
 #include "honeybee/mii_list.h"
 #include "honeybee/mii_parts.h"
 #include "honeybee/own_mii.h"
@@ -339,12 +340,18 @@ bool SaveOwnMii(const MiiLook& mii) {
 }
 
 std::string ImportMiiData(const std::string& path) {
-    FileUtil::IOFile file(path, "rb");
-    if (!file.IsOpen()) {
+    constexpr u64 MostSize = 256 * 1024 * 1024; // All of it is read into memory.
+    constexpr const char* NothingInIt = "That file has no Mii data. It's CFL_Res.dat, from the Mii "
+                                        "data title 0004009B00010202 of a 3DS (decrypted).";
+    const auto file = OpenToRead(path);
+    if (!file->IsOpen()) {
         return "The file couldn't be opened.";
     }
-    std::vector<u8> data(static_cast<std::size_t>(file.GetSize()));
-    if (data.empty() || file.ReadBytes(data.data(), data.size()) != data.size()) {
+    if (file->GetSize() > MostSize) {
+        return NothingInIt;
+    }
+    std::vector<u8> data(static_cast<std::size_t>(file->GetSize()));
+    if (data.empty() || file->ReadBytes(data.data(), data.size()) != data.size()) {
         return "The file couldn't be read.";
     }
     const auto is_mii_data = [](const std::vector<u8>& bytes) {
@@ -354,8 +361,7 @@ std::string ImportMiiData(const std::string& path) {
     if (!is_mii_data(data)) {
         const auto found = FindInRomFS(data);
         if (!found || !is_mii_data(*found)) {
-            return "That file has no Mii data. It's CFL_Res.dat, from the Mii data title "
-                   "0004009B00010202 of a 3DS (decrypted).";
+            return NothingInIt;
         }
         data = *found;
     }

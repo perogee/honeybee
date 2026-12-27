@@ -4,6 +4,7 @@
 
 #import "honeybee/ios/app_settings.h"
 #import "honeybee/ios/importer.h"
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/main_screen.h"
 #import "honeybee/ios/mii_maker.h"
 #import "honeybee/ios/mii_view.h"
@@ -22,7 +23,7 @@
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 
 - (void (^)(void))comeBack {

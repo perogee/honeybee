@@ -373,6 +373,9 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 
 /// Whether the app is turned the way the honeycomb needs it.
 - (bool)isTurnedRight {
+    if (OnPad()) {
+        return true; // Its windows can have any shape, and a honeycomb fits in all of them.
+    }
     const CGSize size = self.view.bounds.size;
     return (size.width > size.height) == self.honeycomb.landscape;
 }
@@ -628,7 +631,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 // Honeycombs ------------------------------------------------------------------------------------
 
 - (void)tellAboutSaving {
-    [self tell:@"Maybe the phone is full." title:@"The honeycomb couldn't be saved"];
+    [self tell:@"Maybe there's no space left." title:@"The honeycomb couldn't be saved"];
 }
 
 /// For Continue in the editor of a default honeycomb
@@ -2241,11 +2244,16 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return self.honeycomb.landscape ? UIInterfaceOrientationMaskLandscape
-                                    : UIInterfaceOrientationMaskPortrait;
+    return self.honeycomb.landscape ? UIInterfaceOrientationMaskLandscape : Upright();
 }
 
 - (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+    // It isn't turned if it's held right already.
+    const UIInterfaceOrientation now =
+        self.presentingViewController.view.window.windowScene.interfaceOrientation;
+    if (self.supportedInterfaceOrientations & (1 << now)) {
+        return now;
+    }
     return self.honeycomb.landscape ? UIInterfaceOrientationLandscapeRight
                                     : UIInterfaceOrientationPortrait;
 }

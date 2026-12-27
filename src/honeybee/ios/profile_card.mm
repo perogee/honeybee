@@ -183,8 +183,8 @@ NSString* NameOfRegion(GameRegion region) {
     [self addSubview:label];
 }
 
-- (instancetype)initWithWidth:(CGFloat)screen_width {
-    const CGFloat scale = DesignScale(screen_width) / 3;
+- (instancetype)initForScreen:(CGSize)screen {
+    const CGFloat scale = DesignScale(screen) / 3;
     self = [super initWithFrame:CGRectMake(0, 0, CardWidth * scale, CardHeight * scale)];
     _scale = scale;
     if (Honeybee::HasOwnMii()) {
@@ -293,7 +293,7 @@ NSString* NameOfRegion(GameRegion region) {
     [picker selectRow:std::max(_mii.birthday_month, 1) - 1 inComponent:0 animated:NO];
     [picker selectRow:std::max(_mii.birthday_day, 1) - 1 inComponent:1 animated:NO];
     _birthday.inputView = picker;
-    UIToolbar* const bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, screen_width, 44)];
+    UIToolbar* const bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, screen.width, 44)];
     bar.items = @[
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
                                                       target:nil
@@ -539,6 +539,7 @@ NSString* NameOfRegion(GameRegion region) {
 @implementation ProfilePage {
     void (^_done)(void);
     ProfileCard* _card;
+    CGFloat _cardScale; ///< What it was made for
     LookButton* _save;
 }
 
@@ -550,7 +551,7 @@ NSString* NameOfRegion(GameRegion region) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskPortrait;
+    return Upright();
 }
 
 - (void)viewDidLoad {
@@ -584,10 +585,11 @@ NSString* NameOfRegion(GameRegion region) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     const CGSize size = self.view.bounds.size;
-    const CGFloat scale = DesignScale(size.width);
+    const CGFloat scale = DesignScale(size);
     if (!_card && size.width > 0) {
         __weak ProfilePage* const weak_self = self;
-        _card = [[ProfileCard alloc] initWithWidth:size.width];
+        _card = [[ProfileCard alloc] initForScreen:size];
+        _cardScale = scale;
         _card.changed = ^{
           [weak_self nameChanged];
         };
@@ -602,6 +604,7 @@ NSString* NameOfRegion(GameRegion region) {
         [self.view addSubview:_save];
         [self nameChanged];
     }
+    _card.transform = CGAffineTransformMakeScale(scale / _cardScale, scale / _cardScale);
     _card.center = CGPointMake(size.width / 2, size.height * 0.36);
     _save.bounds = CGRectMake(0, 0, 260 * scale, 62 * scale);
     _save.center = CGPointMake(size.width / 2, CGRectGetMaxY(_card.frame) + 86 * scale);
