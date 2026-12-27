@@ -2,7 +2,7 @@
   "name": "Honeybee",
   "identifier": "io.github.perogee.honeybee.source",
   "sourceURL": "https://raw.githubusercontent.com/perogee/honeybee/gh-pages/source.json",
-  "subtitle": "3DS emulator for iPhones",
+  "subtitle": "3DS emulator for iPhone and iPad",
   "description": "A 3DS emulator meant to run on iOS.",
   "iconURL": "https://raw.githubusercontent.com/perogee/honeybee/gh-pages/icon.png",
   "website": "https://perogee.github.io/honeybee/",
@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.26",
-          "buildVersion": "1.0.26",
-          "date": "2026-12-26T14:27:45Z",
-          "localizedDescription": "Less drawing work, steadier new scenes, Mii data from homebrew\n- Pictures a game draws but never shows are left out whole, also where a scene begins, so heavy scenes need far less drawing\n- Draws reuse the setup, vertices and settings of the ones before them when nothing changed\n- Lights that don't reach a pixel cost next to nothing\n- New scenes draw with fast shaders sooner: those made for one material also work when its lights or fog change\n- The processor stays awake between frames while the device is cool, so sudden heavy moments start at full speed\n- Choosing a program like errfix for Mii Data takes the Mii data in it, and Mii data that homebrew installed is found too",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.26/Honeybee.ipa",
-          "size": 16408788,
+          "version": "1.0.27",
+          "buildVersion": "1.0.27",
+          "date": "2026-12-27T01:44:48Z",
+          "localizedDescription": "iPad support, compressed games\n\n- Honeybee fills the screen on iPads. Menus stay upright, and games turn the way their honeycomb needs it\n- More games fit next to each other on bigger screens\n- Games can be compressed: zcci, zcxi, z3dsx, zcia and z3ds files work like the ones they were made from, and stay small on the device\n- Damaged or cut off files are turned away instead of stopping the import",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.27/Honeybee.ipa",
+          "size": 16434824,
           "minOSVersion": "27.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.26",
-      "versionDate": "2026-12-26T14:27:45Z",
-      "versionDescription": "Less drawing work, steadier new scenes, Mii data from homebrew\n- Pictures a game draws but never shows are left out whole, also where a scene begins, so heavy scenes need far less drawing\n- Draws reuse the setup, vertices and settings of the ones before them when nothing changed\n- Lights that don't reach a pixel cost next to nothing\n- New scenes draw with fast shaders sooner: those made for one material also work when its lights or fog change\n- The processor stays awake between frames while the device is cool, so sudden heavy moments start at full speed\n- Choosing a program like errfix for Mii Data takes the Mii data in it, and Mii data that homebrew installed is found too",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.26/Honeybee.ipa",
-      "size": 16408788
+      "version": "1.0.27",
+      "versionDate": "2026-12-27T01:44:48Z",
+      "versionDescription": "iPad support, compressed games\n\n- Honeybee fills the screen on iPads. Menus stay upright, and games turn the way their honeycomb needs it\n- More games fit next to each other on bigger screens\n- Games can be compressed: zcci, zcxi, z3dsx, zcia and z3ds files work like the ones they were made from, and stay small on the device\n- Damaged or cut off files are turned away instead of stopping the import",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.27/Honeybee.ipa",
+      "size": 16434824
     }
   ],
   "news": []
