@@ -293,7 +293,7 @@ NSString* NameOfRegion(GameRegion region) {
     [picker selectRow:std::max(_mii.birthday_month, 1) - 1 inComponent:0 animated:NO];
     [picker selectRow:std::max(_mii.birthday_day, 1) - 1 inComponent:1 animated:NO];
     _birthday.inputView = picker;
-    UIToolbar* const bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, screen_width, 44)];
+    UIToolbar* const bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, screen.width, 44)];
     bar.items = @[
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
                                                       target:nil

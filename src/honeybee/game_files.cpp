@@ -234,7 +234,8 @@ bool IsGameName(const std::string& name) {
 
 std::optional<GameInfo> ReadGameInfo(const std::string& path) {
     const auto loader = Loader::GetLoader(path);
-    if (!loader) {
+    // Nothing can be read from a compressed file without its end.
+    if (!loader || !OpenToRead(path)->IsGood()) {
         return std::nullopt;
     }
     GameInfo info;
