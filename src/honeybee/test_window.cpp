@@ -71,7 +71,7 @@ Honeybee::Honeycomb Load(const char* path) {
     return *honeycomb;
 }
 
-/// The area that an iPhone 13 Pro has next to its notch.
+/// The area next to the notch of a phone
 Honeybee::Sheet FitToPhone(const Honeybee::Honeycomb& honeycomb) {
     const auto [width, height] = honeycomb.landscape ? std::pair{750, 390} : std::pair{390, 763};
     return {honeycomb, {0, 0, width * Density, height * Density}};
