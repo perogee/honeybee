@@ -84,12 +84,13 @@
             add(own, font, self.fontOf ? self.fontOf(font, size) : nil);
         }
     }
-    RowsSection* const phone = [self addSection:@"Phone" footer:nil];
-    add(phone, "", [UIFont systemFontOfSize:size weight:UIFontWeightSemibold]);
+    RowsSection* const installed = [self addSection:UIDevice.currentDevice.localizedModel
+                                             footer:nil];
+    add(installed, "", [UIFont systemFontOfSize:size weight:UIFontWeightSemibold]);
     NSArray<NSString*>* const families =
         [UIFont.familyNames sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
     for (NSString* family in families) {
-        add(phone, family.UTF8String ?: "", [UIFont fontWithName:family size:size]);
+        add(installed, family.UTF8String ?: "", [UIFont fontWithName:family size:size]);
     }
 }
 

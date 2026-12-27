@@ -28,7 +28,9 @@ struct Place {
     CGFloat anchor; ///< Moves with the screen's height; `y` keeps its distance to it
 };
 
-/// The pages are bigger on an iPad, so their text is too.
+/// The pages are bigger on an iPad, so their text is too. In a window that's smaller than this
+/// scale, what's on them shrinks.
+constexpr CGFloat LeastPadScale = 1.1;
 CGFloat TextSize(CGFloat size) {
     return OnPad() ? size * 1.2 : size;
 }
@@ -98,20 +100,25 @@ bool SetupDone() {
         view.frame = self.bounds;
     }
     const CGFloat scale = std::min(DesignScale(size), size.width / 440) / 3;
+    const CGFloat shrunk = OnPad() ? std::min<CGFloat>(scale * 3 / LeastPadScale, 1) : 1;
     for (const Place& place : _places) {
         CGSize fitting = CGSizeMake(place.width * scale, place.height * scale);
         if (place.width == PageWidth) {
             fitting.width = size.width; // From one edge to the other
         }
         if (place.height == 0) {
-            const CGSize room = CGSizeMake(fitting.width, CGFLOAT_MAX);
-            fitting.height = [place.view sizeThatFits:room].height;
+            const CGSize room = CGSizeMake(fitting.width / shrunk, CGFLOAT_MAX);
+            fitting.height = [place.view sizeThatFits:room].height * shrunk;
         }
         if ([place.view isKindOfClass:ProfileCard.class]) {
             const CGFloat bigger = fitting.width / place.view.bounds.size.width;
             place.view.transform = CGAffineTransformMakeScale(bigger, bigger);
         } else {
-            place.view.bounds = CGRectMake(0, 0, fitting.width, fitting.height);
+            place.view.bounds =
+                CGRectMake(0, 0, fitting.width / shrunk, fitting.height / shrunk);
+            if (OnPad()) {
+                place.view.transform = CGAffineTransformMakeScale(shrunk, shrunk);
+            }
         }
         place.view.center = CGPointMake(size.width / 2 + (place.x - PageWidth / 2) * scale,
                                         size.height * place.anchor / PageHeight +
@@ -294,10 +301,11 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
 /// A text that can be tapped
 - (UIButton*)smallButton:(NSString*)title tapped:(void (^)(void))tapped {
     UIButton* const button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIFont* const font = LookFont(TextSize(14), LookRegular);
     [button setAttributedTitle:[[NSAttributedString alloc]
                                    initWithString:title
                                        attributes:@{
-                                           NSFontAttributeName : LookFont(TextSize(14), LookRegular),
+                                           NSFontAttributeName : font,
                                            NSForegroundColorAttributeName : AmberColor(),
                                        }]
                       forState:UIControlStateNormal];

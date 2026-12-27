@@ -40,6 +40,7 @@ struct GameInfo {
     static constexpr unsigned IconSize = 48;
     std::vector<u8> icon; ///< RGBA, IconSize squared. Empty if there's none.
 };
+
 /// Opens a file to read it. From a compressed one (Z3DS) comes what's in it.
 std::unique_ptr<FileUtil::IOFileBase> OpenToRead(const std::string& path);
 

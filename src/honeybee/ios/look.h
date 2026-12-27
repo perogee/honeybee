@@ -9,8 +9,8 @@
 
 // How Honeybee's menus look: colors, fonts, buttons and the dashed lines that move.
 
-/// The design is drawn for a phone, 440 points wide. What its sizes are multiplied with in this much
-/// room. On something wider than a phone, all of its height fits too.
+/// The design is drawn for a phone, 440 points wide. What its sizes are multiplied with in this
+/// much room, by its width, and in anything wider than a phone by its height too
 CGFloat DesignScale(CGSize size);
 
 bool OnPad();

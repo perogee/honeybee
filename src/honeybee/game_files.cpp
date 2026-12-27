@@ -34,12 +34,16 @@ std::string LowerExtension(const std::string& path) {
     return Common::ToLower(path.substr(dot + 1));
 }
 
+bool IsCompressedType(const std::string& extension) {
+    constexpr std::array Compressed{"zcci", "zcxi", "z3dsx", "zcia", "z3ds"};
+    return std::find(Compressed.begin(), Compressed.end(), extension) != Compressed.end();
+}
+
 /// The type of a game or package by its name, without the dot. For a compressed file it's the type
 /// of what's in it.
 std::string TypeOf(const std::string& path) {
-    constexpr std::array Compressed{"zcci", "zcxi", "z3dsx", "zcia", "z3ds"};
     const std::string extension = LowerExtension(path);
-    if (std::find(Compressed.begin(), Compressed.end(), extension) == Compressed.end()) {
+    if (!IsCompressedType(extension)) {
         return extension;
     }
     FileUtil::IOFile file(path, "rb");
@@ -227,9 +231,10 @@ std::unique_ptr<FileUtil::IOFileBase> OpenToRead(const std::string& path) {
 }
 
 bool IsGameName(const std::string& name) {
-    constexpr std::array Games{"3ds",  "cci",  "cxi",   "3dsx", "app",
-                               "zcci", "zcxi", "z3dsx", "z3ds"};
-    return std::find(Games.begin(), Games.end(), LowerExtension(name)) != Games.end();
+    constexpr std::array Games{"3ds", "cci", "cxi", "3dsx", "app"};
+    const std::string extension = LowerExtension(name);
+    return std::find(Games.begin(), Games.end(), extension) != Games.end() ||
+           (IsCompressedType(extension) && extension != "zcia");
 }
 
 std::optional<GameInfo> ReadGameInfo(const std::string& path) {

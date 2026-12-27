@@ -2,6 +2,8 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <limits>
 #include <cryptopp/aes.h>
 #include <cryptopp/modes.h>
 #include <cryptopp/sha.h>
@@ -15,6 +17,7 @@
 #include "common/file_util.h"
 #include "common/logging/log.h"
 #include "common/scm_rev.h"
+#include "common/swap.h"
 
 namespace FileUtil {
 
@@ -735,6 +738,7 @@ struct Z3DSReadIOFile::Z3DSReadIOFileImpl {
         m_good = file->ReadAtBytes(&header, sizeof(header), 0) == sizeof(header);
         m_good &= header.magic == Z3DSFileHeader::EXPECTED_MAGIC &&
                   header.version == Z3DSFileHeader::EXPECTED_VERSION;
+        m_good &= SizesFit();
 
         if (!m_good) {
             return;
@@ -762,10 +766,37 @@ struct Z3DSReadIOFile::Z3DSReadIOFileImpl {
             LOG_ERROR(Common_Filesystem, "ZSTD_seekable_initCStream() error : {}",
                       ZSTD_getErrorName(init_result));
             m_good = false;
+            return;
+        }
+        if (const unsigned frames = ZSTD_seekable_getNumFrames(seekable); frames > 0) {
+            data_size = ZSTD_seekable_getFrameDecompressedOffset(seekable, frames - 1) +
+                        ZSTD_seekable_getFrameDecompressedSize(seekable, frames - 1);
         }
     }
 
+    /// Whether the file is big enough for the sizes in it. A damaged file can claim any size, and
+    /// memory is allocated by them.
+    bool SizesFit() {
+        // The last bytes of the seek table: how many frames there are, a byte and its magic number
+        constexpr u64 SeekTableEnd = 9;
+        constexpr u64 LeastFrameEntry = 8;
+        constexpr u32 MostMetadata = 16 * 1024 * 1024;
+        file_size = curr_file->GetSize();
+        if (header.metadata_size > MostMetadata ||
+            u64{header.header_size} + header.metadata_size + SeekTableEnd > file_size) {
+            return false;
+        }
+        u32_le frames{};
+        return curr_file->ReadAtBytes(&frames, sizeof(frames), file_size - SeekTableEnd) ==
+                   sizeof(frames) &&
+               u64{frames} * LeastFrameEntry <= file_size;
+    }
+
     int OnZSTDRead(void* buffer, size_t n) {
+        if (n > read_budget) {
+            return -1;
+        }
+        read_budget -= n;
         const size_t read = curr_file->ReadBytes(reinterpret_cast<uint8_t*>(buffer), n);
         if (read != n) {
             return -1;
@@ -781,33 +812,43 @@ struct Z3DSReadIOFile::Z3DSReadIOFileImpl {
         return res ? 0 : -1;
     }
 
-    size_t Read(void* data, std::size_t length) {
-        if (!m_good)
+    /// Reads what there is from `pos` on. Like in any other file, that's nothing past the end.
+    size_t Decompress(void* data, std::size_t length, u64 pos) {
+        if (!m_good || pos >= data_size || length == 0) {
             return 0;
-        size_t result = ZSTD_seekable_decompress(seekable, data, length, uncompressed_pos);
+        }
+        length = static_cast<std::size_t>(std::min<u64>(length, data_size - pos));
+        // With a seek table that doesn't match the frames, the library can go over the same frame
+        // forever. So it only gets to read somewhat more than the frames it needs.
+        constexpr u64 Extra = 1024 * 1024;
+        const unsigned first = ZSTD_seekable_offsetToFrameIndex(seekable, pos);
+        const unsigned last = ZSTD_seekable_offsetToFrameIndex(seekable, pos + length - 1);
+        const u64 needed = ZSTD_seekable_getFrameCompressedOffset(seekable, last) +
+                           ZSTD_seekable_getFrameCompressedSize(seekable, last) -
+                           ZSTD_seekable_getFrameCompressedOffset(seekable, first);
+        read_budget = std::min(needed, file_size) * 2 + Extra;
+
+        const size_t result = ZSTD_seekable_decompress(seekable, data, length, pos);
         if (ZSTD_isError(result)) {
             LOG_ERROR(Common_Filesystem, "ZSTD_seekable_decompress() error : {}",
                       ZSTD_getErrorName(result));
             return 0;
         }
+        return result;
+    }
+
+    size_t Read(void* data, std::size_t length) {
+        std::scoped_lock lock(read_mutex);
+        const size_t result = Decompress(data, length, uncompressed_pos);
         uncompressed_pos += result;
         return result;
     }
 
     size_t ReadAt(void* data, std::size_t length, size_t pos) {
-        if (!m_good)
-            return 0;
         // ReadAt should be thread safe, but seekable compression is not,
         // so we are forced to use a lock.
         std::scoped_lock lock(read_mutex);
-
-        size_t result = ZSTD_seekable_decompress(seekable, data, length, pos);
-        if (ZSTD_isError(result)) {
-            LOG_ERROR(Common_Filesystem, "ZSTD_seekable_decompress() error : {}",
-                      ZSTD_getErrorName(result));
-            return 0;
-        }
-        return result;
+        return Decompress(data, length, pos);
     }
 
     bool Seek(s64 off, int origin) {
@@ -834,9 +875,14 @@ struct Z3DSReadIOFile::Z3DSReadIOFileImpl {
 
     void Close() {
         ZSTD_seekable_free(seekable);
+        seekable = nullptr;
+        m_good = false;
     }
 
     Z3DSFileHeader header{};
+    u64 file_size = 0;
+    u64 data_size = 0; ///< By the seek table
+    u64 read_budget = std::numeric_limits<u64>::max(); ///< In bytes of the compressed file
     ZSTD_seekable* seekable = nullptr;
     bool m_good = true;
     IOFileBase* curr_file = nullptr;

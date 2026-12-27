@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/own_keyboard.h"
 #include "honeybee/session.h"
 
@@ -52,10 +53,9 @@ bool InsideOtherApp() {
     return inside;
 }
 
-/// There, a window of any shape is fine, and so is a small keyboard that floats.
-bool IsPadItself() {
-    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
-           !InsideOtherApp();
+/// On an iPad, a window of any shape is fine, and so is a small keyboard that floats.
+static bool IsPadItself() {
+    return OnPad() && !InsideOtherApp();
 }
 
 bool NeedsOwnKeyboard(UIView* view) {

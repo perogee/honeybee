@@ -149,8 +149,9 @@ std::unique_ptr<FileUtil::IOFileBase> NCCHContainer::AutoOpenNCCHNCSD(
             }
         }
 
-        // 2nd: Z3DS file
-        if (FileUtil::Z3DSReadIOFile::IsZ3DSIOFile(file.get())) {
+        // 2nd: Z3DS file, which can't have another one in it
+        if (!file->GetType().HasCompressedType() &&
+            FileUtil::Z3DSReadIOFile::IsZ3DSIOFile(file.get())) {
             file = std::make_unique<FileUtil::Z3DSReadIOFile>(std::move(file));
             if (has_ncch_magic(file.get())) {
                 return file;

@@ -631,7 +631,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 // Honeycombs ------------------------------------------------------------------------------------
 
 - (void)tellAboutSaving {
-    [self tell:@"Maybe the phone is full." title:@"The honeycomb couldn't be saved"];
+    [self tell:@"Maybe there's no space left." title:@"The honeycomb couldn't be saved"];
 }
 
 /// For Continue in the editor of a default honeycomb
@@ -2244,11 +2244,16 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return self.honeycomb.landscape ? UIInterfaceOrientationMaskLandscape
-                                    : Upright();
+    return self.honeycomb.landscape ? UIInterfaceOrientationMaskLandscape : Upright();
 }
 
 - (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+    // It isn't turned if it's held right already.
+    const UIInterfaceOrientation now =
+        self.presentingViewController.view.window.windowScene.interfaceOrientation;
+    if (self.supportedInterfaceOrientations & (1 << now)) {
+        return now;
+    }
     return self.honeycomb.landscape ? UIInterfaceOrientationLandscapeRight
                                     : UIInterfaceOrientationPortrait;
 }

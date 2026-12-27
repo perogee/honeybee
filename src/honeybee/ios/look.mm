@@ -90,7 +90,7 @@ void RunDashes(CAShapeLayer* layer, CGFloat distance, bool backwards, NSTimeInte
 CGFloat DesignScale(CGSize size) {
     constexpr CGFloat Width = 440, Height = 956;
     const CGFloat across = size.width / Width;
-    const bool phone = size.width < size.height / 2;
+    const bool phone = size.width < size.height * 0.6;
     return std::clamp<CGFloat>(phone ? across : std::min(across, size.height / Height), 0.8, 1.6);
 }
 
