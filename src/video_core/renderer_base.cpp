@@ -34,6 +34,16 @@ u32 RendererBase::GetResolutionScaleFactor() {
         return 1;
     }
 
+    // For tests: HONEYBEE_RESOLUTION=16 renders at 16 times the 3DS's own resolution, also above
+    // the settings' maximum.
+    static const u32 for_tests = [] {
+        const char* const wanted = std::getenv("HONEYBEE_RESOLUTION");
+        return wanted ? static_cast<u32>(std::strtoul(wanted, nullptr, 10)) : 0;
+    }();
+    if (for_tests != 0) {
+        return for_tests;
+    }
+
     const u32 scale_factor = Settings::values.resolution_factor.GetValue();
     return scale_factor != 0 ? scale_factor
                              : render_window.GetFramebufferLayout().GetScalingRatio();
