@@ -699,7 +699,7 @@ std::string Run(const Options& options, Listener& listener) {
     }
     if (const auto status = system.Load(*g_window, options.path);
         status != Core::System::ResultStatus::Success) {
-        return Describe(status);
+        return FileUtil::Exists(options.path) ? Describe(status) : "The game's file is missing.";
     }
     if (movie && *movie) {
         system.Movie().StartPlayback(movie);
