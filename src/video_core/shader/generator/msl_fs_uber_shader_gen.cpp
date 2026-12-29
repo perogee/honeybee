@@ -760,7 +760,8 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 
     // As the specialized shaders: the quaternions of the triangle's corners, corrected from the
     // pixel's place in it.
-    vec4 normalized_normquat = normalize(CorrectQuaternion(normquat, c.m_bary));
+    vec4 normalized_normquat = normalize(
+        LightingQuaternion(normquat, c.m_first_quat, c.m_bary, (u_tex2.y & 512) != 0));
     l.normal = vec3(quaternion_rotate(normalized_normquat, surface_normal));
 #ifndef LIGHT_NO_BUMP
     l.tangent = vec3(quaternion_rotate(normalized_normquat, surface_tangent));
@@ -1140,6 +1141,7 @@ struct FragIn {
     float2 i_texcoord2 [[user(tc2)]];
     float i_texcoord0_w [[user(tc0w)]];
     float4 i_normquat [[user(nq)]];
+    half4 i_first_quat [[user(nqf), flat]];
     float3 i_view [[user(vw)]];
 };
 
@@ -1206,6 +1208,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     c.m_texcoord2 = in.i_texcoord2;
     c.m_texcoord0_w = in.i_texcoord0_w;
     c.m_normquat = in.i_normquat;
+    c.m_first_quat = float4(in.i_first_quat);
     c.m_view = in.i_view;
 #ifndef UNLIT
     c.m_bary = bary;

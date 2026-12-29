@@ -122,6 +122,7 @@ struct Ctx {
     float2 m_texcoord2;
     float m_texcoord0_w;
     float4 m_normquat;
+    float4 m_first_quat; // Of the triangle's first corner
     float3 m_view;
     float3 m_bary;
 };
@@ -244,6 +245,30 @@ vec4 CorrectQuaternion(vec4 quat, vec3 bary) {
         corrected -= 2.0 * bary.z * quat_2;
     }
     return corrected;
+}
+
+// Whether a corner's quaternion points away from the first corner's. Only its sign matters, so one
+// number per corner does, without dividing.
+bool HasTurnedCorner(vec4 quat, vec4 first, vec3 bary) {
+    float s = dot(quat, first);
+    float s_dx = dfdx(s);
+    float s_dy = dfdy(s);
+    vec2 bary_dx = dfdx(bary.xy);
+    vec2 bary_dy = dfdy(bary.xy);
+    float det = bary_dx.x * bary_dy.y - bary_dx.y * bary_dy.x;
+    float edge_0 = s_dx * bary_dy.y - s_dy * bary_dx.y;
+    float edge_1 = s_dy * bary_dx.x - s_dx * bary_dy.x;
+    float s_2 = s * det - bary.x * edge_0 - bary.y * edge_1;
+    vec3 corners = vec3(s_2 + edge_0, s_2 + edge_1, s_2) * sign(det);
+    return min(corners.x, min(corners.y, corners.z)) < 0.0;
+}
+
+// Few triangles have one, so the others skip working out all corners.
+vec4 LightingQuaternion(vec4 quat, vec4 first, vec3 bary, bool always_correct) {
+    if (always_correct || HasTurnedCorner(quat, first, bary)) {
+        return CorrectQuaternion(quat, bary);
+    }
+    return quat;
 }
 )";
 

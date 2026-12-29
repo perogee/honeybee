@@ -65,6 +65,7 @@ struct VertOut {
     float2 texcoord2 [[user(tc2)]];
     float texcoord0_w [[user(tc0w)]];
     float4 normquat [[user(nq)]];
+    half4 first_quat [[user(nqf), flat]]; // Taken from the triangle's first corner
     float3 view [[user(vw)]];
     float clip_distance [[clip_distance]] [3];
 };
@@ -426,6 +427,7 @@ std::string VertexOutputs(
     out +=
         fmt::format("    out.normquat = float4({});\n",
                     vector({S::QUATERNION_X, S::QUATERNION_Y, S::QUATERNION_Z, S::QUATERNION_W}));
+    out += "    out.first_quat = half4(out.normquat);\n";
     out += fmt::format("    out.primary_color = min(abs(float4({})), float4(1.0));\n",
                        vector({S::COLOR_R, S::COLOR_G, S::COLOR_B, S::COLOR_A}));
     out +=

@@ -234,6 +234,7 @@ private:
     bool use_one_size = true;
     bool use_in_place = true;
     bool use_leave_out = true;
+    bool use_corner_check = true;
     double frame_uber_pixels = 0.0;       ///< Of this frame, with what was left out
     u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
     u32 light_frames = 0;                 ///< In a row, with little for the ubershaders

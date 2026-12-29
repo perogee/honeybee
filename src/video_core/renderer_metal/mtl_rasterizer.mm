@@ -117,6 +117,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     use_one_size = !is_off("HONEYBEE_ONE_SIZE");
     use_in_place = !is_off("HONEYBEE_IN_PLACE");
     use_leave_out = !is_off("HONEYBEE_LEAVE_OUT");
+    use_corner_check = !is_off("HONEYBEE_CORNER_CHECK");
 }
 
 RasterizerMetal::~RasterizerMetal() {
@@ -831,6 +832,8 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (use_leave_out) {
         fs_config.lighting.LeaveOutUnused(regs.lighting);
     }
+    fs_config.texture.always_corrects_corners.Assign(!use_corner_check &&
+                                                     regs.lighting.disable == 0);
     if (use_one_size) {
         fs_config.texture.FindOneSizeUnits(regs.texturing);
     }

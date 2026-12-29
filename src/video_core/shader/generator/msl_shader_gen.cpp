@@ -130,6 +130,7 @@ struct FragIn {
     float2 i_texcoord2 [[user(tc2)]];
     float i_texcoord0_w [[user(tc0w)]];
     float4 i_normquat [[user(nq)]];
+    half4 i_first_quat [[user(nqf), flat]];
     float3 i_view [[user(vw)]];
 };
 )";
@@ -192,6 +193,7 @@ c.m_texcoord1 = in.i_texcoord1;
 c.m_texcoord2 = in.i_texcoord2;
 c.m_texcoord0_w = in.i_texcoord0_w;
 c.m_normquat = in.i_normquat;
+c.m_first_quat = float4(in.i_first_quat);
 c.m_view = in.i_view;
 )";
         out += uses_bary ? "c.m_bary = bary;\n" : "c.m_bary = float3(0.0);\n";
@@ -591,7 +593,9 @@ vec4 secondary_fragment_color = vec4(0.0);
 
         // The quaternions of a triangle's corners, corrected from the pixel's place in it (Metal
         // gives that place, but not the corners' values).
-        out += "vec4 normalized_normquat = normalize(CorrectQuaternion(normquat, c.m_bary));\n";
+        out += fmt::format("vec4 normalized_normquat = normalize(LightingQuaternion(normquat, "
+                           "c.m_first_quat, c.m_bary, {}));\n",
+                           config.texture.always_corrects_corners != 0);
         out += "vec3 normal = quaternion_rotate(normalized_normquat, surface_normal);\n"
                "vec3 tangent = quaternion_rotate(normalized_normquat, surface_tangent);\n";
 
@@ -1472,6 +1476,7 @@ struct VertOut {{
     float2 texcoord2 [[user(tc2)]];
     float texcoord0_w [[user(tc0w)]];
     float4 normquat [[user(nq)]];
+    half4 first_quat [[user(nqf), flat]];
     float3 view [[user(vw)]];
     float clip_distance [[clip_distance]] [3];
 }};
@@ -1484,6 +1489,7 @@ vertex VertOut vs_main(VertIn v [[stage_in]], constant VSData& vs [[buffer({})]]
     out.texcoord2 = v.texcoord2;
     out.texcoord0_w = v.texcoord0_w;
     out.normquat = v.normquat;
+    out.first_quat = half4(v.normquat);
     out.view = v.view;
     float4 vtx_pos = v.position;
     float ndc_z = vtx_pos.z / vtx_pos.w;

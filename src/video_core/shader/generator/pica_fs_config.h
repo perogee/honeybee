@@ -174,6 +174,7 @@ struct TextureConfig {
         BitField<16, 1, u32> shadow_texture_orthographic;
         /// Units whose texture has one size and one filter for it, a bit each (Metal only)
         BitField<17, 3, u32> one_size_units;
+        BitField<20, 1, u32> always_corrects_corners; ///< To compare with (Metal only)
     };
     std::array<TextureBorder, 3> texture_border_color{};
     std::array<TevStageConfigRaw, 6> tev_stages{};
