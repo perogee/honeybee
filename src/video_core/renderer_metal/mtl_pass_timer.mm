@@ -162,8 +162,13 @@ u32 PassTimer::Take(std::string kind) {
 }
 
 void PassTimer::Time(MTLRenderPassDescriptor* pass, const Where& where) {
-    const u32 first = Take(fmt::format("{}, color {}, depth {}", Name(where),
-                                       Name(pass.colorAttachments[0]), Name(pass.depthAttachment)));
+    const std::string area =
+        pass.renderTargetWidth != 0
+            ? fmt::format(", area {}x{}", pass.renderTargetWidth, pass.renderTargetHeight)
+            : "";
+    const u32 first =
+        Take(fmt::format("{}, color {}, depth {}{}", Name(where), Name(pass.colorAttachments[0]),
+                         Name(pass.depthAttachment), area));
     if (first == ~0u) {
         return;
     }
