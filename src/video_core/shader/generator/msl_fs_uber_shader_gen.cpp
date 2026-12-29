@@ -921,8 +921,8 @@ void RunShortStage(thread const Ctx& c, thread St& s, uint how, int index) {
     float alpha_output = byteround(clamp(a, 0.0, 1.0));
     float color_mul = float(Multiplier(extract_bits(how, 0, 2)));
     float alpha_mul = float(Multiplier(extract_bits(how, 16, 2)));
-    s.combiner_output = vec4(clamp(color_output * color_mul, vec3(0.0), vec3(1.0)),
-                             clamp(alpha_output * alpha_mul, 0.0, 1.0));
+    s.combiner_output = vec4(min(color_output * color_mul, vec3(1.0)),
+                             min(alpha_output * alpha_mul, 1.0));
 }
 #endif
 
@@ -989,8 +989,22 @@ void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
                 0.0, 1.0));
         }
 
-        s.combiner_output = vec4(clamp(color_output * float(color_mul), vec3(0.0), vec3(1.0)),
-                                 clamp(alpha_output * float(alpha_mul), 0.0, 1.0));
+#ifdef USE_CONSTANTS
+        if (color_mul == 1u) {
+            s.combiner_output.rgb = color_output;
+        } else
+#endif
+        {
+            s.combiner_output.rgb = min(color_output * float(color_mul), vec3(1.0));
+        }
+#ifdef USE_CONSTANTS
+        if (alpha_mul == 1u) {
+            s.combiner_output.a = alpha_output;
+        } else
+#endif
+        {
+            s.combiner_output.a = min(alpha_output * float(alpha_mul), 1.0);
+        }
     }
 }
 
@@ -1304,7 +1318,9 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         float fog_f = fog_index - fog_i;
         vec2 fog_lut_entry = texelFetch(texture_buffer_lut_lf, int(fog_i) + fog_lut_offset).rg;
         float fog_factor = clamp(fog_lut_entry.r + fog_lut_entry.g * fog_f, 0.0, 1.0);
-        s.combiner_output.rgb = mix(fog_color.rgb, s.combiner_output.rgb, fog_factor);
+        // The stages' colors are whole steps of 8 bits already.
+        s.combiner_output.rgb =
+            byteround(mix(fog_color.rgb, s.combiner_output.rgb, fog_factor));
     }
 #ifndef LEAN
     else if (fog_mode == FOG_GAS) {
@@ -1332,7 +1348,6 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #elif defined(DEPTH_OUTPUT)
     frag_out.depth = depth; // A lean one for the W-buffer
 #endif
-    s.combiner_output = byteround(s.combiner_output);
     vec4 color = s.combiner_output;
 
 #ifdef SELF_BLEND

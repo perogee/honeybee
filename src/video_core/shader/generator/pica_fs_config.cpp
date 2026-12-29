@@ -97,6 +97,39 @@ void TextureConfig::ApplyProfile(const Profile& profile) {
     }
 }
 
+void LightConfig::LeaveOutUnused(const Pica::LightingRegs& regs) {
+    if (!enable) {
+        return;
+    }
+    bool uses_specular_0 = false;
+    bool uses_specular_1 = false;
+    for (u32 i = 0; i < src_num; ++i) {
+        const auto& light = regs.light[lights[i].num];
+        const auto has_color = [](const auto& color) {
+            return color.r != 0 || color.g != 0 || color.b != 0;
+        };
+        uses_specular_0 |= has_color(light.specular_0);
+        uses_specular_1 |= has_color(light.specular_1);
+    }
+    for (u32 i = 0; i < src_num; ++i) {
+        if (!uses_specular_0) {
+            lights[i].geometric_factor_0.Assign(0);
+        }
+        if (!uses_specular_1) {
+            lights[i].geometric_factor_1.Assign(0);
+        }
+    }
+    if (!uses_specular_0) {
+        lut_d0 = {};
+    }
+    if (!uses_specular_1) {
+        lut_d1 = lut_rr = lut_rg = lut_rb = {};
+    }
+    if (!uses_specular_0 && !uses_specular_1) {
+        clamp_highlights.Assign(0);
+    }
+}
+
 LightConfig::LightConfig(const Pica::LightingRegs& regs) {
     if (regs.disable) {
         return;

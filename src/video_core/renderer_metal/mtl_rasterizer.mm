@@ -780,6 +780,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
 
     Pica::Shader::FSConfig fs_config{regs};
+    fs_config.lighting.LeaveOutUnused(regs.lighting);
     // Without a depth test or write, nothing uses the depth the shader works out.
     const bool uses_depth =
         ds.depth_test &&

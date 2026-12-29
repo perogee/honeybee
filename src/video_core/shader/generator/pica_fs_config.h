@@ -282,6 +282,9 @@ static_assert(std::has_unique_object_representations_v<LutConfig>);
 struct LightConfig {
     explicit LightConfig(const Pica::LightingRegs& regs);
 
+    /// Leaves out tables that only change highlights without a color.
+    void LeaveOutUnused(const Pica::LightingRegs& regs);
+
     union {
         u32 raw{};
         BitField<0, 1, u32> enable;

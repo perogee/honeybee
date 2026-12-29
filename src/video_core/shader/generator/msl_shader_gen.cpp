@@ -262,7 +262,9 @@ vec4 secondary_fragment_color = vec4(0.0);
         if (writes_depth) {
             out += "frag_depth = depth;\n";
         }
-        out += "combiner_output = byteround(combiner_output);\n";
+        if (config.texture.fog_mode == TexturingRegs::FogMode::Fog) {
+            out += "combiner_output = byteround(combiner_output);\n"; // A stage's is already.
+        }
         WriteBlending();
         out += "color = combiner_output;\n";
         WriteLogicOp();
@@ -527,11 +529,15 @@ vec4 secondary_fragment_color = vec4(0.0);
                 out += ");\n";
             }
 
-            out +=
-                fmt::format("combiner_output = vec4("
-                            "clamp(color_output_{} * {}.0, vec3(0.0), vec3(1.0)), "
-                            "clamp(alpha_output_{} * {}.0, 0.0, 1.0));\n",
-                            index, stage.GetColorMultiplier(), index, stage.GetAlphaMultiplier());
+            const auto scaled = [index](std::string_view name, std::string_view one,
+                                        u32 multiplier) {
+                return multiplier == 1 ? fmt::format("{}_output_{}", name, index)
+                                       : fmt::format("min({}_output_{} * {}.0, {})", name, index,
+                                                     multiplier, one);
+            };
+            out += fmt::format("combiner_output = vec4({}, {});\n",
+                               scaled("color", "vec3(1.0)", stage.GetColorMultiplier()),
+                               scaled("alpha", "1.0", stage.GetAlphaMultiplier()));
         }
 
         out += "combiner_buffer = next_combiner_buffer;\n";
