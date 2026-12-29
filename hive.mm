@@ -27,14 +27,21 @@ vertex V vs(uint id [[vertex_id]], uint layer [[instance_id]]) {
     v.uv = corner + shift;
     return v;
 }
+#if defined(FLOOR)
+#define RND(x) floor((x) + 0.5)
+#elif defined(RINT)
+#define RND(x) rint(x)
+#else
+#define RND(x) round(x)
+#endif
 #define ARGS V in [[stage_in]], constant K& c [[buffer(0)]], sampler s [[sampler(0)]]
 )";
 
 // The math of today's shaders, as they were before (EXTRA) and now
 static const char* Now = R"(
-float3 br(float3 x) { return round(x * 255.0) * (1.0 / 255.0); }
-float br(float x) { return round(x * 255.0) * (1.0 / 255.0); }
-float4 br(float4 x) { return round(x * 255.0) * (1.0 / 255.0); }
+float3 br(float3 x) { return RND(x * 255.0) * (1.0 / 255.0); }
+float br(float x) { return RND(x * 255.0) * (1.0 / 255.0); }
+float4 br(float4 x) { return RND(x * 255.0) * (1.0 / 255.0); }
 float4 fin(float3 rgb, float a) {
     float3 x = br(clamp(rgb, float3(0.0), float3(1.0)));
     float y = br(clamp(a, 0.0, 1.0));
@@ -65,22 +72,22 @@ fragment float4 fs(ARGS, texture2d<float> tex [[texture(0)]]) {
 
 // Colors from 0 to 255 in 32-bit decimals. ROUND: textures are rounded to whole steps as well.
 static const char* Whole = R"(
-#define DIV(x) round((x) * (1.0 / 255.0))
+#define DIV(x) RND((x) * (1.0 / 255.0))
 fragment float4 fs(ARGS, texture2d<float> tex [[texture(0)]]) {
     float4 t = tex.sample(s, in.uv) * 255.0;
 #ifdef ROUND
-    t = round(t);
+    t = RND(t);
 #endif
-    const float4 p = round(in.color * 255.0);
+    const float4 p = RND(in.color * 255.0);
     float4 o = DIV(t * p);
 #if STAGES > 1
-    o = float4(round(mix(c.k[1].rgb, o.rgb, t.aaa * (1.0 / 255.0))), DIV(o.a * c.k[1].a));
-    o.rgb = round(min(fma(o.rgb, c.k[2].rgb * (1.0 / 255.0), c.k[3].rgb), float3(255.0)));
+    o = float4(RND(mix(c.k[1].rgb, o.rgb, t.aaa * (1.0 / 255.0))), DIV(o.a * c.k[1].a));
+    o.rgb = RND(min(fma(o.rgb, c.k[2].rgb * (1.0 / 255.0), c.k[3].rgb), float3(255.0)));
 #endif
 #if STAGES > 3
     o.rgb = min(o.rgb + p.rgb, float3(255.0));
     o = DIV(o * c.k[4]);
-    o.rgb = round(mix(c.k[5].rgb, o.rgb, p.aaa * (1.0 / 255.0)));
+    o.rgb = RND(mix(c.k[5].rgb, o.rgb, p.aaa * (1.0 / 255.0)));
 #endif
     return o * (1.0 / 255.0);
 }
@@ -147,10 +154,11 @@ int main() {
             {"texture only", "", Least, 0},
             {"before", "#define EXTRA\n", Now, 0},
             {"now", "", Now, 0},
-            {"whole numbers in 32-bit", "", Whole, 1},
-            {"same, textures rounded", "#define ROUND\n", Whole, 1},
-            {"16-bit whole numbers", "", Small, 2},
-            {"16-bit decimals", "", Half, 0},
+            {"now, floor", "#define FLOOR\n", Now, 0},
+            {"now, rint", "#define RINT\n", Now, 0},
+            {"whole numbers", "", Whole, 1},
+            {"whole numbers, floor", "#define FLOOR\n", Whole, 1},
+            {"whole numbers, rint", "#define RINT\n", Whole, 1},
         };
         MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:Width height:Height mipmapped:NO];
         d.usage = MTLTextureUsageRenderTarget; d.storageMode = MTLStorageModePrivate;
