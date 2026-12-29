@@ -52,7 +52,7 @@ constexpr std::string_view UberBody = R"(
 
 /// What GLSL keeps in globals.
 struct St {
-    vec4 rounded_primary_color;
+    vec4 primary_steps;
     vec4 primary_fragment_color;
     vec4 secondary_fragment_color;
     vec4 combiner_buffer;
@@ -802,12 +802,12 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 #endif
 
 // ---------------------------------------------------------------------------------------------
-// Texture combiners
+// Texture combiners, in steps from 0 to 255 (Hive)
 // ---------------------------------------------------------------------------------------------
 
 vec4 GetSource(thread const Ctx& c, thread const St& s, uint source, int stage) {
     switch (source) {
-    case 0u: return s.rounded_primary_color;
+    case 0u: return s.primary_steps;
     case 1u: return s.primary_fragment_color;
     case 2u: return s.secondary_fragment_color;
     case 3u: return s.texel0;
@@ -815,7 +815,7 @@ vec4 GetSource(thread const Ctx& c, thread const St& s, uint source, int stage) 
     case 5u: return s.texel2;
     case 6u: return s.texel3;
     case 13u: return s.combiner_buffer;
-    case 14u: return const_color[stage];
+    case 14u: return whole_steps(const_color[stage]);
     case 15u: return s.combiner_output;
     default: return vec4(0.0);
     }
@@ -824,15 +824,15 @@ vec4 GetSource(thread const Ctx& c, thread const St& s, uint source, int stage) 
 vec3 ColorModifier(uint modifier, vec4 v) {
     switch (modifier) {
     case 0u: return v.rgb;
-    case 1u: return vec3(1.0) - v.rgb;
+    case 1u: return vec3(255.0) - v.rgb;
     case 2u: return v.aaa;
-    case 3u: return vec3(1.0) - v.aaa;
+    case 3u: return vec3(255.0) - v.aaa;
     case 4u: return v.rrr;
-    case 5u: return vec3(1.0) - v.rrr;
+    case 5u: return vec3(255.0) - v.rrr;
     case 8u: return v.ggg;
-    case 9u: return vec3(1.0) - v.ggg;
+    case 9u: return vec3(255.0) - v.ggg;
     case 12u: return v.bbb;
-    case 13u: return vec3(1.0) - v.bbb;
+    case 13u: return vec3(255.0) - v.bbb;
     default: return vec3(0.0);
     }
 }
@@ -840,13 +840,13 @@ vec3 ColorModifier(uint modifier, vec4 v) {
 float AlphaModifier(uint modifier, vec4 v) {
     switch (modifier) {
     case 0u: return v.a;
-    case 1u: return 1.0 - v.a;
+    case 1u: return 255.0 - v.a;
     case 2u: return v.r;
-    case 3u: return 1.0 - v.r;
+    case 3u: return 255.0 - v.r;
     case 4u: return v.g;
-    case 5u: return 1.0 - v.g;
+    case 5u: return 255.0 - v.g;
     case 6u: return v.b;
-    case 7u: return 1.0 - v.b;
+    case 7u: return 255.0 - v.b;
     default: return 0.0;
     }
 }
@@ -854,18 +854,19 @@ float AlphaModifier(uint modifier, vec4 v) {
 vec3 ColorCombine(uint op, vec3 r1, vec3 r2, vec3 r3) {
     switch (op) {
     case 0u: return r1;
-    case 1u: return r1 * r2;
+    case 1u: return r1 * r2 * (1.0 / 255.0);
     case 2u: return r1 + r2;
 #ifndef SIMPLE_COMBINERS // (Only replace, modulate and add there)
-    case 3u: return r1 + r2 - vec3(0.5);
-    case 4u: return mix(r2, r1, r3);
+    case 3u: return r1 + r2 - vec3(127.5);
+    case 4u: return mix(r2, r1, r3 * (1.0 / 255.0));
     case 5u: return r1 - r2;
 #ifndef NO_DOT3
     case 6u:
-    case 7u: return vec3(dot(r1 - vec3(0.5), r2 - vec3(0.5)) * 4.0);
+    case 7u: return vec3(dot(r1 * (1.0 / 255.0) - vec3(0.5), r2 * (1.0 / 255.0) - vec3(0.5)) *
+                         4.0 * 255.0);
 #endif
-    case 8u: return fma(r1, r2, r3);
-    case 9u: return min(r1 + r2, vec3(1.0)) * r3;
+    case 8u: return fma(r1, r2 * (1.0 / 255.0), r3);
+    case 9u: return min(r1 + r2, vec3(255.0)) * (r3 * (1.0 / 255.0));
 #endif
     default: return vec3(0.0);
     }
@@ -874,14 +875,14 @@ vec3 ColorCombine(uint op, vec3 r1, vec3 r2, vec3 r3) {
 float AlphaCombine(uint op, float r1, float r2, float r3) {
     switch (op) {
     case 0u: return r1;
-    case 1u: return r1 * r2;
+    case 1u: return r1 * r2 * (1.0 / 255.0);
     case 2u: return r1 + r2;
 #ifndef SIMPLE_COMBINERS
-    case 3u: return r1 + r2 - 0.5;
-    case 4u: return mix(r2, r1, r3);
+    case 3u: return r1 + r2 - 127.5;
+    case 4u: return mix(r2, r1, r3 * (1.0 / 255.0));
     case 5u: return r1 - r2;
-    case 8u: return fma(r1, r2, r3);
-    case 9u: return min(r1 + r2, 1.0) * r3;
+    case 8u: return fma(r1, r2 * (1.0 / 255.0), r3);
+    case 9u: return min(r1 + r2, 255.0) * (r3 * (1.0 / 255.0));
 #endif
     default: return 0.0;
     }
@@ -899,8 +900,8 @@ vec4 GetShortSource(thread const Ctx& c, thread const St& s, uint source, int st
         return source == 4u ? s.primary_fragment_color : s.secondary_fragment_color;
     }
 #endif
-    vec4 v = source == 1u ? s.texel0 : s.rounded_primary_color;
-    v = source == 2u ? const_color[stage] : v;
+    vec4 v = source == 1u ? s.texel0 : s.primary_steps;
+    v = source == 2u ? whole_steps(const_color[stage]) : v;
     return source == 3u ? s.combiner_output : v;
 }
 
@@ -909,20 +910,20 @@ vec4 GetShortSource(thread const Ctx& c, thread const St& s, uint source, int st
 void RunShortStage(thread const Ctx& c, thread St& s, uint how, int index) {
     vec3 rgb = GetShortSource(c, s, extract_bits(how, 2, 3), index).rgb;
     if ((how & 0x100u) != 0u) {
-        rgb = rgb * GetShortSource(c, s, extract_bits(how, 5, 3), index).rgb;
+        rgb = rgb * GetShortSource(c, s, extract_bits(how, 5, 3), index).rgb * (1.0 / 255.0);
     }
     vec4 source = GetShortSource(c, s, extract_bits(how, 18, 3), index);
     float a = (how & 0x2000000u) != 0u ? source.r : source.a;
     if ((how & 0x1000000u) != 0u) {
         source = GetShortSource(c, s, extract_bits(how, 21, 3), index);
-        a = a * ((how & 0x4000000u) != 0u ? source.r : source.a);
+        a = a * ((how & 0x4000000u) != 0u ? source.r : source.a) * (1.0 / 255.0);
     }
-    vec3 color_output = byteround(clamp(rgb, vec3(0.0), vec3(1.0)));
-    float alpha_output = byteround(clamp(a, 0.0, 1.0));
+    vec3 color_output = whole_step(rgb);
+    float alpha_output = whole_step(a);
     float color_mul = float(Multiplier(extract_bits(how, 0, 2)));
     float alpha_mul = float(Multiplier(extract_bits(how, 16, 2)));
-    s.combiner_output = vec4(min(color_output * color_mul, vec3(1.0)),
-                             min(alpha_output * alpha_mul, 1.0));
+    s.combiner_output = vec4(min(color_output * color_mul, vec3(255.0)),
+                             min(alpha_output * alpha_mul, 255.0));
 }
 #endif
 
@@ -963,9 +964,9 @@ void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
             color_results_3 = ColorModifier(cm3, GetSource(c, s, cs3, index));
         }
 #endif
-        color_output = byteround(clamp(
+        color_output = whole_step(clamp(
             ColorCombine(color_op, color_results_1, color_results_2, color_results_3),
-            vec3(0.0), vec3(1.0)));
+            vec3(0.0), vec3(255.0)));
 
 #if !defined(NO_DOT3) && !defined(SIMPLE_COMBINERS)
         if (color_op == 7u) {
@@ -984,9 +985,9 @@ void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
                 alpha_results_3 = AlphaModifier(am3, GetSource(c, s, as3, index));
             }
 #endif
-            alpha_output = byteround(clamp(
+            alpha_output = whole_step(clamp(
                 AlphaCombine(alpha_op, alpha_results_1, alpha_results_2, alpha_results_3),
-                0.0, 1.0));
+                0.0, 255.0));
         }
 
 #ifdef USE_CONSTANTS
@@ -995,7 +996,7 @@ void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
         } else
 #endif
         {
-            s.combiner_output.rgb = min(color_output * float(color_mul), vec3(1.0));
+            s.combiner_output.rgb = min(color_output * float(color_mul), vec3(255.0));
         }
 #ifdef USE_CONSTANTS
         if (alpha_mul == 1u) {
@@ -1003,7 +1004,7 @@ void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
         } else
 #endif
         {
-            s.combiner_output.a = min(alpha_output * float(alpha_mul), 1.0);
+            s.combiner_output.a = min(alpha_output * float(alpha_mul), 255.0);
         }
     }
 }
@@ -1032,7 +1033,7 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
 }
 
 bool AlphaTestFails(thread const Ctx& c, thread const St& s, int func) {
-    int alpha = int(s.combiner_output.a * 255.0);
+    int alpha = int(s.combiner_output.a);
     switch (func) {
     case 0: return true;
     case 2: return alpha != alphatest_ref;
@@ -1118,8 +1119,8 @@ vec4 ApplyBlendState(thread const Ctx& c, vec4 color, vec4 dst) {
         result.rgb = BlendEquation((state >> 8) & 7u, src, src_rgb, dst, dst_rgb).rgb;
         result.a = BlendEquation((state >> 19) & 7u, src, src_a, dst, dst_a).a;
     } else if (logic_op != 3u) {
-        uvec4 s = uvec4(round(src * 255.0));
-        uvec4 d = uvec4(round(dst * 255.0));
+        uvec4 s = uvec4(src * 255.0 + 0.5);
+        uvec4 d = uvec4(dst * 255.0 + 0.5);
         result = vec4(ApplyLogicOp(logic_op, s, d) & 0xFFu) / 255.0;
     }
     bool4 mask = bool4((write_mask & 1u) != 0u, (write_mask & 2u) != 0u,
@@ -1211,7 +1212,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     FragOut frag_out;
 
     St s;
-    s.rounded_primary_color = byteround(primary_color);
+    s.primary_steps = whole_steps(primary_color);
     s.primary_fragment_color = vec4(0.0);
     s.secondary_fragment_color = vec4(0.0);
     s.combiner_buffer = vec4(0.0);
@@ -1277,18 +1278,20 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         }
 #endif
         ComputeLighting(c, s, bump_texel, shadow_texel);
+        s.primary_fragment_color *= 255.0;
+        s.secondary_fragment_color *= 255.0;
     }
 #endif
 
-    s.texel0 = SAMPLE_UNIT(0);
-    s.texel1 = SAMPLE_UNIT(1);
-    s.texel2 = SAMPLE_UNIT(2);
-    s.texel3 = SAMPLE_UNIT(3);
+    s.texel0 = SAMPLE_UNIT(0) * 255.0;
+    s.texel1 = SAMPLE_UNIT(1) * 255.0;
+    s.texel2 = SAMPLE_UNIT(2) * 255.0;
+    s.texel3 = clamp(SAMPLE_UNIT(3), vec4(0.0), vec4(1.0)) * 255.0;
 #undef SAMPLE_UNIT
 #undef SAMPLE_UNIT0
 #undef SAMPLE_UNIT3
 
-    s.next_combiner_buffer = tev_combiner_buffer_color;
+    s.next_combiner_buffer = whole_steps(tev_combiner_buffer_color);
     int num_stages = min(u_fb2.w, NUM_TEV_STAGES);
 #if defined(SHORT_STAGES) && defined(UNLIT)
     // The first one, often the only one, apart: known by number, its settings are worked out
@@ -1310,6 +1313,8 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         discard_fragment();
     }
 #endif
+
+    s.combiner_output *= 1.0 / 255.0;
 
     int fog_mode = u_tex.w;
     if (fog_mode == FOG_FOG) {

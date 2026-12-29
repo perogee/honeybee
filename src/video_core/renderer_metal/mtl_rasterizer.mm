@@ -221,6 +221,10 @@ void RasterizerMetal::TickFrame() {
     constexpr u32 Enough = 30;
     light_frames = frame_uber_pixels * uber_time < Little ? light_frames + 1 : 0;
     checkerboard &= light_frames < Enough;
+    VideoCore::Bump(VideoCore::g_perf_counters.uber_kpixels,
+                    static_cast<u64>(frame_uber_pixels * 1000.0));
+    VideoCore::Bump(VideoCore::g_perf_counters.uber_expected_us,
+                    static_cast<u64>(frame_uber_pixels * uber_time * 1000.0));
     frame_uber_pixels = 0.0;
     runtime.GetBlitHelper().TickFrame();
     res_cache.TickFrame();

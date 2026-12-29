@@ -183,20 +183,34 @@ vec3 quaternion_rotate(vec4 q, vec3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
+// floor(x + 0.5) is several times as fast as round(x) on Apple's GPUs, and the same for colors.
 float byteround(float x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return floor(x * 255.0 + 0.5) * (1.0 / 255.0);
 }
 
 vec2 byteround(vec2 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return floor(x * 255.0 + 0.5) * (1.0 / 255.0);
 }
 
 vec3 byteround(vec3 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return floor(x * 255.0 + 0.5) * (1.0 / 255.0);
 }
 
 vec4 byteround(vec4 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return floor(x * 255.0 + 0.5) * (1.0 / 255.0);
+}
+
+// Hive: the color stages count in whole steps from 0 to 255, as the PICA200 does.
+float whole_step(float x) {
+    return floor(x + 0.5);
+}
+
+vec3 whole_step(vec3 x) {
+    return floor(x + 0.5);
+}
+
+vec4 whole_steps(vec4 x) {
+    return floor(x * 255.0 + 0.5);
 }
 
 float getLod(vec2 coord) {

@@ -211,9 +211,9 @@ c.m_view = in.i_view;
     }
 
     void WriteBody() {
-        // Round the interpolated primary color to the nearest 1/255th, keeping the PICA's 8 bits.
+        // The interpolated primary color has 8 bits on the PICA.
         out += R"(
-vec4 rounded_primary_color = byteround(primary_color);
+vec4 primary_steps = whole_steps(primary_color);
 vec4 primary_fragment_color = vec4(0.0);
 vec4 secondary_fragment_color = vec4(0.0);
 )";
@@ -227,20 +227,15 @@ vec4 secondary_fragment_color = vec4(0.0);
         WriteLighting();
 
         out += "vec4 combiner_buffer = vec4(0.0);\n"
-               "vec4 next_combiner_buffer = tev_combiner_buffer_color;\n"
+               "vec4 next_combiner_buffer = whole_steps(tev_combiner_buffer_color);\n"
                "vec4 combiner_output = vec4(0.0);\n";
-        out += "vec3 color_results_1 = vec3(0.0);\n"
-               "vec3 color_results_2 = vec3(0.0);\n"
-               "vec3 color_results_3 = vec3(0.0);\n";
-        out += "float alpha_results_1 = 0.0;\n"
-               "float alpha_results_2 = 0.0;\n"
-               "float alpha_results_3 = 0.0;\n";
 
         for (u32 index = 0; index < config.texture.tev_stages.size(); index++) {
             WriteTevStage(index);
         }
 
         WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
+        out += "combiner_output = combiner_output * (1.0 / 255.0);\n";
 
         switch (config.texture.fog_mode) {
         case TexturingRegs::FogMode::Fog:
@@ -298,179 +293,183 @@ vec4 secondary_fragment_color = vec4(0.0);
                "gl_FragCoord.y < float(scissor_y2))) discard_fragment();\n";
     }
 
-    std::string GetSource(Pica::TexturingRegs::TevStageConfig::Source source, u32 tev_index) {
+    /// A color as the stages use it: in steps from 0 to 255, or from 0 to 1.
+    struct StageValue {
+        std::string steps;
+        std::string unit;
+        bool whole; ///< Its steps are whole numbers.
+    };
+
+    StageValue GetSource(Pica::TexturingRegs::TevStageConfig::Source source, u32 tev_index) {
         using Source = Pica::TexturingRegs::TevStageConfig::Source;
+        const auto in_steps = [](std::string_view name) {
+            return StageValue{std::string{name}, fmt::format("({} * (1.0 / 255.0))", name), true};
+        };
+        const auto in_unit = [](std::string_view name) {
+            return StageValue{fmt::format("({} * 255.0)", name), std::string{name}, false};
+        };
         switch (source) {
         case Source::PrimaryColor:
-            return "rounded_primary_color";
+            return in_steps("primary_steps");
         case Source::PrimaryFragmentColor:
-            return "primary_fragment_color";
+            return in_unit("primary_fragment_color");
         case Source::SecondaryFragmentColor:
-            return "secondary_fragment_color";
+            return in_unit("secondary_fragment_color");
         case Source::Texture0:
-            return SampleCall(0);
+            return in_unit(SampleCall(0));
         case Source::Texture1:
-            return SampleCall(1);
+            return in_unit(SampleCall(1));
         case Source::Texture2:
-            return SampleCall(2);
+            return in_unit(SampleCall(2));
         case Source::Texture3:
-            return SampleCall(3);
+            return in_unit(fmt::format("clamp({}, vec4(0.0), vec4(1.0))", SampleCall(3)));
         case Source::PreviousBuffer:
-            return "combiner_buffer";
+            return in_steps("combiner_buffer");
         case Source::Constant:
-            return fmt::format("const_color[{}]", tev_index);
+            return {fmt::format("whole_steps(const_color[{}])", tev_index),
+                    fmt::format("const_color[{}]", tev_index), true};
         case Source::Previous:
-            return "combiner_output";
+            return in_steps("combiner_output");
         default:
             LOG_CRITICAL(Render, "Unknown source op {}", source);
-            return "vec4(0.0)";
+            return {"vec4(0.0)", "vec4(0.0)", true};
         }
     }
 
-    void AppendColorModifier(Pica::TexturingRegs::TevStageConfig::ColorModifier modifier,
-                             Pica::TexturingRegs::TevStageConfig::Source source, u32 tev_index) {
+    /// Some components of a source, or what they lack to the brightest.
+    StageValue Modified(const StageValue& value, std::string_view components, bool one_minus) {
+        const bool color = components.size() == 3;
+        const auto part = [&](const std::string& name, std::string_view most) {
+            const std::string text = fmt::format("{}.{}", name, components);
+            if (!one_minus) {
+                return text;
+            }
+            return color ? fmt::format("(vec3({}) - {})", most, text)
+                         : fmt::format("({} - {})", most, text);
+        };
+        return {part(value.steps, "255.0"), part(value.unit, "1.0"), value.whole};
+    }
+
+    StageValue GetColor(Pica::TexturingRegs::TevStageConfig::ColorModifier modifier,
+                        Pica::TexturingRegs::TevStageConfig::Source source, u32 tev_index) {
         using Source = Pica::TexturingRegs::TevStageConfig::Source;
         using ColorModifier = Pica::TexturingRegs::TevStageConfig::ColorModifier;
         const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[tev_index];
         const bool force_source3 = tev_index == 0 && source == Source::Previous;
-        const auto color_source =
+        const StageValue value =
             GetSource(force_source3 ? stage.color_source3.Value() : source, tev_index);
         switch (modifier) {
         case ColorModifier::SourceColor:
-            out += fmt::format("{}.rgb", color_source);
-            break;
+            return Modified(value, "rgb", false);
         case ColorModifier::OneMinusSourceColor:
-            out += fmt::format("vec3(1.0) - {}.rgb", color_source);
-            break;
+            return Modified(value, "rgb", true);
         case ColorModifier::SourceAlpha:
-            out += fmt::format("{}.aaa", color_source);
-            break;
+            return Modified(value, "aaa", false);
         case ColorModifier::OneMinusSourceAlpha:
-            out += fmt::format("vec3(1.0) - {}.aaa", color_source);
-            break;
+            return Modified(value, "aaa", true);
         case ColorModifier::SourceRed:
-            out += fmt::format("{}.rrr", color_source);
-            break;
+            return Modified(value, "rrr", false);
         case ColorModifier::OneMinusSourceRed:
-            out += fmt::format("vec3(1.0) - {}.rrr", color_source);
-            break;
+            return Modified(value, "rrr", true);
         case ColorModifier::SourceGreen:
-            out += fmt::format("{}.ggg", color_source);
-            break;
+            return Modified(value, "ggg", false);
         case ColorModifier::OneMinusSourceGreen:
-            out += fmt::format("vec3(1.0) - {}.ggg", color_source);
-            break;
+            return Modified(value, "ggg", true);
         case ColorModifier::SourceBlue:
-            out += fmt::format("{}.bbb", color_source);
-            break;
+            return Modified(value, "bbb", false);
         case ColorModifier::OneMinusSourceBlue:
-            out += fmt::format("vec3(1.0) - {}.bbb", color_source);
-            break;
+            return Modified(value, "bbb", true);
         default:
-            out += "vec3(0.0)";
             LOG_CRITICAL(Render, "Unknown color modifier op {}", modifier);
-            break;
+            return {"vec3(0.0)", "vec3(0.0)", true};
         }
     }
 
-    void AppendAlphaModifier(Pica::TexturingRegs::TevStageConfig::AlphaModifier modifier,
-                             Pica::TexturingRegs::TevStageConfig::Source source, u32 tev_index) {
+    StageValue GetAlpha(Pica::TexturingRegs::TevStageConfig::AlphaModifier modifier,
+                        Pica::TexturingRegs::TevStageConfig::Source source, u32 tev_index) {
         using Source = Pica::TexturingRegs::TevStageConfig::Source;
         using AlphaModifier = Pica::TexturingRegs::TevStageConfig::AlphaModifier;
         const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[tev_index];
         const bool force_source3 = tev_index == 0 && source == Source::Previous;
-        const auto alpha_source =
+        const StageValue value =
             GetSource(force_source3 ? stage.alpha_source3.Value() : source, tev_index);
         switch (modifier) {
         case AlphaModifier::SourceAlpha:
-            out += fmt::format("{}.a", alpha_source);
-            break;
+            return Modified(value, "a", false);
         case AlphaModifier::OneMinusSourceAlpha:
-            out += fmt::format("1.0 - {}.a", alpha_source);
-            break;
+            return Modified(value, "a", true);
         case AlphaModifier::SourceRed:
-            out += fmt::format("{}.r", alpha_source);
-            break;
+            return Modified(value, "r", false);
         case AlphaModifier::OneMinusSourceRed:
-            out += fmt::format("1.0 - {}.r", alpha_source);
-            break;
+            return Modified(value, "r", true);
         case AlphaModifier::SourceGreen:
-            out += fmt::format("{}.g", alpha_source);
-            break;
+            return Modified(value, "g", false);
         case AlphaModifier::OneMinusSourceGreen:
-            out += fmt::format("1.0 - {}.g", alpha_source);
-            break;
+            return Modified(value, "g", true);
         case AlphaModifier::SourceBlue:
-            out += fmt::format("{}.b", alpha_source);
-            break;
+            return Modified(value, "b", false);
         case AlphaModifier::OneMinusSourceBlue:
-            out += fmt::format("1.0 - {}.b", alpha_source);
-            break;
+            return Modified(value, "b", true);
         default:
-            out += "0.0";
             LOG_CRITICAL(Render, "Unknown alpha modifier op {}", modifier);
-            break;
+            return {"0.0", "0.0", true};
         }
     }
 
-    void AppendColorCombiner(Pica::TexturingRegs::TevStageConfig::Operation operation) {
-        const auto get_combiner = [operation] {
-            using Operation = Pica::TexturingRegs::TevStageConfig::Operation;
-            switch (operation) {
-            case Operation::Replace:
-                return "color_results_1";
-            case Operation::Modulate:
-                return "color_results_1 * color_results_2";
-            case Operation::Add:
-                return "color_results_1 + color_results_2";
-            case Operation::AddSigned:
-                return "color_results_1 + color_results_2 - vec3(0.5)";
-            case Operation::Lerp:
-                return "mix(color_results_2, color_results_1, color_results_3)";
-            case Operation::Subtract:
-                return "color_results_1 - color_results_2";
-            case Operation::MultiplyThenAdd:
-                return "fma(color_results_1, color_results_2, color_results_3)";
-            case Operation::AddThenMultiply:
-                return "min(color_results_1 + color_results_2, vec3(1.0)) * color_results_3";
-            case Operation::Dot3_RGB:
-            case Operation::Dot3_RGBA:
-                return "vec3(dot(color_results_1 - vec3(0.5), color_results_2 - vec3(0.5)) * "
-                       "4.0)";
-            default:
-                LOG_CRITICAL(Render, "Unknown color combiner operation: {}", operation);
-                return "vec3(0.0)";
-            }
+    /// What a stage's operation makes of its sources, in whole steps. Sources stay between 0 and
+    /// 255, so only the operations that can leave that range are limited, and only those that can
+    /// give parts of a step are rounded.
+    std::string Combined(Pica::TexturingRegs::TevStageConfig::Operation operation,
+                         const std::array<StageValue, 3>& sources, bool color) {
+        using Operation = Pica::TexturingRegs::TevStageConfig::Operation;
+        const auto& [a, b, c] = sources;
+        const auto all = [color](std::string_view value) {
+            return color ? fmt::format("vec3({})", value) : std::string{value};
         };
-        out += fmt::format("clamp({}, vec3(0.0), vec3(1.0))", get_combiner());
-    }
-
-    void AppendAlphaCombiner(Pica::TexturingRegs::TevStageConfig::Operation operation) {
-        const auto get_combiner = [operation] {
-            using Operation = Pica::TexturingRegs::TevStageConfig::Operation;
-            switch (operation) {
-            case Operation::Replace:
-                return "alpha_results_1";
-            case Operation::Modulate:
-                return "alpha_results_1 * alpha_results_2";
-            case Operation::Add:
-                return "alpha_results_1 + alpha_results_2";
-            case Operation::AddSigned:
-                return "alpha_results_1 + alpha_results_2 - 0.5";
-            case Operation::Lerp:
-                return "mix(alpha_results_2, alpha_results_1, alpha_results_3)";
-            case Operation::Subtract:
-                return "alpha_results_1 - alpha_results_2";
-            case Operation::MultiplyThenAdd:
-                return "fma(alpha_results_1, alpha_results_2, alpha_results_3)";
-            case Operation::AddThenMultiply:
-                return "min(alpha_results_1 + alpha_results_2, 1.0) * alpha_results_3";
-            default:
-                LOG_CRITICAL(Render, "Unknown alpha combiner operation: {}", operation);
-                return "0.0";
-            }
+        const auto rounded = [](bool whole, const std::string& value) {
+            return whole ? value : fmt::format("whole_step({})", value);
         };
-        out += fmt::format("clamp({}, 0.0, 1.0)", get_combiner());
+        // The factor that isn't in steps yet is taken from 0 to 1, which saves scaling it.
+        const std::string& factor = a.whole ? b.unit : a.unit;
+        const std::string& other = a.whole ? a.steps : b.steps;
+        const std::string most = all("255.0");
+        switch (operation) {
+        case Operation::Replace:
+            return rounded(a.whole, a.steps);
+        case Operation::Modulate:
+            return rounded(false, fmt::format("{} * {}", factor, other));
+        case Operation::Add:
+            return rounded(a.whole && b.whole,
+                           fmt::format("min({} + {}, {})", a.steps, b.steps, most));
+        case Operation::AddSigned: {
+            const bool whole = a.whole && b.whole;
+            return rounded(whole, fmt::format("clamp({} + {} - {}, {}, {})", a.steps, b.steps,
+                                              all(whole ? "127.0" : "127.5"), all("0.0"), most));
+        }
+        case Operation::Lerp:
+            return rounded(false, fmt::format("mix({}, {}, {})", b.steps, a.steps, c.unit));
+        case Operation::Subtract:
+            return rounded(a.whole && b.whole,
+                           fmt::format("max({} - {}, {})", a.steps, b.steps, all("0.0")));
+        case Operation::MultiplyThenAdd:
+            return rounded(false, fmt::format("min(fma({}, {}, {}), {})", factor, other, c.steps,
+                                              most));
+        case Operation::AddThenMultiply:
+            return rounded(false, fmt::format("min({} + {}, {}) * {}", a.steps, b.steps, most,
+                                              c.unit));
+        case Operation::Dot3_RGB:
+        case Operation::Dot3_RGBA:
+            if (color) {
+                return rounded(false,
+                               fmt::format("vec3(clamp(dot({} - vec3(0.5), {} - vec3(0.5)) * 4.0, "
+                                           "0.0, 1.0) * 255.0)",
+                                           a.unit, b.unit));
+            }
+            [[fallthrough]];
+        default:
+            LOG_CRITICAL(Render, "Unknown combiner operation: {}", operation);
+            return all("0.0");
+        }
     }
 
     void WriteAlphaTestCondition(FramebufferRegs::CompareFunc func) {
@@ -490,7 +489,7 @@ vec4 secondary_fragment_color = vec4(0.0);
         case CompareFunc::GreaterThanOrEqual: {
             static constexpr std::array op{"!=", "==", ">=", ">", "<=", "<"};
             const auto index = static_cast<u32>(func) - static_cast<u32>(CompareFunc::Equal);
-            cond = fmt::format("int(combiner_output.a * 255.0) {} alphatest_ref", op[index]);
+            cond = fmt::format("int(combiner_output.a) {} alphatest_ref", op[index]);
             break;
         }
         default:
@@ -503,30 +502,27 @@ vec4 secondary_fragment_color = vec4(0.0);
     void WriteTevStage(u32 index) {
         const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[index];
         if (!IsPassThroughTevStage(stage)) {
-            out += "color_results_1 = ";
-            AppendColorModifier(stage.color_modifier1, stage.color_source1, index);
-            out += ";\ncolor_results_2 = ";
-            AppendColorModifier(stage.color_modifier2, stage.color_source2, index);
-            out += ";\ncolor_results_3 = ";
-            AppendColorModifier(stage.color_modifier3, stage.color_source3, index);
-
-            out += fmt::format(";\nvec3 color_output_{} = byteround(", index);
-            AppendColorCombiner(stage.color_op);
-            out += ");\n";
-
+            const auto color = [&](auto modifier, auto source) {
+                return GetColor(modifier, source, index);
+            };
+            const auto alpha = [&](auto modifier, auto source) {
+                return GetAlpha(modifier, source, index);
+            };
+            out += fmt::format("vec3 color_output_{} = {};\n", index,
+                               Combined(stage.color_op,
+                                        {color(stage.color_modifier1, stage.color_source1),
+                                         color(stage.color_modifier2, stage.color_source2),
+                                         color(stage.color_modifier3, stage.color_source3)},
+                                        true));
             if (stage.color_op == Pica::TexturingRegs::TevStageConfig::Operation::Dot3_RGBA) {
                 out += fmt::format("float alpha_output_{0} = color_output_{0}[0];\n", index);
             } else {
-                out += "alpha_results_1 = ";
-                AppendAlphaModifier(stage.alpha_modifier1, stage.alpha_source1, index);
-                out += ";\nalpha_results_2 = ";
-                AppendAlphaModifier(stage.alpha_modifier2, stage.alpha_source2, index);
-                out += ";\nalpha_results_3 = ";
-                AppendAlphaModifier(stage.alpha_modifier3, stage.alpha_source3, index);
-
-                out += fmt::format(";\nfloat alpha_output_{} = byteround(", index);
-                AppendAlphaCombiner(stage.alpha_op);
-                out += ");\n";
+                out += fmt::format("float alpha_output_{} = {};\n", index,
+                                   Combined(stage.alpha_op,
+                                            {alpha(stage.alpha_modifier1, stage.alpha_source1),
+                                             alpha(stage.alpha_modifier2, stage.alpha_source2),
+                                             alpha(stage.alpha_modifier3, stage.alpha_source3)},
+                                            false));
             }
 
             const auto scaled = [index](std::string_view name, std::string_view one,
@@ -536,8 +532,8 @@ vec4 secondary_fragment_color = vec4(0.0);
                                                      multiplier, one);
             };
             out += fmt::format("combiner_output = vec4({}, {});\n",
-                               scaled("color", "vec3(1.0)", stage.GetColorMultiplier()),
-                               scaled("alpha", "1.0", stage.GetAlphaMultiplier()));
+                               scaled("color", "vec3(255.0)", stage.GetColorMultiplier()),
+                               scaled("alpha", "255.0", stage.GetAlphaMultiplier()));
         }
 
         out += "combiner_buffer = next_combiner_buffer;\n";
@@ -867,8 +863,8 @@ shadow_buffer.write(uint4(new_shadow), image_coord);
             break;
         }
         // The others on the 8 bits of each component, with the color in the framebuffer.
-        out += "uint4 src_bits = uint4(round(color * 255.0));\n"
-               "uint4 dst_bits = uint4(round(dest_color_in * 255.0));\n";
+        out += "uint4 src_bits = uint4(color * 255.0 + 0.5);\n"
+               "uint4 dst_bits = uint4(dest_color_in * 255.0 + 0.5);\n";
         const char* expression = "src_bits";
         switch (logic_op) {
         case LogicOp::And:
