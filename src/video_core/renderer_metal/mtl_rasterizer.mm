@@ -703,7 +703,12 @@ bool RasterizerMetal::Draw(bool accelerate) {
     SyncTextureUnits(framebuffer);
 
     Pica::Shader::FSConfig fs_config{regs};
-    if (!framebuffer->Attachment(VideoCore::SurfaceType::DepthStencil)) {
+    // Without a depth test or write, nothing uses the depth the shader works out.
+    const bool uses_depth =
+        ds.depth_test &&
+        (ds.depth_write || ds.depth_func != Pica::FramebufferRegs::CompareFunc::Always);
+    if (!framebuffer->Attachment(VideoCore::SurfaceType::DepthStencil) ||
+        (!uses_depth && !shadow_rendering && pipeline_cache.LeanDepth())) {
         fs_config.framebuffer.no_depth_output.Assign(1);
     }
     pipeline_cache.UseFragmentShader(fs_config);

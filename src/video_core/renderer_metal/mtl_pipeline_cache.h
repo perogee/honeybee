@@ -238,9 +238,9 @@ private:
         static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count) * 2;
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
-    /// Then the lean ones: lit tiers, simple combiners, lit tiers writing the depth
+    /// Then the lean ones: lit tiers, simple combiners, lit tiers and unlit writing the depth
     /// (Libraries::TierUbershader).
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 18;
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 22;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);
@@ -253,12 +253,16 @@ private:
     void CollectFinished();
 
 public:
-    /// While the frame waits for the GPU: collects finished builds and starts the next ones,
-    /// instead of at the next draw.
     /// Whether something compiles, or waits for its turn to
     bool IsCompiling() const {
         return !queen_running.empty() || !queen_queue.empty();
     }
+    /// Whether W-buffered draws get lean shaders, and none of the depth work when nothing uses it.
+    bool LeanDepth() const {
+        return lean_depth;
+    }
+    /// While the frame waits for the GPU: collects finished builds and starts the next ones,
+    /// instead of at the next draw.
     void CollectWhileWaiting() {
         CollectFinished();
     }
@@ -320,9 +324,12 @@ private:
     /// The lean lit tier (1 or 2) that fits a draw of this variant, 0 if none does.
     static u32 LeanTier(Pica::Shader::Generator::GLSL::UberVariant variant,
                         const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
-    /// The lean lit ubershader writing the depth that fits a W-buffered draw (else 0).
-    static u32 DepthTierUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
-                             const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
+    /// The lean variant for a W-buffered draw that only its depth makes General (else General).
+    Pica::Shader::Generator::GLSL::UberVariant LeanDepthVariant(
+        const Pica::Shader::Generator::GLSL::UberFSConfigData& uber, bool self_blend) const;
+    /// The lean ubershader writing the depth that fits a W-buffered draw (else 0).
+    u32 LeanDepthUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
+                      const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const;
     /// The lean ubershader (else 0) or Bloom library (else ~0) that fits.
     static u32 LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
                         const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
@@ -437,6 +444,8 @@ private:
     bool current_reads_destination = false;
 
     bool use_ubershaders = false;
+    bool lean_depth = true;
+    bool force_ubershaders = false;
     bool using_ubershader = false;
     bool using_material = false;
     bool uber_self_blend = false;
