@@ -448,7 +448,6 @@ combiner_buffer = next_combiner_buffer;
 combiner_output = combiner_output * (1.0 / 255.0);
 frag_depth = depth;
 color = combiner_output;
-color = vec4(0.0);
 FragOut frag_out;
 frag_out.color = color;
 frag_out.depth = frag_depth;

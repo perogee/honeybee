@@ -386,7 +386,6 @@ combiner_output.rgb = mix(fog_color.rgb, combiner_output.rgb, fog_factor);
 frag_depth = depth;
 combiner_output = byteround(combiner_output);
 color = combiner_output;
-color = vec4(0.0);
 FragOut frag_out;
 frag_out.color = color;
 frag_out.depth = frag_depth;

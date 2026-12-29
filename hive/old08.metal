@@ -343,7 +343,6 @@ if (int(combiner_output.a * 255.0) < alphatest_ref) discard_fragment();
 frag_depth = depth;
 combiner_output = byteround(combiner_output);
 color = combiner_output;
-color = vec4(0.0);
 FragOut frag_out;
 frag_out.color = color;
 frag_out.depth = frag_depth;

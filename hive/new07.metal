@@ -268,7 +268,7 @@ struct FragOut {
     float4 color [[color(0)]];
     float depth [[depth(any)]];
 };
-fragment FragOut fs_main(FragIn in [[stage_in]], float3 bary [[barycentric_coord]], constant FSData& fs_data [[buffer(0)]], const device float2* lut_lf [[buffer(1)]], const device float2* lut_rg [[buffer(2)]], const device float4* lut_rgba [[buffer(3)]], texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]], texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]], texture2d<float> tex2 [[texture(2)]], sampler tex2_s [[sampler(2)]]) {
+fragment FragOut fs_main(FragIn in [[stage_in]], float3 bary [[barycentric_coord]], constant FSData& fs_data [[buffer(0)]], const device float2* lut_lf [[buffer(1)]], const device float2* lut_rg [[buffer(2)]], const device float4* lut_rgba [[buffer(3)]], texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]], texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]], texture2d<float> tex2 [[texture(2)]], sampler tex2_s [[sampler(2)]], float4 dest_color_in [[color(0)]]) {
 Ctx c;
 c.fs = &fs_data;
 c.lut_lf = lut_lf;
@@ -352,7 +352,9 @@ combiner_buffer = next_combiner_buffer;
 combiner_output = combiner_output * (1.0 / 255.0);
 frag_depth = depth;
 color = combiner_output;
-color = vec4(0.0);
+uint4 src_bits = uint4(color * 255.0 + 0.5);
+uint4 dst_bits = uint4(dest_color_in * 255.0 + 0.5);
+color = vec4((src_bits | dst_bits) & uint4(0xFFu)) * (1.0 / 255.0);
 FragOut frag_out;
 frag_out.color = color;
 frag_out.depth = frag_depth;
