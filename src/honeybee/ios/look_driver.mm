@@ -8,6 +8,7 @@
 #include <cstdlib>
 #import <UIKit/UIKit.h>
 #import "honeybee/ios/main_screen.h"
+#import "honeybee/ios/menu_pad.h"
 
 namespace {
 
@@ -67,6 +68,50 @@ void Do(NSString* what, NSString* with) {
         }));
         [table.delegate tableView:table
             didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:with.integerValue inSection:0]];
+    } else if ([what isEqualToString:@"line"]) {
+        // A row of any section, by the start of its text
+        UITableView* const table = static_cast<UITableView*>(Find(window, ^bool(UIView* view) {
+          return [view isKindOfClass:UITableView.class];
+        }));
+        for (NSInteger section = 0; section < table.numberOfSections; ++section) {
+            for (NSInteger row = 0; row < [table numberOfRowsInSection:section]; ++row) {
+                NSIndexPath* const path = [NSIndexPath indexPathForRow:row inSection:section];
+                UITableViewCell* const cell = [table.dataSource tableView:table
+                                                    cellForRowAtIndexPath:path];
+                if ([cell.textLabel.text hasPrefix:with]) {
+                    [table scrollToRowAtIndexPath:path
+                                 atScrollPosition:UITableViewScrollPositionMiddle
+                                         animated:NO];
+                    [table.delegate tableView:table didSelectRowAtIndexPath:path];
+                    return;
+                }
+            }
+        }
+        NSLog(@"LOOK no line %@", with);
+    } else if ([what isEqualToString:@"pad"]) {
+        // A button of a controller
+        NSDictionary<NSString*, NSNumber*>* const buttons = @{
+            @"up": @(PadUp),
+            @"down": @(PadDown),
+            @"left": @(PadLeft),
+            @"right": @(PadRight),
+            @"choose": @(PadChoose),
+            @"back": @(PadBack),
+            @"start": @(PadStart),
+            @"l1": @(PadL1),
+            @"r1": @(PadR1),
+            @"l2": @(PadL2),
+            @"r2": @(PadR2),
+        };
+        if (NSNumber* const button = buttons[with]) {
+            PressMenuPad(static_cast<PadButton>(button.integerValue));
+        }
+    } else if ([what isEqualToString:@"write"]) {
+        // Into the field that's being edited
+        UIView* const field = Find(window, ^bool(UIView* view) {
+          return view.isFirstResponder && [view conformsToProtocol:@protocol(UIKeyInput)];
+        });
+        [static_cast<id<UIKeyInput>>(field) insertText:with];
     } else if ([what isEqualToString:@"type"]) {
         UIView* const field = Find(window, ^bool(UIView* view) {
           return [view isKindOfClass:UITextField.class] &&
