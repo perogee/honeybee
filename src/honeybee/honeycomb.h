@@ -287,6 +287,8 @@ struct GameReading {
     /// Where it is on its screen, for asset mirrors. There's also one if only its number, its
     /// length or its picture is another one now.
     std::optional<Rect> place;
+    /// Whether it's known how it's drawn. If not, a mirror can only show that place of the screen.
+    bool has_look = false;
 
     bool operator==(const GameReading&) const = default;
 };

@@ -409,8 +409,8 @@ Pica::TexturePiece ToPica(const TexturePiece& piece) {
 
 void WatchPieces() {
     std::vector<Pica::WantedPiece> wanted;
-    for (const auto& [piece, any_length] : g_watched_pieces) {
-        wanted.push_back({ToPica(piece), any_length});
+    for (const auto& [piece, any_length, with_look] : g_watched_pieces) {
+        wanted.push_back({ToPica(piece), any_length, with_look});
     }
     g_known_pictures = {};
     GetElementFinder().Watch(std::move(wanted));
@@ -436,6 +436,7 @@ GameScreens GetScreensWithElements() {
                 .texture = from.texture,
                 .texture_x = from.texture_x,
                 .texture_y = from.texture_y,
+                .look = from.look,
             });
         }
     }

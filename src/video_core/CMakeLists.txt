@@ -27,6 +27,9 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     pica/draw_data_keeper.h
     pica/element_finder.cpp
     pica/element_finder.h
+    pica/element_look.h
+    pica/element_painter.cpp
+    pica/element_painter.h
     pixel_watch.h
     pica/geometry_analysis.cpp
     pica/geometry_analysis.h

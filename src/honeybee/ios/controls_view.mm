@@ -4,12 +4,14 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 #import <QuartzCore/QuartzCore.h>
+#include "honeybee/asset_painter.h"
 #include "honeybee/cell_input.h"
 #include "honeybee/game_things.h"
 #import "honeybee/ios/controls_view.h"
@@ -32,7 +34,28 @@ struct CellViews {
     CGFloat radius = 0; ///< Of its corners and soft edges, in points
     CGFloat fade = 0;
     std::shared_ptr<const std::vector<u8>> mask;
+    // Only for asset mirrors
+    std::string asset;
+    CALayer* picture = nil; ///< In the frame, as big as it fits
+    std::shared_ptr<const Pica::ElementPicture> shown;
 };
+
+UIImage* MakeImage(const std::shared_ptr<const Pica::ElementPicture>& picture) {
+    NSData* const pixels = [NSData dataWithBytes:picture->pixels.data()
+                                          length:picture->pixels.size()];
+    CGDataProviderRef const provider =
+        CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    CGColorSpaceRef const colors = CGColorSpaceCreateDeviceRGB();
+    CGImageRef const image =
+        CGImageCreate(picture->width, picture->height, 8, 32, picture->width * 4, colors,
+                      static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast), provider, nullptr,
+                      true, kCGRenderingIntentDefault);
+    UIImage* const result = [UIImage imageWithCGImage:image];
+    CGImageRelease(image);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(provider);
+    return result;
+}
 
 UIColor* IdleColor() {
     return [UIColor colorWithWhite:0.22 alpha:1];
@@ -112,9 +135,12 @@ std::uintptr_t IdOf(UITouch* touch) {
     Honeybee::CellInput _input;
     std::vector<CellViews> _cells;
     std::vector<Honeybee::CellInput::State> _shown;
-    std::vector<bool> _shownMirrors;
+    /// What each mirror shows, if it's there. Only asset mirrors have a place.
+    std::vector<std::optional<Honeybee::Rect>> _shownMirrors;
     std::vector<bool> _faint; ///< Cells that aren't in the open stack, or aren't there
     Honeybee::GameThingReader _reader;
+    Honeybee::AssetPainter _painter;
+    std::map<std::string, Honeybee::GameThing> _painted; ///< Which things its pictures are of
     CADisplayLink* _ticks;
     UIButton* _menu;
 }
@@ -160,9 +186,23 @@ std::uintptr_t IdOf(UITouch* touch) {
     _input.SetGameReadings(_reader.GetReadings());
 
     for (const Honeybee::Cell& cell : honeycomb.cells) {
+        const Honeybee::GameThing* const asset =
+            cell.asset.empty() ? nullptr : Honeybee::FindGameThing(honeycomb, cell.asset);
+        if (!asset) {
+            continue;
+        }
+        const auto [it, is_new] = _painted.try_emplace(asset->name, *asset);
+        if (!is_new && it->second != *asset) {
+            it->second = *asset;
+            _painter.Forget(asset->name);
+        }
+    }
+
+    for (const Honeybee::Cell& cell : honeycomb.cells) {
         CellViews views{cell.type,
                         cell.interactions.empty(),
-                        cell.type == CellType::Button && cell.invisible,
+                        (cell.type == CellType::Button && cell.invisible) ||
+                            cell.type == CellType::TouchMenu,
                         cell.type == CellType::Button && !cell.invisible && cell.no_background,
                         cell.type == CellType::Mirror && cell.round,
                         {}};
@@ -170,9 +210,16 @@ std::uintptr_t IdOf(UITouch* touch) {
         switch (cell.type) {
         case CellType::Button:
         case CellType::Mirror:
+        case CellType::AssetMirror:
         case CellType::Text: {
             UILabel* const key = MakeKey(text);
-            if (cell.type == CellType::Mirror) {
+            if (cell.type == CellType::AssetMirror) {
+                views.asset = cell.asset;
+                views.picture = [CALayer layer];
+                views.picture.hidden = YES;
+                [key.layer addSublayer:views.picture];
+            }
+            if (IsMirror(cell.type)) {
                 key.backgroundColor = UIColor.clearColor; // The game draws what's below.
             } else if (views.invisible || views.bare) {
                 key.backgroundColor = UIColor.clearColor;
@@ -194,6 +241,16 @@ std::uintptr_t IdOf(UITouch* touch) {
         }
         case CellType::Image:
             views.parts.push_back(MakeImage(honeycomb.images.at(cell.image)));
+            break;
+        case CellType::TouchMenu:
+            for (int square = 0; square < cell.columns * cell.rows; ++square) {
+                UILabel* const key =
+                    MakeKey([NSString stringWithFormat:@"%d,%d", square % cell.columns + 1,
+                                                       square / cell.columns + 1]);
+                key.backgroundColor = UIColor.clearColor;
+                key.layer.borderColor = UIColor.whiteColor.CGColor;
+                views.parts.push_back(key);
+            }
             break;
         case CellType::DPad:
             for (NSString* arrow in @[ @"▲", @"▼", @"◀", @"▶" ]) {
@@ -266,19 +323,35 @@ std::uintptr_t IdOf(UITouch* touch) {
             part.alpha = opacity;
         }
         switch (cell.type) {
+        case CellType::TouchMenu: {
+            const CGFloat width = frame.size.width / cell.columns;
+            const CGFloat height = frame.size.height / cell.rows;
+            for (std::size_t square = 0; square < parts.size(); ++square) {
+                const auto columns = static_cast<std::size_t>(cell.columns);
+                UILabel* const key = static_cast<UILabel*>(parts[square]);
+                key.frame = CGRectInset(CGRectMake(frame.origin.x + (square % columns) * width,
+                                                   frame.origin.y + (square / columns) * height,
+                                                   width, height),
+                                        2 * scale, 2 * scale);
+                key.font = font(13);
+                key.adjustsFontSizeToFitWidth = YES;
+                key.layer.borderWidth = _editing ? 1 : 0;
+                key.layer.cornerRadius = 7 * scale;
+            }
+            break;
+        }
         case CellType::Button:
         case CellType::Mirror:
+        case CellType::AssetMirror:
         case CellType::Text: {
             UILabel* const key = static_cast<UILabel*>(parts[0]);
             key.frame = frame;
             key.font = FontOf(honeycomb, cell.font, cell.text_size * scale);
             // Only the editor shows where a mirror ends.
             key.layer.borderWidth =
-                (cell.type == CellType::Mirror || _cells[i].invisible || _cells[i].bare) && _editing
-                    ? 1
-                    : 0;
+                (IsMirror(cell.type) || _cells[i].invisible || _cells[i].bare) && _editing ? 1 : 0;
             key.layer.cornerRadius =
-                cell.type == CellType::Mirror
+                IsMirror(cell.type)
                     ? (cell.round ? MIN(frame.size.width, frame.size.height) / 2 : 0)
                 : cell.round ? frame.size.width / 2
                              : 7 * scale;
@@ -390,6 +463,9 @@ std::uintptr_t IdOf(UITouch* touch) {
     _reader.See(screens, CACurrentMediaTime());
     _reader.Settle();
     _input.SetGameReadings(_reader.GetReadings());
+    [self showAssets];
+    _painter.Finish(); // The game is paused, so there's time.
+    [self showAssets];
 }
 
 - (BOOL)canPress {
@@ -421,8 +497,10 @@ std::uintptr_t IdOf(UITouch* touch) {
 - (void)setEditing:(BOOL)editing {
     _editing = editing;
     for (const CellViews& cell : _cells) {
-        if (cell.type == CellType::Mirror || cell.invisible) {
-            cell.parts[0].layer.borderWidth = editing ? 1 : 0;
+        if (IsMirror(cell.type) || cell.invisible) {
+            for (UIView* part : cell.parts) {
+                part.layer.borderWidth = editing ? 1 : 0;
+            }
         }
     }
     _shown.clear();
@@ -448,11 +526,67 @@ std::uintptr_t IdOf(UITouch* touch) {
     return [self showsCell:cell] && !_faint[cell];
 }
 
-- (std::vector<bool>)findMirrors {
-    std::vector<bool> mirrors;
+- (UIImage*)pictureOfAsset:(const std::string&)name {
+    const auto picture = _painter.Get(name);
+    return picture ? MakeImage(picture) : nil;
+}
+
+/// Shows what the assets look like now.
+- (void)showAssets {
+    for (CellViews& cell : _cells) {
+        if (!cell.picture || cell.asset.empty()) {
+            continue;
+        }
+        const Honeybee::SeenAsset* const asset = _reader.GetAsset(cell.asset);
+        const bool has_look = asset && asset->HasLook();
+        if (has_look) {
+            _painter.Show(cell.asset, *asset);
+        }
+        const auto picture = _painter.Get(cell.asset);
+        // While it's edited, it can always be seen what it is.
+        // One that comes back doesn't show for a moment what it was before.
+        const bool hidden = !picture || (!has_look && !_editing) ||
+                            (cell.picture.hidden && !_painter.IsCurrent(cell.asset));
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        cell.picture.hidden = hidden;
+        if (!hidden && picture != cell.shown) {
+            cell.picture.contents = (__bridge id)MakeImage(picture).CGImage;
+            cell.shown = picture;
+        }
+        if (!hidden) {
+            const CGRect bounds = cell.parts[0].bounds;
+            const Honeybee::Rect frame = Honeybee::FitInside(
+                {0, 0, static_cast<float>(bounds.size.width),
+                 static_cast<float>(bounds.size.height)},
+                static_cast<float>(picture->width), static_cast<float>(picture->height));
+            if (const CGRect place = ToCGRect(frame);
+                !CGRectEqualToRect(place, cell.picture.frame)) {
+                cell.picture.frame = place;
+            }
+        }
+        [CATransaction commit];
+    }
+}
+
+- (const std::vector<Honeybee::GameReading>&)readings {
+    return _reader.GetReadings();
+}
+
+- (std::vector<std::optional<Honeybee::Rect>>)findMirrors {
+    const Honeybee::Honeycomb& honeycomb = _input.GetHoneycomb();
+    std::vector<std::optional<Honeybee::Rect>> mirrors(_cells.size());
     for (std::size_t i = 0; i < _cells.size(); ++i) {
+        if (!IsMirror(_cells[i].type) || ![self showsMirror:i]) {
+            continue;
+        }
         if (_cells[i].type == CellType::Mirror) {
-            mirrors.push_back([self showsMirror:i]);
+            mirrors[i].emplace();
+        } else {
+            const Honeybee::SeenAsset* const asset = _reader.GetAsset(_cells[i].asset);
+            if (asset && !asset->HasLook()) { // Otherwise the game doesn't draw it.
+                mirrors[i] = Honeybee::FindAsset(honeycomb, honeycomb.cells[i], self.readings);
+            }
         }
     }
     return mirrors;
@@ -460,6 +594,7 @@ std::uintptr_t IdOf(UITouch* touch) {
 
 /// The game draws mirrors below all of this, so what they cover has to be left out here.
 - (void)cutOutMirrors {
+    _shownMirrors = [self findMirrors];
     for (std::size_t i = 0; i < _cells.size(); ++i) {
         [self cutOutMirrorsOf:i];
     }
@@ -473,10 +608,16 @@ std::uintptr_t IdOf(UITouch* touch) {
         std::vector<MirrorHole> soft_holes; // All of them, if one is soft or has a mask
         bool soft = false;
         for (std::size_t i = cell + 1; i < _cells.size(); ++i) {
-            if (_cells[i].type != CellType::Mirror || ![self showsMirror:i]) {
+            if (i >= _shownMirrors.size() || !_shownMirrors[i]) {
                 continue;
             }
-            const CGRect mirror = _cells[i].parts[0].frame;
+            CGRect mirror = _cells[i].parts[0].frame;
+            if (const Honeybee::Rect& shows = *_shownMirrors[i]; shows.width > 0) {
+                const Honeybee::Rect box{
+                    static_cast<float>(mirror.origin.x), static_cast<float>(mirror.origin.y),
+                    static_cast<float>(mirror.size.width), static_cast<float>(mirror.size.height)};
+                mirror = ToCGRect(Honeybee::FitInside(box, shows.width, shows.height));
+            }
             if (!CGRectIntersectsRect(mirror, frame)) {
                 continue;
             }
@@ -529,6 +670,7 @@ std::uintptr_t IdOf(UITouch* touch) {
 }
 
 - (void)showCells {
+    [self showAssets];
     const auto& states = _input.GetStates();
     const bool all = _shown.size() != states.size();
     for (std::size_t i = 0; i < _cells.size(); ++i) {
@@ -563,6 +705,7 @@ std::uintptr_t IdOf(UITouch* touch) {
             }
             break;
         case CellType::Mirror:
+        case CellType::AssetMirror:
             parts[0].layer.borderColor = color.CGColor;
             break;
         case CellType::DPad:
@@ -586,16 +729,12 @@ std::uintptr_t IdOf(UITouch* touch) {
     }
     _shown = states;
 
-    auto mirrors = [self findMirrors];
-    const bool changed = mirrors != _shownMirrors;
+    const bool changed = [self findMirrors] != _shownMirrors;
     if (all || changed) {
         [self cutOutMirrors];
     }
-    if (changed) {
-        _shownMirrors = std::move(mirrors);
-        if (self.mirrorsChanged) {
-            self.mirrorsChanged();
-        }
+    if (changed && self.mirrorsChanged) {
+        self.mirrorsChanged();
     }
 }
 

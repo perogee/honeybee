@@ -39,6 +39,9 @@ public:
 
     /// Forgets everything.
     void SetHoneycomb(const Honeycomb& honeycomb, const Sheet& sheet);
+    const Honeycomb& GetHoneycomb() const {
+        return honeycomb;
+    }
 
     /// `finger` is any number that stays the same until the finger lifts.
     void Down(std::uintptr_t finger, float x, float y, double now);

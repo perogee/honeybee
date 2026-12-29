@@ -22,10 +22,12 @@ using Honeybee::Triggers;
 namespace {
 
 /// What a line does. The order is that of the menus.
-enum class Action { Show, ToggleOn, ToggleOff };
+enum class Action { Show, ToggleOn, ToggleOff, Selected };
 
 /// The number of the line that says when something is there. All others are toggles.
 constexpr NSInteger ShowLine = -1;
+/// The one of a touch menu's chosen square
+constexpr NSInteger SquareLine = -2;
 
 constexpr CGFloat WordHeight = 28;
 constexpr double ScanTime = 0.5; ///< At least, so it doesn't just flicker
@@ -36,6 +38,8 @@ NSString* NameOf(Action action) {
         return @"Show";
     case Action::ToggleOn:
         return @"Toggle On";
+    case Action::Selected:
+        return @"Selected";
     default:
         return @"Toggle Off";
     }
@@ -97,11 +101,21 @@ int GetMaximum(CheckKind kind) {
     return kind >= CheckKind::BarIsAbove ? 100 : Honeybee::MaxNumber;
 }
 
+NSInteger FirstLine(const Triggers& triggers) {
+    return triggers.square ? SquareLine : ShowLine;
+}
+
 Hook& HookOf(Triggers& triggers, NSInteger line) {
+    if (line == SquareLine) {
+        return *triggers.square;
+    }
     return line == ShowLine ? triggers.show : triggers.toggles[static_cast<std::size_t>(line)].hook;
 }
 
 Action ActionOf(const Triggers& triggers, NSInteger line) {
+    if (line == SquareLine) {
+        return Action::Selected;
+    }
     if (line == ShowLine) {
         return Action::Show;
     }
@@ -112,6 +126,8 @@ Action ActionOf(const Triggers& triggers, NSInteger line) {
 void RemoveLine(Triggers& triggers, NSInteger line) {
     if (line == ShowLine) {
         triggers.show = {};
+    } else if (line == SquareLine) {
+        triggers.square = Hook{};
     } else {
         triggers.toggles.erase(triggers.toggles.begin() + line);
     }
@@ -121,6 +137,8 @@ void RemoveLine(Triggers& triggers, NSInteger line) {
 void AddLine(Triggers& triggers, Action action, Hook hook) {
     if (action == Action::Show) {
         triggers.show = std::move(hook);
+    } else if (action == Action::Selected) {
+        triggers.square = std::move(hook);
     } else {
         triggers.toggles.push_back({action == Action::ToggleOn, std::move(hook)});
     }
@@ -145,25 +163,6 @@ UIButton* MakeWord(NSString* text) {
     return MakeWord(text, WordColor(), [WordColor() colorWithAlphaComponent:0.2]);
 }
 
-UIImage* MakeImage(const Honeybee::GameThing& thing) {
-    NSMutableData* const pixels = [NSMutableData dataWithLength:thing.pixels.size() / 3 * 4];
-    auto* to = static_cast<char*>(pixels.mutableBytes);
-    for (std::size_t i = 0; i + 2 < thing.pixels.size(); i += 3, to += 4) {
-        std::copy_n(thing.pixels.data() + i, 3, to);
-    }
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
-    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image =
-        CGImageCreate(thing.picture_width, thing.picture_height, 8, 32, thing.picture_width * 4,
-                      colors, static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast), provider,
-                      nullptr, true, kCGRenderingIntentDefault);
-    UIImage* const result = [UIImage imageWithCGImage:image];
-    CGImageRelease(image);
-    CGColorSpaceRelease(colors);
-    CGDataProviderRelease(provider);
-    return result;
-}
-
 UIAction* MakeChoice(NSString* title, bool chosen, void (^then)(void)) {
     UIAction* action = [UIAction actionWithTitle:title
                                            image:nil
@@ -182,6 +181,29 @@ UIAction* MakeRemove(void (^then)(void)) {
 }
 
 } // Anonymous namespace
+
+UIColor* GetMarkColor() {
+    return WordColor();
+}
+
+UIImage* MakePicture(const Honeybee::GameThing& thing) {
+    NSMutableData* const pixels = [NSMutableData dataWithLength:thing.pixels.size() / 3 * 4];
+    auto* to = static_cast<char*>(pixels.mutableBytes);
+    for (std::size_t i = 0; i + 2 < thing.pixels.size(); i += 3, to += 4) {
+        std::copy_n(thing.pixels.data() + i, 3, to);
+    }
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image =
+        CGImageCreate(thing.picture_width, thing.picture_height, 8, 32, thing.picture_width * 4,
+                      colors, static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast), provider,
+                      nullptr, true, kCGRenderingIntentDefault);
+    UIImage* const result = [UIImage imageWithCGImage:image];
+    CGImageRelease(image);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(provider);
+    return result;
+}
 
 // A word that's a picture of something in the game
 @interface PictureWord : UIButton
@@ -448,6 +470,27 @@ UILabel* MakeLineLabel(NSString* text) {
     [self setTriggers:triggers];
 }
 
+- (void)addSquareTrigger {
+    const Triggers triggers = self.triggers;
+    RowsSection* const section = [self addSection:@"Square Position Trigger" footer:nil];
+    if (triggers.square && !triggers.square->checks.empty()) {
+        NSMutableArray<NSValue*>* const boxes = [NSMutableArray array];
+        NSArray<UIView*>* const words = [self wordsOf:triggers line:SquareLine boxes:boxes];
+        [self addRowTo:section
+                  cell:[[LineCell alloc] initWithWords:words boxes:boxes]
+                tapped:nil];
+        return;
+    }
+    UITableViewCell* const add = [self cellWithText:@"Trigger" detail:nil];
+    add.imageView.image = [UIImage systemImageNamed:@"plus"];
+    __weak TriggerSettings* weak_self = self;
+    [self addRowTo:section
+              cell:add
+            tapped:^{
+              [weak_self startLine:Action::Selected];
+            }];
+}
+
 - (void)addTriggers {
     const Triggers triggers = self.triggers;
     const auto toggles = static_cast<NSInteger>(triggers.toggles.size());
@@ -481,7 +524,8 @@ UILabel* MakeLineLabel(NSString* text) {
 
 /// A line always has a check, so this asks for that first.
 - (void)startLine:(Action)action {
-    self.pickThing(action == Action::Show, {}, ^(Triggers& triggers, const Check& check) {
+    const bool there = action == Action::Show || action == Action::Selected;
+    self.pickThing(there, {}, ^(Triggers& triggers, const Check& check) {
       AddLine(triggers, action, {{check}});
     });
 }
@@ -643,7 +687,7 @@ UILabel* MakeLineLabel(NSString* text) {
     word.contentHorizontalAlignment = UIControlContentHorizontalAlignmentFill;
     word.contentVerticalAlignment = UIControlContentVerticalAlignmentFill;
     word.imageView.contentMode = UIViewContentModeScaleAspectFill;
-    [word setImage:MakeImage(*thing) forState:UIControlStateNormal];
+    [word setImage:MakePicture(*thing) forState:UIControlStateNormal];
     word.accessibilityLabel = @"Picture";
     if (name == _scanned) {
         word.scanning = true;
@@ -666,6 +710,9 @@ UILabel* MakeLineLabel(NSString* text) {
         });
     NSMutableArray<UIAction*>* actions = [NSMutableArray array];
     for (const Action action : {Action::Show, Action::ToggleOn, Action::ToggleOff}) {
+        if (line == SquareLine) {
+            break; // It can only be removed.
+        }
         if (action != current && !(action == Action::Show ? can_show : self.isToggle)) {
             continue;
         }
@@ -708,7 +755,7 @@ UILabel* MakeLineLabel(NSString* text) {
     const Honeybee::GameThing* const thing =
         Honeybee::FindGameThing(self.honeycomb(), current.thing);
     for (const CheckKind kind :
-         Honeybee::GetChecksByName(self.honeycomb(), _owner, line == ShowLine, current.thing)) {
+         Honeybee::GetChecksByName(self.honeycomb(), _owner, line < 0, current.thing)) {
         UIAction* action = MakeChoice(NameOf(kind, thing), kind == current.kind, ^{
           [weak_self changeCheck:number ofLine:line to:kind];
         });
@@ -759,8 +806,8 @@ UILabel* MakeLineLabel(NSString* text) {
 - (void)askWhatsMissing {
     Triggers triggers = self.triggers;
     if (const std::string name = std::exchange(_newMemory, {}); !name.empty()) {
-        for (NSInteger line = ShowLine; line < static_cast<NSInteger>(triggers.toggles.size());
-             ++line) {
+        for (NSInteger line = FirstLine(triggers);
+             line < static_cast<NSInteger>(triggers.toggles.size()); ++line) {
             const std::vector<Check>& checks = HookOf(triggers, line).checks;
             for (std::size_t i = 0; i < checks.size(); ++i) {
                 if (checks[i].thing == name) {
@@ -770,8 +817,8 @@ UILabel* MakeLineLabel(NSString* text) {
             }
         }
     }
-    for (NSInteger line = ShowLine; line < static_cast<NSInteger>(triggers.toggles.size());
-         ++line) {
+    for (NSInteger line = FirstLine(triggers);
+         line < static_cast<NSInteger>(triggers.toggles.size()); ++line) {
         const std::vector<Check>& checks = HookOf(triggers, line).checks;
         for (std::size_t i = 0; i < checks.size(); ++i) {
             const Honeybee::Question question = Honeybee::WhatToAsk(self.honeycomb(), checks[i]);
@@ -1020,7 +1067,7 @@ UILabel* MakeLineLabel(NSString* text) {
     // Picking closes these settings, so the answer can't ask them for anything.
     const Honeybee::Honeycomb& (^const honeycomb)(void) = self.honeycomb;
     const Honeybee::Thing owner = self.owner;
-    self.pickThing(line == ShowLine, current, ^(Triggers& mine, const Check& check) {
+    self.pickThing(line < 0, current, ^(Triggers& mine, const Check& check) {
       std::vector<Check>& changed = HookOf(mine, line).checks;
       if (number >= changed.size()) {
           changed.push_back(check);
@@ -1029,7 +1076,7 @@ UILabel* MakeLineLabel(NSString* text) {
       } else if (changed[number].thing != check.thing) {
           // The same question about something else, if that's possible
           const auto kinds =
-              Honeybee::GetChecksByName(honeycomb(), owner, line == ShowLine, check.thing);
+              Honeybee::GetChecksByName(honeycomb(), owner, line < 0, check.thing);
           const bool fits = std::ranges::find(kinds, changed[number].kind) != kinds.end();
           changed[number].thing = check.thing;
           changed[number].kind = fits ? changed[number].kind : check.kind;

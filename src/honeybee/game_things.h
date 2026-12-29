@@ -73,11 +73,24 @@ bool Remember(Honeycomb& honeycomb, const std::vector<GameThing>& things);
 
 /// Looks for a thing on its screen. Nothing is known about pixels from that.
 GameReading ReadGameThing(const GameThing& thing, const GameScreen& screen);
+/// Something in the game, with all it takes to draw it somewhere else
+struct SeenAsset {
+    struct Part {
+        Rect place; ///< On the 3DS's screen
+        Pica::ElementLook look;
+    };
+    Rect place; ///< Around all parts
+    std::vector<Part> parts;
+
+    /// Whether at least a part of it can be drawn
+    bool HasLook() const;
+};
+
 /**
  * Where a thing is, for a mirror of it. If it's nowhere, a number in the same font or something
  * from the same texture at its place counts too, because numbers and bars change.
  */
-std::optional<Rect> FindPlaceOf(const GameThing& thing, const GameScreen& screen);
+std::optional<SeenAsset> FindAssetOn(const GameThing& thing, const GameScreen& screen);
 /// Whether a pixel has its color. It's "there" if it does.
 GameReading ReadPixel(const GameThing& thing, const std::optional<Color>& color);
 
@@ -111,6 +124,8 @@ public:
     /// The same for bars
     std::vector<BarToFind> GetBarsToFind() const;
     std::vector<GameThing> Use(const std::vector<FoundBar>& bars);
+    /// What an asset mirror of that game thing shows. Nothing while the game doesn't draw it.
+    const SeenAsset* GetAsset(const std::string& name) const;
     /// One for each of the honeycomb's game things
     const std::vector<GameReading>& GetReadings() const {
         return readings;
@@ -134,8 +149,8 @@ private:
         std::optional<float> level_in_memory;
         std::size_t pixel = 0; ///< In watched_pixels, if it's one
         bool mirrored = false; ///< An asset mirror shows it.
-        std::optional<Rect> place{};
-        double place_seen = 0; ///< When there was one
+        std::optional<SeenAsset> asset{};
+        double asset_seen = 0; ///< When there was one
     };
     void Update(double now, bool at_once);
     /// Takes over what was seen, and notes when that changed.

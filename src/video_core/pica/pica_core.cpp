@@ -190,6 +190,10 @@ void PicaCore::BindRasterizer(VideoCore::RasterizerInterface* rasterizer) {
     this->rasterizer = rasterizer;
 }
 
+void PicaCore::FlushTexture(PAddr address, u32 size) {
+    rasterizer->FlushRegion(address, size);
+}
+
 void PicaCore::SetInterruptHandler(Service::GSP::InterruptHandler& signal_interrupt) {
     this->signal_interrupt = signal_interrupt;
 }

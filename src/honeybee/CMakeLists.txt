@@ -2,6 +2,8 @@
 add_library(honeybee_session STATIC
     archive.cpp
     archive.h
+    asset_painter.cpp
+    asset_painter.h
     banner.cpp
     banner.h
     cell_input.cpp

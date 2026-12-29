@@ -2158,7 +2158,24 @@ Triggers Editor::GetTriggers() const {
     if (thing->is_stack) {
         return {honeycomb.stacks[thing->index].hook, {}};
     }
-    return {honeycomb.cells[thing->index].hook, honeycomb.cells[thing->index].triggers};
+    const Cell& cell = honeycomb.cells[thing->index];
+    Triggers triggers{cell.hook, cell.triggers};
+    if (!cell.squares.empty()) {
+        triggers.square = cell.squares[GetSquare()];
+    }
+    return triggers;
+}
+
+void Editor::ChooseSquare(std::size_t square_) {
+    square = square_;
+}
+
+std::size_t Editor::GetSquare() const {
+    const auto thing = GetSelectedThing();
+    if (!thing || thing->is_stack || honeycomb.cells[thing->index].squares.empty()) {
+        return 0;
+    }
+    return std::min(square, honeycomb.cells[thing->index].squares.size() - 1);
 }
 
 void Editor::ChangeTriggers(const Triggers& triggers) {
@@ -2171,8 +2188,12 @@ void Editor::ChangeTriggers(const Triggers& triggers) {
     if (thing->is_stack) {
         honeycomb.stacks[thing->index].hook = triggers.show;
     } else {
-        honeycomb.cells[thing->index].hook = triggers.show;
-        honeycomb.cells[thing->index].triggers = triggers.toggles;
+        Cell& cell = honeycomb.cells[thing->index];
+        cell.hook = triggers.show;
+        cell.triggers = triggers.toggles;
+        if (triggers.square && !cell.squares.empty()) {
+            cell.squares[GetSquare()] = *triggers.square;
+        }
     }
 }
 

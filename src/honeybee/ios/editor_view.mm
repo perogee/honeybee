@@ -40,10 +40,14 @@ const std::vector<TypeInfo>& GetTypes() {
         {CellType::Mirror, @"Mirror",
          @"Mirror selected section of the touchscreen, interactable in multiple ways",
          @"rectangle.on.rectangle"},
+        {CellType::AssetMirror, @"Asset Mirror", @"Non-interactable Mirrored Asset",
+         @"photo.on.rectangle"},
         {CellType::TouchRegion, @"Touch Region",
          @"Map region of the screen to a section of the touchscreen", @"hand.tap"},
         {CellType::Gestures, @"Gestures", @"Map region of the screen to detect gestures",
          @"hand.draw"},
+        {CellType::TouchMenu, @"Touch Menu",
+         @"Simulate smart touch menu by emulating dpad inputs", @"square.grid.2x2"},
         {CellType::Image, @"Image", @"Display scalable image on screen", @"photo"},
         {CellType::Text, @"Text", @"Display scalable text on screen", @"textformat"},
     };
@@ -1249,6 +1253,7 @@ constexpr CGFloat HandleSize = 10;
     CAShapeLayer* _mark;
     UIView* _bar;
     UIButton* _done;
+    UISegmentedControl* _views;
 
     bool _color; ///< A pixel's color is chosen
     std::optional<Honeybee::ScreenPixel> _pixel;
@@ -1330,6 +1335,7 @@ constexpr CGFloat HandleSize = 10;
     views.apportionsSegmentWidthsByContent = YES;
     [views addTarget:self action:@selector(turn:) forControlEvents:UIControlEventValueChanged];
     [_bar addSubview:views];
+    _views = views;
     [_bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                        action:@selector(dragBar:)]];
     [self addSubview:_loupe];
@@ -1340,6 +1346,11 @@ constexpr CGFloat HandleSize = 10;
 
 - (const Honeybee::BothScreens&)screens {
     return _screens;
+}
+
+- (void)setOnlyPictures:(bool)onlyPictures {
+    _onlyPictures = onlyPictures;
+    _views.hidden = onlyPictures;
 }
 
 - (std::optional<Honeybee::Thing>)thing {

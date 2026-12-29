@@ -9,10 +9,10 @@
 #include "common/hash.h"
 #include "core/memory.h"
 #include "video_core/pica/element_finder.h"
+#include "video_core/pica/element_painter.h"
 #include "video_core/pica/geometry_pipeline.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/pica/vertex_loader.h"
-#include "video_core/renderer_software/sw_texturing.h"
 #include "video_core/shader/shader.h"
 #include "video_core/texture/texture_decode.h"
 
@@ -94,6 +94,30 @@ bool HasSolidTexture(const TexturingRegs& regs) {
 }
 
 /// Whether nothing can be seen through a draw, if it's drawn with enough alpha
+/// Whether all of another one is inside, except for tiny differences
+bool Contains(const Common::Rectangle<float>& box, const Common::Rectangle<float>& other) {
+    constexpr float more = 0.5f;
+    return other.left > box.left - more && other.top > box.top - more &&
+           other.right < box.right + more && other.bottom < box.bottom + more;
+}
+
+/// Whether nothing is left of what was there before, in the channels that are written
+bool Overwrites(const RegsInternal& regs) {
+    using Factor = FramebufferRegs::BlendFactor;
+    const auto& merger = regs.framebuffer.output_merger;
+    const auto& blending = merger.alpha_blending;
+    if (merger.alpha_test.enable != 0 || merger.stencil_test.enable != 0) {
+        return false;
+    }
+    if (merger.alphablend_enable == 0) {
+        return merger.logic_op == FramebufferRegs::LogicOp::Copy;
+    }
+    return blending.blend_equation_rgb == FramebufferRegs::BlendEquation::Add &&
+           blending.blend_equation_a == FramebufferRegs::BlendEquation::Add &&
+           blending.factor_source_rgb == Factor::One && blending.factor_dest_rgb == Factor::Zero &&
+           blending.factor_source_a == Factor::One && blending.factor_dest_a == Factor::Zero;
+}
+
 bool CanCover(const Pica::RegsInternal& regs) {
     using Factor = FramebufferRegs::BlendFactor;
     const auto& merger = regs.framebuffer.output_merger;
@@ -165,13 +189,17 @@ bool IsWanted(const WantedPiece& wanted, const TexturePiece& piece) {
     if (!wanted.any_length) {
         return wanted.piece == piece;
     }
+    const u32 more = std::max(1U, wanted.piece.height / 5);
     return wanted.piece.format == piece.format &&
            wanted.piece.texture_width == piece.texture_width &&
            wanted.piece.texture_height == piece.texture_height &&
            (wanted.piece.width == piece.width ||
             std::max(wanted.piece.height, piece.height) -
                     std::min(wanted.piece.height, piece.height) <=
-                std::max(1U, wanted.piece.height / 5));
+                more ||
+            // Commas and the like are a part of a text.
+            (wanted.with_look && piece.height < wanted.piece.height &&
+             piece.width <= wanted.piece.height));
 }
 
 } // Anonymous namespace
@@ -203,6 +231,55 @@ void ElementFinder::Start(bool all_, std::vector<WantedPiece> pieces) {
     if (!is_known) {
         restart = true;
         screens = {};
+    }
+}
+
+/// Notes how something is drawn on a texture that a mirror can need.
+void ElementFinder::Sketch(Surface& target, const std::array<const Vertex*, 4>& corners,
+                           const Common::Rectangle<float>& box, bool is_straight) {
+    const auto width = static_cast<float>(target.width);
+    const auto height = static_cast<float>(target.height);
+    ElementDrawing::Layer layer{{box.left, height - box.bottom, box.right, height - box.top},
+                                {0, 0, width, height},
+                                nullptr};
+    const auto& scissor = pica.regs.internal.rasterizer.scissor_test;
+    if (scissor.mode == RasterizerRegs::ScissorMode::Include) {
+        layer.clip = {static_cast<float>(scissor.x1), height - static_cast<float>(scissor.y2 + 1),
+                      static_cast<float>(scissor.x2 + 1), height - static_cast<float>(scissor.y1)};
+    }
+    const Common::Rectangle<float> seen{
+        std::max(layer.box.left, layer.clip.left), std::max(layer.box.top, layer.clip.top),
+        std::min(layer.box.right, layer.clip.right), std::min(layer.box.bottom, layer.clip.bottom)};
+    if (is_straight && Overwrites(pica.regs.internal)) {
+        // What it covers is gone.
+        const u32 channels = GetChannels(pica.regs.internal.framebuffer);
+        std::erase_if(target.layers, [&](const ElementDrawing::Layer& below) {
+            return (GetChannels(below.recipe->framebuffer) & ~channels) == 0 &&
+                   Contains(seen, below.box);
+        });
+        std::erase_if(target.known, [&](const KnownArea& area) {
+            return (area.channels & ~channels) == 0 && Contains(seen, area.box);
+        });
+        constexpr std::size_t most_areas = 64;
+        if (target.known.size() < most_areas) {
+            target.known.push_back({seen, channels});
+        }
+    }
+    if (std::ranges::none_of(target.known, [&seen](const KnownArea& area) {
+            return seen.left < area.box.right && area.box.left < seen.right &&
+                   seen.top < area.box.bottom && area.box.top < seen.bottom;
+        })) {
+        ++num_sketched; // It doesn't matter there.
+        return;
+    }
+    constexpr std::size_t most = 1024;
+    if (target.layers.size() == most) {
+        return; // Then the number doesn't fit, so it isn't used.
+    }
+    layer.recipe = GetRecipe(corners, box, std::nullopt, target);
+    if (layer.recipe) {
+        target.layers.push_back(std::move(layer));
+        ++num_sketched;
     }
 }
 
@@ -264,6 +341,8 @@ void ElementFinder::OnDraw(ShaderEngine& shader_engine, bool is_indexed) {
     Surface& target =
         Use(address, width, height,
             width * height * FramebufferRegs::BytesPerColorPixel(buffer.color_format));
+    // The formats for that have the same numbers as those of textures.
+    target.format = static_cast<TexturingRegs::TextureFormat>(buffer.color_format.Value());
     if (target.picture != picture) {
         target.elements.clear();
         target.picture = picture;
@@ -272,6 +351,22 @@ void ElementFinder::OnDraw(ShaderEngine& shader_engine, bool is_indexed) {
 
     const auto texture = regs.texturing.GetTextures()[0];
     const u32 count = regs.pipeline.num_vertices;
+    const bool is_drawn = GetChannels(regs.framebuffer) != 0;
+    // It's only known what's on it from when all of it is drawn over.
+    sketches = is_drawn && (!target.known.empty() ||
+                            (count <= MaxCoverVertices && Overwrites(regs))) &&
+               (all || std::ranges::any_of(wanted, [&](const WantedPiece& one) {
+                    return one.with_look && one.piece.texture_width == width &&
+                           one.piece.texture_height == height &&
+                           one.piece.format == static_cast<u32>(buffer.color_format.Value());
+                }));
+    if (is_drawn) {
+        target.drawing.reset();
+        if (!sketches || count > MaxVertices) {
+            target.known.clear();
+        }
+    }
+    num_sketched = 0;
     // With a geometry shader, one vertex can be enough.
     const u32 least = regs.pipeline.use_gs == PipelineRegs::UseGS::No ? 3 : 1;
     if (count < least || count > MaxVertices) {
@@ -282,7 +377,7 @@ void ElementFinder::OnDraw(ShaderEngine& shader_engine, bool is_indexed) {
     const bool wants_plain = all || std::ranges::any_of(wanted, [](const WantedPiece& one) {
                                  return one.piece.format == TexturePiece::NoTexture;
                              });
-    if (is_plain && !covers && !wants_plain) {
+    if (is_plain && !covers && !wants_plain && !sketches) {
         return;
     }
     const PAddr texture_address = texture.config.GetPhysicalAddress();
@@ -291,7 +386,7 @@ void ElementFinder::OnDraw(ShaderEngine& shader_engine, bool is_indexed) {
         (source == &target || source->elements.empty() || source->address != texture_address)) {
         source = nullptr;
     }
-    if (!source && !is_plain && !all && !covers &&
+    if (!source && !is_plain && !all && !covers && !sketches &&
         std::ranges::none_of(wanted, [&texture](const WantedPiece& wanted_piece) {
             const TexturePiece& piece = wanted_piece.piece;
             return piece.format == static_cast<u32>(texture.format) &&
@@ -304,7 +399,7 @@ void ElementFinder::OnDraw(ShaderEngine& shader_engine, bool is_indexed) {
     // What had nothing that's wanted in it probably doesn't now either.
     const bool uses_gs = regs.pipeline.use_gs != PipelineRegs::UseGS::No;
     u64* looked_at = nullptr;
-    if (!all && !source && count * (uses_gs ? 4 : 1) > ManyVertices) {
+    if (!all && !source && !sketches && count * (uses_gs ? 4 : 1) > ManyVertices) {
         const u64 key = u64{texture_address} << 32 | count;
         if (useless_draws.size() > MaxElements) {
             useless_draws.clear();
@@ -344,6 +439,9 @@ void ElementFinder::OnDraw(ShaderEngine& shader_engine, bool is_indexed) {
             ++i;
         }
     }
+    if (sketches && num_sketched * 2 != triangles.size()) {
+        target.known.clear(); // There's more on it than what's in the layers.
+    }
     if (looked_at) {
         *looked_at = num_found == num_before ? vblanks : 0;
     }
@@ -376,6 +474,8 @@ void ElementFinder::Shade(ShaderEngine& shader_engine, bool is_indexed) {
              static_cast<float>(viewport.bottom) +
                  (vertex.pos.y.ToFloat32() / w + 1) * half_height},
             {vertex.tc0.x.ToFloat32(), vertex.tc0.y.ToFloat32()},
+            {{{vertex.tc1.x.ToFloat32(), vertex.tc1.y.ToFloat32()},
+              {vertex.tc2.x.ToFloat32(), vertex.tc2.y.ToFloat32()}}},
             w,
             {vertex.color.x.ToFloat32(), vertex.color.y.ToFloat32(), vertex.color.z.ToFloat32(),
              vertex.color.w.ToFloat32()},
@@ -490,6 +590,9 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
         return std::min(x - box.left, box.right - x) < 0.5f &&
                std::min(y - box.top, box.bottom - y) < 0.5f;
     });
+    if (sketches) {
+        Sketch(target, corners, box, is_straight);
+    }
     if (covers && is_straight &&
         (color.w >= CoveringAlpha || !UsesAlpha(pica.regs.internal.framebuffer))) {
         auto cover = box;
@@ -511,6 +614,12 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
         });
     }
     const bool is_flat = std::abs(corners[0]->w - 1) < 0.001f;
+    const auto get_look = [&](const TexturePiece& piece) -> ElementLook {
+        const bool is_needed = all || std::ranges::any_of(wanted, [&](const WantedPiece& one) {
+                                   return one.with_look && IsWanted(one, piece);
+                               });
+        return {is_needed ? GetRecipe(corners, box, piece.texels, target) : nullptr};
+    };
     if (is_plain) {
         const TexturePiece piece{0, TexturePiece::NoTexture, 0, 0, 0, 0};
         if (is_flat && is_straight &&
@@ -522,7 +631,8 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                          color,
                          0,
                          0,
-                         0});
+                         0,
+                         get_look(piece)});
         }
         return;
     }
@@ -554,6 +664,15 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
             }
             const auto a = place(from.left, from.top);
             const auto b = place(from.right, from.bottom);
+            // Rows go down here, but up in these places.
+            const auto across = place(from.right, from.top) - a;
+            const auto down = place(from.left, from.bottom) - a;
+            ElementLook look = element.look;
+            if (std::abs(across.x) >= std::abs(across.y)) {
+                look.Turn(false, across.x < 0, down.y > 0);
+            } else {
+                look.Turn(true, across.y > 0, down.x < 0);
+            }
             ++num_found;
             Add(target, {element.piece,
                          {std::min(a.x, b.x), height - std::max(a.y, b.y), std::max(a.x, b.x),
@@ -562,7 +681,8 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                          element.color,
                          element.texture,
                          element.texture_x,
-                         element.texture_y});
+                         element.texture_y,
+                         std::move(look)});
         }
         return;
     }
@@ -616,81 +736,152 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                      color,
                      texture.config.GetPhysicalAddress(),
                      texels.left,
-                     texels.top});
+                     texels.top,
+                     get_look(piece)});
     }
 }
 
 /// Runs the game's color combiners on a white texel.
 Common::Vec4<u8> ElementFinder::GetColor(const Common::Vec4<float>& vertex_color) const {
-    using Stage = TexturingRegs::TevStageConfig;
-    const auto& texturing = pica.regs.internal.texturing;
     const Common::Vec4<u8> white{255, 255, 255, 255};
     const auto to_byte = [](float value) {
         return static_cast<u8>(std::clamp(value, 0.0f, 1.0f) * 255 + 0.5f);
     };
-    const Common::Vec4<u8> primary{to_byte(vertex_color.x), to_byte(vertex_color.y),
-                                   to_byte(vertex_color.z), to_byte(vertex_color.w)};
-    const auto& buffer_color = texturing.tev_combiner_buffer_color;
-    Common::Vec4<u8> next_buffer{
-        static_cast<u8>(buffer_color.r.Value()), static_cast<u8>(buffer_color.g.Value()),
-        static_cast<u8>(buffer_color.b.Value()), static_cast<u8>(buffer_color.a.Value())};
-    Common::Vec4<u8> buffer{};
-    Common::Vec4<u8> output{};
-    const auto stages = texturing.GetTevStages();
-    for (u32 i = 0; i < stages.size(); ++i) {
-        const Stage& stage = stages[i];
-        const auto get = [&](Stage::Source source) -> Common::Vec4<u8> {
-            switch (source) {
-            case Stage::Source::PrimaryColor:
-                return primary;
-            case Stage::Source::PreviousBuffer:
-                return buffer;
-            case Stage::Source::Constant:
-                return {
-                    static_cast<u8>(stage.const_r.Value()), static_cast<u8>(stage.const_g.Value()),
-                    static_cast<u8>(stage.const_b.Value()), static_cast<u8>(stage.const_a.Value())};
-            case Stage::Source::Previous:
-                return output;
-            default:
-                return white; // Textures and lights
-            }
-        };
-        const auto first = [&](Stage::Source source) {
-            // There's nothing before the first stage.
-            return i == 0 && source == Stage::Source::Previous ? stage.color_source3.Value()
-                                                               : source;
-        };
-        const std::array<Common::Vec3<u8>, 3> colors{
-            SwRenderer::GetColorModifier(stage.color_modifier1, get(first(stage.color_source1))),
-            SwRenderer::GetColorModifier(stage.color_modifier2, get(first(stage.color_source2))),
-            SwRenderer::GetColorModifier(stage.color_modifier3, get(stage.color_source3)),
-        };
-        const Common::Vec3<u8> color = SwRenderer::ColorCombine(stage.color_op, colors);
-        u8 alpha = color.x;
-        if (stage.color_op != Stage::Operation::Dot3_RGBA) {
-            alpha = SwRenderer::AlphaCombine(
-                stage.alpha_op,
-                {SwRenderer::GetAlphaModifier(stage.alpha_modifier1, get(stage.alpha_source1)),
-                 SwRenderer::GetAlphaModifier(stage.alpha_modifier2, get(stage.alpha_source2)),
-                 SwRenderer::GetAlphaModifier(stage.alpha_modifier3, get(stage.alpha_source3))});
-        }
-        const auto multiply = [](u8 value, u32 by) {
-            return static_cast<u8>(std::min(255U, value * by));
-        };
-        output = {multiply(color.x, stage.GetColorMultiplier()),
-                  multiply(color.y, stage.GetColorMultiplier()),
-                  multiply(color.z, stage.GetColorMultiplier()),
-                  multiply(alpha, stage.GetAlphaMultiplier())};
-        buffer = next_buffer;
-        const auto& updates = texturing.tev_combiner_buffer_input;
-        if (updates.TevStageUpdatesCombinerBufferColor(i)) {
-            next_buffer = {output.x, output.y, output.z, next_buffer.w};
-        }
-        if (updates.TevStageUpdatesCombinerBufferAlpha(i)) {
-            next_buffer.w = output.w;
+    return CombineColors(pica.regs.internal.texturing,
+                         {to_byte(vertex_color.x), to_byte(vertex_color.y),
+                          to_byte(vertex_color.z), to_byte(vertex_color.w)},
+                         {white, white, white, white});
+}
+
+/// @param texels Hash of what's drawn from the first texture, if it's known
+std::shared_ptr<const ElementRecipe> ElementFinder::GetRecipe(
+    const std::array<const Vertex*, 4>& corners, const Common::Rectangle<float>& box,
+    std::optional<u64> texels, const Surface& target) {
+    const auto& regs = pica.regs.internal;
+    const float width = box.right - box.left;
+    const float height = box.bottom - box.top;
+    std::array<ElementRecipe::Corner, 4> own;
+    for (std::size_t i = 0; i < own.size(); ++i) {
+        const Vertex& vertex = *corners[i];
+        const bool shared = regs.texturing.main_config.texture2_use_coord1 != 0;
+        own[i] = {{(vertex.position.x - box.left) / width, (box.bottom - vertex.position.y) / height},
+                  {vertex.texcoord, vertex.other_texcoords[0],
+                   shared ? vertex.other_texcoords[0] : vertex.other_texcoords[1]},
+                  vertex.color};
+    }
+    auto recipe = StartRecipe(regs, own, width, height);
+    if (!recipe) {
+        return nullptr;
+    }
+
+    // What decides how it looks. Tiny differences between frames don't.
+    std::vector<s32> key;
+    const auto add = [&key](float value, float precision) {
+        key.push_back(static_cast<s32>(std::lround(std::clamp(value, -1e4f, 1e4f) * precision)));
+    };
+    add(width, 16);
+    add(height, 16);
+    for (const ElementRecipe::Corner& corner : own) {
+        add(corner.position.x, 256);
+        add(corner.position.y, 256);
+        for (const float part : {corner.color.x, corner.color.y, corner.color.z, corner.color.w}) {
+            add(part, 255);
         }
     }
-    return output;
+    u64 hash = Common::HashCombine(texels.value_or(0),
+                                   Common::ComputeHash64(key.data(), key.size() * 4));
+    const auto& merger = regs.framebuffer.output_merger;
+    hash = Common::HashCombine(
+        hash, Common::ComputeHash64(&merger.alpha_blending, sizeof(merger.alpha_blending)),
+        u64{GetChannels(regs.framebuffer)});
+    hash = Common::HashCombine(
+        hash, static_cast<u64>(recipe->blending) << 32 |
+                  static_cast<u64>(recipe->alpha_test) << 8 | recipe->alpha_reference);
+    for (const auto& stage : regs.texturing.GetTevStages()) {
+        const std::array words{stage.sources_raw, stage.modifiers_raw, stage.ops_raw,
+                               stage.const_color, stage.scales_raw};
+        hash = Common::HashCombine(hash, Common::ComputeHash64(words.data(), sizeof(words)));
+    }
+
+    const auto& updates = regs.texturing.tev_combiner_buffer_input;
+    hash = Common::HashCombine(hash, u64{updates.update_mask_rgb.Value()} << 36 |
+                                         u64{updates.update_mask_a.Value()} << 32 |
+                                         regs.texturing.tev_combiner_buffer_color.raw);
+
+    const auto textures = regs.texturing.GetTextures();
+    const auto used = GetUsedTextures(regs.texturing);
+    const auto add_texture = [&](std::size_t i) {
+        if (!used[i] || !textures[i].enabled) {
+            return true;
+        }
+        const PAddr address = textures[i].config.GetPhysicalAddress();
+        const u32 size = Texture::CalculateTileSize(textures[i].format) *
+                         (textures[i].config.width / 8) * (textures[i].config.height / 8);
+        Surface* const surface = Find(address);
+        if (!surface) {
+            // If the GPU has drawn it before anything was watched, it isn't in the memory yet.
+            pica.FlushTexture(address, size);
+            return AddTexture(*recipe, i, memory);
+        }
+        if (surface == &target || surface->address != address ||
+            std::ranges::none_of(surface->known, [&](const KnownArea& area) {
+                return Contains(area.box, GetUsedPart(*recipe, i)) &&
+                       !NeedsChannels(*recipe, i, ~area.channels);
+            })) {
+            return false;
+        }
+        if (!surface->drawing) {
+            surface->drawing = std::make_shared<const ElementDrawing>(ElementDrawing{
+                surface->width, surface->height, surface->start, surface->layers});
+        }
+        return AddDrawing(*recipe, i, surface->drawing);
+    };
+    // Usually the first one is known already. Most elements have no other.
+    const Surface* const drawn =
+        used[0] && textures[0].enabled ? Find(textures[0].config.GetPhysicalAddress()) : nullptr;
+    const std::size_t first = texels && !drawn ? 1 : 0;
+    for (std::size_t i = first; i < used.size(); ++i) {
+        if (!add_texture(i)) {
+            return nullptr;
+        }
+        if (const auto& texture = recipe->textures[i]) {
+            const std::array places{own[0].texcoords[i], own[1].texcoords[i], own[2].texcoords[i]};
+            if (texture->drawing) {
+                const auto part = Common::Rectangle<s32>{
+                    texture->left, texture->top, texture->left + texture->part_width,
+                    texture->top + texture->part_height};
+                for (const auto& [place, clip, layer] : texture->drawing->layers) {
+                    if (place.left >= static_cast<float>(part.right) ||
+                        place.right <= static_cast<float>(part.left) ||
+                        place.top >= static_cast<float>(part.bottom) ||
+                        place.bottom <= static_cast<float>(part.top)) {
+                        continue;
+                    }
+                    const std::array sides{place.left, place.top,    place.right, place.bottom,
+                                           clip.left,  clip.top,     clip.right,  clip.bottom};
+                    hash = Common::HashCombine(hash, layer->id,
+                                               Common::ComputeHash64(sides.data(), sizeof(sides)));
+                }
+                hash = Common::HashCombine(
+                    hash, Common::ComputeHash64(&texture->drawing->start, sizeof(u32)));
+            } else {
+                hash = Common::HashCombine(
+                    hash, Common::ComputeHash64(texture->data.data(), texture->data.size()));
+            }
+            hash = Common::HashCombine(hash, Common::ComputeHash64(places.data(), sizeof(places)));
+        }
+    }
+    if (const auto it = recipes.find(hash); it != recipes.end()) {
+        it->second.last_use = vblanks;
+        return it->second.recipe;
+    }
+    if (first == 1 && !add_texture(0)) {
+        return nullptr;
+    }
+    recipe->id = hash;
+    const auto result = std::make_shared<const ElementRecipe>(std::move(*recipe));
+    recipes[hash] = {result, vblanks};
+    return result;
 }
 
 Texture::TextureInfo ElementFinder::GetInfo(const Texels& texels) {
@@ -783,6 +974,24 @@ u64 ElementFinder::HashTexels(const Texels& texels) const {
     return Common::ComputeHash64(colors.data(), count * sizeof(u32));
 }
 
+/// What a fill looks like on something the GPU draws on
+Common::Vec4<u8> ElementFinder::GetFillColor(const MemoryFillConfig& config,
+                                             const Surface& surface) {
+    Texture::TextureInfo info{};
+    info.width = 8;
+    info.height = 8;
+    const u32 pixel_size = surface.size / (surface.width * surface.height);
+    const u32 value = config.value_32bit;
+    const u32 fill_size = config.fill_32bit ? 4 : config.fill_24bit ? 3 : 2;
+    info.format = surface.format;
+    info.SetDefaultStride();
+    std::array<u8, 8 * 8 * 4> tile;
+    for (u32 i = 0; i < pixel_size * 64; ++i) {
+        tile[i] = static_cast<u8>(value >> i % fill_size * 8);
+    }
+    return Texture::LookupTexture(tile.data(), 0, 0, info);
+}
+
 void ElementFinder::OnFill(const MemoryFillConfig& config) {
     for (Surface& surface : surfaces) {
         if (surface.address >= config.GetStartAddress() &&
@@ -791,6 +1000,15 @@ void ElementFinder::OnFill(const MemoryFillConfig& config) {
             surface.picture = picture;
             surface.whole = true;
             surface.version = ++version;
+            surface.layers.clear();
+            surface.drawing.reset();
+            surface.known.clear();
+            if (surface.address + surface.size <= config.GetEndAddress()) {
+                surface.known.push_back({{0, 0, static_cast<float>(surface.width),
+                                          static_cast<float>(surface.height)},
+                                         15});
+            }
+            surface.start = GetFillColor(config, surface);
         }
     }
 }
@@ -801,6 +1019,9 @@ void ElementFinder::OnTransfer(const DisplayTransferConfig& config) {
     ++picture; // What's drawn from now on belongs to the next one.
     Surface* const source = Find(from);
     if (!source) {
+        if (Surface* const target = Find(to)) {
+            target->known.clear();
+        }
         return;
     }
     // Adding the other one can move or remove it.
@@ -828,6 +1049,7 @@ void ElementFinder::OnTransfer(const DisplayTransferConfig& config) {
             if (config.flip_vertically) {
                 box = {box.left, static_cast<float>(height) - box.bottom, box.right,
                        static_cast<float>(height) - box.top};
+                element.look.Turn(false, false, true);
             }
         }
     }
@@ -838,12 +1060,17 @@ void ElementFinder::OnTransfer(const DisplayTransferConfig& config) {
     target.elements = std::move(elements);
     target.whole = whole;
     target.version = version;
+    target.known.clear();
+    target.layers.clear();
+    target.drawing.reset();
 }
 
 void ElementFinder::OnVBlank() {
     std::scoped_lock lock{mutex};
     hashes.clear();
     ++vblanks;
+    constexpr u64 keep = 120;
+    std::erase_if(recipes, [this](const auto& one) { return one.second.last_use + keep < vblanks; });
     if (std::exchange(changed, false)) {
         all = next_all;
         useless_draws.clear();
@@ -882,6 +1109,7 @@ void ElementFinder::OnVBlank() {
                     LeastVisible * (place.right - place.left) * (place.bottom - place.top)) {
                 screen.elements.push_back(element);
                 screen.elements.back().box = place;
+                screen.elements.back().look.Turn(true, true, false);
             }
         }
     }

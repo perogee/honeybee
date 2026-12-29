@@ -798,7 +798,7 @@ void CellInput::FindPressed() {
                 }
             } else if (finger.cell == i && finger.active) {
                 // A double or triple tap takes the place of pressing it.
-            } else if (Find(i, InteractionKind::Press)) {
+            } else if (Find(i, InteractionKind::Press) || type == CellType::TouchMenu) {
                 memory[i].active[static_cast<std::size_t>(InteractionKind::Press)] = true;
                 Remember(i, finger);
             }

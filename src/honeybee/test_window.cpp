@@ -19,6 +19,7 @@
 #include <optional>
 #include <vector>
 #include <windows.h>
+#include "honeybee/asset_painter.h"
 #include "honeybee/cell_input.h"
 #include "honeybee/editor.h"
 #include "honeybee/game_things.h"
@@ -173,6 +174,40 @@ void MirrorAsset(Honeybee::Honeycomb& honeycomb, bool top, float x, float y) {
                 cell.shows.x, cell.shows.y, cell.shows.width, cell.shows.height);
 }
 
+/// Saves the pictures of all asset mirrors as <folder>/<second>-<number>.rgba: the width and the
+/// height, then the pixels.
+void SaveAssets(Honeybee::AssetPainter& painter, const Honeybee::GameThingReader& reader,
+                const Honeybee::Honeycomb& honeycomb,
+                const char* folder, int second) {
+    painter.Finish();
+    int number = 0;
+    for (const Honeybee::Cell& cell : honeycomb.cells) {
+        if (cell.type != Honeybee::CellType::AssetMirror) {
+            continue;
+        }
+        const auto picture = painter.Get(cell.asset);
+        ++number;
+        if (const auto* const asset = reader.GetAsset(cell.asset)) {
+            std::printf("%d s, asset %d: %zu parts, %zu with a look\n", second, number,
+                        asset->parts.size(),
+                        static_cast<std::size_t>(std::ranges::count_if(
+                            asset->parts, [](const auto& part) { return part.look.recipe != nullptr; })));
+        } else {
+            std::printf("%d s, asset %d: gone\n", second, number);
+        }
+        if (!picture) {
+            continue;
+        }
+        std::ofstream file{std::string{folder} + "/" + std::to_string(second) + "-" +
+                               std::to_string(number) + ".rgba",
+                           std::ios::binary};
+        file.write(reinterpret_cast<const char*>(&picture->width), sizeof(picture->width));
+        file.write(reinterpret_cast<const char*>(&picture->height), sizeof(picture->height));
+        file.write(reinterpret_cast<const char*>(picture->pixels.data()),
+                   static_cast<std::streamsize>(picture->pixels.size()));
+    }
+}
+
 /// Uses a toggle by its name.
 void Switch(Honeybee::CellInput& input, const Honeybee::Honeycomb& honeycomb, const char* name,
             double now) {
@@ -258,6 +293,7 @@ int main(int argc, char** argv) {
     Printer printer;
     Honeybee::CellInput input;
     Honeybee::GameThingReader reader;
+    Honeybee::AssetPainter painter;
     std::size_t current = 0;
     const auto use_honeycomb = [&](std::size_t index) {
         current = index;
@@ -322,6 +358,11 @@ int main(int argc, char** argv) {
                 }
                 reader.Tick(now);
                 input.SetGameReadings(reader.GetReadings());
+                for (const Honeybee::Cell& cell : honeycombs[current].cells) {
+                    if (const auto* const asset = reader.GetAsset(cell.asset)) {
+                        painter.Show(cell.asset, *asset);
+                    }
+                }
                 input.Tick(now);
                 if (auto moved = PlaceOnPhone(honeycombs[current], input, reader.GetReadings()); moved != screens) {
                     screens = std::move(moved);
@@ -338,6 +379,10 @@ int main(int argc, char** argv) {
                 if (!honeycombs.empty() && last % 4 == 2) {
                     Switch(input, honeycombs[current], "More",
                            static_cast<double>(GetTickCount64()) / 1000);
+                }
+                if (const char* folder = std::getenv("HONEYBEE_ASSET_DIR");
+                    folder && !honeycombs.empty()) {
+                    SaveAssets(painter, reader, honeycombs[current], folder, last);
                 }
                 // HONEYBEE_ASSET=<seconds>,<top or bottom>,<x>,<y>[;...] adds asset mirrors then, of
                 // what the game draws at those spots.

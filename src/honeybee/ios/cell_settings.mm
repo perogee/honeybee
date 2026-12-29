@@ -86,6 +86,56 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
                              }];
 }
 
+/// The squares of a touch menu
+UIView* MakeGrid(const Cell& menu, std::size_t chosen, void (^then)(std::size_t square)) {
+    constexpr CGFloat biggest = 52;
+    constexpr CGFloat gap = 4;
+    UIStackView* const grid = [[UIStackView alloc] init];
+    grid.axis = UILayoutConstraintAxisVertical;
+    grid.spacing = gap;
+    grid.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView* first = nil;
+    for (int row = 0; row < menu.rows; ++row) {
+        UIStackView* const line = [[UIStackView alloc] init];
+        line.spacing = gap;
+        [grid addArrangedSubview:line];
+        for (int column = 0; column < menu.columns; ++column) {
+            const auto square = static_cast<std::size_t>(row * menu.columns + column);
+            UIButton* const button = [UIButton buttonWithType:UIButtonTypeCustom];
+            [button setTitle:[NSString stringWithFormat:@"%d,%d", column + 1, row + 1]
+                    forState:UIControlStateNormal];
+            button.titleLabel.font = [UIFont monospacedDigitSystemFontOfSize:14
+                                                                      weight:UIFontWeightSemibold];
+            button.titleLabel.adjustsFontSizeToFitWidth = YES;
+            const bool is_chosen = square == chosen;
+            const bool has_trigger = !menu.squares[square].checks.empty();
+            [button setTitleColor:is_chosen ? UIColor.blackColor : UIColor.labelColor
+                         forState:UIControlStateNormal];
+            button.backgroundColor =
+                is_chosen ? GetMarkColor() : UIColor.tertiarySystemFillColor;
+            button.layer.cornerRadius = 6;
+            button.layer.borderColor = GetMarkColor().CGColor;
+            button.layer.borderWidth = has_trigger ? 2 : 0;
+            [button addAction:[UIAction actionWithHandler:^(UIAction*) {
+                      then(square);
+                    }]
+                forControlEvents:UIControlEventTouchUpInside];
+            [line addArrangedSubview:button];
+            [button.heightAnchor constraintEqualToAnchor:button.widthAnchor].active = YES;
+            if (first) {
+                [button.widthAnchor constraintEqualToAnchor:first.widthAnchor].active = YES;
+            } else {
+                first = button;
+            }
+        }
+    }
+    [first.widthAnchor constraintLessThanOrEqualToConstant:biggest].active = YES;
+    NSLayoutConstraint* const wide = [first.widthAnchor constraintEqualToConstant:biggest];
+    wide.priority = UILayoutPriorityDefaultHigh;
+    wide.active = YES;
+    return grid;
+}
+
 } // Anonymous namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -102,6 +152,20 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
 /// A piece of the bottom screen (what a mirror shows, or where a touch region touches), as big as
 /// it fits
 - (UITableViewCell*)previewOf:(const Honeybee::Rect&)piece {
+    UIImage* const screen = self.bottomScreen ? self.bottomScreen() : nil;
+    const CGRect rect =
+        CGRectIntersection(CGRectIntegral(CGRectMake(piece.x, piece.y, piece.width, piece.height)),
+                           CGRectMake(0, 0, 320, 240));
+    UIImage* image = nil;
+    if (screen.CGImage && !CGRectIsEmpty(rect)) {
+        CGImageRef const part = CGImageCreateWithImageInRect(screen.CGImage, rect);
+        image = [UIImage imageWithCGImage:part];
+        CGImageRelease(part);
+    }
+    return [self previewWith:image shape:piece];
+}
+
+- (UITableViewCell*)previewWith:(UIImage*)image shape:(const Honeybee::Rect&)piece {
     static constexpr CGFloat height = 150;
     UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
                                                    reuseIdentifier:nil];
@@ -109,15 +173,7 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
     preview.contentMode = UIViewContentModeScaleAspectFit;
     preview.layer.magnificationFilter = kCAFilterNearest; // The 3DS's pixels stay sharp.
     preview.translatesAutoresizingMaskIntoConstraints = NO;
-    UIImage* const screen = self.bottomScreen ? self.bottomScreen() : nil;
-    const CGRect rect =
-        CGRectIntersection(CGRectIntegral(CGRectMake(piece.x, piece.y, piece.width, piece.height)),
-                           CGRectMake(0, 0, 320, 240));
-    if (screen.CGImage && !CGRectIsEmpty(rect)) {
-        CGImageRef const part = CGImageCreateWithImageInRect(screen.CGImage, rect);
-        preview.image = [UIImage imageWithCGImage:part];
-        CGImageRelease(part);
-    }
+    preview.image = image;
     // The shape of the mirror, also without a picture
     UIView* const frame = [[UIView alloc] init];
     frame.backgroundColor = UIColor.blackColor;
@@ -168,15 +224,23 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
 }
 
 - (Honeybee::Triggers)triggers {
-    return {_cell.hook, _cell.triggers};
+    Honeybee::Triggers triggers{_cell.hook, _cell.triggers};
+    if (_square < _cell.squares.size()) {
+        triggers.square = _cell.squares[_square];
+    }
+    return triggers;
 }
 
 - (void)setTriggers:(const Honeybee::Triggers&)triggers {
     const Honeybee::Triggers changed = triggers;
+    const std::size_t square = _square;
     [self
            change:^(Cell& cell) {
              cell.hook = changed.show;
              cell.triggers = changed.toggles;
+             if (changed.square && square < cell.squares.size()) {
+                 cell.squares[square] = *changed.square;
+             }
            }
         otherRows:true];
 }
@@ -221,7 +285,8 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
         [self addTriggers];
     }
     __weak CellSettings* weak_self = self;
-    if (type == CellType::Button && _cell.invisible && !_onlyOpacity) {
+    if (((type == CellType::Button && _cell.invisible) || type == CellType::TouchMenu) &&
+        !_onlyOpacity) {
         return; // Nothing of it can be seen.
     }
 
@@ -477,6 +542,15 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
         return;
     }
 
+    if (type == CellType::AssetMirror) {
+        [self fillAsset];
+        return;
+    }
+    if (type == CellType::TouchMenu) {
+        [self fillGrid];
+        return;
+    }
+
     bool rows = type == CellType::Button || type == CellType::Gestures;
     if (type == CellType::Mirror) {
         UITableViewCell* about = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
@@ -534,6 +608,98 @@ UIAction* MakeMenuAction(NSString* title, NSString* symbol, void (^then)(void)) 
     } else {
         [self fillPress:type == CellType::Mirror ? nil : @"Behavior"];
     }
+}
+
+- (void)fillAsset {
+    __weak CellSettings* weak_self = self;
+    const Honeybee::GameThing* const asset =
+        _cell.asset.empty() ? nullptr : Honeybee::FindGameThing(self.honeycomb(), _cell.asset);
+    RowsSection* const section = [self addSection:@"Preview Asset" footer:nil];
+    if (asset) {
+        UIImage* picture = self.assetPicture ? self.assetPicture(_cell.asset) : nil;
+        if (!picture && !asset->pixels.empty()) {
+            picture = MakePicture(*asset);
+        }
+        [self addRowTo:section cell:[self previewWith:picture shape:_cell.shows] tapped:nil];
+    }
+    UITableViewCell* const pick = [self cellWithText:asset ? @"Replace Asset" : @"Select Asset"
+                                              detail:nil];
+    pick.textLabel.textColor = self.view.tintColor;
+    [self addRowTo:section
+              cell:pick
+            tapped:^{
+              CellSettings* const settings = weak_self;
+              if (settings.pickAsset) {
+                  settings.pickAsset();
+              }
+            }];
+}
+
+- (void)fillGrid {
+    __weak CellSettings* weak_self = self;
+    if (_square >= _cell.squares.size()) {
+        _square = 0;
+    }
+    const auto resize = ^(int columns, int rows) {
+      CellSettings* const settings = weak_self;
+      if (!settings) {
+          return;
+      }
+      // The same square stays chosen, if there still is one.
+      const auto before = static_cast<std::size_t>(settings->_cell.columns);
+      const std::size_t column = settings->_square % before;
+      const std::size_t row = settings->_square / before;
+      const auto width = static_cast<std::size_t>(columns);
+      const bool stays = column < width && row < static_cast<std::size_t>(rows);
+      settings->_square = stays ? row * width + column : 0;
+      settings.squareChosen(settings->_square);
+      [settings
+             change:^(Cell& cell) {
+               Honeybee::SetGrid(cell, columns, rows);
+             }
+          otherRows:true];
+    };
+    const int columns = _cell.columns;
+    const int rows = _cell.rows;
+    RowsSection* const size = [self addSection:nil footer:nil];
+    [self addStepperTo:size
+                  text:@"Columns"
+                 value:columns
+                  from:1
+                    to:Honeybee::MaxSquares
+               changed:^(int value) {
+                 resize(value, rows);
+               }];
+    [self addStepperTo:size
+                  text:@"Rows"
+                 value:rows
+                  from:1
+                    to:Honeybee::MaxSquares
+               changed:^(int value) {
+                 resize(columns, value);
+               }];
+
+    UIView* const grid = MakeGrid(_cell, _square, ^(std::size_t square) {
+      CellSettings* const settings = weak_self;
+      if (settings) {
+          settings->_square = square;
+          settings.squareChosen(square);
+          [settings rebuild];
+      }
+    });
+    UITableViewCell* const cell =
+        [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    [cell.contentView addSubview:grid];
+    UILayoutGuide* const margins = cell.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [grid.topAnchor constraintEqualToAnchor:margins.topAnchor],
+        [grid.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
+        [grid.centerXAnchor constraintEqualToAnchor:margins.centerXAnchor],
+        [grid.widthAnchor constraintLessThanOrEqualToAnchor:margins.widthAnchor],
+    ]];
+    [self addRowTo:size cell:cell tapped:nil];
+    [self addSquareTrigger];
 }
 
 /// The one tap modifier of a touch region or trackpad: the second touch of a double tap also

@@ -53,6 +53,8 @@ std::vector<Key> FindKeys(const Honeycomb& honeycomb, const Sheet& sheet);
 struct Triggers {
     Hook show;
     std::vector<Trigger> toggles; ///< Only for cells that are toggles
+    /// Only for touch menus: when the chosen square is where the game's menu is
+    std::optional<Hook> square{};
 };
 
 /// What a trigger's line calls a cell or a stack: what's written on it, or what it is
@@ -328,6 +330,9 @@ public:
     /// The selected cell or stack, if it's the only thing that's selected
     std::optional<Thing> GetSelectedThing() const;
     Triggers GetTriggers() const;
+    /// The square of the selected touch menu that its triggers are about
+    void ChooseSquare(std::size_t square);
+    std::size_t GetSquare() const;
     void ChangeTriggers(const Triggers& triggers);
 
     /**
@@ -467,6 +472,7 @@ private:
     Sheet sheet;
     std::optional<Rect> obstacle;
     std::vector<Item> selection;
+    std::size_t square = 0; ///< Of a touch menu, see GetSquare
     std::optional<std::size_t> open;
     std::vector<Snapshot> history;
     bool changed = false;

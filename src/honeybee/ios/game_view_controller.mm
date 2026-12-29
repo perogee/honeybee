@@ -239,7 +239,8 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     EditorView* _editor;    // Only while a honeycomb is edited
     SectionView* _section;  // Only while a piece of the bottom screen is chosen
     ButtonsView* _buttons;  // Only while buttons are chosen
-    PickerView* _picker;    // Only while something for a trigger is chosen
+    PickerView* _picker;    // Only while something in the game or the honeycomb is chosen
+    Honeybee::GameScreens _seen; // What it showed
     bool _pickedCell;       // The last time, so it starts with that view
     std::string _newMemory; // Its settings ask what it is first.
     UIImage* _bottomScreen; // Of the paused game, once it was needed
@@ -525,7 +526,8 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     const Honeybee::Honeycomb& honeycomb = self.honeycomb;
     auto [rect, screens] = Honeybee::PlaceScreens(
         honeycomb, _sheet, static_cast<float>(scale),
-        [&](std::size_t cell) { return [_controls showsMirror:cell]; }, editing);
+        [&](std::size_t cell) { return [_controls showsMirror:cell]; }, _controls.readings,
+        editing);
     for (Honeybee::Screens::Mirror& mirror : screens.mirrors) {
         const auto image = honeycomb.images.find(mirror.mask_image);
         mirror.mask = image == honeycomb.images.end() ? nullptr : MirrorMaskOf(image->second);
@@ -1262,6 +1264,21 @@ NSString* const LandscapeKey = @"landscape layouts";
                 [weak_self askForButtons:chosen title:title then:then];
               }];
             };
+        settings.square = editor.GetSquare();
+        settings.squareChosen = ^(std::size_t square) {
+          if (GameViewController* const controller = weak_self) {
+              controller->_editor.editor.ChooseSquare(square);
+          }
+        };
+        settings.assetPicture = ^UIImage*(const std::string& name) {
+          GameViewController* const controller = weak_self;
+          return controller ? [controller->_controls pictureOfAsset:name] : nil;
+        };
+        settings.pickAsset = ^{
+          [weak_self closeSettings:^{
+            [weak_self askForAsset];
+          }];
+        };
         settings.pickImage = ^{
           [weak_self pickImageForCell];
         };
@@ -1450,28 +1467,84 @@ NSString* const LandscapeKey = @"landscape layouts";
     if (!current.empty()) {
         _pickedCell = Honeybee::FindThing(view.editor.Get(), current).has_value();
     }
+    [self showPicker:current
+           showsGame:!_pickedCell
+             allowed:^bool(Honeybee::Thing thing) {
+               return !Honeybee::GetChecks(view.editor.Get(), owner, show, thing).empty();
+             }
+                then:^(bool done) {
+                  [weak_self answeredThing:done owner:owner show:show then:then];
+                }];
+}
+
+/// Like the one above, but only for what the game draws
+- (void)askForAsset {
+    if (!_editor || self.isAsking) {
+        return;
+    }
+    const Honeybee::Editor& editor = _editor.editor;
+    const Honeybee::Editor::Item item = editor.GetSelection().empty()
+                                            ? editor.Get().cells.size()
+                                            : editor.GetSelection()[0];
+    if (item >= editor.Get().cells.size()) {
+        return;
+    }
+    __weak GameViewController* weak_self = self;
+    [self showPicker:editor.Get().cells[item].asset
+           showsGame:true
+             allowed:^bool(Honeybee::Thing) {
+               return false;
+             }
+                then:^(bool done) {
+                  [weak_self answeredAsset:done];
+                }];
+    _picker.onlyPictures = true;
+}
+
+- (void)answeredAsset:(bool)done {
+    Honeybee::Editor& editor = _editor.editor;
+    auto asset = done ? _picker.gameThing : std::nullopt;
+    [self closeQuestion];
+    std::string name;
+    if (asset && editor.HasSettings() && editor.GetSelection()[0] < editor.Get().cells.size()) {
+        name = editor.AddGameThing(std::move(*asset));
+    }
+    if (!name.empty()) {
+        Honeybee::Cell cell = editor.Get().cells[editor.GetSelection()[0]];
+        Honeybee::SetAsset(cell, name, editor.Get());
+        editor.ChangeCell(cell);
+        [_editor finishChange];
+        [_controls lookAt:_seen]; // It's new, so it wasn't looked for yet.
+    }
+    [self showHoneycomb];
+    [self openSettings];
+}
+
+- (void)showPicker:(const std::string&)current
+         showsGame:(bool)shows_game
+           allowed:(bool (^)(Honeybee::Thing thing))allowed
+              then:(void (^)(bool done))then {
+    __weak GameViewController* weak_self = self;
+    EditorView* const view = _editor;
     std::optional<Honeybee::Look> look = Honeybee::LookAtGame();
     if (!look) {
         Honeybee::Log("There's no picture of the game to choose from");
         look.emplace();
     }
-    [_controls lookAt:look->screens];
+    _seen = look->screens;
+    [_controls lookAt:_seen];
     view.editor.FindTextures(look->screens);
     _picker = [[PickerView alloc] initWithFrame:_content.bounds
         editor:&view.editor
         area:_sheet.GetArea()
         look:std::move(*look)
         chosen:current
-        showsGame:!_pickedCell
-        allowed:^bool(Honeybee::Thing thing) {
-          return !Honeybee::GetChecks(view.editor.Get(), owner, show, thing).empty();
-        }
+        showsGame:shows_game
+        allowed:allowed
         turned:^{
           [weak_self pickerTurned];
         }
-        then:^(bool done) {
-          [weak_self answeredThing:done owner:owner show:show then:then];
-        }];
+        then:then];
     [self showQuestion:_picker];
 }
 

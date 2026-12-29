@@ -2370,10 +2370,13 @@ Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float densi
                 whole_area ? std::max(OpacityOf(honeycomb, i), 0.25f) : OpacityOf(honeycomb, i);
             if (cell.type == CellType::AssetMirror) {
                 const auto shows = FindAsset(honeycomb, cell, readings);
-                if (!shows) {
-                    continue;
+                const GameThing* const thing = FindGameThing(honeycomb, cell.asset);
+                if (!shows ||
+                    readings[static_cast<std::size_t>(thing - honeycomb.game_things.data())]
+                        .has_look) {
+                    continue; // Then the app draws it.
                 }
-                const bool top = FindGameThing(honeycomb, cell.asset)->top;
+                const bool top = thing->top;
                 const float width = top ? TopScreenWidth : BottomScreenWidth;
                 Screens::Mirror& mirror = screens.mirrors.emplace_back(Screens::Mirror{
                     box_of(FitInside(sheet.Fit(cell.place), shows->width, shows->height)),

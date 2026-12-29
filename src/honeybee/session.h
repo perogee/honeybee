@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include "common/common_types.h"
+#include "video_core/pica/element_look.h"
 
 // Runs one game at a time, without knowing anything about iOS: the app draws the interface and
 // calls this. It builds on a PC too, so it can be tested there (see test_window.cpp).
@@ -220,6 +221,7 @@ struct Element {
     unsigned texture = 0;                 ///< Its address in the game's memory
     int texture_x = 0;                    ///< Where the piece is in there, from the bottom left
     int texture_y = 0;
+    Pica::ElementLook look{}; ///< Only if that's watched
 };
 
 struct GameScreen {
@@ -231,6 +233,7 @@ using GameScreens = std::array<GameScreen, 2>; ///< Top and bottom
 struct WatchedPiece {
     TexturePiece piece;
     bool any_length = false; ///< Also what's as wide or about as high
+    bool with_look = false;  ///< To draw it somewhere else
 
     bool operator==(const WatchedPiece&) const = default;
 };

@@ -13,6 +13,7 @@
 #include "common/common_types.h"
 #include "common/math_util.h"
 #include "common/vector_math.h"
+#include "video_core/pica/element_painter.h"
 #include "video_core/pica/output_vertex.h"
 
 namespace Memory {
@@ -56,6 +57,7 @@ struct Element {
     PAddr texture;
     s32 texture_x; ///< Where the piece is in there, from the bottom left
     s32 texture_y;
+    ElementLook look{}; ///< Only if that was wanted
 };
 
 /// What to look for
@@ -66,6 +68,7 @@ struct WantedPiece {
      * stretched, and the letters of a font aren't all the same.
      */
     bool any_length;
+    bool with_look = false; ///< To draw it somewhere else
 
     bool operator==(const WantedPiece&) const = default;
 };
@@ -117,6 +120,11 @@ public:
     void OnVBlank();
 
 private:
+    struct KnownArea {
+        Common::Rectangle<float> box; ///< Like those of the layers
+        u32 channels;                 ///< See GetChannels
+    };
+
     struct Surface {
         PAddr address;
         u32 width;
@@ -127,11 +135,18 @@ private:
         u64 picture; ///< The one that was being made when something was drawn last
         u64 version;
         u64 last_use;
+        TexturingRegs::TextureFormat format{};
+        // How it was drawn, if that can be needed for a mirror
+        std::vector<KnownArea> known{}; ///< Where the layers have everything that's there
+        Common::Vec4<u8> start{};
+        std::vector<ElementDrawing::Layer> layers{};
+        std::shared_ptr<const ElementDrawing> drawing{}; ///< The same, once it was needed
     };
 
     struct Vertex {
         Common::Vec2<float> position; ///< In pixels
         Common::Vec2<float> texcoord;
+        std::array<Common::Vec2<float>, 2> other_texcoords;
         float w;
         Common::Vec4<float> color;
     };
@@ -154,6 +169,12 @@ private:
     Common::Vec4<u8> GetColor(const Common::Vec4<float>& vertex_color) const;
     static Texture::TextureInfo GetInfo(const Texels& texels);
     u64 HashTexels(const Texels& texels) const;
+    std::shared_ptr<const ElementRecipe> GetRecipe(const std::array<const Vertex*, 4>& corners,
+                                                   const Common::Rectangle<float>& box,
+                                                   std::optional<u64> texels, const Surface& target);
+    static Common::Vec4<u8> GetFillColor(const MemoryFillConfig& config, const Surface& surface);
+    void Sketch(Surface& target, const std::array<const Vertex*, 4>& corners,
+                const Common::Rectangle<float>& box, bool is_straight);
 
     PicaCore& pica;
     Memory::MemorySystem& memory;
@@ -172,6 +193,8 @@ private:
     std::vector<Surface> surfaces;
     bool is_plain{}; ///< Whether what's drawn now has no texture
     bool covers{};   ///< Whether it can hide what's below it
+    bool sketches{}; ///< Whether the target's layers are needed
+    std::size_t num_sketched{};
     std::array<u64, 2> shown_versions{};
     u64 version{};
     u64 picture{}; ///< Another one after every transfer. 0: it wasn't watched from its start.
@@ -179,6 +202,11 @@ private:
     std::vector<u16> shaded_ids;
     std::vector<Vertex> vertices;
     std::vector<std::array<u32, 3>> triangles;
+    struct KnownRecipe {
+        std::shared_ptr<const ElementRecipe> recipe;
+        u64 last_use; ///< The VBlank
+    };
+    std::unordered_map<u64, KnownRecipe> recipes; ///< So the same element keeps its recipe
     std::unordered_map<u64, u64> hashes; ///< Of the texels that were looked at in this frame
     /// Big draws, and at which VBlank nothing that's wanted was in them. 0: there was something.
     std::unordered_map<u64, u64> useless_draws;

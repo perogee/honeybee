@@ -267,6 +267,28 @@ char g_asker_key; ///< Where a text field keeps its TextFieldAsker
     [self addRowTo:section cell:cell tapped:nil];
 }
 
+- (void)addStepperTo:(RowsSection*)section
+                text:(NSString*)text
+               value:(int)value
+                from:(int)smallest
+                  to:(int)biggest
+             changed:(void (^)(int value))changed {
+    UITableViewCell* const cell =
+        [self cellWithText:text detail:[NSString stringWithFormat:@"%d", value]];
+    UIStepper* const stepper = [[UIStepper alloc] init];
+    stepper.minimumValue = smallest;
+    stepper.maximumValue = biggest;
+    stepper.value = value;
+    stepper.autorepeat = NO; // The rows can be made anew after each step.
+    stepper.accessibilityLabel = text;
+    [stepper addAction:[UIAction actionWithHandler:^(UIAction* action) {
+               changed(static_cast<int>(static_cast<UIStepper*>(action.sender).value));
+             }]
+        forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = stepper;
+    [self addRowTo:section cell:cell tapped:nil];
+}
+
 - (void)addSliderTo:(RowsSection*)section
                text:(NSString*)text
               value:(float)value

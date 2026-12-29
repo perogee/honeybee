@@ -182,6 +182,9 @@ public:
 
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
+    /// Puts what the GPU has drawn there into the memory, if it isn't yet.
+    void FlushTexture(PAddr address, u32 size);
+
     void SetInterruptHandler(Service::GSP::InterruptHandler& signal_interrupt);
 
     void ProcessCmdList(PAddr list, u32 size, bool ignore_list);
