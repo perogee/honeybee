@@ -59,6 +59,9 @@ public:
     void FlushSwarm();
     void FlushAll() override;
     void FlushRegion(PAddr addr, u32 size) override;
+    bool IsRegionDirty(PAddr addr, u32 size) const override {
+        return res_cache.IsRegionDirty(addr, size);
+    }
     void InvalidateRegion(PAddr addr, u32 size) override;
     void FlushAndInvalidateRegion(PAddr addr, u32 size) override;
     void ClearAll(bool flush) override;

@@ -37,8 +37,11 @@ struct TextureInfo;
  */
 struct TexturePiece {
     static constexpr u32 NoTexture = 16;
+    /// The game drew the texture itself, so it can look different every time. Those of the same
+    /// size are the same piece.
+    static constexpr u64 Drawn = 1;
 
-    u64 texels; ///< Hash of the colors
+    u64 texels; ///< Hash of the colors, or Drawn
     u32 format;
     u32 texture_width;
     u32 texture_height;
@@ -57,8 +60,7 @@ struct Element {
     PAddr texture;
     s32 texture_x; ///< Where the piece is in there, from the bottom left
     s32 texture_y;
-    ElementLook look{};    ///< Only if that was wanted
-    bool is_drawn = false; ///< The GPU made the texture, like a picture with text
+    ElementLook look{}; ///< Only if that was wanted
 };
 
 /// What to look for
@@ -66,8 +68,7 @@ struct WantedPiece {
     TexturePiece piece;
     /**
      * Anything from such a texture that's as wide or about as high. Bars are cut off or
-     * stretched, and the letters of a font aren't all the same. With its look, it can have any
-     * size if the GPU made the texture, because more or less can be in there every time.
+     * stretched, and the letters of a font aren't all the same.
      */
     bool any_length;
     bool with_look = false; ///< To draw it somewhere else
@@ -170,6 +171,7 @@ private:
                  const Surface* source);
     Common::Vec4<u8> GetColor(const Common::Vec4<float>& vertex_color) const;
     static Texture::TextureInfo GetInfo(const Texels& texels);
+    bool IsDrawn(const Texels& texels);
     u64 HashTexels(const Texels& texels) const;
     std::shared_ptr<const ElementRecipe> GetRecipe(const std::array<const Vertex*, 4>& corners,
                                                    const Common::Rectangle<float>& box,
@@ -209,6 +211,7 @@ private:
         u64 last_use; ///< The VBlank
     };
     std::unordered_map<u64, KnownRecipe> recipes; ///< So the same element keeps its recipe
+    std::vector<PAddr> drawn_textures;   ///< Drawn before anything was watched
     std::unordered_map<u64, u64> hashes; ///< Of the texels that were looked at in this frame
     /// Big draws, and at which VBlank nothing that's wanted was in them. 0: there was something.
     std::unordered_map<u64, u64> useless_draws;

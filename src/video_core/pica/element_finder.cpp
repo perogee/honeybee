@@ -185,8 +185,13 @@ u32 CountHoles(const std::vector<u8>& ink, s32 width, s32 height) {
     return areas - 1;
 }
 
-/// @param is_drawn Whether the GPU made the texture
-bool IsWanted(const WantedPiece& wanted, const TexturePiece& piece, bool is_drawn) {
+bool IsWanted(const WantedPiece& wanted, const TexturePiece& piece) {
+    if (wanted.piece.texels == TexturePiece::Drawn && piece.texels == TexturePiece::Drawn) {
+        // More or less can be in there every time, like in a text.
+        return wanted.piece.format == piece.format &&
+               wanted.piece.texture_width == piece.texture_width &&
+               wanted.piece.texture_height == piece.texture_height;
+    }
     if (!wanted.any_length) {
         return wanted.piece == piece;
     }
@@ -194,7 +199,7 @@ bool IsWanted(const WantedPiece& wanted, const TexturePiece& piece, bool is_draw
     return wanted.piece.format == piece.format &&
            wanted.piece.texture_width == piece.texture_width &&
            wanted.piece.texture_height == piece.texture_height &&
-           ((wanted.with_look && is_drawn) || wanted.piece.width == piece.width ||
+           (wanted.piece.width == piece.width ||
             std::max(wanted.piece.height, piece.height) -
                     std::min(wanted.piece.height, piece.height) <=
                 more ||
@@ -615,11 +620,13 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
         });
     }
     const bool is_flat = std::abs(corners[0]->w - 1) < 0.001f;
-    const auto get_look = [&](const TexturePiece& piece, bool is_drawn) -> ElementLook {
+    const auto get_look = [&](const TexturePiece& piece) -> ElementLook {
         const bool is_needed = all || std::ranges::any_of(wanted, [&](const WantedPiece& one) {
-                                   return one.with_look && IsWanted(one, piece, is_drawn);
+                                   return one.with_look && IsWanted(one, piece);
                                });
-        return {is_needed ? GetRecipe(corners, box, piece.texels, target) : nullptr};
+        const auto texels =
+            piece.texels == TexturePiece::Drawn ? std::nullopt : std::optional{piece.texels};
+        return {is_needed ? GetRecipe(corners, box, texels, target) : nullptr};
     };
     if (is_plain) {
         const TexturePiece piece{0, TexturePiece::NoTexture, 0, 0, 0, 0};
@@ -633,7 +640,7 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                          0,
                          0,
                          0,
-                         get_look(piece, false)});
+                         get_look(piece)});
         }
         return;
     }
@@ -683,8 +690,7 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                          element.texture,
                          element.texture_x,
                          element.texture_y,
-                         std::move(look),
-                         element.is_drawn});
+                         std::move(look)});
         }
         return;
     }
@@ -715,11 +721,9 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                        texture.config.height,
                        static_cast<u32>(wide),
                        static_cast<u32>(high)};
-    const Surface* const drawn = Find(texture.config.GetPhysicalAddress());
-    const bool is_drawn = drawn && drawn->address == texture.config.GetPhysicalAddress();
-    const auto could_be_wanted = [&piece, is_drawn](const WantedPiece& other) {
+    const auto could_be_wanted = [&piece](const WantedPiece& other) {
         piece.texels = other.piece.texels;
-        return IsWanted(other, piece, is_drawn);
+        return IsWanted(other, piece);
     };
     if (!all && std::ranges::none_of(wanted, could_be_wanted)) {
         return;
@@ -728,12 +732,13 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                        piece.texture_height, texels};
     const auto [it, is_new] = hashes.try_emplace(Common::ComputeStructHash64(place));
     if (is_new) {
-        it->second = HashTexels(place);
+        // Letters have to be told apart, whatever made them.
+        const bool can_be_letter = high <= 32 && wide * 10 <= high * 13;
+        it->second = !can_be_letter && IsDrawn(place) ? TexturePiece::Drawn : HashTexels(place);
     }
     piece.texels = it->second;
-    if (all || std::ranges::any_of(wanted, [&piece, is_drawn](const WantedPiece& one) {
-            return IsWanted(one, piece, is_drawn);
-        })) {
+    if (all || std::ranges::any_of(
+                   wanted, [&piece](const WantedPiece& one) { return IsWanted(one, piece); })) {
         ++num_found;
         Add(target, {piece,
                      {box.left, height - box.bottom, box.right, height - box.top},
@@ -742,8 +747,7 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                      texture.config.GetPhysicalAddress(),
                      texels.left,
                      texels.top,
-                     get_look(piece, is_drawn),
-                     is_drawn});
+                     get_look(piece)});
     }
 }
 
@@ -950,6 +954,28 @@ std::optional<ElementFinder::OtherPiece> ElementFinder::LookAt(const TexturePiec
         result.down += count(x, 0) + count(x, height - 1);
     }
     return result;
+}
+
+/// Whether the game drew that texture itself
+bool ElementFinder::IsDrawn(const Texels& texels) {
+    if (const Surface* const surface = Find(texels.address)) {
+        return surface->address == texels.address;
+    }
+    if (std::ranges::find(drawn_textures, texels.address) != drawn_textures.end()) {
+        return true;
+    }
+    const u32 size =
+        Texture::CalculateTileSize(static_cast<TexturingRegs::TextureFormat>(texels.format)) *
+        (texels.texture_width / 8) * (texels.texture_height / 8);
+    if (!pica.IsTextureDirty(texels.address, size)) {
+        return false;
+    }
+    constexpr std::size_t most = 256;
+    if (drawn_textures.size() == most) {
+        drawn_textures.clear();
+    }
+    drawn_textures.push_back(texels.address); // It won't be dirty for ever.
+    return true;
 }
 
 u64 ElementFinder::HashTexels(const Texels& texels) const {

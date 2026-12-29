@@ -198,8 +198,9 @@ void LoadState(unsigned slot);
  */
 struct TexturePiece {
     static constexpr unsigned NoTexture = 16;
+    static constexpr u64 Drawn = 1; ///< See Pica::TexturePiece
 
-    u64 texels = 0; ///< Hash of the colors
+    u64 texels = 0; ///< Hash of the colors, or Drawn
     unsigned format = 0;
     unsigned texture_width = 0;
     unsigned texture_height = 0;
@@ -222,7 +223,6 @@ struct Element {
     int texture_x = 0;                    ///< Where the piece is in there, from the bottom left
     int texture_y = 0;
     Pica::ElementLook look{}; ///< Only if that's watched
-    bool is_drawn = false;    ///< The game made the texture, like a picture with text
 };
 
 struct GameScreen {

@@ -9,6 +9,7 @@
 // time that many seconds are over. Without honeycombs it only shows the two screens.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -177,6 +178,57 @@ void MirrorAsset(Honeybee::Honeycomb& honeycomb, bool top, float x, float y) {
                 cell.shows.x, cell.shows.y, cell.shows.width, cell.shows.height);
 }
 
+/// Shows a touch menu which square is selected now, by what the game draws at that spot.
+void TeachSquare(Honeybee::Honeycomb& honeycomb, int column, int row, bool top, float x, float y) {
+    const auto it = std::ranges::find(honeycomb.cells, Honeybee::CellType::TouchMenu,
+                                      &Honeybee::Cell::type);
+    Honeybee::SetPaused(true);
+    const auto look = Honeybee::LookAtGame();
+    Honeybee::SetPaused(false);
+    if (it == honeycomb.cells.end() || !look) {
+        std::puts("menu: there's no touch menu, or the game can't be looked at");
+        return;
+    }
+    Honeybee::ElementPicker picker{{{0, 0, 400, 240}, {0, 240, 320, 240}}, look->screens};
+    picker.Down(x, top ? y : 240 + y);
+    picker.Up();
+    const auto& choice = picker.GetChoice();
+    if (!choice) {
+        std::puts("menu: nothing there");
+        return;
+    }
+    const std::size_t screen = choice->top ? 0 : 1;
+    Honeybee::Editor editor;
+    editor.Open(honeycomb, FitToPhone(honeycomb));
+    const std::string name = editor.AddGameThing(
+        Honeybee::MakeGameThing(choice->top, look->screens[screen].elements, choice->elements,
+                                choice->tapped, look->pixels[screen]));
+    honeycomb = editor.Get();
+    auto& cell = *std::ranges::find(honeycomb.cells, Honeybee::CellType::TouchMenu,
+                                    &Honeybee::Cell::type);
+    const auto square = static_cast<std::size_t>((row - 1) * cell.columns + column - 1);
+    if (square < cell.squares.size()) {
+        cell.squares[square].checks = {{name, Honeybee::CheckKind::IsThere}};
+    }
+    std::printf("menu: square %d,%d is %zu parts\n", column, row, choice->elements.size());
+}
+
+/// Touches a square of the touch menu.
+void TouchSquare(Honeybee::CellInput& input, const Honeybee::Honeycomb& honeycomb, int column,
+                 int row, double now) {
+    for (std::size_t i = 0; i < honeycomb.cells.size(); ++i) {
+        const Honeybee::Cell& cell = honeycomb.cells[i];
+        if (cell.type == Honeybee::CellType::TouchMenu) {
+            const Honeybee::Rect& rect = input.GetStates()[i].rect;
+            const float x = (static_cast<float>(column) - 0.5f) / static_cast<float>(cell.columns);
+            const float y = (static_cast<float>(row) - 0.5f) / static_cast<float>(cell.rows);
+            input.Down(3, rect.x + rect.width * x, rect.y + rect.height * y, now);
+            input.Up(3, now + 0.05);
+            std::printf("menu: touched %d,%d\n", column, row);
+        }
+    }
+}
+
 /// Saves the pictures of all asset mirrors as <folder>/<second>-<number>.rgba: the width and the
 /// height, then the pixels.
 void SaveAssets(Honeybee::AssetPainter& painter, const Honeybee::GameThingReader& reader,
@@ -334,7 +386,11 @@ int main(int argc, char** argv) {
         bool was_pressed = false;
         // A movie brings its own input; pressing A on top would act after it ends.
         const char* movie = std::getenv("HONEYBEE_MOVIE");
-        const bool playing_movie = movie && *movie;
+        const char* const menu_steps = std::getenv("HONEYBEE_MENU");
+        const bool playing_movie = (movie && *movie) || menu_steps;
+        ULONGLONG let_go = 0;
+        auto held = Honeybee::Button::A;
+        std::array<bool, 4> arrows{};
         while (!g_stopped) {
             MSG message;
             while (PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -367,6 +423,15 @@ int main(int argc, char** argv) {
                     }
                 }
                 input.Tick(now);
+                for (std::size_t i = 0; menu_steps && i < honeycombs[current].cells.size(); ++i) {
+                    const auto& state = input.GetStates()[i];
+                    if (honeycombs[current].cells[i].type == Honeybee::CellType::TouchMenu &&
+                        state.arrows != arrows) {
+                        arrows = state.arrows;
+                        std::printf("menu: arrows %d%d%d%d\n", arrows[0], arrows[1], arrows[2],
+                                    arrows[3]);
+                    }
+                }
                 if (auto moved = PlaceOnPhone(honeycombs[current], input, reader.GetReadings()); moved != screens) {
                     screens = std::move(moved);
                     Honeybee::SetScreens(screens);
@@ -374,6 +439,10 @@ int main(int argc, char** argv) {
             }
             if (g_keyboard_open.exchange(false)) {
                 std::printf("answer: '%s'\n", Honeybee::AnswerKeyboard("Bee", true).c_str());
+            }
+            if (let_go != 0 && GetTickCount64() >= let_go) {
+                Honeybee::SetButton(held, false);
+                let_go = 0;
             }
             if (elapsed / 10 != last) {
                 last = elapsed / 10;
@@ -386,6 +455,38 @@ int main(int argc, char** argv) {
                 if (const char* folder = std::getenv("HONEYBEE_ASSET_DIR");
                     folder && !honeycombs.empty()) {
                     SaveAssets(painter, reader, honeycombs[current], folder, last);
+                }
+                // HONEYBEE_MENU=<seconds> press <a, up, down, left or right>|square <column>,<row>
+                // <top or bottom> <x>,<y>|touch <column>,<row>[;...] tries out a touch menu.
+                for (const char* step = menu_steps; step && !honeycombs.empty();
+                     step = std::strchr(step, ';') ? std::strchr(step, ';') + 1 : nullptr) {
+                    int when = 0;
+                    int column = 0;
+                    int row = 0;
+                    char name[16] = "";
+                    float x = 0;
+                    float y = 0;
+                    if (std::sscanf(step, "%d", &when) != 1 || when != last) {
+                        continue;
+                    }
+                    if (std::sscanf(step, "%*d press %15[a-z]", name) == 1) {
+                        held = std::strcmp(name, "up") == 0      ? Honeybee::Button::Up
+                               : std::strcmp(name, "down") == 0  ? Honeybee::Button::Down
+                               : std::strcmp(name, "left") == 0  ? Honeybee::Button::Left
+                               : std::strcmp(name, "right") == 0 ? Honeybee::Button::Right
+                                                                 : Honeybee::Button::A;
+                        Honeybee::SetButton(held, true);
+                        let_go = GetTickCount64() + 80;
+                    } else if (std::sscanf(step, "%*d square %d,%d %15[a-z] %f,%f", &column, &row,
+                                           name, &x, &y) == 5) {
+                        TeachSquare(honeycombs[current], column, row,
+                                    std::strcmp(name, "top") == 0, x, y);
+                        use_honeycomb(current);
+                        Honeybee::SetScreens(screens);
+                    } else if (std::sscanf(step, "%*d touch %d,%d", &column, &row) == 2) {
+                        TouchSquare(input, honeycombs[current], column, row,
+                                    static_cast<double>(GetTickCount64()) / 1000);
+                    }
                 }
                 // HONEYBEE_ASSET=<seconds>,<top or bottom>,<x>,<y>[;...] adds asset mirrors then, of
                 // what the game draws at those spots.

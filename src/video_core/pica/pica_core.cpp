@@ -194,6 +194,10 @@ void PicaCore::FlushTexture(PAddr address, u32 size) {
     rasterizer->FlushRegion(address, size);
 }
 
+bool PicaCore::IsTextureDirty(PAddr address, u32 size) const {
+    return rasterizer->IsRegionDirty(address, size);
+}
+
 void PicaCore::SetInterruptHandler(Service::GSP::InterruptHandler& signal_interrupt) {
     this->signal_interrupt = signal_interrupt;
 }

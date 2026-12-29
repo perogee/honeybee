@@ -1393,6 +1393,11 @@ void RasterizerCache<T>::ClearAll(bool flush) {
 }
 
 template <class T>
+bool RasterizerCache<T>::IsRegionDirty(PAddr addr, u32 size) const {
+    return size != 0 && boost::icl::intersects(dirty_regions, SurfaceInterval(addr, addr + size));
+}
+
+template <class T>
 void RasterizerCache<T>::FlushRegion(PAddr addr, u32 size, SurfaceId flush_surface_id) {
     if (size == 0) [[unlikely]] {
         return;

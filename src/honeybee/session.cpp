@@ -437,7 +437,6 @@ GameScreens GetScreensWithElements() {
                 .texture_x = from.texture_x,
                 .texture_y = from.texture_y,
                 .look = from.look,
-                .is_drawn = from.is_drawn,
             });
         }
     }

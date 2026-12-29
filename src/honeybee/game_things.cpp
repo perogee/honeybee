@@ -50,6 +50,11 @@ bool IsSameColor(const std::array<unsigned char, 4>& a, const std::array<unsigne
     return std::ranges::equal(a, b, [](int x, int y) { return std::abs(x - y) <= OtherColor; });
 }
 
+/// Whether the game drew the texture itself, like one with a text or a 3D model
+bool IsDrawn(const TexturePiece& piece) {
+    return piece.texels == TexturePiece::Drawn && !IsPlain(piece);
+}
+
 /// How far the closer one of two ends is from where it was
 float EndDistance(float start, float length, float old_start, float old_length) {
     return std::min(std::abs(start - old_start), std::abs(start + length - old_start - old_length));
@@ -58,11 +63,18 @@ float EndDistance(float start, float length, float old_start, float old_length) 
 /// What has no texture is only recognized where it was.
 bool IsSamePart(const Element& element, const Part& part) {
     const Rect& place = part.place;
-    return element.piece == part.piece &&
-           (!IsPlain(part.piece) ||
-            (IsSameColor(element.color, part.color) &&
-             EndDistance(element.x, element.width, place.x, place.width) <= ShakePlace &&
-             EndDistance(element.y, element.height, place.y, place.height) <= ShakePlace));
+    const auto is_at_its_place = [&] {
+        return EndDistance(element.x, element.width, place.x, place.width) <= ShakePlace &&
+               EndDistance(element.y, element.height, place.y, place.height) <= ShakePlace;
+    };
+    if (IsPlain(part.piece)) {
+        return element.piece == part.piece && IsSameColor(element.color, part.color) &&
+               is_at_its_place();
+    }
+    // A text that the game draws has another length every time.
+    return element.piece == part.piece || (IsDrawn(element.piece) && IsDrawn(part.piece) &&
+                                           HasSameTexture(element.piece, part.piece) &&
+                                           is_at_its_place());
 }
 
 bool IsLetter(const TexturePiece& piece, const Rect& rect) {
@@ -963,12 +975,9 @@ std::optional<SeenAsset> FindAssetOn(const GameThing& thing, const GameScreen& s
             } else if (HasSameTexture(element.piece, piece) &&
                        EndDistance(rect.x, rect.width, chosen.x, chosen.width) <= ShakePlace &&
                        EndDistance(rect.y, rect.height, chosen.y, chosen.height) <= ShakePlace &&
-                       (element.is_drawn || IsNear(rect.width, chosen.width) ||
-                        IsNear(rect.height, chosen.height))) {
+                       (IsNear(rect.width, chosen.width) || IsNear(rect.height, chosen.height))) {
                 SeenAsset asset = make({i});
-                if (!element.is_drawn) {
-                    asset.place = Around(asset.place, chosen); // A bar gets shorter, not bigger.
-                }
+                asset.place = Around(asset.place, chosen); // A bar gets shorter, not bigger.
                 return asset;
             }
         }

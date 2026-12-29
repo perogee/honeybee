@@ -139,6 +139,9 @@ public:
     /// Write any cached resources overlapping the region back to memory (if dirty)
     void FlushRegion(PAddr addr, u32 size, SurfaceId flush_surface = {});
 
+    /// Whether FlushRegion would have something to write back
+    bool IsRegionDirty(PAddr addr, u32 size) const;
+
     /// Mark region as being invalidated by region_owner (nullptr if 3DS memory)
     void InvalidateRegion(PAddr addr, u32 size, SurfaceId region_owner = {});
 

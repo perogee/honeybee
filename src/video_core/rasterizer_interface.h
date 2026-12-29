@@ -48,6 +48,11 @@ public:
     /// Notify rasterizer that any caches of the specified region should be flushed to 3DS memory
     virtual void FlushRegion(PAddr addr, u32 size) = 0;
 
+    /// Whether the GPU drew something in the specified region that isn't in 3DS memory yet
+    virtual bool IsRegionDirty(PAddr addr, u32 size) const {
+        return false;
+    }
+
     /// Notify rasterizer that any caches of the specified region should be invalidated
     virtual void InvalidateRegion(PAddr addr, u32 size) = 0;
 

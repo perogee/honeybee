@@ -185,6 +185,9 @@ public:
     /// Puts what the GPU has drawn there into the memory, if it isn't yet.
     void FlushTexture(PAddr address, u32 size);
 
+    /// Whether that would have to do something
+    bool IsTextureDirty(PAddr address, u32 size) const;
+
     void SetInterruptHandler(Service::GSP::InterruptHandler& signal_interrupt);
 
     void ProcessCmdList(PAddr list, u32 size, bool ignore_list);
