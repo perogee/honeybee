@@ -130,6 +130,11 @@ public:
         return GpuTick() >= tick;
     }
 
+    /// How long the GPU worked on a finished tick, in milliseconds (kept for the last KeptTimes).
+    double GpuTime(u64 tick) const {
+        return gpu_times[tick % KeptTimes].load(std::memory_order_relaxed);
+    }
+
     /// A clear of a whole texture (level 0, slice 0).
     struct Clear {
         id<MTLTexture> texture;
@@ -233,6 +238,8 @@ private:
     std::unordered_map<const void*, u64> write_counts;
     u64 write_serial = 0;
     std::atomic<u64> gpu_tick{0};
+    static constexpr std::size_t KeptTimes = 256;
+    std::array<std::atomic<double>, KeptTimes> gpu_times{};
 };
 
 /**

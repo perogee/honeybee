@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <deque>
 #include <unordered_map>
 #include <vector>
 #include "video_core/rasterizer_accelerated.h"
@@ -181,6 +182,27 @@ private:
     std::unordered_map<u64, KeptData> kept_data;
     u64 frame_number = 0;
     Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};
+
+    /**
+     * While ubershaders draw more than the GPU keeps up with, a picture's work goes to it in
+     * pieces, and the next piece is only drawn once little is left ahead of it. So each piece gets
+     * the shaders that are ready by then, even within a picture.
+     */
+    void CountWork();     ///< A draw was encoded.
+    void HandOverPiece(); ///< After a draw: hands over what there is and waits, if it's worth it.
+    void LearnPieces();   ///< Learns the ubershaders' speed from the pieces the GPU finished.
+    double TimeAhead() const; ///< Of the ubershader work the GPU still has (milliseconds)
+
+    struct Piece {
+        u64 tick;
+        double uber_pixels; ///< Millions of pixels the ubershader draws may cover
+        double other_pixels;
+    };
+    std::deque<Piece> pieces; ///< Handed over, not known to be finished
+    double uber_pixels = 0.0; ///< Not handed over yet
+    double other_pixels = 0.0;
+    double uber_time = 0.0; ///< Milliseconds per million pixels, as measured (0: not yet)
+    bool use_pieces = true;
 
     /// What a draw binds to the fragment stage (see MSL::Binding).
     std::array<id<MTLTexture>, 12> textures{};

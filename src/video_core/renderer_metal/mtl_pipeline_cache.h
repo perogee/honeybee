@@ -144,6 +144,9 @@ public:
     bool UsingUberConfig() const {
         return using_ubershader || using_material;
     }
+    bool UsingUbershader() const {
+        return using_ubershader;
+    }
     bool UsingMaterial() const {
         return using_material;
     }

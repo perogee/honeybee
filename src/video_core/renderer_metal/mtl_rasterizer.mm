@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include "common/alignment.h"
 #include "common/hash.h"
@@ -130,7 +131,16 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
       texture_buffer{device_, scheduler_, TextureBufferSize, "Proctex tables"},
       texture_lf_buffer{device_, scheduler_, TextureBufferSize, "Lighting tables"} {
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
-    scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) { bound_pass = ~0ULL; });
+    scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) {
+        bound_pass = ~0ULL;
+        if (uber_pixels > 0.0) {
+            pieces.push_back({scheduler.CurrentTick(), uber_pixels, other_pixels});
+        }
+        uber_pixels = other_pixels = 0.0;
+    });
+    if (const char* value = std::getenv("HONEYBEE_PIECES"); value && *value == '0') {
+        use_pieces = false;
+    }
 }
 
 RasterizerMetal::~RasterizerMetal() {
@@ -142,8 +152,60 @@ void RasterizerMetal::FlushSwarm() {
     runtime.GetBlitHelper().FlushPending();
 }
 
+void RasterizerMetal::CountWork() {
+    // The same draw covers less than its rectangle, but the measured speed goes by that too.
+    const double pixels = static_cast<double>(bound.scissor.width) *
+                          static_cast<double>(bound.scissor.height) / 1e6;
+    (pipeline_cache.UsingUbershader() ? uber_pixels : other_pixels) += pixels;
+}
+
+void RasterizerMetal::LearnPieces() {
+    while (!pieces.empty() && scheduler.IsFree(pieces.front().tick)) {
+        const Piece& piece = pieces.front();
+        const double time = scheduler.GpuTime(piece.tick);
+        // Only from pieces that are mostly ubershaders: the time is that of all of it.
+        if (time > 0.0 && piece.uber_pixels >= piece.other_pixels) {
+            const double measured = time / piece.uber_pixels;
+            uber_time = uber_time == 0.0 ? measured : uber_time * 0.7 + measured * 0.3;
+        }
+        pieces.pop_front();
+    }
+}
+
+double RasterizerMetal::TimeAhead() const {
+    double pixels = 0.0;
+    for (const Piece& piece : pieces) {
+        pixels += piece.uber_pixels;
+    }
+    return pixels * uber_time;
+}
+
+void RasterizerMetal::HandOverPiece() {
+    // Smaller pieces would cost more in passes, that begin again, than newer shaders save.
+    constexpr double SmallestPiece = 8.0;
+    // With more than this ahead of it, the GPU can't show pictures in time.
+    constexpr double MostAhead = 25.0;
+    if (!use_pieces || uber_pixels * uber_time < SmallestPiece) {
+        return;
+    }
+    LearnPieces();
+    const double time = uber_pixels * uber_time;
+    if (time < SmallestPiece || TimeAhead() + time <= MostAhead) {
+        return;
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.uber_pieces);
+    FlushSwarm();
+    render_manager.EndRendering();
+    scheduler.Flush();
+    while (!pieces.empty() && TimeAhead() > MostAhead) {
+        scheduler.WaitWhile(pieces.front().tick, [this] { pipeline_cache.CollectWhileWaiting(); });
+        LearnPieces();
+    }
+}
+
 void RasterizerMetal::TickFrame() {
     repeat.valid = false;
+    LearnPieces();
     res_cache.TickFrame();
     // What no draw used for a while
     constexpr u64 Unused = 64;
@@ -225,6 +287,7 @@ void RasterizerMetal::DrawTriangles() {
     pipeline_cache.UseTrivialVertexShader();
     Draw(false);
     vertex_batch.clear();
+    HandOverPiece();
 }
 
 bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
@@ -247,6 +310,7 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     SyncProgramUniforms();
     if (RepeatsLast()) {
         RepeatDraw();
+        HandOverPiece();
         return true;
     }
     // One that arrives from here on may not be this draw's.
@@ -273,6 +337,9 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     // What a draw writes may be kept in another texture too, which the next has to make new.
     if (drawn && repeat.possible && res_cache.others_changed == others_changed) {
         KeepForRepeats(arrivals);
+    }
+    if (drawn) {
+        HandOverPiece();
     }
     return drawn;
 }
@@ -326,6 +393,7 @@ void RasterizerMetal::RepeatDraw() {
         BindProgramUniforms(encoder);
     }
     EncodeDraw(encoder);
+    CountWork();
 }
 
 void RasterizerMetal::BindVertexBuffer(id<MTLRenderCommandEncoder> encoder, u32 index,
@@ -943,6 +1011,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
     vs_data_dirty = false;
     fs_data_dirty = false;
+    CountWork();
 
     if (!accelerate) {
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertex_count];
