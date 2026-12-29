@@ -788,7 +788,16 @@ bool RasterizerMetal::Draw(bool accelerate) {
             break;
         }
     }
-    render_manager.BeginRendering(framebuffer, merged);
+    const u32 fb_width = framebuffer->Width();
+    const u32 fb_height = framebuffer->Height();
+    const u32 scissor_left = std::min(scissor_rect.left, fb_width);
+    const u32 scissor_top = std::min(scissor_rect.bottom, fb_height);
+    const u32 scissor_right = std::min(scissor_rect.right, fb_width);
+    const u32 scissor_bottom = std::min(scissor_rect.top, fb_height);
+    if (scissor_right <= scissor_left || scissor_bottom <= scissor_top) {
+        return true;
+    }
+    render_manager.BeginRendering(framebuffer, scissor_right, scissor_bottom, merged);
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
     const bool new_pass = bound_pass != render_manager.PassNumber();
     if (new_pass) {
@@ -799,15 +808,6 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setDepthClipMode:MTLDepthClipModeClamp];
     }
 
-    const u32 fb_width = framebuffer->Width();
-    const u32 fb_height = framebuffer->Height();
-    const u32 scissor_left = std::min(scissor_rect.left, fb_width);
-    const u32 scissor_top = std::min(scissor_rect.bottom, fb_height);
-    const u32 scissor_right = std::min(scissor_rect.right, fb_width);
-    const u32 scissor_bottom = std::min(scissor_rect.top, fb_height);
-    if (scissor_right <= scissor_left || scissor_bottom <= scissor_top) {
-        return true;
-    }
     if (accelerate && accelerated.count == 0) {
         return true;
     }
@@ -998,6 +998,7 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
                 Surface& surface = res_cache.GetTextureSurface(texture);
                 surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
                 textures[Binding::ShadowTexture] = surface.StorageView();
+                color_attachment = framebuffer->Attachment(SurfaceType::Color); // Made anew?
                 continue;
             }
             case TextureType::ShadowCube: {
@@ -1016,6 +1017,7 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
                     textures[Binding::ShadowCubeFaces + static_cast<u32>(face)] =
                         surface.StorageView();
                 }
+                color_attachment = framebuffer->Attachment(SurfaceType::Color); // Made anew?
                 continue;
             }
             case TextureType::TextureCube: {

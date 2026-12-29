@@ -185,6 +185,14 @@ public:
     }
     bool quiet_marks = false;
 
+    /// Before a copy from or to these: their waiting clears come first, also when the encoder for
+    /// copies is still open from before the clear.
+    void FinishClears(id<MTLTexture> a, id<MTLTexture> b = nil) {
+        if (ClearPending(a) || ClearPending(b)) {
+            EndEncoding();
+        }
+    }
+
     /// Whether a texture (or the texture a view is of) has a clear waiting.
     bool ClearPending(id<MTLTexture> texture) const {
         if (pending_clears.empty() || !texture) {

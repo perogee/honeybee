@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <fmt/format.h>
@@ -21,6 +22,12 @@ namespace Metal {
 class Surface;
 class Framebuffer;
 
+/// How far draws have reached in a framebuffer, from its top left
+struct DrawnArea {
+    u32 width = 0;
+    u32 height = 0;
+};
+
 /**
  * Keeps the render encoder of the framebuffer being drawn to open until something else needs the
  * GPU (a copy, another framebuffer, the end of the frame).
@@ -29,18 +36,22 @@ class RenderManager {
 public:
     explicit RenderManager(Scheduler& scheduler);
 
-    /// Opens a render encoder for the framebuffer, or keeps the one that's open for it.
-    void BeginRendering(const Framebuffer* framebuffer);
+    /**
+     * Opens a render encoder for the framebuffer, or keeps the one that's open for it. The draw
+     * reaches to right and bottom: a pass only covers what's drawn to its framebuffer (so far, or
+     * by this draw), so the rest isn't loaded and stored each time.
+     */
+    void BeginRendering(const Framebuffer* framebuffer, u32 right, u32 bottom);
 
     /**
      * Swarm merge: a draw to a depth buffer alone, when the open pass draws to that depth buffer
      * and a color target of the same size, stays in the open pass with color writes off (its
      * pipeline is made for the pass's color format), instead of a pass of its own. Each switch
      * between the two otherwise stores and loads both targets in full. Decide before choosing the
-     * pipeline; then BeginRendering(framebuffer, true).
+     * pipeline; then BeginRendering with merged.
      */
     bool MergesDepthOnly(const Framebuffer* framebuffer) const;
-    void BeginRendering(const Framebuffer* framebuffer, bool merged);
+    void BeginRendering(const Framebuffer* framebuffer, u32 right, u32 bottom, bool merged);
     /// The format of the color target a merged draw keeps (that of the last pass with color).
     VideoCore::PixelFormat MergedColorFormat() const {
         return open_color_format;
@@ -63,12 +74,15 @@ public:
     bool HasStencil() const {
         return current.stencil;
     }
+    /// What it covers of them, from the top left
     u32 Width() const {
-        return width;
+        return area_width;
     }
     u32 Height() const {
-        return height;
+        return area_height;
     }
+    /// Something will reach that far: the framebuffer's next passes cover it from their start.
+    void Reaches(u32 right, u32 bottom);
 
     /// Something else drew in the open pass: the next draw binds everything again.
     void Touched() {
@@ -93,10 +107,17 @@ private:
         bool operator==(const Targets&) const = default;
     };
 
+    /// Sets how much of the framebuffer the pass about to begin covers.
+    void SetArea(MTLRenderPassDescriptor* pass, const Framebuffer* framebuffer, u32 right,
+                 u32 bottom);
+
     Scheduler& scheduler;
     Targets current{};
-    u32 width = 0; ///< Of the open pass
+    u32 width = 0; ///< Of the open pass's framebuffer
     u32 height = 0;
+    u32 area_width = 0; ///< What the pass covers of it
+    u32 area_height = 0;
+    std::shared_ptr<DrawnArea> drawn; ///< Of the framebuffer
     bool open = false;
     u64 pass_number = 0;
     id<MTLTexture> open_color = nil; ///< Kept for a merged draw whose pass something ended
@@ -143,6 +164,7 @@ private:
     void PrebuildPipelines();
     id<MTLRenderPipelineState> ColorBlitPipeline(MTLPixelFormat format);
     id<MTLRenderPipelineState> DepthBlitPipeline(MTLPixelFormat format);
+    id<MTLRenderPipelineState> ConvertPipeline(MTLPixelFormat format);
     id<MTLRenderPipelineState> ClearPipeline(MTLPixelFormat format, bool is_depth);
     /// For a clear drawn in the open pass: its attachments, writing only the one cleared.
     id<MTLRenderPipelineState> InPassClearPipeline(MTLPixelFormat color, MTLPixelFormat depth,
@@ -178,7 +200,6 @@ private:
     id<MTLDepthStencilState> write_depth_stencil;
     id<MTLDepthStencilState> write_depth; ///< Depth only, the stencil kept
     id<MTLDepthStencilState> no_depth;
-    id<MTLComputePipelineState> d24s8_to_rgba8;
     std::unordered_map<u64, id<MTLRenderPipelineState>> pipelines;
 };
 
@@ -242,8 +263,13 @@ enum class TextureKind : u32 {
     Num,
 };
 
+/// A surface's textures, shared with the framebuffers that draw to it: they follow when it makes
+/// one of them anew.
+using SurfaceTextures = std::array<id<MTLTexture>, static_cast<u32>(TextureKind::Num)>;
+
 class Surface : public VideoCore::SurfaceBase {
     friend class TextureRuntime;
+    friend class Framebuffer;
 
 public:
     Surface(TextureRuntime& runtime, const VideoCore::SurfaceParams& params,
@@ -259,12 +285,19 @@ public:
 
     /// The texture drawing uses (scaled if the surface is).
     id<MTLTexture> Texture() const {
-        return textures[static_cast<u32>(current)];
+        return (*textures)[static_cast<u32>(current)];
     }
 
     id<MTLTexture> Texture(TextureKind kind) const {
-        return textures[static_cast<u32>(kind)];
+        return (*textures)[static_cast<u32>(kind)];
     }
+
+    /**
+     * Textures are made without the usages that views in other formats need, as the GPU doesn't
+     * compress those that have them. This makes one anew with them, contents and all, the first
+     * time it needs a view.
+     */
+    void AllowViews(TextureKind kind);
 
     /// The texture viewed as 32-bit integers, for shadow maps.
     id<MTLTexture> StorageView();
@@ -292,12 +325,15 @@ public:
 
 private:
     id<MTLTexture> MakeTexture(u32 width, u32 height, MTLPixelFormat format,
-                               const char* name) const;
+                               const char* name, bool views = false) const;
+    id<MTLTexture> __strong& TextureOf(TextureKind kind) {
+        return (*textures)[static_cast<u32>(kind)];
+    }
     void BlitScale(const VideoCore::TextureBlit& blit, bool up_scale);
 
     TextureRuntime* runtime;
     FormatTraits traits;
-    std::array<id<MTLTexture>, static_cast<u32>(TextureKind::Num)> textures{};
+    std::shared_ptr<SurfaceTextures> textures = std::make_shared<SurfaceTextures>();
     id<MTLTexture> storage_view;
     id<MTLTexture> stencil_view;
     /// The last download, given again while nothing has written to the surface since: its bytes,
@@ -325,7 +361,8 @@ public:
     }
 
     id<MTLTexture> Attachment(VideoCore::SurfaceType type) const noexcept {
-        return attachments[Index(type)];
+        const auto& [textures, kind] = attachments[Index(type)];
+        return textures ? (*textures)[static_cast<u32>(kind)] : nil;
     }
 
     /// For shadow rendering: the color surface as 32-bit integers.
@@ -341,6 +378,10 @@ public:
         return res_scale;
     }
 
+    const std::shared_ptr<DrawnArea>& Drawn() const noexcept {
+        return drawn;
+    }
+
     u32 Width() const noexcept {
         return width;
     }
@@ -351,14 +392,20 @@ public:
 
     /// Whether there's anything to draw to.
     bool IsValid() const noexcept {
-        return attachments[0] || attachments[1] || shadow_texture;
+        return Attachment(VideoCore::SurfaceType::Color) ||
+               Attachment(VideoCore::SurfaceType::DepthStencil) || shadow_texture;
     }
 
 private:
-    std::array<id<MTLTexture>, 2> attachments{};
+    struct AttachedTexture {
+        std::shared_ptr<const SurfaceTextures> textures;
+        TextureKind kind = TextureKind::Base;
+    };
+    std::array<AttachedTexture, 2> attachments{};
     std::array<VideoCore::PixelFormat, 2> formats{VideoCore::PixelFormat::Invalid,
                                                   VideoCore::PixelFormat::Invalid};
     id<MTLTexture> shadow_texture;
+    std::shared_ptr<DrawnArea> drawn = std::make_shared<DrawnArea>();
     bool has_stencil = false;
     u32 width = 0;
     u32 height = 0;
