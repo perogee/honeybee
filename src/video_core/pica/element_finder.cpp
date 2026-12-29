@@ -185,7 +185,8 @@ u32 CountHoles(const std::vector<u8>& ink, s32 width, s32 height) {
     return areas - 1;
 }
 
-bool IsWanted(const WantedPiece& wanted, const TexturePiece& piece) {
+/// @param is_drawn Whether the GPU made the texture
+bool IsWanted(const WantedPiece& wanted, const TexturePiece& piece, bool is_drawn) {
     if (!wanted.any_length) {
         return wanted.piece == piece;
     }
@@ -193,7 +194,7 @@ bool IsWanted(const WantedPiece& wanted, const TexturePiece& piece) {
     return wanted.piece.format == piece.format &&
            wanted.piece.texture_width == piece.texture_width &&
            wanted.piece.texture_height == piece.texture_height &&
-           (wanted.piece.width == piece.width ||
+           ((wanted.with_look && is_drawn) || wanted.piece.width == piece.width ||
             std::max(wanted.piece.height, piece.height) -
                     std::min(wanted.piece.height, piece.height) <=
                 more ||
@@ -614,9 +615,9 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
         });
     }
     const bool is_flat = std::abs(corners[0]->w - 1) < 0.001f;
-    const auto get_look = [&](const TexturePiece& piece) -> ElementLook {
+    const auto get_look = [&](const TexturePiece& piece, bool is_drawn) -> ElementLook {
         const bool is_needed = all || std::ranges::any_of(wanted, [&](const WantedPiece& one) {
-                                   return one.with_look && IsWanted(one, piece);
+                                   return one.with_look && IsWanted(one, piece, is_drawn);
                                });
         return {is_needed ? GetRecipe(corners, box, piece.texels, target) : nullptr};
     };
@@ -632,7 +633,7 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                          0,
                          0,
                          0,
-                         get_look(piece)});
+                         get_look(piece, false)});
         }
         return;
     }
@@ -682,7 +683,8 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                          element.texture,
                          element.texture_x,
                          element.texture_y,
-                         std::move(look)});
+                         std::move(look),
+                         element.is_drawn});
         }
         return;
     }
@@ -713,9 +715,11 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                        texture.config.height,
                        static_cast<u32>(wide),
                        static_cast<u32>(high)};
-    const auto could_be_wanted = [&piece](const WantedPiece& other) {
+    const Surface* const drawn = Find(texture.config.GetPhysicalAddress());
+    const bool is_drawn = drawn && drawn->address == texture.config.GetPhysicalAddress();
+    const auto could_be_wanted = [&piece, is_drawn](const WantedPiece& other) {
         piece.texels = other.piece.texels;
-        return IsWanted(other, piece);
+        return IsWanted(other, piece, is_drawn);
     };
     if (!all && std::ranges::none_of(wanted, could_be_wanted)) {
         return;
@@ -727,8 +731,9 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
         it->second = HashTexels(place);
     }
     piece.texels = it->second;
-    if (all || std::ranges::any_of(
-                   wanted, [&piece](const WantedPiece& one) { return IsWanted(one, piece); })) {
+    if (all || std::ranges::any_of(wanted, [&piece, is_drawn](const WantedPiece& one) {
+            return IsWanted(one, piece, is_drawn);
+        })) {
         ++num_found;
         Add(target, {piece,
                      {box.left, height - box.bottom, box.right, height - box.top},
@@ -737,7 +742,8 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                      texture.config.GetPhysicalAddress(),
                      texels.left,
                      texels.top,
-                     get_look(piece)});
+                     get_look(piece, is_drawn),
+                     is_drawn});
     }
 }
 

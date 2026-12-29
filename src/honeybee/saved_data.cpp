@@ -112,7 +112,7 @@ std::optional<std::vector<CheatEntry>> Parse(const std::string& text, bool stric
         } else if (line.front() == '*') {
             if (cheat) {
                 cheat->description += cheat->description.empty() ? "" : "\n";
-                cheat->description += line.substr(1);
+                cheat->description += line.substr(line.starts_with("* ") ? 2 : 1);
             }
         } else if (const auto code = TidyLine(line); code && cheat) {
             cheat->code += cheat->code.empty() ? "" : "\n";

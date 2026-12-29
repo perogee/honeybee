@@ -963,9 +963,12 @@ std::optional<SeenAsset> FindAssetOn(const GameThing& thing, const GameScreen& s
             } else if (HasSameTexture(element.piece, piece) &&
                        EndDistance(rect.x, rect.width, chosen.x, chosen.width) <= ShakePlace &&
                        EndDistance(rect.y, rect.height, chosen.y, chosen.height) <= ShakePlace &&
-                       (IsNear(rect.width, chosen.width) || IsNear(rect.height, chosen.height))) {
+                       (element.is_drawn || IsNear(rect.width, chosen.width) ||
+                        IsNear(rect.height, chosen.height))) {
                 SeenAsset asset = make({i});
-                asset.place = Around(asset.place, chosen); // A bar gets shorter, not bigger.
+                if (!element.is_drawn) {
+                    asset.place = Around(asset.place, chosen); // A bar gets shorter, not bigger.
+                }
                 return asset;
             }
         }

@@ -57,7 +57,8 @@ struct Element {
     PAddr texture;
     s32 texture_x; ///< Where the piece is in there, from the bottom left
     s32 texture_y;
-    ElementLook look{}; ///< Only if that was wanted
+    ElementLook look{};    ///< Only if that was wanted
+    bool is_drawn = false; ///< The GPU made the texture, like a picture with text
 };
 
 /// What to look for
@@ -65,7 +66,8 @@ struct WantedPiece {
     TexturePiece piece;
     /**
      * Anything from such a texture that's as wide or about as high. Bars are cut off or
-     * stretched, and the letters of a font aren't all the same.
+     * stretched, and the letters of a font aren't all the same. With its look, it can have any
+     * size if the GPU made the texture, because more or less can be in there every time.
      */
     bool any_length;
     bool with_look = false; ///< To draw it somewhere else

@@ -222,6 +222,7 @@ struct Element {
     int texture_x = 0;                    ///< Where the piece is in there, from the bottom left
     int texture_y = 0;
     Pica::ElementLook look{}; ///< Only if that's watched
+    bool is_drawn = false;    ///< The game made the texture, like a picture with text
 };
 
 struct GameScreen {

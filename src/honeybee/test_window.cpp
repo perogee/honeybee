@@ -170,6 +170,9 @@ void MirrorAsset(Honeybee::Honeycomb& honeycomb, bool top, float x, float y) {
     Honeybee::Rect& place = honeycomb.cells.back().place.rect;
     place.x = 5 + 130 * static_cast<float>((count - 1) % 3);
     place.y = 480 + 90 * static_cast<float>((count - 1) / 3);
+    if (const char* file = std::getenv("HONEYBEE_ASSET_SAVE")) {
+        std::ofstream{file, std::ios::binary} << Honeybee::WriteHoneycomb(honeycomb);
+    }
     std::printf("asset: %zu parts at %.1f, %.1f, %.1f x %.1f\n", choice->elements.size(),
                 cell.shows.x, cell.shows.y, cell.shows.width, cell.shows.height);
 }
