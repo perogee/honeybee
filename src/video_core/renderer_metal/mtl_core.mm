@@ -170,6 +170,26 @@ std::vector<Scheduler::Clear> Scheduler::EncodePendingClears(MTLRenderPassDescri
     for (const Clear& clear : clears) {
         if (attached(clear) && !clear.whole) {
             in_pass.push_back(clear); // Drawn as the pass begins
+            const auto& [left, top, right, bottom] = clear.rect;
+            if (std::min(left, right) == 0 && std::min(top, bottom) == 0 &&
+                except.renderTargetWidth != 0 && except.renderTargetHeight != 0 &&
+                std::max(left, right) >= except.renderTargetWidth &&
+                std::max(top, bottom) >= except.renderTargetHeight) {
+                // Over everything the pass covers: what was there needn't be loaded.
+                const auto skip = [](MTLRenderPassAttachmentDescriptor* attachment) {
+                    if (attachment.loadAction == MTLLoadActionLoad) {
+                        attachment.loadAction = MTLLoadActionDontCare;
+                    }
+                };
+                if (!clear.depth) {
+                    skip(except.colorAttachments[0]);
+                } else if (clear.stencil == (except.stencilAttachment.texture != nil)) {
+                    skip(except.depthAttachment);
+                    if (clear.stencil) {
+                        skip(except.stencilAttachment);
+                    }
+                }
+            }
             continue;
         }
         if (attached(clear)) {

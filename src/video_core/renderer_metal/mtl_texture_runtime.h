@@ -68,6 +68,15 @@ public:
     /// Whether the open pass draws to this level of the texture.
     bool Attached(id<MTLTexture> texture, u32 level, bool is_depth) const;
 
+    /// The open pass's color and depth textures, as keys; null without a pass that has both.
+    std::array<void*, 2> OpenTargets() const {
+        if (!open || !scheduler.RenderEncoder() || current.shadow || !current.color ||
+            !current.depth) {
+            return {};
+        }
+        return {current.color, current.depth};
+    }
+
     /// The open pass's attachment formats (Invalid where it has none), and its stencil.
     MTLPixelFormat ColorFormat() const;
     MTLPixelFormat DepthFormat() const;

@@ -180,15 +180,15 @@ void RenderManager::SetArea(MTLRenderPassDescriptor* pass, const Framebuffer* fr
     Reaches(right, bottom);
     area_width = width;
     area_height = height;
-    // A clear as the pass begins has to reach everything.
-    if (!framebuffer->shadow_rendering &&
-        !scheduler.ClearPending(framebuffer->Attachment(SurfaceType::Color)) &&
-        !scheduler.ClearPending(framebuffer->Attachment(SurfaceType::DepthStencil)) &&
-        !(pass.colorAttachments[0].texture &&
-          scheduler.ClearPending(pass.colorAttachments[0].texture))) {
+    if (!framebuffer->shadow_rendering) {
+        // Clears as the pass begins have to fit in as well.
+        const auto color = scheduler.ClearReach(pass.colorAttachments[0].texture);
+        const auto depth = scheduler.ClearReach(pass.depthAttachment.texture);
         // In whole tiles, the GPU's largest
-        area_width = std::min(width, Common::AlignUp(drawn->width, 32u));
-        area_height = std::min(height, Common::AlignUp(drawn->height, 32u));
+        area_width =
+            std::min(width, Common::AlignUp(std::max({drawn->width, color[0], depth[0]}), 32u));
+        area_height =
+            std::min(height, Common::AlignUp(std::max({drawn->height, color[1], depth[1]}), 32u));
     }
     pass.renderTargetWidth = area_width;
     pass.renderTargetHeight = area_height;

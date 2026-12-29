@@ -12,6 +12,7 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <functional>
@@ -210,6 +211,22 @@ public:
             }
         }
         return false;
+    }
+
+    /// How far the clears waiting for a texture reach, from its top left: width and height.
+    std::array<u32, 2> ClearReach(id<MTLTexture> texture) const {
+        std::array<u32, 2> reach{};
+        for (const Clear& clear : pending_clears) {
+            if (!texture || clear.texture != texture) {
+                continue;
+            }
+            const auto& [left, top, right, bottom] = clear.rect;
+            const u32 width = clear.whole ? static_cast<u32>(texture.width) : std::max(left, right);
+            const u32 height =
+                clear.whole ? static_cast<u32>(texture.height) : std::max(top, bottom);
+            reach = {std::max(reach[0], width), std::max(reach[1], height)};
+        }
+        return reach;
     }
 
     /// Runs right before a command buffer is committed (e.g. to present).

@@ -714,10 +714,39 @@ bool RasterizerMetal::Draw(bool accelerate) {
         (write_depth_fb || regs.framebuffer.output_merger.depth_test_enable != 0 ||
          (has_stencil && ds.stencil_test));
 
-    const auto fb_helper = res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb);
+    // A draw that leaves depth alone would get a framebuffer without it, which ends the pass. Keep
+    // the depth buffer of the pass that's going on instead, if it has the same targets. (One that
+    // reads its own target ends the pass anyway.)
+    const auto& config = regs.framebuffer.framebuffer;
+    DepthTarget targets = {
+        .textures = render_manager.OpenTargets(),
+        .color_address = config.GetColorBufferPhysicalAddress(),
+        .depth_address = config.GetDepthBufferPhysicalAddress(),
+        .color_format = static_cast<u32>(config.color_format.Value()),
+        .depth_format = static_cast<u32>(config.depth_format.Value()),
+        .width = config.GetWidth(),
+        .height = config.GetHeight(),
+    };
+    const auto draw_textures = regs.texturing.GetTextures();
+    const bool keep_depth = !using_depth_fb && using_color_fb && !shadow_rendering &&
+                            targets.depth_address != 0 && targets.textures[0] &&
+                            targets == depth_target &&
+                            std::ranges::none_of(draw_textures, [&](const auto& texture) {
+                                return texture.enabled && texture.config.GetPhysicalAddress() ==
+                                                              targets.color_address;
+                            });
+
+    const auto fb_helper =
+        res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb || keep_depth);
     const Framebuffer* framebuffer = fb_helper.Framebuffer();
     if (!framebuffer->IsValid()) {
         return true;
+    }
+    if (framebuffer->Attachment(SurfaceType::Color) &&
+        framebuffer->Attachment(SurfaceType::DepthStencil)) {
+        targets.textures = {(__bridge void*)framebuffer->Attachment(SurfaceType::Color),
+                            (__bridge void*)framebuffer->Attachment(SurfaceType::DepthStencil)};
+        depth_target = targets;
     }
 
     const auto draw_rect = fb_helper.DrawRect();

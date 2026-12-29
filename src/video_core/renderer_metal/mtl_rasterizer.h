@@ -194,6 +194,20 @@ private:
     void LearnPieces();   ///< Learns the ubershaders' speed from the pieces the GPU finished.
     double TimeAhead() const; ///< Of the ubershader work the GPU still has (milliseconds)
 
+    /// The color and depth targets of the last draw that used both, and its pass's textures.
+    struct DepthTarget {
+        std::array<void*, 2> textures{};
+        u32 color_address{};
+        u32 depth_address{};
+        u32 color_format{};
+        u32 depth_format{};
+        u32 width{};
+        u32 height{};
+
+        bool operator==(const DepthTarget&) const = default;
+    };
+    DepthTarget depth_target{};
+
     struct Piece {
         u64 tick;
         double uber_pixels; ///< Millions of pixels the ubershader draws may cover
