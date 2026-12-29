@@ -16,11 +16,11 @@ constexpr int Lights = 240, LightSize = 112, Position = 64, Diffuse = 32, Specul
 static const char* Vertex = R"(
 #include <metal_stdlib>
 using namespace metal;
-struct V { float4 position [[position]]; float4 color [[user(color)]]; float2 tc0 [[user(tc0)]]; float2 tc1 [[user(tc1)]]; float2 tc2 [[user(tc2)]]; float tc0w [[user(tc0w)]]; float4 nq [[user(nq)]]; float3 vw [[user(vw)]]; };
-vertex V vs(uint id [[vertex_id]], uint layer [[instance_id]]) {
+struct V { float4 position [[position]]; float4 color [[user(color)]]; float2 tc0 [[user(tc0)]]; float2 tc1 [[user(tc1)]]; float2 tc2 [[user(tc2)]]; float tc0w [[user(tc0w)]]; float4 nq [[user(nq)]]; float4 nqf [[user(nqf), flat]]; float3 vw [[user(vw)]]; };
+vertex V vs(uint id [[vertex_id]], uint layer [[instance_id]], constant int& away [[buffer(0)]]) {
     const float2 c = float2(float((id << 1) & 2), float(id & 2)); const float s = float(layer) * 0.013;
     V v; v.position = float4(c * 2.0 - 1.0, 0.3, 1.0); v.color = float4(0.2 + c.x * 0.4, 0.9 - c.y * 0.35, 0.4 + s, 0.3 + c.x * 0.3);
-    v.tc0 = c + s; v.tc1 = c.yx * 1.3; v.tc2 = c * 0.7 + 0.1; v.tc0w = 1.0; v.nq = float4(0.0, 0.0, 0.0, 1.0); v.vw = float3(0.0, 0.0, 1.0); return v; }
+    v.tc0 = c + s; v.tc1 = c.yx * 1.3; v.tc2 = c * 0.7 + 0.1; v.tc0w = 1.0; v.nq = normalize(float4(c * 0.3, 0.2, 1.0)) * (away != 0 && id == 1 ? -1.0 : 1.0); v.nqf = v.nq; v.vw = float3(0.0, 0.0, 1.0); return v; }
 )";
 int main() { @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice(); id<MTLCommandQueue> queue = [device newCommandQueue];
@@ -44,9 +44,9 @@ int main() { @autoreleasepool {
         for (int k = 0; k < 256; ++k) { float* e = (float*)table.contents + (i * 256 + k) * 2; e[0] = value[k] / 4095.0f; e[1] = floorf((value[k + 1] - value[k]) * 2047.0f / 4095.0f + 0.5f) / 2047.0f; }
         [tables replaceRegion:MTLRegionMake2D(0, i, 257, 1) mipmapLevel:0 withBytes:row bytesPerRow:sizeof(row)]; }
     id<MTLBuffer> back = [device newBufferWithLength:Width * 512 * 4 options:MTLResourceStorageModeShared];
-    std::vector<id<MTLRenderPipelineState>> ways[2]; const char* names[2] = {"buffer", "texture"};
-    for (int i = 0; i < Shaders; ++i) for (int w = 0; w < 2; ++w) {
-        char path[64]; snprintf(path, sizeof path, "hive/%s%d.metal", w ? "tex" : "buf", i); NSString* text = [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:&error];
+    std::vector<id<MTLRenderPipelineState>> ways[4]; const char* names[4] = {"now", "tables as textures", "no check", "short check"}; const char* files[4] = {"buf", "tex", "non", "qck"};
+    for (int i = 0; i < Shaders; ++i) for (int w = 0; w < 4; ++w) {
+        char path[64]; snprintf(path, sizeof path, "hive/%s%d.metal", files[w], i); NSString* text = [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:&error];
         id<MTLLibrary> library = [device newLibraryWithSource:text options:o error:&error];
         if (!library) { printf("%s doesn't compile: %.1500s\n", path, error.localizedDescription.UTF8String); ways[w].push_back(nil); continue; }
         MTLRenderPipelineDescriptor* p = [MTLRenderPipelineDescriptor new]; p.vertexFunction = vs; p.fragmentFunction = [library newFunctionWithName:@"fs_main"];
@@ -54,20 +54,21 @@ int main() { @autoreleasepool {
         p.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float; a.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha; a.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:p error:&error]; if (!state) printf("%s: %s\n", path, error.localizedDescription.UTF8String); ways[w].push_back(state);
     }
+    int away = 0;
     const auto draw = [&](id<MTLRenderPipelineState> state, id<MTLSamplerState> s, int layers, std::vector<uint8_t>* out) { @autoreleasepool {
         id<MTLCommandBuffer> b = [queue commandBuffer]; MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = target; pass.colorAttachments[0].loadAction = MTLLoadActionClear; pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         pass.depthAttachment.texture = deep; pass.depthAttachment.loadAction = MTLLoadActionClear; pass.depthAttachment.storeAction = MTLStoreActionDontCare;
-        id<MTLRenderCommandEncoder> e = [b renderCommandEncoderWithDescriptor:pass]; [e setRenderPipelineState:state];
+        id<MTLRenderCommandEncoder> e = [b renderCommandEncoderWithDescriptor:pass]; [e setRenderPipelineState:state]; [e setVertexBytes:&away length:4 atIndex:0];
         for (int i = 0; i < 3; ++i) { [e setFragmentTexture:image[i] atIndex:i]; [e setFragmentSamplerState:s atIndex:i]; [e setFragmentBuffer:table offset:0 atIndex:1 + i]; }
         [e setFragmentTexture:tables atIndex:9]; [e setFragmentBytes:data.data() length:data.size() atIndex:0]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3 instanceCount:layers]; [e endEncoding];
         if (out) { id<MTLBlitCommandEncoder> c = [b blitCommandEncoder]; [c copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(Width, 512, 1) toBuffer:back destinationOffset:0 destinationBytesPerRow:Width * 4 destinationBytesPerImage:0]; [c endEncoding]; }
         [b commit]; [b waitUntilCompleted]; if (b.status == MTLCommandBufferStatusError) printf("failed: %s\n", b.error.localizedDescription.UTF8String);
         if (out) out->assign((uint8_t*)back.contents, (uint8_t*)back.contents + back.length); return (b.GPUEndTime - b.GPUStartTime) * 1e3; } };
     printf("ms for %d layers of %dx%d, middle of %d\n", Layers, Width, Height, Rounds);
-    for (int i = 0; i < Timed; ++i) { std::vector<double> t[2]; for (int r = -1; r < Rounds; ++r) for (int w = 0; w < 2; ++w) if (ways[w][i]) { const double v = draw(ways[w][i], smooth, Layers, nullptr); if (r >= 0) t[w].push_back(v); }
-        printf("shader %d (%d lights):", i, i == 0 ? 1 : i == 1 ? 4 : 8); for (int w = 0; w < 2; ++w) if (!t[w].empty()) { std::sort(t[w].begin(), t[w].end()); printf("  %s %.2f", names[w], t[w][Rounds / 2]); } printf("\n"); }
+    for (int i = 0; i < Timed; ++i) { std::vector<double> t[4]; for (int r = -1; r < Rounds; ++r) for (int w = 0; w < 4; ++w) if (ways[w][i]) { const double v = draw(ways[w][i], smooth, Layers, nullptr); if (r >= 0) t[w].push_back(v); }
+        printf("shader %d (%d lights):", i, i == 0 ? 1 : i == 1 ? 4 : 8); for (int w = 0; w < 4; ++w) if (!t[w].empty()) { std::sort(t[w].begin(), t[w].end()); printf("  %s %.2f", names[w], t[w][Rounds / 2]); } printf("\n"); }
     long total = 0, off[2] = {}; int most[2] = {}, worst = 0;
-    for (int i = 0; i < Shaders; ++i) if (ways[0][i] && ways[1][i]) for (int f = 0; f < 2; ++f) { std::vector<uint8_t> a, b; draw(ways[0][i], f ? smooth : sharp, 1, &a); draw(ways[1][i], f ? smooth : sharp, 1, &b); long n = 0; int m = 0; for (size_t k = 0; k < a.size(); ++k) { const int v = abs(a[k] - b[k]); n += v != 0; m = std::max(m, v); } off[f] += n; most[f] = std::max(most[f], m); total += f ? 0 : long(a.size()); if (n > 2000) printf("shader %d, %s: %ld of %zu values differ, max %d\n", i, f ? "smooth" : "sharp", n, a.size(), m); }
-    printf("all: %ld values; sharp %ld differ (max %d), smooth %ld (max %d)\n", total, off[0], most[0], off[1], most[1]);
+    for (int i = 0; i < Shaders; ++i) if (ways[0][i] && ways[1][i]) for (int f = 0; f < 2; ++f) { away = f; std::vector<uint8_t> a, b; draw(ways[0][i], f ? smooth : sharp, 1, &a); draw(ways[3][i], f ? smooth : sharp, 1, &b); long n = 0; int m = 0; for (size_t k = 0; k < a.size(); ++k) { const int v = abs(a[k] - b[k]); n += v != 0; m = std::max(m, v); } off[f] += n; most[f] = std::max(most[f], m); total += f ? 0 : long(a.size()); if (n > 2000) printf("shader %d, %s: %ld of %zu values differ, max %d\n", i, f ? "a corner away" : "none away", n, a.size(), m); }
+    printf("all: %ld values; none away: %ld differ (max %d), a corner away: %ld (max %d)\n", total, off[0], most[0], off[1], most[1]);
 }}
