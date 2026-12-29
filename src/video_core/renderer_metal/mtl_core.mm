@@ -248,6 +248,9 @@ std::vector<Scheduler::Clear> Scheduler::EncodePendingClears(MTLRenderPassDescri
 
 id<MTLBlitCommandEncoder> Scheduler::BlitEncoder(const Where& where) {
     if (!blit_encoder) {
+        if (before_encoder) {
+            before_encoder(nil);
+        }
         EndEncoding();
         EncodePendingClears();
         @autoreleasepool {
@@ -263,6 +266,9 @@ id<MTLBlitCommandEncoder> Scheduler::BlitEncoder(const Where& where) {
 
 id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder(const Where& where) {
     if (!compute_encoder) {
+        if (before_encoder) {
+            before_encoder(nil);
+        }
         EndEncoding();
         EncodePendingClears();
         @autoreleasepool {
@@ -278,6 +284,9 @@ id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder(const Where& where) {
 
 id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass,
                                                    const Where& where) {
+    if (before_encoder) {
+        before_encoder(pass);
+    }
     VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
     EndEncoding();
     for (u32 i = 0; i < 4; ++i) {

@@ -106,6 +106,11 @@ public:
         on_end_render = std::move(callback);
     }
 
+    /// Called right before an encoder begins, with its pass if it draws.
+    void SetBeforeEncoder(std::function<void(MTLRenderPassDescriptor*)> callback) {
+        before_encoder = std::move(callback);
+    }
+
     /// Hands the current command buffer to the GPU.
     void Flush();
 
@@ -242,6 +247,7 @@ private:
     id<MTLBlitCommandEncoder> blit_encoder;
     id<MTLComputeCommandEncoder> compute_encoder;
     std::function<void()> on_end_render;
+    std::function<void(MTLRenderPassDescriptor*)> before_encoder;
     std::vector<std::function<void(id<MTLCommandBuffer>)>> on_submit;
     std::vector<Clear> pending_clears;
     std::unique_ptr<PassTimer> timer;

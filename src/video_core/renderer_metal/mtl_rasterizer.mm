@@ -106,6 +106,9 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     if (const char* value = std::getenv("HONEYBEE_PIECES"); value && *value == '0') {
         use_pieces = false;
     }
+    if (const char* value = std::getenv("HONEYBEE_CHECKERBOARD"); value && *value) {
+        checkerboard_set = *value != '0';
+    }
     if (const char* value = std::getenv("HONEYBEE_SHORT_STAGES"); value && *value == '0') {
         use_short_stages = false;
     }
@@ -124,7 +127,36 @@ void RasterizerMetal::CountWork() {
     // The same draw covers less than its rectangle, but the measured speed goes by that too.
     const double pixels = static_cast<double>(bound.scissor.width) *
                           static_cast<double>(bound.scissor.height) / 1e6;
-    (pipeline_cache.UsingUbershader() ? uber_pixels : other_pixels) += pixels;
+    if (pipeline_cache.UsingUbershader()) {
+        frame_uber_pixels += pixels;
+        uber_pixels += leaves_out_blocks ? pixels / 2.0 : pixels;
+    } else {
+        other_pixels += pixels;
+    }
+}
+
+bool RasterizerMetal::LeavesOutBlocks(const Framebuffer& framebuffer) {
+    using VideoCore::SurfaceType;
+    // Blocks have to be finer than the console's pixels, and filling them in costs something too.
+    constexpr double SmallestPicture = 1e6;
+    if (framebuffer.shadow_rendering || framebuffer.Scale() < 2 ||
+        framebuffer.color_level != 0 || framebuffer.depth_level != 0 ||
+        !framebuffer.Attachment(SurfaceType::Color) ||
+        !framebuffer.Attachment(SurfaceType::DepthStencil) || !framebuffer.HasStencil() ||
+        static_cast<double>(framebuffer.Width()) * framebuffer.Height() < SmallestPicture) {
+        return false;
+    }
+    // The marks need a bit that the game doesn't use.
+    constexpr u64 StencilUnused = 300;
+    if (frame_number < stencil_frame + StencilUnused) {
+        return false;
+    }
+    if (checkerboard_set) {
+        return *checkerboard_set;
+    }
+    constexpr double TooLong = 12.0; // Milliseconds
+    checkerboard |= frame_uber_pixels * uber_time > TooLong;
+    return checkerboard;
 }
 
 void RasterizerMetal::LearnPieces() {
@@ -184,6 +216,13 @@ void RasterizerMetal::HandOverPiece() {
 void RasterizerMetal::TickFrame() {
     repeat.valid = false;
     LearnPieces();
+    // The next pictures are left alone once there's been little to do for a while.
+    constexpr double Little = 5.0; // Milliseconds
+    constexpr u32 Enough = 30;
+    light_frames = frame_uber_pixels * uber_time < Little ? light_frames + 1 : 0;
+    checkerboard &= light_frames < Enough;
+    frame_uber_pixels = 0.0;
+    runtime.GetBlitHelper().TickFrame();
     res_cache.TickFrame();
     // What no draw used for a while
     constexpr u64 Unused = 64;
@@ -851,6 +890,22 @@ bool RasterizerMetal::Draw(bool accelerate) {
         ds_key.stencil_func = {};
         ds_key.stencil_fail = ds_key.depth_fail = ds_key.depth_pass = {};
     }
+    BlitHelper& blit_helper = runtime.GetBlitHelper();
+    id<MTLTexture> color_target = framebuffer->Attachment(SurfaceType::Color);
+    id<MTLTexture> depth_stencil_target = framebuffer->Attachment(SurfaceType::DepthStencil);
+    if (ds_key.stencil_test) {
+        stencil_frame = frame_number;
+    }
+    leaves_out_blocks = !ds_key.stencil_test && pipeline_key.write_mask != 0 &&
+                        pipeline_cache.UsingUbershader() && LeavesOutBlocks(*framebuffer);
+    u8 stencil_reference = state.stencil_reference;
+    if (leaves_out_blocks) {
+        ds_key.stencil_test = 1;
+        ds_key.read_mask = BlitHelper::LeftOutBit;
+        ds_key.stencil_func = Pica::FramebufferRegs::CompareFunc::Equal;
+        stencil_reference = 0;
+        VideoCore::Bump(VideoCore::g_perf_counters.checkered_draws);
+    }
     id<MTLDepthStencilState> depth_stencil = pipeline_cache.GetDepthStencil(ds_key);
 
     u32 vertex_count = 0;
@@ -865,13 +920,11 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
 
     // Swarm: copies waiting on this draw's targets or textures go out first.
-    BlitHelper& swarm = runtime.GetBlitHelper();
-    if (swarm.HasPending()) {
-        swarm.FlushIfTouches(framebuffer->Attachment(SurfaceType::Color),
-                             framebuffer->Attachment(SurfaceType::DepthStencil));
-        swarm.FlushIfTouches(framebuffer->ShadowTexture());
+    if (blit_helper.HasPending()) {
+        blit_helper.FlushIfTouches(color_target, depth_stencil_target);
+        blit_helper.FlushIfTouches(framebuffer->ShadowTexture());
         for (id<MTLTexture> texture : textures) {
-            swarm.FlushIfTouches(texture);
+            blit_helper.FlushIfTouches(texture);
         }
     }
     // A clear waits for the next pass that draws to its texture; one this draw reads must be done
@@ -896,6 +949,19 @@ bool RasterizerMetal::Draw(bool accelerate) {
         return true;
     }
     render_manager.BeginRendering(framebuffer, scissor_right, scissor_bottom, merged);
+    if (leaves_out_blocks) {
+        blit_helper.MarkBlocks(depth_stencil_target);
+        if (ds_key.depth_write) {
+            blit_helper.LeftDepthGaps(depth_stencil_target);
+        }
+    } else if (ds_key.stencil_test && color_target) {
+        blit_helper.UnmarkBlocks(depth_stencil_target);
+    }
+    if (color_target &&
+        (leaves_out_blocks ||
+         (ds_key.depth_test && blit_helper.HasDepthGaps(depth_stencil_target)))) {
+        blit_helper.LeftGaps(color_target, scissor_right, scissor_bottom);
+    }
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
     const bool new_pass = bound_pass != render_manager.PassNumber();
     if (new_pass) {
@@ -972,9 +1038,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setBlendColorRed:blend.r() green:blend.g() blue:blend.b() alpha:blend.a()];
         bound.blend_color = state.blend_color;
     }
-    if (!bound.output || state.stencil_reference != bound.stencil_reference) {
-        [encoder setStencilReferenceValue:state.stencil_reference];
-        bound.stencil_reference = state.stencil_reference;
+    if (!bound.output || stencil_reference != bound.stencil_reference) {
+        [encoder setStencilReferenceValue:stencil_reference];
+        bound.stencil_reference = stencil_reference;
     }
     bound.output = true;
 

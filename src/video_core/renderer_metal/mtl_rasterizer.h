@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <deque>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include "video_core/rasterizer_accelerated.h"
@@ -198,6 +199,10 @@ private:
     void LearnPieces();   ///< Learns the ubershaders' speed from the pieces the GPU finished.
     double TimeAhead() const; ///< Of the ubershader work the GPU still has (milliseconds)
 
+    /// Whether this ubershader draw leaves out every other block of pixels (see BlitHelper): when
+    /// drawing all of them takes the GPU too long.
+    bool LeavesOutBlocks(const Framebuffer& framebuffer);
+
     /// The color and depth targets of the last draw that used both, and its pass's textures.
     struct DepthTarget {
         std::array<void*, 2> textures{};
@@ -226,6 +231,12 @@ private:
     std::chrono::steady_clock::time_point front_since{}; ///< When the GPU could begin the first one
     bool use_pieces = true;
     bool use_short_stages = true;
+    double frame_uber_pixels = 0.0;       ///< Of this frame, with what was left out
+    u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
+    u32 light_frames = 0;                 ///< In a row, with little for the ubershaders
+    bool checkerboard = false;            ///< On until the ubershaders have little to do
+    bool leaves_out_blocks = false;       ///< The last draw did.
+    std::optional<bool> checkerboard_set; ///< For tests: always, or never
 
     /// What a draw binds to the fragment stage (see MSL::Binding).
     std::array<id<MTLTexture>, 12> textures{};

@@ -188,6 +188,8 @@ struct PerfCounters {
     std::atomic<u64> material_draws{0};
     /// Metal: times a picture's work went to the GPU early, so newer shaders draw the rest
     std::atomic<u64> uber_pieces{0};
+    std::atomic<u64> checkered_draws{0}; ///< Ubershader draws that left out every other block
+    std::atomic<u64> gap_fills{0};       ///< Pictures those were filled in for
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -285,6 +287,8 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(repeated_draws);
     HONEYBEE_PERF_COUNTER(material_draws);
     HONEYBEE_PERF_COUNTER(uber_pieces);
+    HONEYBEE_PERF_COUNTER(checkered_draws);
+    HONEYBEE_PERF_COUNTER(gap_fills);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }

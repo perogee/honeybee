@@ -164,6 +164,31 @@ public:
     void Clear(id<MTLTexture> texture, u32 level, u32 slice, const Common::Rectangle<u32>& rect,
                const VideoCore::ClearValue& value, bool is_depth, bool has_stencil);
 
+    /**
+     * Checkerboard: while the ubershaders have too much to draw, their draws leave out every other
+     * block of 2x2 pixels. The stencil buffer's top bit marks those, so the GPU drops them before
+     * it shades anything. Whatever else is drawn may be wrong there too (what was left out has no
+     * depth either), so all of them are filled in from the blocks next to them, right before
+     * anything reads the picture.
+     */
+    static constexpr u32 LeftOutBit = 0x80;
+    /// Marks the blocks to leave out in the open pass, if they aren't yet.
+    void MarkBlocks(id<MTLTexture> depth);
+    /// Takes the marks away again, for a game's own use of the stencil buffer.
+    void UnmarkBlocks(id<MTLTexture> depth);
+    /// A draw left blocks out, or used the depth of one that did. It reaches to right and bottom.
+    void LeftGaps(id<MTLTexture> color, u32 right, u32 bottom);
+    /// A draw that left blocks out wrote this depth.
+    void LeftDepthGaps(id<MTLTexture> depth) {
+        gap_depth = depth;
+        gap_depth_frames = 0;
+    }
+    bool HasDepthGaps(id<MTLTexture> depth) const {
+        return depth && gap_depth == depth;
+    }
+    /// The frame is over: forgets textures that no draw needs anymore.
+    void TickFrame();
+
     /// Packs depth and stencil into RGBA8, as the 3DS sees that memory as color.
     void ConvertD24S8ToRGBA8(id<MTLTexture> depth_stencil, id<MTLTexture> stencil_view,
                              id<MTLTexture> color, const VideoCore::TextureCopy& copy);
@@ -184,6 +209,24 @@ private:
                    MTLPixelFormat depth_format, bool pass_stencil, u32 pass_width, u32 pass_height,
                    u32 width, u32 height, const Scheduler::Clear& clear);
 
+    void DrawMarks(bool marks);
+    void FillGaps();
+    /// Something else is written to all or part of a texture.
+    void Overwritten(id<MTLTexture> texture);
+    id<MTLRenderPipelineState> MarkPipeline(MTLPixelFormat color, MTLPixelFormat depth);
+    id<MTLRenderPipelineState> FillPipeline(MTLPixelFormat format);
+    id<MTLTexture> marked_depth = nil; ///< Its blocks are marked,
+    u32 marked_width = 0;              ///< from the top left up to here.
+    u32 marked_height = 0;
+    id<MTLTexture> gap_depth = nil;
+    u32 gap_depth_frames = 0; ///< Since a draw left some
+    id<MTLTexture> gap_color = nil; ///< To be filled in
+    u32 gap_right = 0;
+    u32 gap_bottom = 0;
+    id<MTLTexture> gap_source = nil; ///< The picture with its gaps, to fill them from
+    u32 frames_without_gaps = 0;
+    id<MTLDepthStencilState> write_marks;
+
     struct PendingBlit {
         id<MTLTexture> source;
         u32 src_level;
@@ -197,6 +240,8 @@ private:
     };
     void Execute(const PendingBlit& blit);
     bool Touches(id<MTLTexture> texture) const;
+    friend class TextureRuntime;
+    friend class Surface;
     std::vector<PendingBlit> pending;
     std::unordered_set<const void*> read_back; ///< Textures read back to the CPU before
 

@@ -85,6 +85,45 @@ fragment DepthOut clear_depth(BlitOut in [[stage_in]], constant float4& value [[
     return out;
 }
 
+bool left_out(uint2 at) {
+    const uint2 block = at / 2;
+    return ((block.x + block.y) & 1) != 0;
+}
+
+struct StencilOut {
+    uint stencil [[stencil]];
+};
+
+fragment StencilOut mark_blocks(BlitOut in [[stage_in]], constant uint& mark [[buffer(0)]]) {
+    StencilOut out;
+    out.stencil = left_out(uint2(in.position.xy)) ? mark : 0;
+    return out;
+}
+
+// From the blocks to the sides, or above and below: rather those that are more alike, so edges
+// stay whole.
+fragment float4 fill_gaps(BlitOut in [[stage_in]], texture2d<float> source [[texture(0)]],
+                          constant uint2& size [[buffer(0)]]) {
+    const uint2 at = uint2(in.position.xy);
+    if (!left_out(at)) {
+        discard_fragment();
+    }
+    const uint2 block = at & ~1u;
+    const bool2 has_before = block > 0;
+    const bool2 has_after = block + 2 < size;
+    const uint2 before = select(block + 2, block - 1, has_before);
+    const uint2 after = select(block - 1, block + 2, has_after);
+    const float4 left = source.read(uint2(before.x, at.y));
+    const float4 right = source.read(uint2(after.x, at.y));
+    const float4 top = source.read(uint2(at.x, before.y));
+    const float4 bottom = source.read(uint2(at.x, after.y));
+    const float2 place = (float2(at - block) + 1.0) / 3.0;
+    const float across = dot(abs(left - right), float4(1.0));
+    const float down = dot(abs(top - bottom), float4(1.0));
+    const float share = (down + 1.0 / 1024.0) / (across + down + 2.0 / 1024.0);
+    return mix(mix(top, bottom, place.y), mix(left, right, place.x), share);
+}
+
 // See Vulkan's vulkan_d24s8_to_rgba8.comp. offset: from where it's drawn to where it's read.
 fragment float4 d24s8_to_rgba8(BlitOut in [[stage_in]], texture2d<float> depth [[texture(0)]],
                                texture2d<uint> stencil [[texture(1)]],
@@ -328,6 +367,11 @@ void RenderManager::EndRendering() {
 BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& render_manager_)
     : device{device_}, scheduler{scheduler_}, render_manager{render_manager_} {
     render_manager.before_new_pass = [this] { FlushPending(); };
+    scheduler.SetBeforeEncoder([this](MTLRenderPassDescriptor* pass) {
+        if (gap_color && (!pass || pass.colorAttachments[0].texture != gap_color)) {
+            FillGaps(); // It may read the picture.
+        }
+    });
     scheduler.SetClearDrawer([this](id<MTLRenderCommandEncoder> encoder,
                                     MTLRenderPassDescriptor* pass, const Scheduler::Clear& clear) {
         id<MTLTexture> color = pass.colorAttachments[0].texture;
@@ -394,6 +438,11 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
         depth.frontFaceStencil = nil;
         depth.backFaceStencil = nil;
         write_depth = [device.Get() newDepthStencilStateWithDescriptor:depth];
+        MTLDepthStencilDescriptor* marks = [MTLDepthStencilDescriptor new];
+        stencil.writeMask = LeftOutBit;
+        marks.frontFaceStencil = stencil;
+        marks.backFaceStencil = stencil;
+        write_marks = [device.Get() newDepthStencilStateWithDescriptor:marks];
         no_depth =
             [device.Get() newDepthStencilStateWithDescriptor:[MTLDepthStencilDescriptor new]];
     }
@@ -425,7 +474,11 @@ void BlitHelper::PrebuildPipelines() {
         ColorBlitPipeline(color);
         ClearPipeline(color, false);
         InPassClearPipeline(color, MTLPixelFormatInvalid, false, false);
+        FillPipeline(color);
         for (const MTLPixelFormat depth : depths) {
+            if (has_stencil(depth)) {
+                MarkPipeline(color, depth);
+            }
             InPassClearPipeline(color, depth, has_stencil(depth), false);
             InPassClearPipeline(color, depth, has_stencil(depth), true);
         }
@@ -439,6 +492,7 @@ void BlitHelper::PrebuildPipelines() {
 
 BlitHelper::~BlitHelper() {
     scheduler.SetClearDrawer(nullptr);
+    scheduler.SetBeforeEncoder(nullptr);
 }
 
 id<MTLRenderPipelineState> BlitHelper::ColorBlitPipeline(MTLPixelFormat format) {
@@ -571,6 +625,169 @@ id<MTLRenderPipelineState> BlitHelper::InPassClearPipeline(MTLPixelFormat color,
     }
 }
 
+id<MTLRenderPipelineState> BlitHelper::MarkPipeline(MTLPixelFormat color, MTLPixelFormat depth) {
+    const u64 key = (u64{8} << 40) | (static_cast<u64>(color) << 20) | static_cast<u64>(depth);
+    if (auto it = pipelines.find(key); it != pipelines.end()) {
+        return it->second;
+    }
+    @autoreleasepool {
+        MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+        desc.vertexFunction = [library newFunctionWithName:@"blit_vertex"];
+        desc.fragmentFunction = [library newFunctionWithName:@"mark_blocks"];
+        desc.colorAttachments[0].pixelFormat = color;
+        desc.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
+        desc.depthAttachmentPixelFormat = depth;
+        desc.stencilAttachmentPixelFormat = depth;
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (!state) {
+            LOG_ERROR(Render, "Metal: checkerboard pipeline failed: {}",
+                      error.localizedDescription.UTF8String);
+        }
+        return pipelines[key] = state;
+    }
+}
+
+id<MTLRenderPipelineState> BlitHelper::FillPipeline(MTLPixelFormat format) {
+    const u64 key = (u64{9} << 40) | format;
+    if (auto it = pipelines.find(key); it != pipelines.end()) {
+        return it->second;
+    }
+    @autoreleasepool {
+        MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+        desc.vertexFunction = [library newFunctionWithName:@"blit_vertex"];
+        desc.fragmentFunction = [library newFunctionWithName:@"fill_gaps"];
+        desc.colorAttachments[0].pixelFormat = format;
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device.Get() newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (!state) {
+            LOG_ERROR(Render, "Metal: fill pipeline failed: {}",
+                      error.localizedDescription.UTF8String);
+        }
+        return pipelines[key] = state;
+    }
+}
+
+void BlitHelper::MarkBlocks(id<MTLTexture> depth) {
+    if (marked_depth == depth && render_manager.Width() <= marked_width &&
+        render_manager.Height() <= marked_height) {
+        return;
+    }
+    DrawMarks(true);
+    marked_depth = depth;
+    marked_width = render_manager.Width();
+    marked_height = render_manager.Height();
+}
+
+void BlitHelper::UnmarkBlocks(id<MTLTexture> depth) {
+    if (depth && marked_depth == depth) {
+        DrawMarks(false);
+        marked_depth = nil;
+    }
+}
+
+void BlitHelper::DrawMarks(bool marks) {
+    constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
+    const u32 mark = marks ? LeftOutBit : 0;
+    const u32 width = render_manager.Width();
+    const u32 height = render_manager.Height();
+    id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
+    [encoder setRenderPipelineState:MarkPipeline(render_manager.ColorFormat(),
+                                                 render_manager.DepthFormat())];
+    [encoder setDepthStencilState:write_marks];
+    [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(width),
+                                     static_cast<double>(height), 0.0, 1.0}];
+    [encoder setScissorRect:MTLScissorRect{0, 0, width, height}];
+    [encoder setCullMode:MTLCullModeNone];
+    [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
+    [encoder setFragmentBytes:&mark length:sizeof(mark) atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    render_manager.Touched();
+}
+
+void BlitHelper::LeftGaps(id<MTLTexture> color, u32 right, u32 bottom) {
+    if (gap_color != color) {
+        gap_color = color; // Another one's were filled in when this one's pass began.
+        gap_right = gap_bottom = 0;
+    }
+    gap_right = std::max(gap_right, right);
+    gap_bottom = std::max(gap_bottom, bottom);
+}
+
+void BlitHelper::FillGaps() {
+    id<MTLTexture> color = gap_color;
+    gap_color = nil;
+    const u32 width = std::min(gap_right, static_cast<u32>(color.width));
+    const u32 height = std::min(gap_bottom, static_cast<u32>(color.height));
+    frames_without_gaps = 0;
+    VideoCore::Bump(VideoCore::g_perf_counters.gap_fills);
+    render_manager.EndRendering();
+    @autoreleasepool {
+        if (!gap_source || gap_source.pixelFormat != color.pixelFormat ||
+            gap_source.width < width || gap_source.height < height) {
+            MTLTextureDescriptor* desc =
+                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:color.pixelFormat
+                                                                   width:width
+                                                                  height:height
+                                                               mipmapped:NO];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageShaderRead;
+            gap_source = [device.Get() newTextureWithDescriptor:desc];
+            gap_source.label = @"checkerboard";
+        }
+        [scheduler.BlitEncoder() copyFromTexture:color
+                                     sourceSlice:0
+                                     sourceLevel:0
+                                    sourceOrigin:MTLOriginMake(0, 0, 0)
+                                      sourceSize:MTLSizeMake(width, height, 1)
+                                       toTexture:gap_source
+                                destinationSlice:0
+                                destinationLevel:0
+                               destinationOrigin:MTLOriginMake(0, 0, 0)];
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = color;
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        pass.renderTargetWidth = width;
+        pass.renderTargetHeight = height;
+        id<MTLRenderCommandEncoder> encoder = scheduler.BeginRender(pass);
+        constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
+        const std::array<u32, 2> size = {width, height};
+        [encoder setRenderPipelineState:FillPipeline(color.pixelFormat)];
+        [encoder setDepthStencilState:no_depth];
+        [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(width),
+                                         static_cast<double>(height), 0.0, 1.0}];
+        [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
+        [encoder setFragmentBytes:size.data() length:sizeof(size) atIndex:0];
+        [encoder setFragmentTexture:gap_source atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        scheduler.EndEncoding();
+    }
+}
+
+void BlitHelper::Overwritten(id<MTLTexture> texture) {
+    if (texture && texture == gap_color) {
+        FillGaps(); // What's written now has none.
+    }
+    if (texture && texture == marked_depth) {
+        marked_depth = nil;
+    }
+}
+
+void BlitHelper::TickFrame() {
+    // A picture's depth is only used for that one, even if the game doesn't clear it.
+    constexpr u32 LongestPicture = 4;
+    if (++gap_depth_frames >= LongestPicture) {
+        gap_depth = nil;
+    }
+    constexpr u32 Kept = 60;
+    if (++frames_without_gaps == Kept) {
+        gap_source = marked_depth = gap_depth = nil;
+    }
+}
+
 void BlitHelper::DrawClear(id<MTLRenderCommandEncoder> encoder, MTLPixelFormat color_format,
                            MTLPixelFormat depth_format, bool pass_stencil, u32 pass_width,
                            u32 pass_height, u32 width, u32 height, const Scheduler::Clear& clear) {
@@ -688,6 +905,7 @@ void BlitHelper::Execute(const PendingBlit& blit) {
     const Common::Rectangle<u32>& src_rect = blit.src_rect;
     const Common::Rectangle<u32>& dst_rect = blit.dst_rect;
     const bool linear = blit.linear;
+    Overwritten(dest);
     render_manager.EndRendering();
     @autoreleasepool {
         const MTLPixelFormat format = dest.pixelFormat;
@@ -768,6 +986,20 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
         const u32 height = std::max<u32>(static_cast<u32>(texture.height) >> level, 1);
         const bool whole = rect.left == 0 && std::min(rect.bottom, rect.top) == 0 &&
                            rect.GetWidth() == width && rect.GetHeight() == height;
+        const auto covers = [&rect](u32 right, u32 bottom) {
+            return std::min(rect.left, rect.right) == 0 && std::min(rect.bottom, rect.top) == 0 &&
+                   std::max(rect.left, rect.right) >= right &&
+                   std::max(rect.bottom, rect.top) >= bottom;
+        };
+        if (texture == gap_color && covers(gap_right, gap_bottom)) {
+            gap_color = nil;
+        }
+        if (texture == gap_depth && covers(marked_width, marked_height)) {
+            gap_depth = nil;
+        }
+        if (texture == marked_depth) {
+            marked_depth = nil;
+        }
         const Scheduler::Clear clear{
             .texture = texture,
             .depth = is_depth,
@@ -923,6 +1155,7 @@ VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
 bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
                                  const VideoCore::TextureCopy& copy) {
     blit_helper.FlushIfTouches(source.Texture(), dest.Texture());
+    blit_helper.Overwritten(dest.Texture());
     scheduler.MarkWritten(dest.Texture());
     const PixelFormat src_format = source.pixel_format;
     const PixelFormat dst_format = dest.pixel_format;
@@ -986,6 +1219,7 @@ bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
 bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
                                   std::span<const VideoCore::TextureCopy> copies) {
     blit_helper.FlushIfTouches(source.Texture(), dest.Texture());
+    blit_helper.Overwritten(dest.Texture());
     scheduler.MarkWritten(dest.Texture());
     render_manager.EndRendering();
     scheduler.FinishClears(source.Texture(), dest.Texture());
@@ -1167,6 +1401,7 @@ id<MTLTexture> Surface::CopyTexture() {
 void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
                      const VideoCore::StagingData& staging) {
     runtime->blit_helper.FlushIfTouches(Texture(TextureKind::Base), Texture());
+    runtime->blit_helper.Overwritten(Texture(TextureKind::Base));
     runtime->scheduler.MarkWritten(Texture(TextureKind::Base));
     runtime->render_manager.EndRendering();
     runtime->scheduler.FinishClears(Texture(TextureKind::Base));
