@@ -139,6 +139,10 @@ public:
      */
     id<MTLRenderPipelineState> GetPipeline(PipelineKey key);
 
+    /// Whether GetPipeline gives the selected fragment shader's own pipeline now. If not, it's
+    /// started.
+    bool HasOwnPipeline(PipelineKey key);
+
     /// Whether GetPipeline gave a pipeline that needs UberConfig(): the ubershader's or the
     /// material's.
     bool UsingUberConfig() const {

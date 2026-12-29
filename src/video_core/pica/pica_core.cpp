@@ -1271,6 +1271,86 @@ std::array<TextureRows, 3> PicaCore::GetTextureRows(bool is_indexed) {
     return units;
 }
 
+bool PicaCore::ReadsInPlace(bool is_indexed) {
+    using TextureConfig = TexturingRegs::TextureConfig;
+    using Topology = PipelineRegs::TriangleTopology;
+    const auto& fb = regs.internal.framebuffer.framebuffer;
+    const auto& texturing = regs.internal.texturing;
+    const PAddr target = fb.GetColorBufferPhysicalAddress();
+    const auto textures = texturing.GetTextures();
+    const auto& config = textures[0].config;
+    if (!textures[0].enabled || config.GetPhysicalAddress() != target) {
+        return false; // As for nearly all draws
+    }
+    const auto& pipeline = regs.internal.pipeline;
+    const bool is_list = pipeline.triangle_topology == Topology::List ||
+                         pipeline.triangle_topology == Topology::Shader;
+    if (config.type != TextureConfig::Texture2D || config.mag_filter != TextureConfig::Nearest ||
+        config.min_filter != TextureConfig::Nearest || config.lod.max_level != 0 ||
+        config.width != fb.GetWidth() || config.height != fb.GetHeight() ||
+        textures[0].format != TexturingRegs::TextureFormat::RGBA8 ||
+        fb.color_format != FramebufferRegs::ColorFormat::RGBA8 || fb.IsFlipped() ||
+        pipeline.num_vertices != (is_list ? 6 : 4)) {
+        return false;
+    }
+    for (std::size_t i = 1; i < textures.size(); ++i) {
+        if (textures[i].enabled && textures[i].config.GetPhysicalAddress() == target) {
+            return false;
+        }
+    }
+    if (!ShadeCorners(is_indexed)) {
+        return false;
+    }
+
+    // Flat, and each corner at its own place in the texture
+    const auto viewport = regs.internal.rasterizer.GetViewportRect();
+    const float w = shaded[0].pos.w.ToFloat32();
+    if (!(w > 0.0f)) {
+        return false;
+    }
+    Common::Rectangle<float> box{1e9f, -1e9f, -1e9f, 1e9f};
+    for (const OutputVertex& vertex : shaded) {
+        const float x = vertex.pos.x.ToFloat32() / w;
+        const float y = vertex.pos.y.ToFloat32() / w;
+        const float column =
+            static_cast<float>(viewport.left) +
+            (x + 1.0f) / 2.0f * static_cast<float>(viewport.right - viewport.left);
+        const float row = static_cast<float>(viewport.bottom) +
+                          (y + 1.0f) / 2.0f * static_cast<float>(viewport.top - viewport.bottom);
+        const float u = vertex.tc0.x.ToFloat32() * static_cast<float>(config.width);
+        const float v = vertex.tc0.y.ToFloat32() * static_cast<float>(config.height);
+        constexpr float Rounding = 0.001f;
+        if (vertex.pos.w.ToFloat32() != w || !(std::abs(column - u) < Rounding) ||
+            !(std::abs(row - v) < Rounding) || !(u >= -Rounding) || !(v >= -Rounding) ||
+            !(u <= static_cast<float>(config.width) + Rounding) ||
+            !(v <= static_cast<float>(config.height) + Rounding)) {
+            return false;
+        }
+        box = {std::min(box.left, x), std::max(box.top, y), std::max(box.right, x),
+               std::min(box.bottom, y)};
+    }
+
+    // Two triangles, each with three corners of a rectangle, that leave out opposite ones: no
+    // pixel is drawn twice.
+    const std::array<u32, 6> order =
+        is_list                                            ? std::array<u32, 6>{0, 1, 2, 3, 4, 5}
+        : pipeline.triangle_topology == Topology::Strip ? std::array<u32, 6>{0, 1, 2, 2, 1, 3}
+                                                        : std::array<u32, 6>{0, 1, 2, 0, 2, 3};
+    std::array<u32, 2> has{};
+    for (u32 i = 0; i < order.size(); ++i) {
+        const float x = shaded[order[i]].pos.x.ToFloat32() / w;
+        const float y = shaded[order[i]].pos.y.ToFloat32() / w;
+        if ((x != box.left && x != box.right) || (y != box.bottom && y != box.top)) {
+            return false;
+        }
+        has[i / 3] |= 1u << ((x == box.right ? 1 : 0) + (y == box.top ? 2 : 0));
+    }
+    const u32 first = has[0] ^ 0xF;
+    const u32 second = has[1] ^ 0xF;
+    return std::popcount(first) == 1 && std::popcount(second) == 1 && (first | second) != 0 &&
+           (std::countr_zero(first) ^ std::countr_zero(second)) == 3;
+}
+
 ColorCover PicaCore::GetColorCover(bool is_indexed) {
     const auto& pipeline = regs.internal.pipeline;
     const auto topology = pipeline.triangle_topology.Value();
@@ -1555,6 +1635,7 @@ void PicaCore::DrawImmediate() {
         return;
     }
     rasterizer->LimitRows(0, ~0u);
+    rasterizer->ReadsInPlace(false);
     VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
     ReportTextures();
     // Compile the vertex shader.
@@ -1636,6 +1717,7 @@ void PicaCore::DrawArrays(bool is_indexed) {
     for (const auto& stretch : stretches) {
         rasterizer->StretchTextureRow(stretch.unit, stretch.row, stretch.to);
     }
+    rasterizer->ReadsInPlace(fate == DrawFate::Draw && ReadsInPlace(is_indexed));
     ReportTextures();
 
     std::optional<VideoCore::ScopedPerfTimer> gs_timer;

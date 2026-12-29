@@ -1584,6 +1584,32 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     return WaitForShader(key);
 }
 
+bool PipelineCache::HasOwnPipeline(PipelineKey key) {
+    if (!current || !vertex_function || force_ubershaders || current->failed) {
+        return false;
+    }
+    if (!use_ubershaders) {
+        return current->function != nil; // GetPipeline waits for it.
+    }
+    key.vs_hash = current_vs;
+    key.layout_hash = current_layout;
+    key.fs_hash = current_hash;
+    if (!current->function) {
+        if (current->compiling &&
+            std::ranges::find(current->wanted, key) == current->wanted.end()) {
+            current->wanted.push_back(key);
+        }
+        return false;
+    }
+    const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+    if (const auto it = pipelines.find(hash); it != pipelines.end()) {
+        return it->second.state != nil;
+    }
+    pipelines.emplace(hash, Pipeline{nil, true});
+    Build(hash, current->function, key);
+    return false;
+}
+
 id<MTLDepthStencilState> PipelineCache::GetDepthStencil(const DepthStencilKey& key) {
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     if (auto it = depth_stencil_states.find(hash); it != depth_stencil_states.end()) {

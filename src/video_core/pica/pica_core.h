@@ -484,6 +484,10 @@ public:
     std::array<TextureRows, 3> GetTextureRows(bool is_indexed);
     /// Runs the vertex shader for a draw of a few corners. Returns whether it is one.
     bool ShadeCorners(bool is_indexed);
+
+    /// Whether a draw is a rectangle of which every pixel reads its own place in the picture it's
+    /// drawn to, as texture unit 0.
+    bool ReadsInPlace(bool is_indexed);
     boost::container::static_vector<OutputVertex, 24> shaded;
     /// Told which textures draws read, to know which pictures are used
     VideoCore::RightEyeDisabler* eye_watch{};

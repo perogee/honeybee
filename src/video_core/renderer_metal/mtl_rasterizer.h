@@ -55,6 +55,9 @@ public:
         repeat.valid = false;
         res_cache.StretchTextureRow(unit, row, to);
     }
+    void ReadsInPlace(bool in_place) override {
+        reads_in_place = in_place;
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
     void FinishStartupWork(const std::atomic_bool& stop_loading) override;
     /// Sends Swarm's waiting copies (before the frame is shown).
@@ -91,7 +94,8 @@ private:
     };
 
     void SyncDrawState();
-    void SyncTextureUnits(const Framebuffer* framebuffer);
+    /// @param in_place Unit 0 is what's drawn to, and the shader reads it there.
+    void SyncTextureUnits(const Framebuffer* framebuffer, bool in_place);
     void SyncAndUploadLUTs();
     void SyncAndUploadLUTsLF();
     /// Copies the vertex data of a GPU-path draw and describes it; false if it can't be done.
@@ -226,7 +230,8 @@ private:
     /// What a draw binds to the fragment stage (see MSL::Binding).
     std::array<id<MTLTexture>, 12> textures{};
     std::array<id<MTLSamplerState>, 3> samplers{};
-    bool reads_target = false; ///< One of the textures is what it draws to
+    bool reads_target = false;   ///< One of the textures is what it draws to
+    bool reads_in_place = false; ///< That's unit 0, and each pixel reads its own place
 
     /// What is bound to the render encoder, so a new one gets everything bound again.
     u64 bound_pass = ~0ULL;

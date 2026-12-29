@@ -71,6 +71,9 @@ struct FramebufferConfig {
         /// Metal only: the target has no depth buffer, and Metal refuses a shader that writes
         /// depth there (the depth is still computed, for fog). 0 everywhere else.
         BitField<12, 1, u32> no_depth_output;
+        /// Metal only: texture unit 0 is what's drawn to, and every pixel reads its own place in
+        /// it. Metal's shaders can do that without a copy of it. 0 everywhere else.
+        BitField<13, 1, u32> texture0_in_place;
     };
     BlendConfig requested_rgb_blend{};
     BlendConfig requested_alpha_blend{};

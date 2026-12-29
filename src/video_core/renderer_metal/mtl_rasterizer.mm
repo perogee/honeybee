@@ -727,14 +727,18 @@ bool RasterizerMetal::Draw(bool accelerate) {
         .width = config.GetWidth(),
         .height = config.GetHeight(),
     };
+    // The shader can read its own place in the target without a copy.
+    const bool may_read_in_place =
+        std::exchange(reads_in_place, false) && using_color_fb && !shadow_rendering;
     const auto draw_textures = regs.texturing.GetTextures();
     const bool keep_depth = !using_depth_fb && using_color_fb && !shadow_rendering &&
                             targets.depth_address != 0 && targets.textures[0] &&
                             targets == depth_target &&
-                            std::ranges::none_of(draw_textures, [&](const auto& texture) {
-                                return texture.enabled && texture.config.GetPhysicalAddress() ==
-                                                              targets.color_address;
-                            });
+                            (may_read_in_place ||
+                             std::ranges::none_of(draw_textures, [&](const auto& texture) {
+                                 return texture.enabled && texture.config.GetPhysicalAddress() ==
+                                                               targets.color_address;
+                             }));
 
     const auto fb_helper =
         res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb || keep_depth);
@@ -775,8 +779,6 @@ bool RasterizerMetal::Draw(bool accelerate) {
         fs_data.scissor_y2 = scissor_y2;
     }
 
-    SyncTextureUnits(framebuffer);
-
     Pica::Shader::FSConfig fs_config{regs};
     // Without a depth test or write, nothing uses the depth the shader works out.
     const bool uses_depth =
@@ -786,9 +788,6 @@ bool RasterizerMetal::Draw(bool accelerate) {
         (!uses_depth && !shadow_rendering && pipeline_cache.LeanDepth())) {
         fs_config.framebuffer.no_depth_output.Assign(1);
     }
-    pipeline_cache.UseFragmentShader(fs_config);
-    SyncAndUploadLUTs();
-    SyncAndUploadLUTsLF();
 
     PipelineKey pipeline_key = key;
     pipeline_key.color = framebuffer->Format(SurfaceType::Color);
@@ -800,6 +799,24 @@ bool RasterizerMetal::Draw(bool accelerate) {
     pipeline_cache.SetBlendState(pipeline_key, merger.alphablend_enable
                                                    ? Pica::FramebufferRegs::LogicOp::Copy
                                                    : merger.logic_op.Value());
+    bool in_place = false;
+    if (may_read_in_place) {
+        Surface& surface = res_cache.GetTextureSurface(draw_textures[0]);
+        id<MTLTexture> target = framebuffer->Attachment(SurfaceType::Color);
+        if (target && surface.Texture() == target) {
+            // Until its own shader is there, it reads a copy as before.
+            auto in_place_config = fs_config;
+            in_place_config.framebuffer.texture0_in_place.Assign(1);
+            pipeline_cache.UseFragmentShader(in_place_config);
+            in_place = pipeline_cache.HasOwnPipeline(pipeline_key);
+        }
+    }
+    SyncTextureUnits(framebuffer, in_place);
+    if (!in_place) {
+        pipeline_cache.UseFragmentShader(fs_config);
+    }
+    SyncAndUploadLUTs();
+    SyncAndUploadLUTsLF();
     // A depth-only draw kept in the open color and depth pass: color writes off.
     const bool merged = !shadow_rendering && !pipeline_cache.CurrentReadsDestination() &&
                         render_manager.MergesDepthOnly(framebuffer);
@@ -1060,7 +1077,7 @@ void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
     pipeline_cache.FinishStartupWork(stop_loading);
 }
 
-void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
+void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer, bool in_place) {
     using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
     textures.fill(nil);
     reads_target = false;
@@ -1077,6 +1094,10 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
         textures[index] = null_texture;
         samplers[index] = null_sampler;
         if (!texture.enabled) {
+            continue;
+        }
+        if (index == 0 && in_place) {
+            reads_target = true;
             continue;
         }
         if (index == 0) {

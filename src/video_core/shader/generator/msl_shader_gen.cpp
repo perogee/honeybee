@@ -107,6 +107,9 @@ private:
     std::string SampleCall(u32 unit) const {
         switch (unit) {
         case 0:
+            if (config.framebuffer.texture0_in_place != 0) {
+                return "dest_color_in";
+            }
             return fmt::format("sampleTexUnit0(c, {})", Tex0Args());
         case 1:
             return "sampleTexUnit1(c, tex1, tex1_s)";
@@ -1506,7 +1509,8 @@ bool ReadsDestination(const FSConfig& config, const Profile& profile) {
     }
     FSConfig copy = config;
     copy.ApplyProfile(profile);
-    return copy.framebuffer.requested_rgb_blend.RequiresMinMaxEmulation() ||
+    return copy.framebuffer.texture0_in_place != 0 ||
+           copy.framebuffer.requested_rgb_blend.RequiresMinMaxEmulation() ||
            copy.framebuffer.requested_alpha_blend.RequiresMinMaxEmulation() ||
            LogicOpReadsDestination(copy.framebuffer.logic_op.Value());
 }

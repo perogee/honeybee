@@ -87,6 +87,10 @@ public:
     virtual void StretchTextureRow([[maybe_unused]] u32 unit, [[maybe_unused]] u32 row,
                                    [[maybe_unused]] u32 to) {}
 
+    /// Whether every pixel of the next draw reads its own place in the picture it's drawn to, as
+    /// texture unit 0, and is drawn once.
+    virtual void ReadsInPlace([[maybe_unused]] bool in_place) {}
+
     /// Attempt to draw using hardware shaders
     virtual bool AccelerateDrawBatch([[maybe_unused]] bool is_indexed) {
         return false;
