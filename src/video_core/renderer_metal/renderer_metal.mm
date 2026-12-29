@@ -725,32 +725,38 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
         }
     }
 
-    // Mirrors show parts of the bottom screen elsewhere (honeycombs): the picture as it is, not
-    // the one FSR made bigger for the bottom screen's own place.
-    Screen bottom = screens[1];
-    if (bottom.cached.texture) {
-        bottom.texture = bottom.cached.texture;
-        bottom.texcoords = bottom.cached.texcoords;
-        bottom.sideways = true;
+    // Mirrors show parts of the screens elsewhere (honeycombs): the picture as it is, not the one
+    // FSR made bigger for the screen's own place.
+    std::array<Screen, 2> originals = screens;
+    for (Screen& screen : originals) {
+        if (screen.cached.texture) {
+            screen.texture = screen.cached.texture;
+            screen.texcoords = screen.cached.texcoords;
+            screen.sideways = true;
+        }
     }
-    if (bottom.texture && layout.num_mirrors > 0) {
+    if (layout.num_mirrors > 0) {
         [encoder setRenderPipelineState:s.mirror];
-        [encoder setFragmentTexture:bottom.texture atIndex:0];
         [encoder setFragmentTexture:s.masks atIndex:1];
         [encoder setFragmentSamplerState:sampler atIndex:0];
         [encoder setFragmentSamplerState:s.linear atIndex:1];
         for (u32 i = 0; i < layout.num_mirrors; ++i) {
             const auto& mirror = layout.mirrors[i];
+            const Screen& screen = originals[mirror.top ? 0 : 1];
+            if (!screen.texture) {
+                continue;
+            }
+            [encoder setFragmentTexture:screen.texture atIndex:0];
             Quad quad{};
             place(mirror.place, quad);
-            bottom.WritePart(quad);
+            screen.WritePart(quad);
             const std::array<std::array<float, 2>, 4> corners{{{0, 0}, {1, 0}, {0, 1}, {1, 1}}};
             for (std::size_t corner = 0; corner < 4; ++corner) {
                 const float part_x =
                     std::lerp(mirror.part.left, mirror.part.right, corners[corner][0]);
                 const float part_y =
                     std::lerp(mirror.part.top, mirror.part.bottom, corners[corner][1]);
-                const auto uv = bottom.At(part_x, part_y);
+                const auto uv = screen.At(part_x, part_y);
                 quad.uv[corner][0] = uv[0];
                 quad.uv[corner][1] = uv[1];
             }

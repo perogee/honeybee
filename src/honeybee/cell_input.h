@@ -109,8 +109,20 @@ private:
         ResolvedHook hook;
         bool was_true; ///< It only does something at the moment that changes.
     };
+    /// Of a touch menu, on the way to a square
+    struct Walk {
+        std::optional<std::size_t> selected; ///< Where the game's menu was seen last
+        std::optional<std::size_t> target;
+        std::size_t arrow = 0;   ///< Up, down, left, right
+        double press_until = 0;  ///< For that arrow
+        double next = 0;         ///< When it goes on if nothing changes
+        int tries = 0;           ///< In that direction, without going anywhere
+        bool blocked = false;    ///< The direction that would come first doesn't work here.
+        std::size_t presses = 0; ///< Since the square was touched
+    };
     struct Memory {
         bool on{};
+        Walk walk{};
         int taps{};
         double decide_at{}; ///< When it's clear how many taps it is. 0 = nothing to decide
         std::array<double, Kinds> until{}; ///< For interactions that are over right away
@@ -121,6 +133,13 @@ private:
         float speed_y{};
         float base_x{}; ///< Middle of the joystick
         float base_y{};
+    };
+    /// When a touch menu's game menu is at a square
+    struct ResolvedSquare {
+        ResolvedHook hook;
+        /// How far from its place what the hook is about can be. Without a number it can be
+        /// anywhere, because nothing in the other squares looks the same.
+        std::optional<float> reach;
     };
     struct RunningMacro {
         const std::vector<Step>* steps;
@@ -145,6 +164,10 @@ private:
     void DecideTaps();
     void UpdateSticks(double passed);
     void RollBall(const Cell& cell, Memory& ball, const Finger* finger, double passed) const;
+    void ResolveSquares();
+    std::optional<std::size_t> FindSquare(std::size_t cell) const;
+    void GoTo(std::size_t cell, float x, float y);
+    void WalkMenus();
     void FindPressed();
     void FindWhatsThere();
     bool PullTriggers();
@@ -158,6 +181,7 @@ private:
     std::vector<Memory> memory;
     std::array<std::vector<ResolvedHook>, 2> hooks; ///< Of cells and of stacks
     std::vector<ResolvedTrigger> triggers;
+    std::vector<std::vector<ResolvedSquare>> squares; ///< Of each cell
     std::vector<bool> stacks_there;
     std::vector<GameReading> game_readings;
     std::vector<std::optional<std::size_t>> stack_of;

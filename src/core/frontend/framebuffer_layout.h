@@ -45,12 +45,13 @@ struct FramebufferLayout {
     Common::Rectangle<u32> additional_screen;
     CardboardSettings cardboard;
 
-    /// Pieces of the bottom screen that are shown in other places as well
+    /// Pieces of the screens that are shown in other places as well
     struct Mirror {
         Common::Rectangle<u32> place;
         Common::Rectangle<float> part; ///< 0 to 1, from the top left
         float opacity = 1.0f;
         bool round = false;
+        bool top = false;    ///< From the top screen, not the bottom one
         float radius = 0.0f; ///< Of the corners and soft edges, in pixels
         float fade = 0.0f;   ///< How see-through the soft edges get
         /// Square, row by row from the top left: 255 shows it all. Empty: none.

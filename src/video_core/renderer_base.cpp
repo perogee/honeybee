@@ -83,7 +83,11 @@ void RendererBase::RequestFrameScreenshot() {
     if (!dir || !frames.contains(frame) || settings.screenshot_requested) {
         return;
     }
-    const auto layout = Layout::FrameLayoutFromResolutionScale(GetResolutionScaleFactor(), false);
+    // With HONEYBEE_SCREENSHOT_WINDOW the picture is laid out like the window, mirrors included.
+    static const bool like_window = std::getenv("HONEYBEE_SCREENSHOT_WINDOW") != nullptr;
+    const auto layout =
+        like_window ? render_window.GetFramebufferLayout()
+                    : Layout::FrameLayoutFromResolutionScale(GetResolutionScaleFactor(), false);
     frame_screenshot.assign(static_cast<std::size_t>(layout.width) * layout.height * 4, 0);
     const std::string path = fmt::format("{}/frame-{:06}.bmp", dir, frame);
     const u32 width = layout.width;

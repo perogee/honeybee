@@ -20,7 +20,8 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-constexpr int Format = 4;
+constexpr int Format = 5;
+constexpr int FormatWithoutNewCells = 4; ///< No asset mirrors and touch menus
 constexpr int FormatWithoutGameThings = 3;
 constexpr const char* ArchiveText = "honeycomb.json"; ///< The rest are its images and fonts
 
@@ -54,6 +55,8 @@ constexpr std::array Types{
     Named<CellType>{"gestures", CellType::Gestures},
     Named<CellType>{"image", CellType::Image},
     Named<CellType>{"text", CellType::Text},
+    Named<CellType>{"asset mirror", CellType::AssetMirror},
+    Named<CellType>{"touch menu", CellType::TouchMenu},
 };
 
 constexpr std::array Interactions{
@@ -145,6 +148,8 @@ bool Fits(CellType type, InteractionKind interaction) {
                interaction == Kind::Toggle || interaction == Kind::Press;
     case CellType::Image:
     case CellType::Text:
+    case CellType::AssetMirror:
+    case CellType::TouchMenu:
         return false;
     }
     return false;
@@ -178,8 +183,8 @@ bool Fits(CellType type, InteractionKind interaction, RootKind root) {
 
 /// These make no sense if they're only there to look at.
 bool NeedsInteraction(CellType type) {
-    return type != CellType::Button && type != CellType::Mirror && type != CellType::Image &&
-           type != CellType::Text;
+    return type != CellType::Button && !IsMirror(type) && type != CellType::Image &&
+           type != CellType::Text && type != CellType::TouchMenu;
 }
 
 const Json& Get(const Json& object, const char* key) {
@@ -610,6 +615,9 @@ std::vector<Interaction> ReadInteractions(const Json& json, CellType type) {
     return interactions;
 }
 
+Rect ReadBox(const Json& json, const char* what);
+Json WriteBox(const Rect& rect);
+
 Cell ReadCell(const Json& json) {
     Cell cell;
     cell.type = Find(Types, GetText(Get(json, "type"), "type"));
@@ -631,8 +639,8 @@ Cell ReadCell(const Json& json) {
     } else if (cell.type == CellType::Image) {
         throw Problem{"\"image\" is missing."};
     }
-    if (cell.type == CellType::Mirror) {
-        // It shows the bottom screen and nothing else.
+    if (IsMirror(cell.type) || cell.type == CellType::TouchMenu) {
+        // Nothing is written on those.
     } else if (json.contains("text")) {
         cell.text = GetText(json["text"], "text");
     } else if (cell.type == CellType::Button && cell.image.empty() && !cell.interactions.empty()) {
@@ -643,7 +651,7 @@ Cell ReadCell(const Json& json) {
     if (json.contains("text size")) {
         cell.text_size = GetNumber(json["text size"], "text size", 1, 500);
     }
-    if (json.contains("font") && cell.type != CellType::Mirror) {
+    if (json.contains("font") && !IsMirror(cell.type) && cell.type != CellType::TouchMenu) {
         cell.font = GetText(json["font"], "font");
     }
     cell.round = (cell.type == CellType::Button || cell.type == CellType::Mirror) &&
@@ -662,6 +670,32 @@ Cell ReadCell(const Json& json) {
         }
         if (json.contains("mask")) {
             cell.mask = GetText(json["mask"], "mask");
+        }
+    }
+    if (cell.type == CellType::AssetMirror) {
+        cell.shows = ReadBox(Get(json, "shows"), "shows");
+        if (json.contains("asset")) {
+            cell.asset = GetText(json["asset"], "asset");
+        }
+    }
+    if (cell.type == CellType::TouchMenu) {
+        SetGrid(cell, GetInteger(Get(json, "columns"), "columns", 1, MaxSquares),
+                GetInteger(Get(json, "rows"), "rows", 1, MaxSquares));
+        // [[column, row, line], ...]
+        if (json.contains("squares")) {
+            const Json& squares = json["squares"];
+            if (!squares.is_array() || squares.size() > cell.squares.size()) {
+                throw Problem{"\"squares\" isn't a list, or it's too long."};
+            }
+            for (const Json& square : squares) {
+                if (!square.is_array() || square.size() != 3) {
+                    throw Problem{"A square needs a column, a row and when it's selected."};
+                }
+                const int column = GetInteger(square[0], "squares", 1, cell.columns);
+                const int row = GetInteger(square[1], "squares", 1, cell.rows);
+                cell.squares[static_cast<std::size_t>((row - 1) * cell.columns + column - 1)] =
+                    ReadLine(square[2], "squares");
+            }
         }
     }
     if (IsStickCell(cell.type) && json.contains("curve")) {
@@ -708,6 +742,24 @@ Json WriteCell(const Cell& cell) {
         }
         if (!cell.mask.empty()) {
             json["mask"] = cell.mask;
+        }
+    }
+    if (cell.type == CellType::AssetMirror) {
+        json["shows"] = WriteBox(cell.shows);
+        if (!cell.asset.empty()) {
+            json["asset"] = cell.asset;
+        }
+    }
+    if (cell.type == CellType::TouchMenu) {
+        json["columns"] = cell.columns;
+        json["rows"] = cell.rows;
+        for (std::size_t i = 0; i < cell.squares.size(); ++i) {
+            if (!cell.squares[i].checks.empty()) {
+                const int index = static_cast<int>(i);
+                json["squares"].push_back(Json::array({index % cell.columns + 1,
+                                                       index / cell.columns + 1,
+                                                       WriteLine(cell.squares[i])}));
+            }
         }
     }
     json.update(WritePlace(cell.place));
@@ -1152,6 +1204,15 @@ void CheckNames(const Honeycomb& honeycomb) {
         for (const Trigger& trigger : cell.triggers) {
             check_hook(trigger.hook);
         }
+        for (const Hook& square : cell.squares) {
+            check_hook(square);
+        }
+        if (!cell.asset.empty()) {
+            const GameThing* const asset = FindGameThing(honeycomb, cell.asset);
+            if (!asset || asset->parts.empty()) {
+                throw Problem{"There's nothing to mirror called \"" + cell.asset + "\"."};
+            }
+        }
         for (const Interaction& interaction : cell.interactions) {
             check_roots(interaction.roots, check_roots);
         }
@@ -1227,7 +1288,7 @@ void ReadLayout(const Json& json, Honeycomb& honeycomb) {
     }
 
     ReadCells(Get(json, "cells"), std::nullopt, 0, honeycomb);
-    if (std::ranges::count(honeycomb.cells, CellType::Mirror, &Cell::type) >
+    if (std::ranges::count_if(honeycomb.cells, IsMirror, &Cell::type) >
         static_cast<std::ptrdiff_t>(Screens::MaxMirrors)) {
         throw Problem{"There are too many mirrors."};
     }
@@ -1689,6 +1750,7 @@ bool IsRegion(const Cell& cell) {
     case CellType::TrackpadJoystick:
     case CellType::TouchRegion:
     case CellType::Gestures:
+    case CellType::TouchMenu:
         return true;
     case CellType::Mirror: // As a piece of the touch screen
         return !cell.interactions.empty() && cell.interactions[0].kind == InteractionKind::Drag;
@@ -1889,7 +1951,19 @@ std::string WriteHoneycomb(const Honeycomb& honeycomb) {
     Json json;
     const bool has_game_things = std::ranges::any_of(
         honeycomb.game_things, [&](const GameThing& thing) { return IsUsed(honeycomb, thing); });
-    json["honeycomb"] = has_game_things ? Format : FormatWithoutGameThings;
+    const auto has_new_cells = [](const std::vector<Cell>& cells) {
+        return std::ranges::any_of(cells, [](const Cell& cell) {
+            return cell.type == CellType::AssetMirror || cell.type == CellType::TouchMenu;
+        });
+    };
+    const bool is_new =
+        has_new_cells(honeycomb.cells) ||
+        std::ranges::any_of(HiddenLayouts(honeycomb), [&](const Layout* layout) {
+            return has_new_cells(layout->cells);
+        });
+    json["honeycomb"] = is_new            ? Format
+                        : has_game_things ? FormatWithoutNewCells
+                                          : FormatWithoutGameThings;
     json["name"] = honeycomb.name;
     if (!honeycomb.description.empty()) {
         json["description"] = honeycomb.description;
@@ -2030,8 +2104,30 @@ const char* NameOf(CellType type) {
         return "Image";
     case CellType::Text:
         return "Text";
+    case CellType::AssetMirror:
+        return "Asset Mirror";
+    case CellType::TouchMenu:
+        return "Touch Menu";
     }
     return "";
+}
+
+void SetGrid(Cell& cell, int columns, int rows) {
+    columns = std::clamp(columns, 1, MaxSquares);
+    rows = std::clamp(rows, 1, MaxSquares);
+    std::vector<Hook> squares(static_cast<std::size_t>(columns * rows));
+    for (int row = 0; row < std::min(rows, cell.rows); ++row) {
+        for (int column = 0; column < std::min(columns, cell.columns); ++column) {
+            const auto from = static_cast<std::size_t>(row * cell.columns + column);
+            if (from < cell.squares.size()) {
+                squares[static_cast<std::size_t>(row * columns + column)] =
+                    std::move(cell.squares[from]);
+            }
+        }
+    }
+    cell.columns = columns;
+    cell.rows = rows;
+    cell.squares = std::move(squares);
 }
 
 void RemoveCheck(Hook& hook, std::size_t check) {
@@ -2079,7 +2175,8 @@ bool Uses(const std::vector<Cell>& cells, const std::vector<Stack>& stacks,
     }
     return std::ranges::any_of(cells,
                                [&](const Cell& cell) {
-                                   return uses_it(cell.hook) ||
+                                   return cell.asset == thing.name || uses_it(cell.hook) ||
+                                          std::ranges::any_of(cell.squares, uses_it) ||
                                           std::ranges::any_of(cell.triggers, uses_it,
                                                               &Trigger::hook);
                                }) ||
@@ -2097,6 +2194,39 @@ bool IsUsed(const Honeycomb& honeycomb, const GameThing& thing) {
 
 bool IsUsedHere(const Honeycomb& honeycomb, const GameThing& thing) {
     return Uses(honeycomb.cells, honeycomb.stacks, thing);
+}
+
+std::optional<Rect> FindAsset(const Honeycomb& honeycomb, const Cell& cell,
+                              const std::vector<GameReading>& readings) {
+    const GameThing* const thing =
+        cell.asset.empty() ? nullptr : FindGameThing(honeycomb, cell.asset);
+    if (!thing) {
+        return std::nullopt;
+    }
+    const auto index = static_cast<std::size_t>(thing - honeycomb.game_things.data());
+    if (index >= readings.size() || !readings[index].place) {
+        return std::nullopt;
+    }
+    // It can hang over the edge of its screen.
+    const Rect& place = *readings[index].place;
+    const float left = std::max(place.x, 0.0f);
+    const float top = std::max(place.y, 0.0f);
+    const float right =
+        std::min(place.x + place.width, thing->top ? TopScreenWidth : BottomScreenWidth);
+    const float bottom = std::min(place.y + place.height, ScreenHeight);
+    if (right - left < 1 || bottom - top < 1) {
+        return std::nullopt;
+    }
+    return Rect{left, top, right - left, bottom - top};
+}
+
+Rect FitInside(const Rect& rect, float width, float height) {
+    if (width <= 0 || height <= 0) {
+        return rect;
+    }
+    const float size = std::min(rect.width / width, rect.height / height);
+    return {rect.x + (rect.width - width * size) / 2, rect.y + (rect.height - height * size) / 2,
+            width * size, height * size};
 }
 
 std::optional<std::size_t> StackOf(const Honeycomb& honeycomb, std::size_t cell) {
@@ -2171,7 +2301,8 @@ Rect Sheet::ToSheet(const Rect& rect, Align horizontal, Align vertical) const {
 }
 
 Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float density,
-                     const std::function<bool(std::size_t cell)>& is_shown, bool whole_area) {
+                     const std::function<bool(std::size_t cell)>& is_shown,
+                     const std::vector<GameReading>& readings, bool whole_area) {
     /// Whole pixels: left, top, right, bottom
     using Edges = std::array<long, 4>;
     const auto to_pixels = [&](const Rect& rect) {
@@ -2201,7 +2332,7 @@ Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float densi
         }
     }
     for (const Cell& cell : honeycomb.cells) {
-        if (cell.type == CellType::Mirror) {
+        if (IsMirror(cell.type)) {
             include(find(cell.place));
         }
     }
@@ -2209,13 +2340,14 @@ Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float densi
         return {};
     }
 
-    const auto box = [&](const Place& place) {
-        const Edges edges = find(place);
+    const auto box_of = [&](const Rect& rect) {
+        const Edges edges = to_pixels(rect);
         return Screens::Box{static_cast<unsigned>(edges[0] - (*all)[0]),
                             static_cast<unsigned>(edges[1] - (*all)[1]),
                             static_cast<unsigned>(std::max(edges[2] - edges[0], 1L)),
                             static_cast<unsigned>(std::max(edges[3] - edges[1], 1L))};
     };
+    const auto box = [&](const Place& place) { return box_of(sheet.Fit(place)); };
     Surface surface;
     surface.rect = {static_cast<float>((*all)[0]) / density,
                     static_cast<float>((*all)[1]) / density,
@@ -2232,10 +2364,25 @@ Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float densi
     }
     for (std::size_t i = 0; i < honeycomb.cells.size(); ++i) {
         const Cell& cell = honeycomb.cells[i];
-        if (cell.type == CellType::Mirror && is_shown(i)) {
+        if (IsMirror(cell.type) && is_shown(i)) {
             // While a honeycomb is edited, one has to see where it is.
             const float opacity =
                 whole_area ? std::max(OpacityOf(honeycomb, i), 0.25f) : OpacityOf(honeycomb, i);
+            if (cell.type == CellType::AssetMirror) {
+                const auto shows = FindAsset(honeycomb, cell, readings);
+                if (!shows) {
+                    continue;
+                }
+                const bool top = FindGameThing(honeycomb, cell.asset)->top;
+                const float width = top ? TopScreenWidth : BottomScreenWidth;
+                Screens::Mirror& mirror = screens.mirrors.emplace_back(Screens::Mirror{
+                    box_of(FitInside(sheet.Fit(cell.place), shows->width, shows->height)),
+                    {shows->x / width, shows->y / ScreenHeight, (shows->x + shows->width) / width,
+                     (shows->y + shows->height) / ScreenHeight},
+                    opacity});
+                mirror.top = top;
+                continue;
+            }
             Screens::Mirror& mirror = screens.mirrors.emplace_back(
                 Screens::Mirror{box(cell.place),
                                 {cell.shows.x / BottomScreenWidth, cell.shows.y / ScreenHeight,

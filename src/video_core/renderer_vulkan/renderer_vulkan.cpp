@@ -1835,11 +1835,11 @@ void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
     // A round one is drawn as a strip of rows, like the usual rectangles. Its ends are half
     // circles.
     static constexpr u32 RoundRows = 24; ///< Of each end
-    const ScreenInfo& screen_info = screen_infos[2];
-    // The 3DS's screens are stored on their side, so left to right is top to bottom there.
-    const auto& all = screen_info.texcoords;
     for (u32 i = 0; i < layout.num_mirrors; ++i) {
         const auto& mirror = layout.mirrors[i];
+        const u32 screen = mirror.top ? 0 : 2;
+        // The 3DS's screens are stored on their side, so left to right is top to bottom there.
+        const auto& all = screen_infos[screen].texcoords;
         ApplySecondLayerOpacity(std::clamp(mirror.opacity, 0.0f, 1.0f));
         const float x = static_cast<float>(mirror.place.left);
         const float y = static_cast<float>(mirror.place.top);
@@ -1864,7 +1864,7 @@ void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
             info.i_resolution = Common::MakeVec(w, h, mirror.radius, mirror.fade);
             info.o_resolution =
                 Common::MakeVec(std::clamp(mirror.opacity, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
-            info.screen_id_l = 2;
+            info.screen_id_l = static_cast<int>(screen);
             info.screen_id_r = mirror.round ? 1 : 0;
             info.layer = masked ? static_cast<int>(i) : -1;
             scheduler.Record(
@@ -1910,7 +1910,7 @@ void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
         vertex_buffer.Commit(size);
         draw_info.i_resolution = ScreenPart(all);
         draw_info.o_resolution = Common::MakeVec(h, w, 1.0f / h, 1.0f / w);
-        draw_info.screen_id_l = 2;
+        draw_info.screen_id_l = static_cast<int>(screen);
         scheduler.Record(
             [this, offset = offset, info = draw_info, count](vk::CommandBuffer cmdbuf) {
                 const u32 first_vertex = static_cast<u32>(offset) / sizeof(ScreenRectVertex);

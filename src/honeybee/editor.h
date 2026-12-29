@@ -36,6 +36,9 @@ std::vector<Step>* FindMacro(Cell& cell, InteractionKind kind);
 /// Lets an interaction play a macro. Its first step presses what the interaction pressed, or A.
 void MakeMacro(Cell& cell, InteractionKind kind);
 
+/// Lets an asset mirror show a game thing of the honeycomb.
+void SetAsset(Cell& cell, const std::string& name, const Honeycomb& honeycomb);
+
 /// A button of a honeycomb, for showing them all to choose from. A D-pad has four of them.
 struct Key {
     Button button;

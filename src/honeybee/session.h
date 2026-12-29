@@ -61,12 +61,13 @@ struct Screens {
     std::optional<Box> top; ///< Not every layout shows both.
     std::optional<Box> bottom;
 
-    /// A piece of the bottom screen that's shown somewhere else.
+    /// A piece of a screen that's shown somewhere else.
     struct Mirror {
         Box box;
         float part[4]; ///< Left, top, right and bottom, from 0 to 1
         float opacity = 1;
         bool round = false;     ///< An oval in the box
+        bool top = false;       ///< It's a piece of the top screen, not of the bottom one.
         float radius = 0;       ///< Of the corners and soft edges, in pixels
         float fade = 0;         ///< How see-through the soft edges get, 0 to 1
         std::string mask_image; ///< The honeycomb's image for `mask`

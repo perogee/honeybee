@@ -73,6 +73,11 @@ bool Remember(Honeycomb& honeycomb, const std::vector<GameThing>& things);
 
 /// Looks for a thing on its screen. Nothing is known about pixels from that.
 GameReading ReadGameThing(const GameThing& thing, const GameScreen& screen);
+/**
+ * Where a thing is, for a mirror of it. If it's nowhere, a number in the same font or something
+ * from the same texture at its place counts too, because numbers and bars change.
+ */
+std::optional<Rect> FindPlaceOf(const GameThing& thing, const GameScreen& screen);
 /// Whether a pixel has its color. It's "there" if it does.
 GameReading ReadPixel(const GameThing& thing, const std::optional<Color>& color);
 
@@ -128,6 +133,9 @@ private:
         u64 bar_id; ///< 0 if it isn't a bar
         std::optional<float> level_in_memory;
         std::size_t pixel = 0; ///< In watched_pixels, if it's one
+        bool mirrored = false; ///< An asset mirror shows it.
+        std::optional<Rect> place{};
+        double place_seen = 0; ///< When there was one
     };
     void Update(double now, bool at_once);
     /// Takes over what was seen, and notes when that changed.

@@ -20,6 +20,8 @@
 #include <vector>
 #include <windows.h>
 #include "honeybee/cell_input.h"
+#include "honeybee/editor.h"
+#include "honeybee/game_things.h"
 #include "honeybee/honeycomb.h"
 #include "honeybee/session.h"
 
@@ -79,10 +81,12 @@ Honeybee::Sheet FitToPhone(const Honeybee::Honeycomb& honeycomb) {
 
 /// The window stands for the whole phone, so everything keeps its place there.
 Honeybee::Screens PlaceOnPhone(const Honeybee::Honeycomb& honeycomb,
-                               const Honeybee::CellInput& input) {
+                               const Honeybee::CellInput& input,
+                               const std::vector<Honeybee::GameReading>& readings) {
     auto [rect, screens] =
         Honeybee::PlaceScreens(honeycomb, FitToPhone(honeycomb), 1,
-                               [&](std::size_t cell) { return input.GetStates()[cell].there; });
+                               [&](std::size_t cell) { return input.GetStates()[cell].there; },
+                               readings);
     const auto move = [x = static_cast<unsigned>(rect.x),
                        y = static_cast<unsigned>(rect.y)](Honeybee::Screens::Box& box) {
         box.x += x;
@@ -130,6 +134,43 @@ void Tap(Honeybee::CellInput& input, const Honeybee::Honeycomb& honeycomb, bool 
         input.Down(1, rect.x + rect.width / 2,
                    rect.y + rect.height * (screen && low ? 0.85f : 0.5f), now);
     }
+}
+
+void MirrorAsset(Honeybee::Honeycomb& honeycomb, bool top, float x, float y) {
+    Honeybee::SetPaused(true);
+    const auto look = Honeybee::LookAtGame();
+    Honeybee::SetPaused(false);
+    if (!look) {
+        std::puts("asset: the game can't be looked at");
+        return;
+    }
+    Honeybee::ElementPicker picker{{{0, 0, 400, 240}, {0, 240, 320, 240}}, look->screens};
+    picker.Down(x, top ? y : 240 + y);
+    picker.Up();
+    const auto& choice = picker.GetChoice();
+    if (!choice) {
+        std::puts("asset: nothing there");
+        return;
+    }
+    const std::size_t screen = choice->top ? 0 : 1;
+    Honeybee::Editor editor;
+    editor.Open(honeycomb, FitToPhone(honeycomb));
+    editor.Add(Honeybee::CellType::AssetMirror);
+    Honeybee::Cell cell = editor.Get().cells[editor.GetSelection()[0]];
+    Honeybee::SetAsset(cell, editor.AddGameThing(Honeybee::MakeGameThing(
+                                 choice->top, look->screens[screen].elements, choice->elements,
+                                 choice->tapped, look->pixels[screen])),
+                       editor.Get());
+    editor.ChangeCell(cell);
+    honeycomb = editor.Get();
+    // One next to the other
+    const auto count = std::ranges::count(honeycomb.cells, Honeybee::CellType::AssetMirror,
+                                          &Honeybee::Cell::type);
+    Honeybee::Rect& place = honeycomb.cells.back().place.rect;
+    place.x = 5 + 130 * static_cast<float>((count - 1) % 3);
+    place.y = 480 + 90 * static_cast<float>((count - 1) / 3);
+    std::printf("asset: %zu parts at %.1f, %.1f, %.1f x %.1f\n", choice->elements.size(),
+                cell.shows.x, cell.shows.y, cell.shows.width, cell.shows.height);
 }
 
 /// Uses a toggle by its name.
@@ -196,7 +237,7 @@ int main(int argc, char** argv) {
     if (!honeycombs.empty()) {
         Honeybee::CellInput input;
         input.SetHoneycomb(honeycombs[0], FitToPhone(honeycombs[0]));
-        screens = PlaceOnPhone(honeycombs[0], input);
+        screens = PlaceOnPhone(honeycombs[0], input, {});
     }
 
     WNDCLASSA window_class{};
@@ -216,11 +257,14 @@ int main(int argc, char** argv) {
     Honeybee::Initialize(argv[1]);
     Printer printer;
     Honeybee::CellInput input;
+    Honeybee::GameThingReader reader;
     std::size_t current = 0;
     const auto use_honeycomb = [&](std::size_t index) {
         current = index;
         input.SetHoneycomb(honeycombs[index], FitToPhone(honeycombs[index]));
-        screens = PlaceOnPhone(honeycombs[index], input);
+        reader.SetHoneycomb(honeycombs[index]);
+        Honeybee::WatchElements(reader.GetWatched());
+        screens = PlaceOnPhone(honeycombs[index], input, reader.GetReadings());
         RECT new_size{0, 0, static_cast<LONG>(screens.width), static_cast<LONG>(screens.height)};
         AdjustWindowRect(&new_size, WindowStyle, FALSE);
         SetWindowPos(window, nullptr, 0, 0, new_size.right - new_size.left,
@@ -273,8 +317,13 @@ int main(int argc, char** argv) {
                     Tap(input, honeycombs[current], press, now);
                     was_pressed = press;
                 }
+                if (Honeybee::GameScreens seen; Honeybee::GetGameScreens(seen)) {
+                    reader.See(seen, now);
+                }
+                reader.Tick(now);
+                input.SetGameReadings(reader.GetReadings());
                 input.Tick(now);
-                if (auto moved = PlaceOnPhone(honeycombs[current], input); moved != screens) {
+                if (auto moved = PlaceOnPhone(honeycombs[current], input, reader.GetReadings()); moved != screens) {
                     screens = std::move(moved);
                     Honeybee::SetScreens(screens);
                 }
@@ -289,6 +338,22 @@ int main(int argc, char** argv) {
                 if (!honeycombs.empty() && last % 4 == 2) {
                     Switch(input, honeycombs[current], "More",
                            static_cast<double>(GetTickCount64()) / 1000);
+                }
+                // HONEYBEE_ASSET=<seconds>,<top or bottom>,<x>,<y>[;...] adds asset mirrors then, of
+                // what the game draws at those spots.
+                for (const char* asset = std::getenv("HONEYBEE_ASSET");
+                     asset && !honeycombs.empty();
+                     asset = std::strchr(asset, ';') ? std::strchr(asset, ';') + 1 : nullptr) {
+                    int when = 0;
+                    char name[16] = "";
+                    float x = 0;
+                    float y = 0;
+                    if (std::sscanf(asset, "%d,%15[a-z],%f,%f", &when, name, &x, &y) == 4 &&
+                        when == last) {
+                        MirrorAsset(honeycombs[current], std::strcmp(name, "top") == 0, x, y);
+                        use_honeycomb(current);
+                        Honeybee::SetScreens(screens);
+                    }
                 }
                 // HONEYBEE_STATE_TEST=<seconds> saves into slot 1 then and loads it 6 s later.
                 static const int state_test = [] {
