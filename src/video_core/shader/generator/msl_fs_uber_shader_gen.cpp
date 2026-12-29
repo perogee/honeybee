@@ -213,16 +213,22 @@ vec4 shadowTextureCube(thread const Ctx& c, texture2d<uint> face0, texture2d<uin
 }
 #endif
 
+// (Worked out where a unit samples: draws use one texture more often than three.)
+vec2 TexCoordChange(vec2 uv) {
+    return max(abs(dfdx(uv)), abs(dfdy(uv)));
+}
+
 vec4 SampleTexUnit0(thread const Ctx& c, texture2d<float> tex0, sampler tex0_s,
-                    texturecube<float> tex0_cube, texture2d<uint> shadow_texture_px,
+                    texturecube<float> tex0_cube, texture2d<uint> shadow_texture_px
 #ifndef LEAN
-                    texture2d<uint> face0, texture2d<uint> face1, texture2d<uint> face2,
-                    texture2d<uint> face3, texture2d<uint> face4, texture2d<uint> face5,
+                    , texture2d<uint> face0, texture2d<uint> face1, texture2d<uint> face2,
+                    texture2d<uint> face3, texture2d<uint> face4, texture2d<uint> face5
 #endif
-                    vec2 duv) {
+                    ) {
     int type = u_tex.x;
     vec4 result;
     if (type == TEX_2D) {
+        vec2 duv = TexCoordChange(texcoord0);
         result = tex0.sample(tex0_s, texcoord0,
                              level(LodFromDerivatives(duv, ivec2(tex0.get_width(), tex0.get_height())) +
                                    tex_lod_bias[0]));
@@ -243,14 +249,17 @@ vec4 SampleTexUnit0(thread const Ctx& c, texture2d<float> tex0, sampler tex0_s,
     return OutsideBorder(c, 0, texcoord0) ? tex_border_color[0] : result;
 }
 
-vec4 SampleTexUnit1(thread const Ctx& c, texture2d<float> tex1, sampler tex1_s, vec2 duv) {
+vec4 SampleTexUnit1(thread const Ctx& c, texture2d<float> tex1, sampler tex1_s) {
+    vec2 duv = TexCoordChange(texcoord1);
     vec4 result = tex1.sample(tex1_s, texcoord1,
                               level(LodFromDerivatives(duv, ivec2(tex1.get_width(), tex1.get_height())) +
                                     tex_lod_bias[1]));
     return OutsideBorder(c, 1, texcoord1) ? tex_border_color[1] : result;
 }
 
-vec4 SampleTexUnit2(thread const Ctx& c, texture2d<float> tex2, sampler tex2_s, vec2 uv, vec2 duv) {
+vec4 SampleTexUnit2(thread const Ctx& c, texture2d<float> tex2, sampler tex2_s) {
+    vec2 uv = u_tex.y != 0 ? texcoord1 : texcoord2;
+    vec2 duv = TexCoordChange(uv);
     vec4 result = tex2.sample(tex2_s, uv,
                               level(LodFromDerivatives(duv, ivec2(tex2.get_width(), tex2.get_height())) +
                                     tex_lod_bias[2]));
@@ -862,6 +871,19 @@ uint Multiplier(uint scale) {
     return scale < 3u ? (1u << scale) : 1u;
 }
 
+#ifdef SHORT_STAGES
+// Most stages replace or multiply, with these sources as they are (or alpha from red).
+bool IsShortSource(uint source) {
+    return ((1u << source) & 0xC009u) != 0u; // Vertex color, texture 0, constant, previous
+}
+
+vec4 GetShortSource(thread const Ctx& c, thread const St& s, uint source, int stage) {
+    vec4 v = source == 3u ? s.texel0 : s.rounded_primary_color;
+    v = source == 14u ? const_color[stage] : v;
+    return source == 15u ? s.combiner_output : v;
+}
+#endif
+
 void RunTevStage(thread const Ctx& c, thread St& s, int index) {
     uvec4 stage = u_tev[index];
     uint cs1 = extract_bits(stage.x, 0, 4);
@@ -886,6 +908,32 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
     if (!pass_through) {
         // On the first stage, "previous" means the third source (see AppendColorModifier).
         bool first = index == 0;
+        vec3 color_output;
+        float alpha_output;
+#ifdef SHORT_STAGES
+        uint color_1 = first && cs1 == 15u ? cs3 : cs1;
+        uint color_2 = first && cs2 == 15u ? cs3 : cs2;
+        uint alpha_1 = first && as1 == 15u ? as3 : as1;
+        uint alpha_2 = first && as2 == 15u ? as3 : as2;
+        bool is_short = color_op <= 1u && alpha_op <= 1u && cm1 == 0u && (am1 | 2u) == 2u &&
+                        IsShortSource(color_1) && IsShortSource(alpha_1) &&
+                        (color_op == 0u || (cm2 == 0u && IsShortSource(color_2))) &&
+                        (alpha_op == 0u || ((am2 | 2u) == 2u && IsShortSource(alpha_2)));
+        if (is_short) {
+            vec3 rgb = GetShortSource(c, s, color_1, index).rgb;
+            if (color_op != 0u) {
+                rgb = rgb * GetShortSource(c, s, color_2, index).rgb;
+            }
+            vec4 source = GetShortSource(c, s, alpha_1, index);
+            float a = am1 != 0u ? source.r : source.a;
+            if (alpha_op != 0u) {
+                source = GetShortSource(c, s, alpha_2, index);
+                a = a * (am2 != 0u ? source.r : source.a);
+            }
+            color_output = byteround(clamp(rgb, vec3(0.0), vec3(1.0)));
+            alpha_output = byteround(clamp(a, 0.0, 1.0));
+        } else {
+#endif
         vec3 color_results_1 = ColorModifier(cm1, GetSource(c, s, first && cs1 == 15u ? cs3 : cs1, index));
         // Only a few operations use all three sources, so don't pay for the others.
         vec3 color_results_2 = vec3(0.0);
@@ -898,11 +946,10 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
             color_results_3 = ColorModifier(cm3, GetSource(c, s, cs3, index));
         }
 #endif
-        vec3 color_output = byteround(clamp(
+        color_output = byteround(clamp(
             ColorCombine(color_op, color_results_1, color_results_2, color_results_3),
             vec3(0.0), vec3(1.0)));
 
-        float alpha_output;
 #if !defined(NO_DOT3) && !defined(SIMPLE_COMBINERS)
         if (color_op == 7u) {
             alpha_output = color_output[0];
@@ -924,6 +971,9 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
                 AlphaCombine(alpha_op, alpha_results_1, alpha_results_2, alpha_results_3),
                 0.0, 1.0));
         }
+#ifdef SHORT_STAGES
+        }
+#endif
 
         s.combiner_output = vec4(clamp(color_output * float(color_mul), vec3(0.0), vec3(1.0)),
                                  clamp(alpha_output * float(alpha_mul), 0.0, 1.0));
@@ -1154,24 +1204,18 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     // Every texture unit the configuration uses, in uniform control flow.
     int texel_mask = u_tex2.w;
-    // Worked out where they're used, so they aren't held through the light loop either.
-#define TEXCOORD_DERIVATIVES \
-    vec2 duv0 = max(abs(dfdx(texcoord0)), abs(dfdy(texcoord0))); \
-    vec2 duv1 = max(abs(dfdx(texcoord1)), abs(dfdy(texcoord1))); \
-    vec2 uv2 = u_tex.y != 0 ? texcoord1 : texcoord2; \
-    vec2 duv2 = max(abs(dfdx(uv2)), abs(dfdy(uv2)));
 #ifdef LEAN
-#define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, duv0)
+#define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px)
 #define SAMPLE_UNIT3 vec4(0.0)
 #else
 #define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, \
-                                    face0, face1, face2, face3, face4, face5, duv0)
+                                    face0, face1, face2, face3, face4, face5)
 #define SAMPLE_UNIT3 (u_tex2.z != 0 ? ProcTex(c) : vec4(0.0))
 #endif
 #define SAMPLE_UNIT(unit) \
     ((unit) == 0 ? ((texel_mask & 1) != 0 ? SAMPLE_UNIT0 : vec4(0.0)) : \
-     (unit) == 1 ? ((texel_mask & 2) != 0 ? SampleTexUnit1(c, tex1, tex1_s, duv1) : vec4(0.0)) : \
-     (unit) == 2 ? ((texel_mask & 4) != 0 ? SampleTexUnit2(c, tex2, tex2_s, uv2, duv2) : vec4(0.0)) : \
+     (unit) == 1 ? ((texel_mask & 2) != 0 ? SampleTexUnit1(c, tex1, tex1_s) : vec4(0.0)) : \
+     (unit) == 2 ? ((texel_mask & 4) != 0 ? SampleTexUnit2(c, tex2, tex2_s) : vec4(0.0)) : \
                    ((texel_mask & 8) != 0 ? SAMPLE_UNIT3 : vec4(0.0)))
 
     // Lighting first, with only the bump map's and shadow's texels: texture colors held through
@@ -1182,14 +1226,12 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         vec4 shadow_texel = vec4(0.0);
 #ifndef LIGHT_NO_BUMP
         if (u_light[0].z != 0) {
-            TEXCOORD_DERIVATIVES
             const int unit = u_light[0].w & 3;
             bump_texel = SAMPLE_UNIT(unit);
         }
 #endif
 #ifndef LIGHT_NO_SHADOW
         if (u_light[2].y != 0) {
-            TEXCOORD_DERIVATIVES
             const int unit = u_light[3].z & 3;
             shadow_texel = SAMPLE_UNIT(unit);
         }
@@ -1198,21 +1240,30 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     }
 #endif
 
-    TEXCOORD_DERIVATIVES
     s.texel0 = SAMPLE_UNIT(0);
     s.texel1 = SAMPLE_UNIT(1);
     s.texel2 = SAMPLE_UNIT(2);
     s.texel3 = SAMPLE_UNIT(3);
 #undef SAMPLE_UNIT
-#undef TEXCOORD_DERIVATIVES
 #undef SAMPLE_UNIT0
 #undef SAMPLE_UNIT3
 
     s.next_combiner_buffer = tev_combiner_buffer_color;
     int num_stages = min(u_fb2.w, NUM_TEV_STAGES);
+#ifdef SHORT_STAGES
+    // The first one, often the only one, apart: known by number, its settings are worked out
+    // once per draw instead of for each pixel.
+    if (num_stages > 0) {
+        RunTevStage(c, s, 0);
+    }
+    for (int i = 1; i < num_stages; ++i) {
+        RunTevStage(c, s, i);
+    }
+#else
     for (int i = 0; i < num_stages; ++i) {
         RunTevStage(c, s, i);
     }
+#endif
 
 #ifndef OPAQUE
     if (AlphaTestFails(c, s, alpha_test_func)) {
@@ -1461,6 +1512,9 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";
+        if (!use_constants) {
+            out += "#define SHORT_STAGES\n";
+        }
     }
     if (variant == UberVariant::Opaque || variant == UberVariant::OpaqueUnlit) {
         out += "#define OPAQUE\n";
