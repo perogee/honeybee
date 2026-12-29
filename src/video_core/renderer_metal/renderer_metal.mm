@@ -656,6 +656,39 @@ MTLRenderPassDescriptor* ClearingPass(id<MTLTexture> target) {
 }
 
 /// Draws the screens, mirrors and cursor where `layout` places them, on `width` x `height` pixels.
+/**
+ * The next picture of the display to draw into. That can be a long wait when the GPU is behind,
+ * and the shaders that would help it only make room for the next ones when they're collected.
+ */
+id<CAMetalDrawable> NextDrawable(RendererMetal::State& s) {
+    // For tests: HONEYBEE_COLLECT_WAITING=0
+    static const bool is_on = [] {
+        const char* value = std::getenv("HONEYBEE_COLLECT_WAITING");
+        return !value || *value != '0';
+    }();
+    PipelineCache& cache = s.rasterizer.GetPipelineCache();
+    if (!is_on || !cache.IsCompiling()) {
+        return [s.layer nextDrawable];
+    }
+    static dispatch_queue_t const queue = dispatch_queue_create(
+        "honeybee.drawable", dispatch_queue_attr_make_with_qos_class(
+                                 DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    CAMetalLayer* const layer = s.layer;
+    dispatch_semaphore_t const is_there = dispatch_semaphore_create(0);
+    __block id<CAMetalDrawable> drawable = nil;
+    dispatch_async(queue, ^{
+      @autoreleasepool {
+          drawable = [layer nextDrawable];
+      }
+      dispatch_semaphore_signal(is_there);
+    });
+    while (dispatch_semaphore_wait(is_there,
+                                   dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC / 2)) != 0) {
+        cache.CollectWhileWaiting();
+    }
+    return drawable;
+}
+
 /// HONEYBEE_SHOWN_LOG=<file> gets when each picture was on the display, in seconds. 0 is never.
 void LogWhenShown(id<CAMetalDrawable> drawable) {
     static std::FILE* const log = [] {
@@ -1091,7 +1124,7 @@ void RendererMetal::SwapBuffers() {
         if (uncapped && s.unseen && now - s.last_shown < std::chrono::microseconds{16667}) {
             target = s.unseen;
         } else {
-            drawable = [s.layer nextDrawable];
+            drawable = NextDrawable(s);
             target = drawable.texture;
             s.last_shown = now;
         }

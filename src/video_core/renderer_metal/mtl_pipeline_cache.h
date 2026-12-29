@@ -255,6 +255,10 @@ private:
 public:
     /// While the frame waits for the GPU: collects finished builds and starts the next ones,
     /// instead of at the next draw.
+    /// Whether something compiles, or waits for its turn to
+    bool IsCompiling() const {
+        return !queen_running.empty() || !queen_queue.empty();
+    }
     void CollectWhileWaiting() {
         CollectFinished();
     }
