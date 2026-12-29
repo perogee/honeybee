@@ -73,6 +73,10 @@ public:
         return false;
     }
 
+    /// The next draws only have to reach these rows of the framebuffer, up to the last one
+    /// without it, counted as in the viewport. Drawing more is fine.
+    virtual void LimitRows([[maybe_unused]] u32 first, [[maybe_unused]] u32 last) {}
+
     /// Attempt to draw using hardware shaders
     virtual bool AccelerateDrawBatch([[maybe_unused]] bool is_indexed) {
         return false;

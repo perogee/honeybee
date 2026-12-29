@@ -800,7 +800,8 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
     }
 
     return FramebufferHelper<T>{this, &slot_framebuffers[it->second],
-                                regs.framebuffer.framebuffer.IsFlipped(), regs.rasterizer, fb_rect};
+                                regs.framebuffer.framebuffer.IsFlipped(), regs.rasterizer, fb_rect,
+                                row_limit};
 }
 
 template <class T>

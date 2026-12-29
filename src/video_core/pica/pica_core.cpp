@@ -1075,6 +1075,8 @@ void PicaCore::SubmitImmediate(u32 value) {
 
 namespace {
 /// Whether every pixel of a draw surely has an alpha of 1
+constexpr u32 MaxVertices = 24;
+
 bool HasFullAlpha(const TexturingRegs& regs, bool vertices_have) {
     using Stage = TexturingRegs::TevStageConfig;
     bool previous = false;
@@ -1130,8 +1132,138 @@ bool CoverAll(std::span<const Common::Rectangle<float>> boxes, float x, float y)
 }
 } // Anonymous namespace
 
+bool PicaCore::ShadeCorners(bool is_indexed) {
+    const auto& pipeline = regs.internal.pipeline;
+    const u32 count = pipeline.num_vertices;
+    shaded.clear();
+    if (count == 0 || count > MaxVertices || pipeline.use_gs != PipelineRegs::UseGS::No) {
+        return false;
+    }
+    const auto& attributes = pipeline.vertex_attributes;
+    const PAddr base = attributes.GetPhysicalBaseAddress();
+    const auto is_there = [this](PAddr start, u32 size) {
+        if (before_copy) {
+            before_copy(start, size);
+        }
+        return memory.GetPhysicalPointer(start) && memory.GetPhysicalPointer(start + size - 1);
+    };
+    std::array<u32, MaxVertices> ids{};
+    if (is_indexed) {
+        const bool u16_indices = pipeline.index_array.format != 0;
+        const PAddr address = base + pipeline.index_array.offset;
+        if (!is_there(address, count * (u16_indices ? 2 : 1))) {
+            return false;
+        }
+        const u8* const indices = memory.GetPhysicalPointer(address);
+        for (u32 i = 0; i < count; ++i) {
+            ids[i] = u16_indices ? reinterpret_cast<const u16*>(indices)[i] : indices[i];
+        }
+    } else {
+        std::iota(ids.begin(), ids.begin() + count, pipeline.vertex_offset);
+    }
+    const auto [first, last] = std::minmax_element(ids.begin(), ids.begin() + count);
+    for (const auto& loader : attributes.attribute_loaders) {
+        if (loader.component_count != 0 && loader.byte_count != 0 &&
+            !is_there(base + loader.data_offset + *first * loader.byte_count,
+                      (*last - *first + 1) * loader.byte_count)) {
+            return false;
+        }
+    }
+
+    const VertexLoader loader{memory, pipeline};
+    shader_engine->SetupBatch(vs_setup, regs.internal.vs.main_offset);
+    ShaderUnit unit;
+    for (u32 i = 0; i < count; ++i) {
+        AttributeBuffer input{};
+        AttributeBuffer output{};
+        loader.LoadVertex(base, i, ids[i], input, input_default_attributes);
+        unit.LoadInput(regs.internal.vs, input);
+        shader_engine->Run(vs_setup, unit);
+        unit.WriteOutput(regs.internal.vs, output);
+        shaded.emplace_back(regs.internal.rasterizer, output);
+    }
+    return true;
+}
+
+std::array<TextureRows, 3> PicaCore::GetTextureRows(bool is_indexed) {
+    std::array<TextureRows, 3> units;
+    if (!ShadeCorners(is_indexed)) {
+        return units;
+    }
+    const float w = shaded[0].pos.w.ToFloat32();
+    if (!(w > 0.0f) || std::any_of(shaded.begin(), shaded.end(), [w](const OutputVertex& vertex) {
+            return vertex.pos.w.ToFloat32() != w;
+        })) {
+        return units; // Not flat
+    }
+    const auto& fb = regs.internal.framebuffer.framebuffer;
+    const auto viewport = regs.internal.rasterizer.GetViewportRect();
+    const double fb_height = fb.GetHeight();
+    // The highest row comes first in memory, if it isn't flipped. In textures it always does.
+    const auto fb_row = [&](const OutputVertex& vertex) {
+        const double y = viewport.bottom + (vertex.pos.y.ToFloat32() / w + 1.0) / 2.0 *
+                                               (viewport.top - viewport.bottom);
+        return fb.IsFlipped() ? y : fb_height - y;
+    };
+    const auto [low, high] = std::minmax_element(
+        shaded.begin(), shaded.end(),
+        [&](const auto& a, const auto& b) { return fb_row(a) < fb_row(b); });
+
+    const auto& texturing = regs.internal.texturing;
+    const auto textures = texturing.GetTextures();
+    for (std::size_t i = 0; i < textures.size(); ++i) {
+        const auto& config = textures[i].config;
+        const u32 nibbles = static_cast<u32>(textures[i].format) < 0xC
+                                ? TexturingRegs::NibblesPerPixel(textures[i].format)
+                                : 0;
+        if (!textures[i].enabled || nibbles == 0 || config.lod.max_level != 0 ||
+            (i == 0 && config.type != TexturingRegs::TextureConfig::Texture2D)) {
+            continue;
+        }
+        const double height = config.height;
+        const auto row = [&](const OutputVertex& vertex) {
+            const auto& coord = i == 0 ? vertex.tc0
+                                : i == 1 || texturing.main_config.texture2_use_coord1
+                                    ? vertex.tc1
+                                    : vertex.tc2;
+            return (1.0 - coord.y.ToFloat32()) * height;
+        };
+        const auto [first, last] = std::minmax_element(
+            shaded.begin(), shaded.end(),
+            [&](const auto& a, const auto& b) { return row(a) < row(b); });
+        TextureRows unit{.address = config.GetPhysicalAddress(),
+                         .row = config.width * nibbles / 2,
+                         .first = row(*first),
+                         .last = row(*last)};
+        constexpr double Rounding = 0.01;
+        using TextureConfig = TexturingRegs::TextureConfig;
+        const bool joins_edges = config.wrap_t != TextureConfig::ClampToEdge &&
+                                 config.wrap_t != TextureConfig::ClampToBorder &&
+                                 config.wrap_t != TextureConfig::MirroredRepeat &&
+                                 (config.mag_filter == TextureConfig::Linear ||
+                                  config.min_filter == TextureConfig::Linear) &&
+                                 (unit.first < 1.0 || unit.last > height - 1.0);
+        if (!(unit.first >= -Rounding) || !(unit.last <= height + Rounding) || joins_edges) {
+            continue; // It repeats, or is smoothed with the row at the other end.
+        }
+        const double start = fb_row(*low);
+        if (const double rows = fb_row(*high) - start; rows > 0) {
+            unit.scale = (row(*high) - row(*low)) / rows;
+            unit.offset = row(*low) - start * unit.scale;
+        }
+        if (std::any_of(shaded.begin(), shaded.end(), [&](const OutputVertex& vertex) {
+                const double expected = fb_row(vertex) * unit.scale + unit.offset;
+                return !(std::abs(expected - row(vertex)) < Rounding);
+            })) {
+            unit.scale = 0;
+            unit.offset = 0;
+        }
+        units[i] = unit;
+    }
+    return units;
+}
+
 ColorCover PicaCore::GetColorCover(bool is_indexed) {
-    constexpr u32 MaxVertices = 24;
     const auto& pipeline = regs.internal.pipeline;
     const auto topology = pipeline.triangle_topology.Value();
     const bool is_list = topology == PipelineRegs::TriangleTopology::List ||
@@ -1193,49 +1325,12 @@ ColorCover PicaCore::GetColorCover(bool is_indexed) {
         return ColorCover::None;
     }
 
-    const auto& attributes = pipeline.vertex_attributes;
-    const PAddr base = attributes.GetPhysicalBaseAddress();
-    const auto is_there = [this](PAddr start, u32 size) {
-        if (before_copy) {
-            before_copy(start, size);
-        }
-        return memory.GetPhysicalPointer(start) && memory.GetPhysicalPointer(start + size - 1);
-    };
-    std::array<u32, MaxVertices> ids{};
-    if (is_indexed) {
-        const bool u16_indices = pipeline.index_array.format != 0;
-        const PAddr address = base + pipeline.index_array.offset;
-        if (!is_there(address, count * (u16_indices ? 2 : 1))) {
-            return ColorCover::None;
-        }
-        const u8* const indices = memory.GetPhysicalPointer(address);
-        for (u32 i = 0; i < count; ++i) {
-            ids[i] = u16_indices ? reinterpret_cast<const u16*>(indices)[i] : indices[i];
-        }
-    } else {
-        std::iota(ids.begin(), ids.begin() + count, pipeline.vertex_offset);
+    if (!ShadeCorners(is_indexed)) {
+        return ColorCover::None;
     }
-    const auto [first, last] = std::minmax_element(ids.begin(), ids.begin() + count);
-    for (const auto& loader : attributes.attribute_loaders) {
-        if (loader.component_count != 0 && loader.byte_count != 0 &&
-            !is_there(base + loader.data_offset + *first * loader.byte_count,
-                      (*last - *first + 1) * loader.byte_count)) {
-            return ColorCover::None;
-        }
-    }
-
     std::array<Common::Vec2<float>, MaxVertices> positions;
-    const VertexLoader loader{memory, pipeline};
-    shader_engine->SetupBatch(vs_setup, regs.internal.vs.main_offset);
-    ShaderUnit unit;
     for (u32 i = 0; i < count; ++i) {
-        AttributeBuffer input{};
-        AttributeBuffer output{};
-        loader.LoadVertex(base, i, ids[i], input, input_default_attributes);
-        unit.LoadInput(regs.internal.vs, input);
-        shader_engine->Run(vs_setup, unit);
-        unit.WriteOutput(regs.internal.vs, output);
-        const OutputVertex vertex{rasterizer_regs, output};
+        const OutputVertex& vertex = shaded[i];
         const float z = vertex.pos.z.ToFloat32();
         const float w = vertex.pos.w.ToFloat32();
         if (!(w > 0.0f) || !(z <= 0.0f) || !(z >= -w) ||
@@ -1345,9 +1440,9 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
     }
 
     auto fate = DrawFate::Draw;
-    if (choose_draw_fate) {
-        fate = choose_draw_fate(arrays ? GetColorCover(is_indexed) : ColorCover::None);
-        draw_fates->push_back(fate);
+    if (plan_draw) {
+        const auto cover = arrays ? GetColorCover(is_indexed) : ColorCover::None;
+        fate = draw_plans->emplace_back(plan_draw(cover, arrays, is_indexed)).fate;
     }
     if (!arrays) {
         return;
@@ -1447,10 +1542,11 @@ void PicaCore::DrawImmediate() {
         immediate.current_attribute = 0;
         return;
     }
-    if (NextFate() == DrawFate::LeaveOut) {
+    if (NextPlan().fate == DrawFate::LeaveOut) {
         immediate.current_attribute = 0;
         return;
     }
+    rasterizer->LimitRows(0, ~0u);
     VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
     ReportTextures();
     // Compile the vertex shader.
@@ -1513,7 +1609,7 @@ void PicaCore::DrawArrays(bool is_indexed) {
         Memory::MemorySystem::SetGpuReadOverlay(&(*draw_copies_in)[draw_copy_next++]);
     }
     SCOPE_EXIT({ Memory::MemorySystem::SetGpuReadOverlay(nullptr); });
-    const DrawFate fate = NextFate();
+    const auto [fate, first_row, last_row] = NextPlan();
     if (fate == DrawFate::LeaveOut) {
         VideoCore::Bump(VideoCore::g_perf_counters.eye_draws);
         delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
@@ -1525,6 +1621,10 @@ void PicaCore::DrawArrays(bool is_indexed) {
     }
     MICROPROFILE_SCOPE(GPU_Drawing);
     VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
+    if (first_row != 0 || last_row != ~0u) {
+        VideoCore::Bump(VideoCore::g_perf_counters.eye_narrowed);
+    }
+    rasterizer->LimitRows(first_row, last_row);
     ReportTextures();
 
     std::optional<VideoCore::ScopedPerfTimer> gs_timer;

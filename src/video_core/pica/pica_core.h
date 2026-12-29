@@ -4,12 +4,14 @@
 
 #pragma once
 
+#include <array>
 #include <deque>
 #include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <boost/container/static_vector.hpp>
 #include "common/common_types.h"
 #include "core/hle/service/gsp/gsp_interrupt.h"
 #include "core/memory.h"
@@ -17,6 +19,7 @@
 #include "video_core/pica/draw_data_keeper.h"
 #include "video_core/pica/element_finder.h"
 #include "video_core/pica/geometry_pipeline.h"
+#include "video_core/pica/output_vertex.h"
 #include "video_core/pica/packed_attribute.h"
 #include "video_core/pica/parallel_workers.h"
 #include "video_core/pica/primitive_assembly.h"
@@ -142,6 +145,24 @@ enum class DrawFate : u8 {
     Draw,
     LeaveOut,
     FillEdges, ///< It's drawn over something that was left out, and doesn't quite reach the edge.
+};
+
+struct DrawPlan {
+    DrawFate fate = DrawFate::Draw;
+    /// The rows of the framebuffer (as in the viewport) to draw, others aren't used.
+    u32 first_row = 0;
+    u32 last_row = ~0u;
+};
+
+/// The rows of a texture that a draw reads, in the order they have in memory
+struct TextureRows {
+    PAddr address = 0;
+    u32 row = 0; ///< Bytes of a row. 0 if it isn't known.
+    double first = 0;
+    double last = 0;
+    /// If not 0, a row of the framebuffer (in that order too) reads row * scale + offset.
+    double scale = 0;
+    double offset = 0;
 };
 
 class PicaCore {
@@ -433,18 +454,23 @@ public:
     bool reports_textures{};
     void PredictDrawRegions(bool arrays, bool is_indexed);
     /// When set, decides about every draw once its regions are known.
-    std::function<DrawFate(ColorCover)> choose_draw_fate;
+    std::function<DrawPlan(ColorCover, bool arrays, bool is_indexed)> plan_draw;
     /// What was decided for each draw of the list, for the PICA copy
-    std::vector<DrawFate>* draw_fates{};
-    const std::vector<DrawFate>* draw_fates_in{};
-    std::size_t draw_fate_next{};
-    DrawFate NextFate() {
-        return draw_fates_in && draw_fate_next < draw_fates_in->size()
-                   ? (*draw_fates_in)[draw_fate_next++]
-                   : DrawFate::Draw;
+    std::vector<DrawPlan>* draw_plans{};
+    const std::vector<DrawPlan>* draw_plans_in{};
+    std::size_t draw_plan_next{};
+    DrawPlan NextPlan() {
+        return draw_plans_in && draw_plan_next < draw_plans_in->size()
+                   ? (*draw_plans_in)[draw_plan_next++]
+                   : DrawPlan{};
     }
     /// How much of the color buffer a draw surely replaces
     ColorCover GetColorCover(bool is_indexed);
+    /// Which rows of its textures it reads, for draws of a few corners
+    std::array<TextureRows, 3> GetTextureRows(bool is_indexed);
+    /// Runs the vertex shader for a draw of a few corners. Returns whether it is one.
+    bool ShadeCorners(bool is_indexed);
+    boost::container::static_vector<OutputVertex, 24> shaded;
     /// Told which textures draws read, to know which pictures are used
     VideoCore::RightEyeDisabler* eye_watch{};
     /// Lists as they were when they ran, to run them again later (the game rewrites them)

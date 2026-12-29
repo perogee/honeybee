@@ -44,6 +44,11 @@ public:
     void TickFrame();
 
     void DrawTriangles() override;
+    void LimitRows(u32 first, u32 last) override {
+        if (res_cache.LimitRows(first, last)) {
+            repeat.valid = false;
+        }
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
     void FinishStartupWork(const std::atomic_bool& stop_loading) override;
     /// Sends Swarm's waiting copies (before the frame is shown).

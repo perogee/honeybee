@@ -14,6 +14,13 @@ namespace VideoCore {
 
 class SurfaceBase;
 
+/// The rows of a framebuffer to draw to, counted as in the viewport
+struct RowLimit {
+    u32 first = 0;
+    u32 last = ~0u;
+    bool operator==(const RowLimit&) const = default;
+};
+
 struct ViewportInfo {
     s32 x;
     s32 y;
@@ -66,28 +73,35 @@ class FramebufferHelper {
 public:
     explicit FramebufferHelper(RasterizerCache<T>* res_cache_, typename T::Framebuffer* fb_,
                                bool flip_rect, const Pica::RasterizerRegs& regs,
-                               Common::Rectangle<u32> surfaces_rect)
+                               Common::Rectangle<u32> surfaces_rect, RowLimit rows = {})
         : res_cache{res_cache_}, fb{fb_} {
         const u32 res_scale = fb->Scale();
         const u32 height = surfaces_rect.GetHeight() / res_scale;
 
         // Determine the draw rectangle (render area + scissor)
         Common::Rectangle viewport_rect = regs.GetViewportRect();
+        Common::Rectangle drawn_rect = viewport_rect;
+        if (rows != RowLimit{}) {
+            drawn_rect.bottom = std::max(drawn_rect.bottom, static_cast<s32>(rows.first));
+            drawn_rect.top = std::max(std::min(drawn_rect.top, static_cast<s32>(rows.last)),
+                                      drawn_rect.bottom);
+        }
         if (flip_rect) {
             viewport_rect = viewport_rect.VerticalMirror(height);
+            drawn_rect = drawn_rect.VerticalMirror(height);
         }
 
         draw_rect.left =
-            std::clamp<s32>(static_cast<s32>(surfaces_rect.left) + viewport_rect.left * res_scale,
+            std::clamp<s32>(static_cast<s32>(surfaces_rect.left) + drawn_rect.left * res_scale,
                             surfaces_rect.left, surfaces_rect.right);
         draw_rect.top =
-            std::clamp<s32>(static_cast<s32>(surfaces_rect.bottom) + viewport_rect.top * res_scale,
+            std::clamp<s32>(static_cast<s32>(surfaces_rect.bottom) + drawn_rect.top * res_scale,
                             surfaces_rect.bottom, surfaces_rect.top);
         draw_rect.right =
-            std::clamp<s32>(static_cast<s32>(surfaces_rect.left) + viewport_rect.right * res_scale,
+            std::clamp<s32>(static_cast<s32>(surfaces_rect.left) + drawn_rect.right * res_scale,
                             surfaces_rect.left, surfaces_rect.right);
         draw_rect.bottom = std::clamp<s32>(static_cast<s32>(surfaces_rect.bottom) +
-                                               viewport_rect.bottom * res_scale,
+                                               drawn_rect.bottom * res_scale,
                                            surfaces_rect.bottom, surfaces_rect.top);
 
         // Update viewport

@@ -60,6 +60,9 @@ public:
     bool AccelerateFill(const Pica::MemoryFillConfig& config) override;
     bool AccelerateDisplay(const Pica::FramebufferConfig& config, PAddr framebuffer_addr,
                            u32 pixel_stride, ScreenInfo& screen_info);
+    void LimitRows(u32 first, u32 last) override {
+        res_cache.LimitRows(first, last);
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
     bool AccelerateGeometryDraw(bool is_indexed) override;
 

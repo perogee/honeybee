@@ -592,11 +592,15 @@ RightEyeFlow::Targets DrawTargets(const Pica::RegsInternal& regs, Pica::ColorCov
     const auto& fb = framebuffer.framebuffer;
     const auto& merger = framebuffer.output_merger;
     const auto viewport = regs.rasterizer.GetViewportRect();
-    const auto row = [](s32 y) { return static_cast<u32>(std::max(y, 0)); };
-    const RightEyeFlow::Target base{.width = fb.GetWidth(),
-                                    .height = fb.GetHeight(),
-                                    .first_row = row(viewport.bottom),
-                                    .last_row = row(viewport.top)};
+    const auto height = static_cast<s32>(fb.GetHeight());
+    const s32 bottom = std::clamp(viewport.bottom, 0, height);
+    const s32 top = std::clamp(viewport.top, bottom, height);
+    // The highest row comes first in memory, if it isn't flipped.
+    const RightEyeFlow::Target base{
+        .width = fb.GetWidth(),
+        .height = fb.GetHeight(),
+        .first_row = static_cast<u32>(fb.IsFlipped() ? bottom : height - top),
+        .last_row = static_cast<u32>(fb.IsFlipped() ? top : height - bottom)};
     RightEyeFlow::Targets targets;
     if (framebuffer.IsShadowRendering() ||
         (fb.allow_color_write != 0 && (merger.depth_color_mask & 0xF00) != 0)) {
@@ -618,6 +622,24 @@ RightEyeFlow::Targets DrawTargets(const Pica::RegsInternal& regs, Pica::ColorCov
                        (merger.depth_write_enable != 0 || merger.stencil_test.enable != 0);
     }
     return targets;
+}
+
+/// Adds which rows the draw reads of its textures, where that's known.
+void FindTextureRows(std::vector<RightEyeFlow::Texture>& textures,
+                     const std::array<Pica::TextureRows, 3>& units) {
+    for (const auto& unit : units) {
+        for (auto& texture : textures) {
+            // One of them for each unit, also if units have the same texture
+            if (unit.row != 0 && texture.row == 0 && texture.range.start == unit.address) {
+                texture.row = unit.row;
+                texture.first_row = unit.first;
+                texture.last_row = unit.last;
+                texture.scale = unit.scale;
+                texture.offset = unit.offset;
+                break;
+            }
+        }
+    }
 }
 } // Anonymous namespace
 
@@ -650,7 +672,7 @@ void GPU::SubmitCmdList(u32 index) {
     struct ListWork {
         Pica::PicaCore::ListCopies lists;
         std::vector<Pica::PicaCore::DrawCopies> draws;
-        std::vector<Pica::DrawFate> draw_fates;
+        std::vector<Pica::DrawPlan> draw_plans;
         std::deque<std::vector<u8>> copy_storage;
         std::vector<Pica::DrawDataKeeper::Bytes> kept_storage;
     };
@@ -666,7 +688,7 @@ void GPU::SubmitCmdList(u32 index) {
                 if (use == Pica::RegionUse::RenderTarget) {
                     impl->draw_textures.clear(); // The targets come first.
                 } else if (use == Pica::RegionUse::Texture) {
-                    impl->draw_textures.push_back({region, region + region_size});
+                    impl->draw_textures.push_back({.range = {region, region + region_size}});
                 }
             }
             if (auto* const hold = impl->swarm_hold.get()) {
@@ -684,14 +706,34 @@ void GPU::SubmitCmdList(u32 index) {
             }
         };
         if (follow) {
-            front.draw_fates = &work->draw_fates;
-            front.choose_draw_fate = [this, &flow](Pica::ColorCover cover) {
+            front.draw_plans = &work->draw_plans;
+            front.plan_draw = [this, &flow](Pica::ColorCover cover, bool arrays, bool is_indexed) {
+                auto& textures = impl->draw_textures;
+                const auto& regs = impl->front.regs.internal;
+                // Most textures are the game's own.
+                std::erase_if(textures,
+                              [&](const auto& texture) { return !flow.Knows(texture.range); });
+                if (arrays && !textures.empty()) {
+                    FindTextureRows(textures, impl->front.GetTextureRows(is_indexed));
+                }
                 using Fate = RightEyeFlow::Fate;
-                const Fate fate = flow.OnDraw(DrawTargets(impl->front.regs.internal, cover),
-                                              impl->draw_textures);
-                return fate == Fate::LeaveOut    ? Pica::DrawFate::LeaveOut
-                       : fate == Fate::FillEdges ? Pica::DrawFate::FillEdges
-                                                 : Pica::DrawFate::Draw;
+                const auto plan = flow.OnDraw(DrawTargets(regs, cover), textures);
+                switch (plan.fate) {
+                case Fate::LeaveOut:
+                    return Pica::DrawPlan{Pica::DrawFate::LeaveOut};
+                case Fate::FillEdges:
+                    return Pica::DrawPlan{Pica::DrawFate::FillEdges};
+                case Fate::Narrow: {
+                    const auto& fb = regs.framebuffer.framebuffer;
+                    const u32 height = fb.GetHeight();
+                    return fb.IsFlipped()
+                               ? Pica::DrawPlan{Pica::DrawFate::Draw, plan.first_row, plan.last_row}
+                               : Pica::DrawPlan{Pica::DrawFate::Draw, height - plan.last_row,
+                                                height - plan.first_row};
+                }
+                default:
+                    return Pica::DrawPlan{};
+                }
             };
         }
         front.draw_copies = &work->draws;
@@ -716,8 +758,8 @@ void GPU::SubmitCmdList(u32 index) {
     front.ProcessCmdList(addr, size, true);
     front.list_capture = nullptr;
     front.region_sink = nullptr;
-    front.choose_draw_fate = nullptr;
-    front.draw_fates = nullptr;
+    front.plan_draw = nullptr;
+    front.draw_plans = nullptr;
     front.draw_copies = nullptr;
     front.copy_storage = nullptr;
     front.data_keeper = nullptr;
@@ -749,12 +791,12 @@ void GPU::SubmitCmdList(u32 index) {
         pica.list_source = &work->lists;
         pica.draw_copies_in = &work->draws;
         pica.draw_copy_next = 0;
-        pica.draw_fates_in = &work->draw_fates;
-        pica.draw_fate_next = 0;
+        pica.draw_plans_in = &work->draw_plans;
+        pica.draw_plan_next = 0;
         pica.ProcessCmdList(addr, size, !draw);
         pica.list_source = nullptr;
         pica.draw_copies_in = nullptr;
-        pica.draw_fates_in = nullptr;
+        pica.draw_plans_in = nullptr;
         pica.regs.internal.pipeline.command_buffer.trigger[index] = 0;
     });
     config.trigger[index] = 0;

@@ -74,7 +74,7 @@ struct GPU::Impl {
     /// Shares the copies of vertices and indices that stay the same.
     std::unique_ptr<Pica::DrawDataKeeper> data_keeper;
     /// What the draw being read uses, while the pictures' contents are followed
-    std::vector<RightEyeFlow::Range> draw_textures;
+    std::vector<RightEyeFlow::Texture> draw_textures;
     /// The top screen's pictures at the last refresh: the left and the right eye's
     std::array<SwarmHold::Range, 2> shown_top{};
 

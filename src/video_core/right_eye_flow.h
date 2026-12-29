@@ -23,7 +23,8 @@ namespace VideoCore {
  * what each was made from. What the screens show (other than the right eye), the CPU or vertices
  * read is needed, and so is everything it was made from. The rest that went to the right eye was
  * made for nothing. As that is only known afterwards, contents are left out once the same ones
- * (same place, layout and order in the frame) turned out like that several times in a row. It goes
+ * (same place, layout and order in the frame) turned out like that several times in a row. That
+ * can also be a part of them, some of their rows, like if both eyes share one picture. It goes
  * on being followed while it's left out: if something needs it after all, it is made again, and
  * the picture with the gap isn't shown. Emulation thread only.
  */
@@ -39,7 +40,7 @@ public:
         u32 width = 0;
         u32 height = 0;
         u32 bytes = 0; ///< Of a pixel
-        /// The rows a draw reaches, from the start; which way up they are doesn't matter.
+        /// The rows a draw reaches, in the order they have in memory
         u32 first_row = 0;
         u32 last_row = 0;
         bool writes = true;    ///< Not just read, like by a depth test alone
@@ -48,6 +49,18 @@ public:
         bool operator==(const Target&) const = default;
     };
     using Targets = std::array<std::optional<Target>, 2>; ///< Color and depth
+    struct Texture {
+        Range range;
+        /// Bytes of a row. 0 if it isn't known which rows are read.
+        u32 row = 0;
+        /// The rows the draw reads
+        double first_row = 0;
+        double last_row = 0;
+        /// If not 0, a row of the targets reads the one at row * scale + offset.
+        double scale = 0;
+        double offset = 0;
+        bool operator==(const Texture&) const = default;
+    };
 
     /// Turned off, nothing is followed or left out.
     void SetEnabled(bool enabled);
@@ -62,9 +75,18 @@ public:
         Draw,
         LeaveOut,
         FillEdges, ///< What it replaces was left out, and would show at the edges.
+        Narrow,    ///< Only some rows of it are for more than the right eye.
+    };
+    struct Plan {
+        Fate fate = Fate::Draw;
+        /// The rows to draw if it's narrowed, in memory order
+        u32 first_row = 0;
+        u32 last_row = 0;
     };
     /// A draw to these targets that reads these textures
-    Fate OnDraw(const Targets& targets, std::span<const Range> textures);
+    Plan OnDraw(const Targets& targets, std::span<const Texture> textures);
+    /// Whether this is a picture that's followed, or a copy of one
+    bool Knows(Range range) const;
     /// Returns whether to leave it out. With gaps, the destination's earlier contents stay too.
     bool OnCopy(Range source, Range dest, bool gaps);
     void OnFill(Range range);
@@ -80,24 +102,51 @@ public:
 private:
     struct Content;
     using ContentPtr = std::shared_ptr<Content>;
+    /// What a part of a content is made from
+    struct Source {
+        ContentPtr content;
+        Range dest; ///< The part made from it
+        Range read; ///< The part of the source that's read
+        /// If not 0, what is at an address was read from address * scale + offset, or up to
+        /// `margin` bytes next to it. Otherwise from anywhere.
+        double scale = 0;
+        double offset = 0;
+        u32 margin = 0;
+    };
+    /// Its parts are ranges of whole rows. Where it takes several, one that has them all is used.
     struct Content {
         PAddr start = 0;
         u32 width = 0; ///< Of a picture, 0 for a copy
         u32 bytes = 0;
         u64 frame = 0;
+        u64 serial = 0;
         u64 key = 0; ///< The same in every frame
-        bool needed = false;
-        bool right = false;   ///< Something the right eye gets is made from it.
-        bool skip = false;    ///< Expected to be for the right eye only
-        bool missing = false; ///< Left out, or made from something that was
-        std::vector<ContentPtr> sources;
+        Range needed;
+        Range right;   ///< Something the right eye gets is made from it.
+        Range skip;    ///< Expected to be for the right eye only
+        Range missing; ///< Left out, or made from something that was
+        std::vector<Source> sources;
+
+        u32 Row() const {
+            return width * bytes;
+        }
+        /// What is still expected to be for the right eye only
+        Range Skip() const;
+        /// Whole rows
+        Range Rows(Range range) const;
+        /// Whole blocks of 8 rows, as they are stored
+        Range Blocks(Range range) const;
     };
     struct Place {
         Range range;
         ContentPtr content;
     };
+    static constexpr u32 AgreeingTimes = 3;
     struct History {
-        u32 agreed = 0;      ///< Times in a row it was only for the right eye
+        u32 agreed = 0; ///< Times in a row a part of it was only for the right eye
+        std::array<Range, AgreeingTimes> parts{}; ///< Those parts
+        std::size_t next_part = 0;
+        Range ever_needed;
         u32 wrong = 0;       ///< Times it was needed after all
         u64 last = 0;        ///< The last frame it was in
         u64 needed_in = 0;   ///< The last frame something needed it
@@ -106,7 +155,6 @@ private:
 
     /// Frames after which it's known what a picture was for
     static constexpr u64 SettledFrames = 3;
-    static constexpr u32 AgreeingTimes = 3;
     /// How long it's still known what a picture was made from, should it be needed late
     static constexpr u64 KnownFrames = 60;
     /// Without new proof for that long, everything is drawn.
@@ -118,13 +166,24 @@ private:
     /// Without a picture for the right eye for that long, the game stopped making them.
     static constexpr u64 FollowFrames = 30;
 
-    ContentPtr ContentOf(const Target& target, const std::vector<ContentPtr>& read);
+    /// Of a content, more places it reads the same source from are taken together.
+    static constexpr std::size_t MaxPlacesRead = 6;
+
+    /// The part of a source that this part needs, and the part that something in the source is in
+    static Range Through(const Source& source, Range dest);
+    static Range Reach(const Content& content, const Source& source, Range part);
+
+    /// `within`: gets the rows of the content the draw reaches
+    ContentPtr ContentOf(const Target& target, std::span<const Source> read, Range& within);
+    /// Whether it was made from the other one, in this frame
+    bool MadeFrom(const ContentPtr& content, const ContentPtr& other) const;
     bool AnyMissing(Range range) const;
     ContentPtr NewContent(PAddr start, u32 width, u32 bytes, u64 lineage);
     void Remove(Range range);
-    void AddSource(const ContentPtr& content, const ContentPtr& source);
-    void Need(const ContentPtr& content);
-    void ForRight(const ContentPtr& content);
+    void AddSource(const ContentPtr& content, Source source);
+    void AddMissing(const ContentPtr& content, Range part);
+    void Need(const ContentPtr& content, Range part);
+    void ForRight(const ContentPtr& content, Range part);
     /// Whether something there was left out by a wrong guess. All of it is needed.
     bool NeedRange(Range range);
     bool OnScreen(Range range) const;
@@ -132,6 +191,7 @@ private:
 
     bool enabled = false;
     u64 frame = 1;
+    u64 serials = 0;
     u64 paused_until = 0;
     u64 wrong_until = 0;
     u64 following_until = 0;
@@ -148,8 +208,8 @@ private:
     /// The last few draws, as most are just like one of them. Any change makes them invalid.
     struct Known {
         Targets targets;
-        std::vector<Range> textures;
-        Fate fate = Fate::Draw;
+        std::vector<Texture> textures;
+        Plan plan;
     };
     std::array<Known, 4> known;
     std::size_t num_known = 0;
