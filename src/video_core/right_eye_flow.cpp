@@ -11,6 +11,9 @@ namespace VideoCore {
 namespace {
 using Range = RightEyeFlow::Range;
 
+/// Of rows, far less than one
+constexpr double Rounding = 0.01;
+
 bool IsEmpty(const Range& range) {
     return range.start >= range.end;
 }
@@ -80,8 +83,8 @@ Range RightEyeFlow::Through(const Source& source, Range dest) {
     const double a = source.scale * part.start + source.offset;
     const double b = source.scale * part.end + source.offset;
     // Less than a byte is only rounding.
-    const double first = std::ceil(std::min(a, b) - 0.5) - source.margin;
-    const double last = std::floor(std::max(a, b) + 0.5) + source.margin;
+    const double first = std::ceil(std::min(a, b) - 0.5);
+    const double last = std::floor(std::max(a, b) + 0.5);
     const auto within = [&](double address) {
         return static_cast<PAddr>(std::clamp<double>(address, source.read.start, source.read.end));
     };
@@ -93,7 +96,7 @@ Range RightEyeFlow::Reach(const Content& content, const Source& source, Range pa
     if (IsEmpty(read)) {
         return {};
     }
-    if (source.scale == 1 && source.offset == 0 && source.margin == 0) {
+    if (source.scale == 1 && source.offset == 0) {
         return Both(content.Rows(read), source.dest);
     }
     if (source.scale == 0 || content.Row() == 0) {
@@ -101,10 +104,8 @@ Range RightEyeFlow::Reach(const Content& content, const Source& source, Range pa
     }
     // The way back, with a bit more on both sides, then without the rows that don't read any of it
     const double row = content.Row();
-    const double a = (static_cast<double>(read.start) - source.margin - source.offset) /
-                     source.scale;
-    const double b = (static_cast<double>(read.end) + source.margin - source.offset) /
-                     source.scale;
+    const double a = (static_cast<double>(read.start) - source.offset) / source.scale;
+    const double b = (static_cast<double>(read.end) - source.offset) / source.scale;
     const auto within = [&](double address) {
         return static_cast<PAddr>(std::clamp<double>(address, source.dest.start, source.dest.end));
     };
@@ -312,9 +313,8 @@ void RightEyeFlow::AddSource(const ContentPtr& content, Source source) {
         if (known_source.content != source.content) {
             continue;
         }
-        const bool same = known_source.scale == source.scale &&
-                          known_source.offset == source.offset &&
-                          known_source.margin == source.margin;
+        const bool same =
+            known_source.scale == source.scale && known_source.offset == source.offset;
         if ((same || known_source.scale == 0) && Contains(known_source.dest, source.dest) &&
             Contains(known_source.read, source.read)) {
             return;
@@ -436,20 +436,21 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
     for (const Texture& texture : textures) {
         Range range = texture.range;
         if (texture.row != 0) {
-            // Also the ones next to them, for smooth textures
+            // Also the ones next to them, if they are mixed in and it isn't known where
+            const double more = texture.smooth && texture.scale == 0 ? 1 : 0;
             const auto at = [&](double row) {
                 const double rows = (range.end - range.start) / texture.row;
                 return texture.range.start +
                        static_cast<u32>(std::clamp(row, 0.0, rows)) * texture.row;
             };
-            const PAddr first = at(std::floor(texture.first_row) - 1);
-            range = {first, at(std::ceil(texture.last_row) + 1)};
+            const PAddr first = at(std::floor(texture.first_row + Rounding) - more);
+            range = {first, at(std::ceil(texture.last_row - Rounding) + more)};
         }
         for (const Place& place : places) {
             const Range part = place.content->Blocks(Both(place.range, range));
             if (!IsEmpty(part)) {
                 read.push_back({place.content, {}, Both(part, range), texture.scale * texture.row,
-                                texture.offset * texture.row + texture.range.start, texture.row});
+                                texture.offset * texture.row + texture.range.start});
             }
         }
     }
@@ -514,6 +515,7 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
             continue;
         }
         const u32 row = content->Row();
+        content->stretched = {};
         if (plan.fate == Fate::LeaveOut) {
             AddMissing(content, within[i]);
         } else if (plan.fate == Fate::Narrow) {
@@ -533,7 +535,15 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
         AddSource(color,
                   {depth, within[0], within[1], scale, depth->start - scale * color->start});
     }
-    if (!targets[0] || !targets[0]->replaces) {
+    if (const auto& target = targets[0] ? targets[0] : targets[1];
+        target && plan.fate != Fate::LeaveOut) {
+        const bool narrow = plan.fate == Fate::Narrow;
+        for (const Texture& texture : textures) {
+            AddStretches(plan, texture, narrow ? plan.first_row : target->first_row,
+                         narrow ? plan.last_row : target->last_row);
+        }
+    }
+    if ((!targets[0] || !targets[0]->replaces) && plan.stretches.empty()) {
         Known& draw = known[next_known];
         next_known = (next_known + 1) % known.size();
         num_known = std::max(num_known, next_known == 0 ? known.size() : next_known);
@@ -542,6 +552,42 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
         draw.plan = plan;
     }
     return plan;
+}
+
+void RightEyeFlow::AddStretches(Plan& plan, const Texture& texture, u32 first_row, u32 last_row) {
+    if (!texture.smooth || texture.scale == 0) {
+        return;
+    }
+    const double a = texture.scale * first_row + texture.offset;
+    const double b = texture.scale * last_row + texture.offset;
+    const auto first = static_cast<s64>(std::floor(std::min(a, b) + Rounding));
+    const auto last = static_cast<s64>(std::ceil(std::max(a, b) - Rounding)) - 1;
+    const s64 rows = (texture.range.end - texture.range.start) / texture.row;
+    for (const auto& [row, to] : {std::pair{first, first - 1}, std::pair{last, last + 1}}) {
+        if (row < 0 || to < 0 || row >= rows || to >= rows) {
+            continue;
+        }
+        const auto range_of = [&](s64 index) {
+            const PAddr start = texture.range.start + static_cast<u32>(index) * texture.row;
+            return Range{start, start + texture.row};
+        };
+        if (AnyMissing(range_of(row))) {
+            continue;
+        }
+        for (const Place& place : places) {
+            const Range part = Both(place.range, range_of(to));
+            if (!Overlap(place.content->missing, part) ||
+                Contains(place.content->stretched, part) ||
+                plan.stretches.size() == plan.stretches.capacity()) {
+                continue;
+            }
+            Changed(); // Anything drawn to it from here on makes it old.
+            place.content->stretched = Joined(place.content->stretched, part);
+            plan.stretches.push_back(
+                {texture.unit, static_cast<u32>(row), static_cast<u32>(to)});
+            break;
+        }
+    }
 }
 
 bool RightEyeFlow::OnCopy(Range source, Range dest, bool gaps) {

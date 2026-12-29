@@ -63,6 +63,9 @@ public:
     void LimitRows(u32 first, u32 last) override {
         res_cache.LimitRows(first, last);
     }
+    void StretchTextureRow(u32 unit, u32 row, u32 to) override {
+        res_cache.StretchTextureRow(unit, row, to);
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
     bool AccelerateGeometryDraw(bool is_indexed) override;
 

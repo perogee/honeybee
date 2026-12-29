@@ -77,6 +77,11 @@ public:
     /// without it, counted as in the viewport. Drawing more is fine.
     virtual void LimitRows([[maybe_unused]] u32 first, [[maybe_unused]] u32 last) {}
 
+    /// Copies a row of a texture over another one next to it, only for how it looks: nothing has to
+    /// know. Rows are in memory order.
+    virtual void StretchTextureRow([[maybe_unused]] u32 unit, [[maybe_unused]] u32 row,
+                                   [[maybe_unused]] u32 to) {}
+
     /// Attempt to draw using hardware shaders
     virtual bool AccelerateDrawBatch([[maybe_unused]] bool is_indexed) {
         return false;

@@ -49,6 +49,10 @@ public:
             repeat.valid = false;
         }
     }
+    void StretchTextureRow(u32 unit, u32 row, u32 to) override {
+        repeat.valid = false;
+        res_cache.StretchTextureRow(unit, row, to);
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
     void FinishStartupWork(const std::atomic_bool& stop_loading) override;
     /// Sends Swarm's waiting copies (before the frame is shown).

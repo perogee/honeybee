@@ -11,6 +11,7 @@
 #include <span>
 #include <unordered_map>
 #include <vector>
+#include <boost/container/static_vector.hpp>
 #include "common/common_types.h"
 
 namespace VideoCore {
@@ -59,7 +60,16 @@ public:
         /// If not 0, a row of the targets reads the one at row * scale + offset.
         double scale = 0;
         double offset = 0;
+        bool smooth = false; ///< Pixels are mixed with the ones next to them.
+        u32 unit = 0;
         bool operator==(const Texture&) const = default;
+    };
+    /// Smooth textures also read a bit of the next row. If that was left out, the last one before
+    /// it stands in for it.
+    struct Stretch {
+        u32 unit = 0;
+        u32 row = 0;
+        u32 to = 0;
     };
 
     /// Turned off, nothing is followed or left out.
@@ -82,6 +92,8 @@ public:
         /// The rows to draw if it's narrowed, in memory order
         u32 first_row = 0;
         u32 last_row = 0;
+        /// To do before it
+        boost::container::static_vector<Stretch, 4> stretches;
     };
     /// A draw to these targets that reads these textures
     Plan OnDraw(const Targets& targets, std::span<const Texture> textures);
@@ -107,11 +119,10 @@ private:
         ContentPtr content;
         Range dest; ///< The part made from it
         Range read; ///< The part of the source that's read
-        /// If not 0, what is at an address was read from address * scale + offset, or up to
-        /// `margin` bytes next to it. Otherwise from anywhere.
+        /// If not 0, what is at an address was read from address * scale + offset. Otherwise from
+        /// anywhere.
         double scale = 0;
         double offset = 0;
-        u32 margin = 0;
     };
     /// Its parts are ranges of whole rows. Where it takes several, one that has them all is used.
     struct Content {
@@ -124,7 +135,8 @@ private:
         Range needed;
         Range right;   ///< Something the right eye gets is made from it.
         Range skip;    ///< Expected to be for the right eye only
-        Range missing; ///< Left out, or made from something that was
+        Range missing;   ///< Left out, or made from something that was
+        Range stretched; ///< The rows of it that others stand in for
         std::vector<Source> sources;
 
         u32 Row() const {
@@ -182,6 +194,7 @@ private:
     void Remove(Range range);
     void AddSource(const ContentPtr& content, Source source);
     void AddMissing(const ContentPtr& content, Range part);
+    void AddStretches(Plan& plan, const Texture& texture, u32 first_row, u32 last_row);
     void Need(const ContentPtr& content, Range part);
     void ForRight(const ContentPtr& content, Range part);
     /// Whether something there was left out by a wrong guess. All of it is needed.

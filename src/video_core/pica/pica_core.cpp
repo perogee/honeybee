@@ -1237,11 +1237,11 @@ std::array<TextureRows, 3> PicaCore::GetTextureRows(bool is_indexed) {
                          .last = row(*last)};
         constexpr double Rounding = 0.01;
         using TextureConfig = TexturingRegs::TextureConfig;
-        const bool joins_edges = config.wrap_t != TextureConfig::ClampToEdge &&
+        unit.smooth = config.mag_filter == TextureConfig::Linear ||
+                      config.min_filter == TextureConfig::Linear;
+        const bool joins_edges = unit.smooth && config.wrap_t != TextureConfig::ClampToEdge &&
                                  config.wrap_t != TextureConfig::ClampToBorder &&
                                  config.wrap_t != TextureConfig::MirroredRepeat &&
-                                 (config.mag_filter == TextureConfig::Linear ||
-                                  config.min_filter == TextureConfig::Linear) &&
                                  (unit.first < 1.0 || unit.last > height - 1.0);
         if (!(unit.first >= -Rounding) || !(unit.last <= height + Rounding) || joins_edges) {
             continue; // It repeats, or is smoothed with the row at the other end.
@@ -1609,7 +1609,7 @@ void PicaCore::DrawArrays(bool is_indexed) {
         Memory::MemorySystem::SetGpuReadOverlay(&(*draw_copies_in)[draw_copy_next++]);
     }
     SCOPE_EXIT({ Memory::MemorySystem::SetGpuReadOverlay(nullptr); });
-    const auto [fate, first_row, last_row] = NextPlan();
+    const auto [fate, first_row, last_row, stretches] = NextPlan();
     if (fate == DrawFate::LeaveOut) {
         VideoCore::Bump(VideoCore::g_perf_counters.eye_draws);
         delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
@@ -1625,6 +1625,9 @@ void PicaCore::DrawArrays(bool is_indexed) {
         VideoCore::Bump(VideoCore::g_perf_counters.eye_narrowed);
     }
     rasterizer->LimitRows(first_row, last_row);
+    for (const auto& stretch : stretches) {
+        rasterizer->StretchTextureRow(stretch.unit, stretch.row, stretch.to);
+    }
     ReportTextures();
 
     std::optional<VideoCore::ScopedPerfTimer> gs_timer;

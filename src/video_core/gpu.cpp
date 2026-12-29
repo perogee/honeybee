@@ -636,6 +636,8 @@ void FindTextureRows(std::vector<RightEyeFlow::Texture>& textures,
                 texture.last_row = unit.last;
                 texture.scale = unit.scale;
                 texture.offset = unit.offset;
+                texture.smooth = unit.smooth;
+                texture.unit = static_cast<u32>(&unit - units.data());
                 break;
             }
         }
@@ -718,22 +720,21 @@ void GPU::SubmitCmdList(u32 index) {
                 }
                 using Fate = RightEyeFlow::Fate;
                 const auto plan = flow.OnDraw(DrawTargets(regs, cover), textures);
-                switch (plan.fate) {
-                case Fate::LeaveOut:
-                    return Pica::DrawPlan{Pica::DrawFate::LeaveOut};
-                case Fate::FillEdges:
-                    return Pica::DrawPlan{Pica::DrawFate::FillEdges};
-                case Fate::Narrow: {
+                Pica::DrawPlan draw;
+                if (plan.fate == Fate::LeaveOut) {
+                    draw.fate = Pica::DrawFate::LeaveOut;
+                } else if (plan.fate == Fate::FillEdges) {
+                    draw.fate = Pica::DrawFate::FillEdges;
+                } else if (plan.fate == Fate::Narrow) {
                     const auto& fb = regs.framebuffer.framebuffer;
                     const u32 height = fb.GetHeight();
-                    return fb.IsFlipped()
-                               ? Pica::DrawPlan{Pica::DrawFate::Draw, plan.first_row, plan.last_row}
-                               : Pica::DrawPlan{Pica::DrawFate::Draw, height - plan.last_row,
-                                                height - plan.first_row};
+                    draw.first_row = fb.IsFlipped() ? plan.first_row : height - plan.last_row;
+                    draw.last_row = fb.IsFlipped() ? plan.last_row : height - plan.first_row;
                 }
-                default:
-                    return Pica::DrawPlan{};
+                for (const auto& stretch : plan.stretches) {
+                    draw.stretches.push_back({stretch.unit, stretch.row, stretch.to});
                 }
+                return draw;
             };
         }
         front.draw_copies = &work->draws;

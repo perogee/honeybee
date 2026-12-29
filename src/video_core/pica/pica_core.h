@@ -152,6 +152,13 @@ struct DrawPlan {
     /// The rows of the framebuffer (as in the viewport) to draw, others aren't used.
     u32 first_row = 0;
     u32 last_row = ~0u;
+    /// Rows of its textures (in memory order) to copy over another one before it
+    struct Stretch {
+        u32 unit;
+        u32 row;
+        u32 to;
+    };
+    boost::container::static_vector<Stretch, 4> stretches;
 };
 
 /// The rows of a texture that a draw reads, in the order they have in memory
@@ -163,6 +170,7 @@ struct TextureRows {
     /// If not 0, a row of the framebuffer (in that order too) reads row * scale + offset.
     double scale = 0;
     double offset = 0;
+    bool smooth = false; ///< Pixels are mixed with the ones next to them.
 };
 
 class PicaCore {

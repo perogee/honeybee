@@ -130,6 +130,9 @@ public:
         return std::exchange(row_limit, limit) != limit;
     }
 
+    /// Copies a row of a texture over another one next to it, see RasterizerInterface.
+    void StretchTextureRow(u32 unit, u32 row, u32 to);
+
     /// Get a surface that matches a "texture copy" display transfer config
     SurfaceRect_Tuple GetTexCopySurface(const SurfaceParams& params);
 

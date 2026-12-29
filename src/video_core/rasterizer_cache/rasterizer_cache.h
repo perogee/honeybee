@@ -710,6 +710,33 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
 }
 
 template <class T>
+void RasterizerCache<T>::StretchTextureRow(u32 unit, u32 row, u32 to) {
+    const auto texture = regs.texturing.GetTextures()[unit];
+    const u32 height = texture.config.height;
+    Surface& surface = GetTextureSurface(texture);
+    if (surface.type != SurfaceType::Color || surface.width != texture.config.width ||
+        surface.height != height || row >= height || to >= height) {
+        return;
+    }
+    // Surfaces start with the lowest row, the last one in memory. At higher resolutions a row is
+    // several lines, and the one next to the other row is copied.
+    const u32 scale = surface.res_scale;
+    const u32 from_line = (height - 1 - row) * scale + (to < row ? scale - 1 : 0);
+    const u32 to_line = (height - 1 - to) * scale;
+    boost::container::small_vector<TextureCopy, 8> copies;
+    for (u32 line = 0; line < scale; ++line) {
+        copies.push_back({
+            .src_level = 0,
+            .dst_level = 0,
+            .src_offset = {0, from_line},
+            .dst_offset = {0, to_line + line},
+            .extent = {surface.GetScaledWidth(), 1},
+        });
+    }
+    runtime.CopyTextures(surface, surface, copies);
+}
+
+template <class T>
 FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color_fb,
                                                                 bool using_depth_fb) {
     const auto& config = regs.framebuffer.framebuffer;
