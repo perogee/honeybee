@@ -7,8 +7,27 @@
 
 #include <cstdlib>
 #import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "honeybee/ios/main_screen.h"
 #import "honeybee/ios/menu_pad.h"
+
+// A finger where the view asks for it
+@interface LookTouch : UITouch
+@property(nonatomic) CGPoint point; ///< In the window
+@property(nonatomic) NSTimeInterval time;
+@end
+
+@implementation LookTouch
+
+- (CGPoint)locationInView:(UIView*)view {
+    return view ? [view convertPoint:self.point fromView:nil] : self.point;
+}
+
+- (NSTimeInterval)timestamp {
+    return self.time;
+}
+
+@end
 
 namespace {
 
@@ -139,6 +158,63 @@ void Do(NSString* what, NSString* with) {
     } else if ([what isEqualToString:@"forget"]) {
         // A setting, so it's as if it was never made
         [NSUserDefaults.standardUserDefaults removeObjectForKey:with];
+    } else if ([what isEqualToString:@"finger"]) {
+        // On a cell, at a place in the window from 0 to 1
+        NSArray<NSString*>* const parts = [with componentsSeparatedByString:@" "];
+        UIView* const cells = Find(window, ^bool(UIView* view) {
+          return [view isKindOfClass:NSClassFromString(@"ControlsView")];
+        });
+        LookTouch* const touch = [[LookTouch alloc] init];
+        touch.point = CGPointMake(parts.firstObject.doubleValue * window.bounds.size.width,
+                                  parts.lastObject.doubleValue * window.bounds.size.height);
+        touch.time = NSProcessInfo.processInfo.systemUptime;
+        NSSet<UITouch*>* const touches = [NSSet setWithObject:touch];
+        NSLog(@"LOOK finger %@: %@", with, cells);
+        [cells touchesBegan:touches withEvent:nil];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10),
+                       dispatch_get_main_queue(), ^{
+                         touch.time = NSProcessInfo.processInfo.systemUptime;
+                         [cells touchesEnded:touches withEvent:nil];
+                       });
+    } else if ([what isEqualToString:@"swipe"]) {
+        // What a row's button does that a swipe shows: "<row> <text of the button>"
+        NSArray<NSString*>* const parts = [with componentsSeparatedByString:@" "];
+        UITableView* const table = static_cast<UITableView*>(Find(window, ^bool(UIView* view) {
+          return [view isKindOfClass:UITableView.class];
+        }));
+        UISwipeActionsConfiguration* const swipe =
+            [table.delegate tableView:table
+                trailingSwipeActionsConfigurationForRowAtIndexPath:
+                    [NSIndexPath indexPathForRow:parts.firstObject.integerValue inSection:0]];
+        for (UIContextualAction* action in swipe.actions) {
+            if ([action.title isEqualToString:parts.lastObject]) {
+                action.handler(action, table,
+                               ^(BOOL done) {
+                                 NSLog(@"LOOK swipe %@: %d", with, done);
+                               });
+            }
+        }
+    } else if ([what isEqualToString:@"pick"]) {
+        // A file of the documents, as if it was picked for this page
+        UIViewController<UIDocumentPickerDelegate>* const page =
+            static_cast<UIViewController<UIDocumentPickerDelegate>*>(root.topViewController);
+        if ([page respondsToSelector:@selector(documentPicker:didPickDocumentsAtURLs:)]) {
+            NSString* const documents =
+                NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)
+                    .firstObject;
+            UIDocumentPickerViewController* const picker = [[UIDocumentPickerViewController alloc]
+                initForOpeningContentTypes:@[ UTTypeData ]];
+            NSURL* const file =
+                [NSURL fileURLWithPath:[documents stringByAppendingPathComponent:with]];
+            [page documentPicker:picker didPickDocumentsAtURLs:@[ file ]];
+        }
+    } else if ([what isEqualToString:@"turn"]) {
+        // The right stick for half a second
+        UIViewController<PadPage>* const page =
+            static_cast<UIViewController<PadPage>*>(root.topViewController);
+        if ([page respondsToSelector:@selector(padTurned:seconds:)]) {
+            [page padTurned:CGPointMake(with.doubleValue, 0) seconds:0.5];
+        }
     } else if ([what isEqualToString:@"back"]) {
         [root popViewControllerAnimated:YES];
     } else if ([what isEqualToString:@"import"]) {

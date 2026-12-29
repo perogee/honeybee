@@ -210,6 +210,9 @@ void TeachSquare(Honeybee::Honeycomb& honeycomb, int column, int row, bool top, 
     if (square < cell.squares.size()) {
         cell.squares[square].checks = {{name, Honeybee::CheckKind::IsThere}};
     }
+    if (const char* file = std::getenv("HONEYBEE_ASSET_SAVE")) {
+        std::ofstream{file, std::ios::binary} << Honeybee::WriteHoneycomb(honeycomb);
+    }
     std::printf("menu: square %d,%d is %zu parts\n", column, row, choice->elements.size());
 }
 
