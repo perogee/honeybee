@@ -1,4 +1,4 @@
-# Times how long Metal needs to compile Honeybee's shaders.
+# Times ways to work out the 3DS's color stages on a GPU.
 name: Shader timing
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
 jobs:
   timing:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -16,14 +16,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Compile in the app's way
+      - name: Time them
         run: |
-          { clang++ -std=c++20 -O2 -fobjc-arc -w timing.mm -framework Foundation -framework Metal -o timing &&
-            ./timing shaders; } 2>&1 | tee results.txt || true
-      # Shown on the run's page, which anyone can read. The whole log needs an account.
-      - name: Show the results
-        if: always()
-        run: |
-          show() { awk -v t="$1" '{gsub(/%/,"%25"); printf "%s%%0A", $0} END {print ""}' "$2" | sed "s/^/::notice title=$1::/"; }
-          split -b 3700 results.txt part.
-          for p in part.*; do show "Offline $p" "$p"; done
+          clang++ -std=c++20 -O2 -fobjc-arc -w hive.mm -framework Foundation -framework Metal -o hive
+          ./hive | tee results.txt
