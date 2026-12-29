@@ -2,9 +2,14 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <thread>
+#include <boost/container/static_vector.hpp>
 #include "common/arch.h"
 #include "common/archives.h"
 #include "common/hash.h"
@@ -1068,6 +1073,228 @@ void PicaCore::SubmitImmediate(u32 value) {
     DrawImmediate();
 }
 
+namespace {
+/// Whether every pixel of a draw surely has an alpha of 1
+bool HasFullAlpha(const TexturingRegs& regs, bool vertices_have) {
+    using Stage = TexturingRegs::TevStageConfig;
+    bool previous = false;
+    for (const Stage& stage : regs.GetTevStages()) {
+        const auto is_full = [&](Stage::Source source, Stage::AlphaModifier modifier) {
+            return modifier == Stage::AlphaModifier::SourceAlpha &&
+                   ((source == Stage::Source::PrimaryColor && vertices_have) ||
+                    (source == Stage::Source::Constant && stage.const_a == 255) ||
+                    (source == Stage::Source::Previous && previous));
+        };
+        const bool first = is_full(stage.alpha_source1, stage.alpha_modifier1);
+        const bool second = is_full(stage.alpha_source2, stage.alpha_modifier2);
+        const auto operation = stage.alpha_op.Value();
+        previous = operation == Stage::Operation::Replace    ? first
+                   : operation == Stage::Operation::Modulate ? first && second
+                                                             : false;
+    }
+    return previous;
+}
+
+/// Whether rectangles cover everything from -x to x and from -y to y, without a gap
+bool CoverAll(std::span<const Common::Rectangle<float>> boxes, float x, float y) {
+    boost::container::static_vector<float, 16> rows{-y, y};
+    for (const auto& box : boxes) {
+        for (const float edge : {box.bottom, box.top}) {
+            if (edge > -y && edge < y) {
+                rows.push_back(edge);
+            }
+        }
+    }
+    std::sort(rows.begin(), rows.end());
+    for (std::size_t row = 0; row + 1 < rows.size(); ++row) {
+        if (rows[row] == rows[row + 1]) {
+            continue;
+        }
+        // As far as they reach without a gap, in this row
+        float reached = -x;
+        for (bool further = true; further && reached < x;) {
+            further = false;
+            for (const auto& box : boxes) {
+                if (box.bottom <= rows[row] && box.top >= rows[row + 1] && box.left <= reached &&
+                    box.right > reached) {
+                    reached = box.right;
+                    further = true;
+                }
+            }
+        }
+        if (reached < x) {
+            return false;
+        }
+    }
+    return true;
+}
+} // Anonymous namespace
+
+ColorCover PicaCore::GetColorCover(bool is_indexed) {
+    constexpr u32 MaxVertices = 24;
+    const auto& pipeline = regs.internal.pipeline;
+    const auto topology = pipeline.triangle_topology.Value();
+    const bool is_list = topology == PipelineRegs::TriangleTopology::List ||
+                         topology == PipelineRegs::TriangleTopology::Shader;
+    const u32 count = pipeline.num_vertices;
+    if (count == 0 || count > MaxVertices || (is_list ? count % 6 != 0 : count != 4) ||
+        pipeline.use_gs != PipelineRegs::UseGS::No) {
+        return ColorCover::None;
+    }
+
+    // Every pixel it reaches has to be replaced, whatever its color is.
+    using Factor = FramebufferRegs::BlendFactor;
+    using Equation = FramebufferRegs::BlendEquation;
+    const auto& merger = regs.internal.framebuffer.output_merger;
+    const auto& blending = merger.alpha_blending;
+    const auto always = FramebufferRegs::CompareFunc::Always;
+    if (merger.fragment_operation_mode != FramebufferRegs::FragmentOperationMode::Default ||
+        (merger.alpha_test.enable != 0 && merger.alpha_test.func != always) ||
+        merger.stencil_test.enable != 0 ||
+        (merger.depth_test_enable != 0 && merger.depth_test_func != always) ||
+        merger.red_enable == 0 || merger.green_enable == 0 || merger.blue_enable == 0 ||
+        merger.alpha_enable == 0) {
+        return ColorCover::None;
+    }
+    bool needs_alpha = false;
+    if (merger.alphablend_enable == 0) {
+        if (merger.logic_op != FramebufferRegs::LogicOp::Copy) {
+            return ColorCover::None;
+        }
+    } else {
+        const auto copies = [&needs_alpha](Equation equation, Factor source, Factor dest) {
+            needs_alpha |= source != Factor::One || dest != Factor::Zero;
+            return equation == Equation::Add &&
+                   (source == Factor::One || source == Factor::SourceAlpha) &&
+                   (dest == Factor::Zero || dest == Factor::OneMinusSourceAlpha);
+        };
+        if (!copies(blending.blend_equation_rgb, blending.factor_source_rgb,
+                    blending.factor_dest_rgb) ||
+            !copies(blending.blend_equation_a, blending.factor_source_a,
+                    blending.factor_dest_a) ||
+            (needs_alpha && !HasFullAlpha(regs.internal.texturing, true))) {
+            return ColorCover::None;
+        }
+    }
+
+    // And it has to reach them all.
+    const auto& rasterizer_regs = regs.internal.rasterizer;
+    const auto& fb = regs.internal.framebuffer.framebuffer;
+    const auto width = static_cast<s32>(fb.GetWidth());
+    const auto height = static_cast<s32>(fb.GetHeight());
+    const auto viewport = rasterizer_regs.GetViewportRect();
+    const auto& scissor = rasterizer_regs.scissor_test;
+    if (viewport.left != 0 || viewport.bottom != 0 || viewport.right != width ||
+        viewport.top != height || rasterizer_regs.clip_enable != 0 ||
+        scissor.mode == RasterizerRegs::ScissorMode::Exclude ||
+        (scissor.mode == RasterizerRegs::ScissorMode::Include &&
+         (scissor.x1 != 0 || scissor.y1 != 0 || static_cast<s32>(scissor.x2) < width - 1 ||
+          static_cast<s32>(scissor.y2) < height - 1))) {
+        return ColorCover::None;
+    }
+
+    const auto& attributes = pipeline.vertex_attributes;
+    const PAddr base = attributes.GetPhysicalBaseAddress();
+    const auto is_there = [this](PAddr start, u32 size) {
+        if (before_copy) {
+            before_copy(start, size);
+        }
+        return memory.GetPhysicalPointer(start) && memory.GetPhysicalPointer(start + size - 1);
+    };
+    std::array<u32, MaxVertices> ids{};
+    if (is_indexed) {
+        const bool u16_indices = pipeline.index_array.format != 0;
+        const PAddr address = base + pipeline.index_array.offset;
+        if (!is_there(address, count * (u16_indices ? 2 : 1))) {
+            return ColorCover::None;
+        }
+        const u8* const indices = memory.GetPhysicalPointer(address);
+        for (u32 i = 0; i < count; ++i) {
+            ids[i] = u16_indices ? reinterpret_cast<const u16*>(indices)[i] : indices[i];
+        }
+    } else {
+        std::iota(ids.begin(), ids.begin() + count, pipeline.vertex_offset);
+    }
+    const auto [first, last] = std::minmax_element(ids.begin(), ids.begin() + count);
+    for (const auto& loader : attributes.attribute_loaders) {
+        if (loader.component_count != 0 && loader.byte_count != 0 &&
+            !is_there(base + loader.data_offset + *first * loader.byte_count,
+                      (*last - *first + 1) * loader.byte_count)) {
+            return ColorCover::None;
+        }
+    }
+
+    std::array<Common::Vec2<float>, MaxVertices> positions;
+    const VertexLoader loader{memory, pipeline};
+    shader_engine->SetupBatch(vs_setup, regs.internal.vs.main_offset);
+    ShaderUnit unit;
+    for (u32 i = 0; i < count; ++i) {
+        AttributeBuffer input{};
+        AttributeBuffer output{};
+        loader.LoadVertex(base, i, ids[i], input, input_default_attributes);
+        unit.LoadInput(regs.internal.vs, input);
+        shader_engine->Run(vs_setup, unit);
+        unit.WriteOutput(regs.internal.vs, output);
+        const OutputVertex vertex{rasterizer_regs, output};
+        const float z = vertex.pos.z.ToFloat32();
+        const float w = vertex.pos.w.ToFloat32();
+        if (!(w > 0.0f) || !(z <= 0.0f) || !(z >= -w) ||
+            (needs_alpha && vertex.color.w.ToFloat32() < 0.9999f &&
+             !HasFullAlpha(regs.internal.texturing, false))) {
+            return ColorCover::None;
+        }
+        positions[i] = {vertex.pos.x.ToFloat32() / w, vertex.pos.y.ToFloat32() / w};
+    }
+
+    // Two triangles, each with three corners of a rectangle, that leave out opposite ones
+    using CullMode = RasterizerRegs::CullMode;
+    boost::container::static_vector<Common::Rectangle<float>, MaxVertices / 6> boxes;
+    const std::array<u32, 6> order =
+        is_list                                               ? std::array<u32, 6>{0, 1, 2, 3, 4, 5}
+        : topology == PipelineRegs::TriangleTopology::Strip ? std::array<u32, 6>{0, 1, 2, 2, 1, 3}
+                                                            : std::array<u32, 6>{0, 1, 2, 0, 2, 3};
+    for (u32 quad = 0; quad < count; quad += 6) {
+        std::array<Common::Vec2<float>, 6> corners;
+        Common::Rectangle<float> box{1e9f, -1e9f, -1e9f, 1e9f};
+        for (u32 i = 0; i < corners.size(); ++i) {
+            corners[i] = positions[quad + order[i]];
+            box = {std::min(box.left, corners[i].x), std::max(box.top, corners[i].y),
+                   std::max(box.right, corners[i].x), std::min(box.bottom, corners[i].y)};
+        }
+        std::array<u32, 2> left_out{};
+        for (u32 triangle = 0; triangle < 2; ++triangle) {
+            u32 have = 0;
+            for (u32 i = 0; i < 3; ++i) {
+                const auto [x, y] = corners[triangle * 3 + i];
+                if ((x != box.left && x != box.right) || (y != box.bottom && y != box.top)) {
+                    return ColorCover::None;
+                }
+                have |= 1u << ((x == box.right ? 1 : 0) | (y == box.top ? 2 : 0));
+            }
+            const auto side = corners[triangle * 3 + 1] - corners[triangle * 3];
+            const auto other = corners[triangle * 3 + 2] - corners[triangle * 3];
+            const float area = side.x * other.y - side.y * other.x;
+            const auto cull = rasterizer_regs.cull_mode.Value();
+            if (std::popcount(have) != 3 || (cull == CullMode::KeepClockWise && area >= 0.0f) ||
+                (cull == CullMode::KeepCounterClockWise && area <= 0.0f)) {
+                return ColorCover::None;
+            }
+            left_out[triangle] = static_cast<u32>(std::countr_zero(~have));
+        }
+        if ((left_out[0] ^ left_out[1]) != 3) {
+            return ColorCover::None;
+        }
+        boxes.push_back(box);
+    }
+    constexpr float Rounding = 0.9999f; // Far less than a pixel at any scale
+    if (CoverAll(boxes, Rounding, Rounding)) {
+        return ColorCover::Whole;
+    }
+    // Up to the middle of the outermost pixels
+    const auto middle = [](s32 size) { return 1.0f - 0.98f / static_cast<float>(size); };
+    return CoverAll(boxes, middle(width), middle(height)) ? ColorCover::Pixels : ColorCover::None;
+}
+
 void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
     const auto& fb = regs.internal.framebuffer.framebuffer;
     const u32 pixels = fb.GetWidth() * fb.GetHeight();
@@ -1117,6 +1344,11 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
         }
     }
 
+    auto fate = DrawFate::Draw;
+    if (choose_draw_fate) {
+        fate = choose_draw_fate(arrays ? GetColorCover(is_indexed) : ColorCover::None);
+        draw_fates->push_back(fate);
+    }
     if (!arrays) {
         return;
     }
@@ -1157,7 +1389,7 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
     const auto& attributes = pipeline.vertex_attributes;
     const PAddr base = attributes.GetPhysicalBaseAddress();
     const u32 count = pipeline.num_vertices;
-    if (count == 0) {
+    if (count == 0 || fate == DrawFate::LeaveOut) {
         return;
     }
     u32 vertex_min = pipeline.vertex_offset;
@@ -1212,6 +1444,10 @@ void PicaCore::DrawImmediate() {
         if (reports_textures) {
             ReportTextures();
         }
+        immediate.current_attribute = 0;
+        return;
+    }
+    if (NextFate() == DrawFate::LeaveOut) {
         immediate.current_attribute = 0;
         return;
     }
@@ -1277,6 +1513,16 @@ void PicaCore::DrawArrays(bool is_indexed) {
         Memory::MemorySystem::SetGpuReadOverlay(&(*draw_copies_in)[draw_copy_next++]);
     }
     SCOPE_EXIT({ Memory::MemorySystem::SetGpuReadOverlay(nullptr); });
+    const DrawFate fate = NextFate();
+    if (fate == DrawFate::LeaveOut) {
+        VideoCore::Bump(VideoCore::g_perf_counters.eye_draws);
+        delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
+                                    regs.internal.pipeline.triangle_topology);
+        if (regs.internal.pipeline.use_gs == PipelineRegs::UseGS::Yes) {
+            gs_setup.uniforms.b[15] = true; // Like after every run, see below.
+        }
+        return;
+    }
     MICROPROFILE_SCOPE(GPU_Drawing);
     VideoCore::Bump(VideoCore::g_perf_counters.pica_draws);
     ReportTextures();
@@ -1331,6 +1577,35 @@ void PicaCore::DrawArrays(bool is_indexed) {
         VideoCore::Bump(VideoCore::g_perf_counters.gs_gpu_draws);
         gs_setup.uniforms.b[15] = true; // Like after every run, see GeometryPipeline::SubmitVertex.
         return;
+    }
+
+    if (fate == DrawFate::FillEdges && accelerate_draw) {
+        // At higher resolutions it ends a bit before the edge, where what was left out would show.
+        // A slightly bigger one below it fills that.
+        auto& viewport = regs.internal.rasterizer;
+        const auto size_x = viewport.viewport_size_x.Value();
+        const auto size_y = viewport.viewport_size_y.Value();
+        const auto corner = viewport.viewport_corner;
+        const auto bigger = [](u32 size) {
+            // Back to a float24, with a shorter exponent and mantissa
+            const auto bits = std::bit_cast<u32>(f24::FromRaw(size).ToFloat32() + 1.0f);
+            return ((bits >> 23) - 64) << 16 | (bits >> 7 & 0xFFFF);
+        };
+        const auto changed = [this] {
+            dirty_regs.Set(PICA_REG_INDEX(rasterizer.viewport_size_x));
+            dirty_regs.Set(PICA_REG_INDEX(rasterizer.viewport_size_y));
+            dirty_regs.Set(PICA_REG_INDEX(rasterizer.viewport_corner));
+        };
+        viewport.viewport_size_x.Assign(bigger(size_x));
+        viewport.viewport_size_y.Assign(bigger(size_y));
+        viewport.viewport_corner.x.Assign(corner.x - 1);
+        viewport.viewport_corner.y.Assign(corner.y - 1);
+        changed();
+        rasterizer->AccelerateDrawBatch(is_indexed);
+        viewport.viewport_size_x.Assign(size_x);
+        viewport.viewport_size_y.Assign(size_y);
+        viewport.viewport_corner = corner;
+        changed();
     }
 
     // Attempt to use hardware vertex shaders if possible.

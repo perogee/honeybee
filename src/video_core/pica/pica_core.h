@@ -130,6 +130,20 @@ enum class RegionUse : u32 {
     Output,       ///< Written by a fill or a copy
 };
 
+/// How much of the color buffer a draw surely replaces, whatever was there
+enum class ColorCover : u8 {
+    None,
+    Pixels, ///< Every pixel of the console's, but not quite up to the edge
+    Whole,
+};
+
+/// What becomes of a draw
+enum class DrawFate : u8 {
+    Draw,
+    LeaveOut,
+    FillEdges, ///< It's drawn over something that was left out, and doesn't quite reach the edge.
+};
+
 class PicaCore {
 public:
     /// parse_only: a copy that only follows the registers and never draws.
@@ -418,6 +432,19 @@ public:
     /// Tells the right-eye skip which textures the draws read (on the copy that sends them).
     bool reports_textures{};
     void PredictDrawRegions(bool arrays, bool is_indexed);
+    /// When set, decides about every draw once its regions are known.
+    std::function<DrawFate(ColorCover)> choose_draw_fate;
+    /// What was decided for each draw of the list, for the PICA copy
+    std::vector<DrawFate>* draw_fates{};
+    const std::vector<DrawFate>* draw_fates_in{};
+    std::size_t draw_fate_next{};
+    DrawFate NextFate() {
+        return draw_fates_in && draw_fate_next < draw_fates_in->size()
+                   ? (*draw_fates_in)[draw_fate_next++]
+                   : DrawFate::Draw;
+    }
+    /// How much of the color buffer a draw surely replaces
+    ColorCover GetColorCover(bool is_indexed);
     /// Told which textures draws read, to know which pictures are used
     VideoCore::RightEyeDisabler* eye_watch{};
     /// Lists as they were when they ran, to run them again later (the game rewrites them)

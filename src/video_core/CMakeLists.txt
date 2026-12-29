@@ -82,6 +82,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     swarm_hold.cpp
     swarm_hold.h
     right_eye_disabler.h
+    right_eye_flow.cpp
+    right_eye_flow.h
     shader/debug_data.h
     shader/generator/glsl_fs_shader_gen.cpp
     shader/generator/glsl_fs_shader_gen.h

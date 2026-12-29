@@ -167,6 +167,14 @@ void GPU::WaitForPicaThread() {
 }
 
 void GPU::CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only) {
+    if (auto& flow = right_eye_disabler->Flow(); flow.Following()) {
+        if (mode != Memory::FlushMode::Invalidate) {
+            flow.OnRead({addr, addr + size});
+        }
+        if (mode != Memory::FlushMode::Flush) {
+            flow.OnWrite({addr, addr + size});
+        }
+    }
     if (impl->swarm_hold) {
         if (mode != Memory::FlushMode::Invalidate) {
             impl->swarm_hold->OnCpuRead(addr, size);
@@ -576,6 +584,43 @@ void GPU::ApplyPerProgramSettings(u64 program_ID) {
     impl->rasterizer->SetAccurateMul(use_accurate_mul);
 }
 
+namespace {
+/// Where a draw goes, for following what the pictures are made from
+RightEyeFlow::Targets DrawTargets(const Pica::RegsInternal& regs, Pica::ColorCover cover) {
+    using Pica::FramebufferRegs;
+    const auto& framebuffer = regs.framebuffer;
+    const auto& fb = framebuffer.framebuffer;
+    const auto& merger = framebuffer.output_merger;
+    const auto viewport = regs.rasterizer.GetViewportRect();
+    const auto row = [](s32 y) { return static_cast<u32>(std::max(y, 0)); };
+    const RightEyeFlow::Target base{.width = fb.GetWidth(),
+                                    .height = fb.GetHeight(),
+                                    .first_row = row(viewport.bottom),
+                                    .last_row = row(viewport.top)};
+    RightEyeFlow::Targets targets;
+    if (framebuffer.IsShadowRendering() ||
+        (fb.allow_color_write != 0 && (merger.depth_color_mask & 0xF00) != 0)) {
+        auto& color = targets[0].emplace(base);
+        color.start = fb.GetColorBufferPhysicalAddress();
+        color.bytes = static_cast<u32>(fb.color_format.Value()) <= 4
+                          ? FramebufferRegs::BytesPerColorPixel(fb.color_format)
+                          : 4;
+        color.replaces = cover != Pica::ColorCover::None;
+        color.to_edge = cover == Pica::ColorCover::Whole;
+    }
+    if (framebuffer.UsesDepthStencil()) {
+        auto& depth = targets[1].emplace(base);
+        depth.start = fb.GetDepthBufferPhysicalAddress();
+        depth.bytes = static_cast<u32>(fb.depth_format.Value()) == 1
+                          ? 4
+                          : FramebufferRegs::BytesPerDepthPixel(fb.depth_format);
+        depth.writes = fb.allow_depth_stencil_write != 0 &&
+                       (merger.depth_write_enable != 0 || merger.stencil_test.enable != 0);
+    }
+    return targets;
+}
+} // Anonymous namespace
+
 void GPU::SubmitCmdList(u32 index) {
     // Check if a command list was triggered.
     auto& config = impl->front.regs.internal.pipeline.command_buffer;
@@ -605,6 +650,7 @@ void GPU::SubmitCmdList(u32 index) {
     struct ListWork {
         Pica::PicaCore::ListCopies lists;
         std::vector<Pica::PicaCore::DrawCopies> draws;
+        std::vector<Pica::DrawFate> draw_fates;
         std::deque<std::vector<u8>> copy_storage;
         std::vector<Pica::DrawDataKeeper::Bytes> kept_storage;
     };
@@ -612,8 +658,17 @@ void GPU::SubmitCmdList(u32 index) {
     auto& front = impl->front;
     front.list_capture = &work->lists;
     if (allowed) {
-        front.region_sink = [this](PAddr region, u32 region_size, Pica::RegionUse use) {
+        auto& flow = right_eye_disabler->Flow();
+        const bool follow = flow.Following();
+        front.region_sink = [this, follow](PAddr region, u32 region_size, Pica::RegionUse use) {
             Hold(region, region_size, use);
+            if (follow) {
+                if (use == Pica::RegionUse::RenderTarget) {
+                    impl->draw_textures.clear(); // The targets come first.
+                } else if (use == Pica::RegionUse::Texture) {
+                    impl->draw_textures.push_back({region, region + region_size});
+                }
+            }
             if (auto* const hold = impl->swarm_hold.get()) {
                 const auto& framebuffer = impl->front.regs.internal.framebuffer;
                 if (use == Pica::RegionUse::RenderTarget &&
@@ -628,6 +683,17 @@ void GPU::SubmitCmdList(u32 index) {
                 }
             }
         };
+        if (follow) {
+            front.draw_fates = &work->draw_fates;
+            front.choose_draw_fate = [this, &flow](Pica::ColorCover cover) {
+                using Fate = RightEyeFlow::Fate;
+                const Fate fate = flow.OnDraw(DrawTargets(impl->front.regs.internal, cover),
+                                              impl->draw_textures);
+                return fate == Fate::LeaveOut    ? Pica::DrawFate::LeaveOut
+                       : fate == Fate::FillEdges ? Pica::DrawFate::FillEdges
+                                                 : Pica::DrawFate::Draw;
+            };
+        }
         front.draw_copies = &work->draws;
         front.copy_storage = &work->copy_storage;
         front.data_keeper = impl->data_keeper.get();
@@ -636,6 +702,7 @@ void GPU::SubmitCmdList(u32 index) {
             // Vertices the GPU drew earlier (render to vertex buffer): like the draw's own flush.
             if (boost::icl::intersects(impl->gpu_written,
                                        Impl::Interval{region, region + region_size})) {
+                right_eye_disabler->Flow().OnRead({region, region + region_size});
                 // Only the work already pushed has to finish. The holds stay: this list's own
                 // draws, predicted so far, haven't been pushed yet.
                 ReleaseHeldWork();
@@ -649,6 +716,8 @@ void GPU::SubmitCmdList(u32 index) {
     front.ProcessCmdList(addr, size, true);
     front.list_capture = nullptr;
     front.region_sink = nullptr;
+    front.choose_draw_fate = nullptr;
+    front.draw_fates = nullptr;
     front.draw_copies = nullptr;
     front.copy_storage = nullptr;
     front.data_keeper = nullptr;
@@ -680,9 +749,12 @@ void GPU::SubmitCmdList(u32 index) {
         pica.list_source = &work->lists;
         pica.draw_copies_in = &work->draws;
         pica.draw_copy_next = 0;
+        pica.draw_fates_in = &work->draw_fates;
+        pica.draw_fate_next = 0;
         pica.ProcessCmdList(addr, size, !draw);
         pica.list_source = nullptr;
         pica.draw_copies_in = nullptr;
+        pica.draw_fates_in = nullptr;
         pica.regs.internal.pipeline.command_buffer.trigger[index] = 0;
     });
     config.trigger[index] = 0;
@@ -696,6 +768,7 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
     }
 
     right_eye_disabler->OnFill(config.GetStartAddress(), config.GetEndAddress());
+    right_eye_disabler->Flow().OnFill({config.GetStartAddress(), config.GetEndAddress()});
     if (impl->swarm_hold) {
         impl->swarm_hold->OnFill({config.GetStartAddress(), config.GetEndAddress()});
     }
@@ -752,6 +825,7 @@ void GPU::MemoryTransfer() {
     u64 delay{};
     bool run = false;
     SwarmHold::Fates fates; // Of the pictures it copies
+    auto& flow = right_eye_disabler->Flow();
     // Perform memory transfer
     if (config.is_texture_copy) {
         // Rows of `width` bytes, `gap` bytes apart
@@ -768,14 +842,18 @@ void GPU::MemoryTransfer() {
                                      config.texture_copy.output_width,
                                      config.texture_copy.output_gap};
         if (!right_eye_disabler->SkipCopy(src, src + src_size, dst, dst + dst_size)) {
-            run = true;
+            const bool gaps = lines.width != 0 && lines.gap != 0;
+            run = !flow.OnCopy({src, src + src_size}, {dst, dst + dst_size}, gaps);
             Hold(src, src_size, Pica::RegionUse::CopySource);
             Hold(dst, dst_size, Pica::RegionUse::Output);
             if (impl->swarm_hold) {
                 fates = impl->swarm_hold->OnCopy({src, src + src_size}, lines);
             }
-        } else if (impl->swarm_hold) {
-            impl->swarm_hold->OnCopyLeftOut({src, src + src_size}, lines);
+        } else {
+            flow.OnFill({dst, dst + dst_size});
+            if (impl->swarm_hold) {
+                impl->swarm_hold->OnCopyLeftOut({src, src + src_size}, lines);
+            }
         }
         right_eye_disabler->OnCopy(src, src + src_size, dst, dst + dst_size);
         delay = DelayGenerator::CalculateDelayNanoseconds(
@@ -803,14 +881,21 @@ void GPU::MemoryTransfer() {
             }
             const SwarmHold::Lines lines{{start, start + width * height * pixel}};
             if (!right_eye_disabler->SkipCopy(src, src + src_size, dst, dst + dst_size)) {
-                run = true;
+                // It reads as many lines as it writes.
+                const u32 read_size = config.input_width * config.output_height *
+                                      BytesPerPixel(config.input_format);
+                run = !flow.OnCopy({src, src + read_size},
+                                   {lines.range.start, lines.range.end}, false);
                 Hold(src, src_size, Pica::RegionUse::CopySource);
                 Hold(dst, dst_size, Pica::RegionUse::Output);
                 if (impl->swarm_hold) {
                     fates = impl->swarm_hold->OnCopy({src, src + src_size}, lines);
                 }
-            } else if (impl->swarm_hold) {
-                impl->swarm_hold->OnCopyLeftOut({src, src + src_size}, lines);
+            } else {
+                flow.OnFill({lines.range.start, lines.range.end});
+                if (impl->swarm_hold) {
+                    impl->swarm_hold->OnCopyLeftOut({src, src + src_size}, lines);
+                }
             }
             right_eye_disabler->OnCopy(src, src + src_size, dst, dst + dst_size);
         }
@@ -966,6 +1051,7 @@ void GPU::serialize(Archive& ar, const u32 file_version) {
     if (Archive::is_loading::value) {
         impl->front.LoadState(impl->pica.SaveState());
         impl->gpu_written.clear();
+        right_eye_disabler->Flow().Reset();
     }
 }
 

@@ -10,6 +10,7 @@
 #include <vector>
 #include <boost/container/static_vector.hpp>
 #include "common/common_types.h"
+#include "video_core/right_eye_flow.h"
 #include "video_core/swarm_hold.h"
 
 namespace VideoCore {
@@ -59,6 +60,11 @@ public:
     void OnListRan(PAddr color_start, PAddr color_end);
     /// Whether a copy only carries what a skipped render made: then it needn't run
     bool SkipCopy(PAddr src_start, PAddr src_end, PAddr dst_start, PAddr dst_end);
+
+    /// Follows single draws, for games that draw both eyes in the same lists.
+    RightEyeFlow& Flow() {
+        return flow;
+    }
 
     /// What the last list (see ShouldAllowCmdQueueTrigger) belongs to
     SwarmHold::ListKind LastList() const {
@@ -135,9 +141,12 @@ private:
     /// begins them (games swap between two sets of lists), 0 for none
     std::vector<u32> skip_plan;
     u32 cooldown = 0;     ///< Frames without skipping after a skipped picture was shown
+    RightEyeFlow flow;
     PAddr shown_left = 0; ///< The top screen's last picture
     u32 shown_stride = 0;
     u32 shown_format = 0;
+    PAddr shown_lower = 0; ///< The lower screen's
+    u32 shown_lower_size = 0;
     /// What the skipped render made: its color buffer and the copies of it
     std::vector<std::pair<PAddr, PAddr>> skipped_made;
     bool list_skipped = false;

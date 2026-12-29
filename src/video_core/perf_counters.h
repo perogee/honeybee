@@ -178,6 +178,8 @@ struct PerfCounters {
     std::atomic<u64> swarm_dropped_draws{0};
     std::atomic<u64> swarm_forced{0};
     std::atomic<u64> swarm_late{0};
+    /// Draws left out because only the right eye would get them
+    std::atomic<u64> eye_draws{0};
     /// Swarm: draws that kept the setup of the one before.
     std::atomic<u64> repeated_draws{0};
     /// Draws with their material's shader while their own was made
@@ -274,6 +276,7 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(swarm_dropped_draws);
     HONEYBEE_PERF_COUNTER(swarm_forced);
     HONEYBEE_PERF_COUNTER(swarm_late);
+    HONEYBEE_PERF_COUNTER(eye_draws);
     HONEYBEE_PERF_COUNTER(repeated_draws);
     HONEYBEE_PERF_COUNTER(material_draws);
     HONEYBEE_PERF_COUNTER(frames_presented);

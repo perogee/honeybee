@@ -214,6 +214,19 @@ void RightEyeDisabler::OnSwap(u32 screen, PAddr left, PAddr right, u32 stride, u
         skipped_shown |= MarkOutputs(right, right + size, Mark::Shown);
     }
     if (screen == 0) {
+        flow.SetEnabled(enabled && Settings::values.disable_right_eye_render.GetValue());
+        const PAddr right_end = right != 0 ? right + size : 0;
+        skipped_shown |= flow.OnTopScreen({left, left + size}, {right, right_end});
+    } else {
+        if (flow.OnLowerScreen({left, left + size}) && shown_lower != 0 &&
+            shown_lower_size == size &&
+            (shown_lower + size <= left || left + size <= shown_lower)) {
+            HoldPicture(shown_lower, left, size);
+        }
+        shown_lower = left;
+        shown_lower_size = size;
+    }
+    if (screen == 0) {
         // The picture it holds wasn't drawn: show the last one again instead, as a frame that
         // took longer.
         if (skipped_shown && shown_left != 0 && shown_stride == stride && shown_format == format &&
