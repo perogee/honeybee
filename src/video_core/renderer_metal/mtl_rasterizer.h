@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <deque>
 #include <unordered_map>
 #include <vector>
@@ -202,7 +203,11 @@ private:
     double uber_pixels = 0.0; ///< Not handed over yet
     double other_pixels = 0.0;
     double uber_time = 0.0; ///< Milliseconds per million pixels, as measured (0: not yet)
+    double learned_time = 0.0;
+    double learned_pixels = 0.0;
+    std::chrono::steady_clock::time_point front_since{}; ///< When the GPU could begin the first one
     bool use_pieces = true;
+    bool use_short_stages = true;
 
     /// What a draw binds to the fragment stage (see MSL::Binding).
     std::array<id<MTLTexture>, 12> textures{};

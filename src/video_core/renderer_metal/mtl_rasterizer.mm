@@ -96,12 +96,18 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) {
         bound_pass = ~0ULL;
         if (uber_pixels > 0.0) {
+            if (pieces.empty()) {
+                front_since = std::chrono::steady_clock::now();
+            }
             pieces.push_back({scheduler.CurrentTick(), uber_pixels, other_pixels});
         }
         uber_pixels = other_pixels = 0.0;
     });
     if (const char* value = std::getenv("HONEYBEE_PIECES"); value && *value == '0') {
         use_pieces = false;
+    }
+    if (const char* value = std::getenv("HONEYBEE_SHORT_STAGES"); value && *value == '0') {
+        use_short_stages = false;
     }
 }
 
@@ -125,21 +131,31 @@ void RasterizerMetal::LearnPieces() {
     while (!pieces.empty() && scheduler.IsFree(pieces.front().tick)) {
         const Piece& piece = pieces.front();
         const double time = scheduler.GpuTime(piece.tick);
-        // Only from pieces that are mostly ubershaders: the time is that of all of it.
+        // Only from pieces that are mostly ubershaders: the time is that of all of it. Older ones
+        // count less, and small ones too: much of their time goes to beginning and ending.
         if (time > 0.0 && piece.uber_pixels >= piece.other_pixels) {
-            const double measured = time / piece.uber_pixels;
-            uber_time = uber_time == 0.0 ? measured : uber_time * 0.7 + measured * 0.3;
+            constexpr double Kept = 0.7;
+            learned_time = learned_time * Kept + time;
+            learned_pixels = learned_pixels * Kept + piece.uber_pixels;
+            uber_time = learned_time / learned_pixels;
         }
         pieces.pop_front();
+        front_since = std::chrono::steady_clock::now();
     }
 }
 
 double RasterizerMetal::TimeAhead() const {
+    if (pieces.empty()) {
+        return 0.0;
+    }
     double pixels = 0.0;
     for (const Piece& piece : pieces) {
         pixels += piece.uber_pixels;
     }
-    return pixels * uber_time;
+    // Without what the GPU did of the first one since it began with it.
+    const std::chrono::duration<double, std::milli> done =
+        std::chrono::steady_clock::now() - front_since;
+    return pixels * uber_time - std::min(done.count(), pieces.front().uber_pixels * uber_time);
 }
 
 void RasterizerMetal::HandOverPiece() {
@@ -954,6 +970,11 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (uses_uber && (!bound.uber || !same_bytes(uber, bound.uber_data))) {
         auto prepared = uber;
         const auto lights = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data);
+        if (!use_short_stages) {
+            for (auto& stage : prepared.tev) {
+                stage[3] &= 0x00030003;
+            }
+        }
         [encoder setFragmentBytes:&prepared length:sizeof(prepared) atIndex:Binding::UberConfig];
         [encoder setFragmentBytes:lights.data() length:sizeof(lights) atIndex:Binding::UberLights];
         bound.uber_data = uber;
