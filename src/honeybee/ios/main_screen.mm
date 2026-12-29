@@ -13,6 +13,7 @@
 #import "honeybee/ios/import_view.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/main_screen.h"
+#import "honeybee/ios/menu_pad.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/pause_menu.h"
@@ -134,6 +135,8 @@ unsigned LatestSlot(u64 game) {
 /// A game, the plus, or a place where there's nothing
 @interface TileCell : UICollectionViewCell
 @property(nonatomic) CGFloat scale;
+/// Where a controller is. It isn't chosen yet.
+@property(nonatomic) bool aimed;
 - (void)showGame:(GameEntry*)game;
 - (void)showPlus;
 - (void)showNothing;
@@ -237,9 +240,18 @@ unsigned LatestSlot(u64 game) {
     [self show:nil name:nil plus:false label:nil];
 }
 
+- (void)showBorder {
+    _tile.layer.borderWidth = _aimed ? 2.4 : self.selected ? 1.6 : 0;
+}
+
+- (void)setAimed:(bool)aimed {
+    _aimed = aimed;
+    [self showBorder];
+}
+
 - (void)setSelected:(BOOL)selected {
     [super setSelected:selected];
-    _tile.layer.borderWidth = selected ? 1.6 : 0;
+    [self showBorder];
     if (selected && !_ring) {
         _ring = [[DashedRing alloc] initWithFrame:CGRectZero];
         _ring.corner = 17 * _scale;
@@ -291,6 +303,11 @@ unsigned LatestSlot(u64 game) {
 @property(nonatomic, copy) void (^playTapped)(void);
 @property(nonatomic, copy) void (^optionsTapped)(void);
 - (void)showGame:(GameEntry*)game canContinue:(bool)can_continue;
+/// For a controller: highlights the button that goes on, or nothing.
+- (void)aim:(bool)aims;
+/// To the next button. False if there's none.
+- (bool)aimNext:(NSInteger)step;
+- (void)pressAimed;
 @end
 
 @implementation GameInfoView {
@@ -448,6 +465,44 @@ unsigned LatestSlot(u64 game) {
     _continue.detail = can_continue ? @"Load Latest Save State" : @"No Save State";
 }
 
+- (NSArray<LookButton*>*)buttons {
+    return @[ _continue, _play, _options ];
+}
+
+- (void)aim:(bool)aims {
+    LookButton* const first = _continue.enabled ? _continue : _play;
+    for (LookButton* button in self.buttons) {
+        button.aimed = aims && button == first;
+    }
+}
+
+- (bool)aimNext:(NSInteger)step {
+    NSArray<LookButton*>* const buttons = self.buttons;
+    const auto count = static_cast<NSInteger>(buttons.count);
+    for (NSInteger i = 0; i < count; ++i) {
+        if (!buttons[static_cast<NSUInteger>(i)].aimed) {
+            continue;
+        }
+        const NSInteger next = i + step;
+        if (next < 0 || next >= count || !buttons[static_cast<NSUInteger>(next)].enabled) {
+            return false;
+        }
+        buttons[static_cast<NSUInteger>(i)].aimed = false;
+        buttons[static_cast<NSUInteger>(next)].aimed = true;
+        return true;
+    }
+    return false;
+}
+
+- (void)pressAimed {
+    for (LookButton* button in self.buttons) {
+        if (button.aimed && button.enabled) {
+            [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return;
+        }
+    }
+}
+
 - (void)showIcon:(bool)shown {
     [UIView animateWithDuration:0.35
                           delay:0
@@ -463,7 +518,7 @@ unsigned LatestSlot(u64 game) {
 // The screen -------------------------------------------------------------------------------------
 
 @interface MainScreen () <UICollectionViewDataSource, UICollectionViewDelegate,
-                          UIGestureRecognizerDelegate>
+                          UIGestureRecognizerDelegate, PadPage>
 @end
 
 @implementation MainScreen {
@@ -486,6 +541,8 @@ unsigned LatestSlot(u64 game) {
     BottomFade* _fade;
     UIView* _cover; ///< Until the welcome or the first setup is there
     bool _welcomed;
+    NSInteger _aimed;  ///< The tile where a controller is, or below 0
+    bool _onButtons;   ///< It's at the chosen game's buttons instead.
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
@@ -502,6 +559,7 @@ unsigned LatestSlot(u64 game) {
     self.title = @"Honeybee"; // Read out on the button that goes back here
     self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
     _games = @[];
+    _aimed = -1;
     _read = [NSMutableDictionary dictionary];
 
     _background = [[HoneycombBackground alloc] init];
@@ -845,6 +903,8 @@ unsigned LatestSlot(u64 game) {
     [self markChosen];
     if (file) {
         [self showInfo];
+    } else {
+        [self aimAtButtons:false];
     }
     if (!moves) {
         return;
@@ -872,7 +932,10 @@ unsigned LatestSlot(u64 game) {
 
 /// Scrolls the chosen game out of the dark, if it's there.
 - (void)showChosenTile {
-    NSIndexPath* const place = _tiles.indexPathsForSelectedItems.firstObject;
+    [self showTile:_tiles.indexPathsForSelectedItems.firstObject];
+}
+
+- (void)showTile:(NSIndexPath*)place {
     UICollectionViewLayoutAttributes* const where =
         place ? [_tiles layoutAttributesForItemAtIndexPath:place] : nil;
     if (!where) {
@@ -881,6 +944,10 @@ unsigned LatestSlot(u64 game) {
     const CGFloat seen = _tiles.bounds.size.height - _tiles.contentInset.bottom;
     if (CGRectGetMaxY(where.frame) > _tiles.contentOffset.y + seen) {
         [_tiles setContentOffset:CGPointMake(0, CGRectGetMaxY(where.frame) - seen) animated:YES];
+    } else if (CGRectGetMinY(where.frame) < _tiles.contentOffset.y) {
+        // The first row is a little below the top.
+        const CGFloat top = place.item < _columns ? 0 : CGRectGetMinY(where.frame);
+        [_tiles setContentOffset:CGPointMake(0, top) animated:YES];
     }
 }
 
@@ -907,6 +974,7 @@ unsigned LatestSlot(u64 game) {
                  cellForItemAtIndexPath:(NSIndexPath*)place {
     TileCell* const cell = [view dequeueReusableCellWithReuseIdentifier:@"tile" forIndexPath:place];
     cell.scale = _tileScale;
+    cell.aimed = !_onButtons && place.item == _aimed;
     const NSUInteger index = static_cast<NSUInteger>(place.item);
     if (index < _games.count) {
         [cell showGame:_games[index]];
@@ -979,6 +1047,134 @@ unsigned LatestSlot(u64 game) {
                        return [UIMenu menuWithTitle:game.title
                                            children:@[ play, options, remove ]];
                      }];
+}
+
+// With a controller ------------------------------------------------------------------------------
+
+/// Nowhere if it's below 0
+- (void)aimAtTile:(NSInteger)tile {
+    _aimed = std::min(tile, static_cast<NSInteger>(_games.count));
+    [self markAimed];
+    if (_aimed >= 0) {
+        [self showTile:[NSIndexPath indexPathForItem:_aimed inSection:0]];
+    }
+}
+
+- (void)markAimed {
+    for (NSIndexPath* place in _tiles.indexPathsForVisibleItems) {
+        static_cast<TileCell*>([_tiles cellForItemAtIndexPath:place]).aimed =
+            !_onButtons && place.item == _aimed;
+    }
+}
+
+- (void)aimAtButtons:(bool)aims {
+    _onButtons = aims;
+    [_info aim:aims];
+    [self markAimed];
+}
+
+- (void)padPutAway {
+    _aimed = -1;
+    [self aimAtButtons:false];
+}
+
+- (bool)padPressed:(PadButton)button {
+    if (self.navigationController.view.hidden) {
+        return false; // The welcome is there.
+    }
+    if (_cover || _importing) {
+        return true;
+    }
+    if (button == PadStart) {
+        PlaySound(SoundTap);
+        [self openSettings];
+    } else if (_games.count == 0) {
+        if (button == PadChoose) {
+            PlaySound(SoundTap);
+            [self pickFiles];
+        }
+    } else if (_onButtons) {
+        [self padOnButtons:button];
+    } else {
+        [self padOnTiles:button];
+    }
+    return true;
+}
+
+- (void)padOnButtons:(PadButton)button {
+    switch (button) {
+    case PadLeft:
+    case PadRight:
+        if ([_info aimNext:button == PadLeft ? -1 : 1]) {
+            PlaySound(SoundDial);
+        }
+        break;
+    case PadDown:
+        PlaySound(SoundDial);
+        [self aimAtButtons:false];
+        [self aimAtTile:std::max<NSInteger>(_aimed, 0)];
+        break;
+    case PadChoose:
+        [_info pressAimed];
+        break;
+    case PadBack:
+        PlaySound(SoundBack);
+        [self choose:nil];
+        break;
+    default:
+        break;
+    }
+}
+
+- (void)padOnTiles:(PadButton)button {
+    const auto last = static_cast<NSInteger>(_games.count); // The plus
+    if (button == PadBack) {
+        if (_chosen) {
+            PlaySound(SoundBack);
+            [self choose:nil];
+        }
+        return;
+    }
+    if (button > PadChoose) {
+        return;
+    }
+    if (_aimed < 0) {
+        PlaySound(SoundDial);
+        GameEntry* const chosen = self.chosenGame;
+        [self aimAtTile:chosen ? static_cast<NSInteger>([_games indexOfObject:chosen]) : 0];
+        return;
+    }
+    if (button == PadChoose) {
+        if (_aimed >= last) {
+            PlaySound(SoundTap);
+            [self pickFiles];
+            return;
+        }
+        PlaySound(SoundSelect);
+        [self choose:_games[static_cast<NSUInteger>(_aimed)].file];
+        [self aimAtButtons:true];
+        return;
+    }
+    NSInteger next = _aimed;
+    if (button == PadUp) {
+        if (_aimed < _columns) {
+            if (_chosen) {
+                PlaySound(SoundDial);
+                [self aimAtButtons:true];
+            }
+            return;
+        }
+        next -= _columns;
+    } else if (button == PadDown) {
+        // From above the empty places to the last one
+        next = _aimed / _columns < last / _columns ? std::min(_aimed + _columns, last) : _aimed;
+    } else {
+        next = std::clamp<NSInteger>(_aimed + (button == PadLeft ? -1 : 1), 0, last);
+    }
+    if (next != _aimed) {
+        PlaySound(SoundDial);
+        [self aimAtTile:next];
+    }
 }
 
 // What can be done -------------------------------------------------------------------------------

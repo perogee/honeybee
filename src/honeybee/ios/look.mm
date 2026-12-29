@@ -6,6 +6,7 @@
 #include <cmath>
 #include <random>
 #include <vector>
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/sounds.h"
 
@@ -256,6 +257,12 @@ UILabel* MakeLabel(NSString* text, CGFloat size, LookWeight weight, UIColor* col
     self.alpha = enabled ? 1 : 0.4;
 }
 
+- (void)setAimed:(bool)aimed {
+    _aimed = aimed;
+    self.layer.borderColor = AmberColor().CGColor;
+    self.layer.borderWidth = aimed ? 2.2 : 0;
+}
+
 @end
 
 // Dashed lines -----------------------------------------------------------------------------------
@@ -396,6 +403,13 @@ void ShowInTurns(CAShapeLayer* layer, NSArray* paths) {
     [path moveToPoint:CGPointMake(-pair, middle)];
     [path addLineToPoint:CGPointMake(self.bounds.size.width + pair, middle)];
     layer.path = path.CGPath;
+    if (_unsteady) {
+        std::vector<CGPoint> points;
+        for (CGFloat x = -pair; x <= self.bounds.size.width + pair; x += 3) {
+            points.push_back({x, middle});
+        }
+        ShowInTurns(layer, UnsteadyPaths(points.data(), points.size(), false, 0.6, 0, 0));
+    }
     RunDashes(layer, pair, !_toTheRight, 0.6);
 }
 
@@ -765,21 +779,16 @@ void AskBeforeLeaving(UIViewController* page, bool (^changed)(void)) {
           [left.navigationController popViewControllerAnimated:YES];
           return;
       }
-      UIAlertController* const alert =
-          [UIAlertController alertControllerWithTitle:nil
-                                              message:@"Leave without saving?"
-                                       preferredStyle:UIAlertControllerStyleAlert];
-      [alert addAction:[UIAlertAction
-                           actionWithTitle:@"Leave"
-                                     style:UIAlertActionStyleDestructive
-                                   handler:^(UIAlertAction*) {
-                                     [weak_page.navigationController
-                                         popViewControllerAnimated:YES];
-                                   }]];
-      [alert addAction:[UIAlertAction actionWithTitle:@"Not Yet"
-                                                style:UIAlertActionStyleCancel
-                                              handler:nil]];
-      [left presentViewController:alert animated:YES completion:nil];
+      ShowDialog(left.view.window, @"Leave without saving?", nil, nil,
+                 @[
+                     [DialogButton title:@"Leave" style:DialogRed],
+                     [DialogButton title:@"Not Yet" style:DialogPlain],
+                 ],
+                 ^(NSInteger button) {
+                   if (button == 0) {
+                       [weak_page.navigationController popViewControllerAnimated:YES];
+                   }
+                 });
     }];
 }
 

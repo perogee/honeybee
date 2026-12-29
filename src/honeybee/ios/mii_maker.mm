@@ -6,7 +6,9 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/look.h"
+#import "honeybee/ios/menu_pad.h"
 #import "honeybee/ios/mii_maker.h"
 #import "honeybee/ios/mii_view.h"
 #import "honeybee/ios/sounds.h"
@@ -274,6 +276,9 @@ void Mark(UIView* view, bool chosen) {
 @end
 
 // ---------------------------------------------------------------------------------------------
+
+@interface MiiMaker () <PadPage>
+@end
 
 @implementation MiiMaker {
     MiiLook _mii;
@@ -885,6 +890,62 @@ static void Put(UIView* view, CGRect frame) {
     return rows;
 }
 
+// With a controller ------------------------------------------------------------------------------
+
+- (NSArray<UIView*>*)padPlaces {
+    if (_asking) {
+        return @[ _no, _yes ];
+    }
+    return _category == NoCategory ? [_tiles arrayByAddingObject:_finish]
+                                   : @[ _control, _finish ];
+}
+
+- (bool)padPressed:(PadButton)button {
+    if (_asking) {
+        if (button == PadBack) {
+            PlaySound(SoundBack);
+            [self ask:false];
+            return true;
+        }
+        return false;
+    }
+    switch (button) {
+    case PadL1:
+    case PadR1: {
+        const int count = static_cast<int>(_tiles.count);
+        const int step = button == PadL1 ? -1 : 1;
+        const int from = _category == NoCategory && step < 0 ? count : _category;
+        [self tapCategory:(from + step + count) % count];
+        return true;
+    }
+    case PadL2:
+    case PadR2: {
+        if (_category == NoCategory) {
+            return true;
+        }
+        const auto at = std::ranges::find(_shown, _setting) - _shown.begin();
+        const auto count = static_cast<std::ptrdiff_t>(_shown.size());
+        const auto next = std::clamp<std::ptrdiff_t>(at + (button == PadL2 ? -1 : 1), 0, count - 1);
+        if (next != at) {
+            PlaySound(SoundTap);
+            [self choose:_shown[static_cast<std::size_t>(next)]];
+        }
+        return true;
+    }
+    case PadStart:
+        PlaySound(SoundTap);
+        [self ask:true];
+        return true;
+    default:
+        return false;
+    }
+}
+
+- (void)padTurned:(CGPoint)stick seconds:(NSTimeInterval)seconds {
+    constexpr float RadiansPerSecond = 4.5f;
+    [_figure turnBy:static_cast<float>(stick.x * seconds) * RadiansPerSecond];
+}
+
 // Done --------------------------------------------------------------------------------------------
 
 /// Asks whether it's done while the Mii wonders too, or goes back to changing it
@@ -922,14 +983,7 @@ static void Put(UIView* view, CGRect frame) {
 - (void)accept {
     if (!Honeybee::SaveOwnMii(_mii)) {
         [self ask:false];
-        UIAlertController* const alert =
-            [UIAlertController alertControllerWithTitle:nil
-                                                message:@"The Mii couldn't be saved."
-                                         preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                                  style:UIAlertActionStyleCancel
-                                                handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
+        ShowNotice(self.view.window, @"The Mii couldn't be saved.", nil);
         return;
     }
     _figure.mood = MiiMood::Happy;

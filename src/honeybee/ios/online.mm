@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <string>
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/honeycomb_store.h"
 #import "honeybee/ios/online.h"
 
@@ -106,24 +107,24 @@ void Store(NSString* name, NSString* key, id value) {
     [NSUserDefaults.standardUserDefaults setObject:all forKey:name];
 }
 
-UIAlertController* Question(NSString* message, void (^then)(bool allowed)) {
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:@"Activate online features?"
-                                            message:message
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Yes"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction*) {
-                                              SetOnlineAllowed(true);
-                                              then(true);
-                                            }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"No"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction*) {
-                                              SetOnlineAllowed(false);
-                                              then(false);
-                                            }]];
-    return alert;
+/// `more` can be nil.
+void Question(UIView* host, NSString* message, void (^then)(bool allowed), void (^more)(void)) {
+    NSArray<DialogButton*>* buttons = @[
+        [DialogButton title:@"Yes" style:DialogMain],
+        [DialogButton title:@"No" style:DialogPlain],
+    ];
+    if (more) {
+        buttons = [buttons arrayByAddingObject:[DialogButton title:@"More Info"
+                                                             style:DialogPlain]];
+    }
+    ShowDialog(host, @"Activate online features?", message, nil, buttons, ^(NSInteger button) {
+      if (button == 2) {
+          more();
+          return;
+      }
+      SetOnlineAllowed(button == 0);
+      then(button == 0);
+    });
 }
 
 } // Anonymous namespace
@@ -150,19 +151,10 @@ NSString* const OnlineFacts =
 
 void AskAboutOnline(UIViewController* from, void (^then)(bool allowed)) {
     void (^const answered)(bool) = [then copy];
-    UIAlertController* const alert =
-        Question(@"Honeybee asks permission to enable its online features.", answered);
-    __weak UIViewController* weak_from = from;
-    [alert addAction:[UIAlertAction actionWithTitle:@"More Info"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction*) {
-                                              UIAlertController* const more = Question(
-                                                  OnlineFacts, answered);
-                                              [weak_from presentViewController:more
-                                                                      animated:YES
-                                                                    completion:nil];
-                                            }]];
-    [from presentViewController:alert animated:YES completion:nil];
+    UIView* const host = from.view.window;
+    Question(host, @"Honeybee asks permission to enable its online features.", answered, ^{
+      Question(host, OnlineFacts, answered, nil);
+    });
 }
 
 void ListShared(u64 game, void (^then)(NSArray<SharedHoneycomb*>* list, NSString* error)) {

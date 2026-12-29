@@ -4,10 +4,12 @@ set(SOURCES
     app_settings.mm
     banner_view.mm
     cell_settings.mm
+    cheat_list.mm
     color_disc.mm
     controller_input.mm
     controls_view.mm
     diagnostics.mm
+    dialog.mm
     editor_view.mm
     font_list.mm
     fonts.mm
@@ -21,6 +23,7 @@ set(SOURCES
     look_driver.mm
     main.mm
     main_screen.mm
+    menu_pad.mm
     mii_maker.mm
     mii_view.mm
     mirror_mask.mm
@@ -41,10 +44,12 @@ add_executable(honeybee
     app_settings.h
     banner_view.h
     cell_settings.h
+    cheat_list.h
     color_disc.h
     controller_input.h
     controls_view.h
     diagnostics.h
+    dialog.h
     editor_view.h
     font_list.h
     fonts.h
@@ -57,6 +62,7 @@ add_executable(honeybee
     importer.h
     look.h
     main_screen.h
+    menu_pad.h
     mii_maker.h
     mii_view.h
     mirror_mask.h

@@ -8,6 +8,7 @@
 #import "honeybee/ios/importer.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/main_screen.h"
+#import "honeybee/ios/menu_pad.h"
 #import "honeybee/ios/sounds.h"
 #include "honeybee/session.h"
 
@@ -32,6 +33,7 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    WakeMenuPad();
     // After a game. The main screen does this by itself when it's the one that's there.
     if (self.topViewController != self.viewControllers.firstObject) {
         StartMenuMusic();
@@ -82,6 +84,7 @@ void StartLookDriver();
     DressBar(navigation.navigationBar);
     self.window.rootViewController = navigation;
     [self.window makeKeyAndVisible];
+    StartMenuPad(self.window);
     StartLookDriver();
     [self scene:scene openURLContexts:options.URLContexts];
 }

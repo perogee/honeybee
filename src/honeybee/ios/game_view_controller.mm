@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #import <AVFoundation/AVFoundation.h>
@@ -14,6 +15,7 @@
 #import "honeybee/ios/controller_input.h"
 #import "honeybee/ios/controls_view.h"
 #import "honeybee/ios/diagnostics.h"
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/editor_view.h"
 #import "honeybee/ios/font_list.h"
 #import "honeybee/ios/game_view_controller.h"
@@ -227,6 +229,11 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     std::optional<Honeybee::Screens> _placed;
     Honeybee::Sheet _sheet;
     bool _turned; // iOS didn't turn the app, so this does it.
+    bool _heldLandscape;      ///< How the device was held when that last mattered
+    bool _keepsLayout;        ///< The player doesn't want another one for the other way to hold it.
+    unsigned _turns;          ///< How often iOS told that the device was turned
+    UIView* _heldHost;        ///< Upright for how the device is held, for questions about that
+    Dialog* _heldQuestion;    ///< Only the first one
 
     UIView* _content;       // Everything else is in here.
     EditorView* _editor;    // Only while a honeycomb is edited
@@ -272,6 +279,10 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     _controllerConnected = [ControllerInput anyConnected];
     MatchController(_honeycomb, _controllerConnected);
     return self;
+}
+
+- (void)dealloc {
+    [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
 }
 
 - (NSString*)gameFile {
@@ -343,6 +354,11 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     ]];
 
     NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+    [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
+    [center addObserver:self
+               selector:@selector(deviceTurned)
+                   name:UIDeviceOrientationDidChangeNotification
+                 object:nil];
     [center addObserver:self
                selector:@selector(leaveApp)
                    name:UIApplicationWillResignActiveNotification
@@ -626,6 +642,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
         [self startEditing];
     }
     _editHoneycomb = false;
+    [self checkOrientation];
 }
 
 // Honeycombs ------------------------------------------------------------------------------------
@@ -683,12 +700,9 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-/// A copy of the default honeycomb that's open in the editor
+/// A copy of the default honeycomb that's shown
 - (void)createHoneycombNamed:(NSString*)name {
-    if (!_editor) {
-        return;
-    }
-    Honeybee::Honeycomb honeycomb = _editor.editor.Get();
+    Honeybee::Honeycomb honeycomb = self.honeycomb;
     honeycomb.name = name.UTF8String;
     honeycomb.game = Honeybee::GetGameId();
     NSString* identifier = SaveNewHoneycomb(honeycomb, self.gameFile);
@@ -699,8 +713,10 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     _honeycombId = identifier;
     _honeycomb = honeycomb;
     RememberHoneycomb(identifier, self.gameFile);
-    _editor.editor.SetSaved(honeycomb.name, honeycomb.game);
-    _editor.locked = NO;
+    if (_editor) {
+        _editor.editor.SetSaved(honeycomb.name, honeycomb.game);
+        _editor.locked = NO;
+    }
 }
 
 /// Returns whether that worked.
@@ -934,6 +950,274 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
                  then();
              }
            }];
+}
+
+// Turning the device ----------------------------------------------------------------------------
+
+/// The default honeycomb of each arrangement
+static Arrangements DefaultArrangements() {
+    Arrangements models{};
+    for (std::size_t i = 0; i < models.size(); ++i) {
+        std::string error;
+        auto model = LoadHoneycomb(DefaultHoneycomb(static_cast<Honeybee::Arrangement>(i)), error);
+        if (model) {
+            models[i] = std::move(*model);
+        }
+    }
+    return models;
+}
+
+/// Nothing while it lies flat
+static std::optional<UIInterfaceOrientation> HeldOrientation() {
+    switch (UIDevice.currentDevice.orientation) {
+    case UIDeviceOrientationPortrait:
+        return UIInterfaceOrientationPortrait;
+    case UIDeviceOrientationPortraitUpsideDown:
+        return UIInterfaceOrientationPortraitUpsideDown;
+    // iOS counts these two the other way around for the device.
+    case UIDeviceOrientationLandscapeLeft:
+        return UIInterfaceOrientationLandscapeRight;
+    case UIDeviceOrientationLandscapeRight:
+        return UIInterfaceOrientationLandscapeLeft;
+    default:
+        return std::nullopt;
+    }
+}
+
+/// How far what's upright then is turned to the right on an upright device
+static CGFloat AngleOf(UIInterfaceOrientation orientation) {
+    switch (orientation) {
+    case UIInterfaceOrientationLandscapeRight:
+        return M_PI_2;
+    case UIInterfaceOrientationPortraitUpsideDown:
+        return M_PI;
+    case UIInterfaceOrientationLandscapeLeft:
+        return -M_PI_2;
+    default:
+        return 0;
+    }
+}
+
+- (void)deviceTurned {
+    // It has to be held that way for a moment.
+    constexpr int64_t Moment = NSEC_PER_SEC * 6 / 10;
+    const unsigned turn = ++_turns;
+    __weak GameViewController* const weak_self = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, Moment), dispatch_get_main_queue(), ^{
+      GameViewController* const strong = weak_self;
+      if (strong && strong->_turns == turn) {
+          [strong checkOrientation];
+      }
+    });
+}
+
+/// Goes on with the layout for how the device is held now, or asks for one. While something else
+/// is open, that waits.
+- (void)checkOrientation {
+    static const bool tested = std::getenv("HONEYBEE_AUTOPLAY"); // However the device lies then
+    if (tested) {
+        return;
+    }
+    if (const auto held = HeldOrientation()) {
+        [self checkHeldAs:*held];
+    }
+}
+
+/// For tests over the cable
+- (void)holdAs:(NSString*)side {
+    [self checkHeldAs:[side isEqualToString:@"left"]    ? UIInterfaceOrientationLandscapeLeft
+                      : [side isEqualToString:@"right"] ? UIInterfaceOrientationLandscapeRight
+                                                        : UIInterfaceOrientationPortrait];
+}
+
+- (void)checkHeldAs:(UIInterfaceOrientation)held {
+    const bool landscape = UIInterfaceOrientationIsLandscape(held);
+    if (_heldQuestion) {
+        if (landscape == _honeycomb.landscape) {
+            _heldLandscape = landscape; // It's turned back already.
+            [_heldQuestion close];
+            [self endOrientationQuestions];
+        }
+        return;
+    }
+    if (landscape == _heldLandscape || !_running || _stopping || _paused || _menuOpen || _editor ||
+        self.presentedViewController) {
+        return;
+    }
+    _heldLandscape = landscape;
+    if (landscape == _honeycomb.landscape) {
+        return;
+    }
+    if (const auto arrangement = [self layoutHeld:landscape]) {
+        [self showLayout:*arrangement import:false];
+    } else if (!_keepsLayout) {
+        [self askAboutOrientation:held];
+    }
+}
+
+NSString* const LandscapeKey = @"landscape layouts";
+
+/// Of the ways to show the screens in landscape, the last one comes back.
+- (void)rememberLandscape {
+    if (!self.honeycomb.landscape || IsDefaultHoneycomb(_honeycombId)) {
+        return;
+    }
+    NSUserDefaults* const defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary* const all = [NSMutableDictionary
+        dictionaryWithDictionary:[defaults dictionaryForKey:LandscapeKey] ?: @{}];
+    all[_honeycombId] = @(static_cast<int>(Honeybee::ArrangementOf(self.honeycomb)));
+    [defaults setObject:all forKey:LandscapeKey];
+}
+
+/// The honeycomb's own layout for that way to hold the device, if it has one
+- (std::optional<Honeybee::Arrangement>)layoutHeld:(bool)landscape {
+    NSNumber* const last =
+        [NSUserDefaults.standardUserDefaults dictionaryForKey:LandscapeKey][_honeycombId];
+    std::optional<Honeybee::Arrangement> found;
+    for (const auto& [arrangement, layout] : _honeycomb.layouts) {
+        if (layout.landscape == landscape &&
+            (!found || (last && last.intValue == static_cast<int>(arrangement)))) {
+            found = arrangement;
+        }
+    }
+    return found;
+}
+
+/// While nothing is edited
+- (void)showLayout:(Honeybee::Arrangement)arrangement import:(bool)import {
+    std::string error;
+    const auto model = LoadHoneycomb(DefaultHoneycomb(arrangement), error);
+    if (!model) {
+        [self tell:@(error.c_str()) title:@"The screens couldn't be changed"];
+        return;
+    }
+    [self rememberLandscape];
+    Honeybee::SwitchLayout(_honeycomb, *model, import);
+    [_controls forgetSwitches];
+    [self honeycombChanged:true];
+    if (!IsDefaultHoneycomb(_honeycombId) && !SaveHoneycomb(_honeycomb, _honeycombId)) {
+        [self tellAboutSaving];
+    }
+}
+
+- (void)askAboutOrientation:(UIInterfaceOrientation)held {
+    _menuOpen = true;
+    [self setGamePaused:true];
+    // The app is still turned the other way.
+    const CGFloat angle =
+        AngleOf(held) - AngleOf(self.view.window.windowScene.interfaceOrientation);
+    CGSize size = self.view.bounds.size;
+    if (std::abs(std::sin(angle)) > 0.5) {
+        std::swap(size.width, size.height);
+    }
+    _heldHost = [[UIView alloc] init];
+    _heldHost.bounds = CGRectMake(0, 0, size.width, size.height);
+    _heldHost.center =
+        CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
+    _heldHost.transform = CGAffineTransformMakeRotation(angle);
+    [self.view addSubview:_heldHost];
+    __weak GameViewController* const weak_self = self;
+    enum : NSInteger { Keep, Switch };
+    _heldQuestion =
+        ShowDialog(_heldHost, @"Orientation Switch Detected",
+                   @"Would you like to set a layout for this new orientation?",
+                   @"Your previous layout will remain the same, which you can return to by simply "
+                   @"reorienting your device",
+                   @[
+                       [DialogButton title:@"Keep Layout" style:DialogPlain],
+                       [DialogButton title:@"Switch Layout" style:DialogMain],
+                   ],
+                   ^(NSInteger button) {
+                     GameViewController* const strong = weak_self;
+                     if (!strong) {
+                         return;
+                     }
+                     strong->_heldQuestion = nil;
+                     if (button == Switch) {
+                         [strong askForOwnHoneycomb];
+                     } else {
+                         strong->_keepsLayout = true;
+                         [strong endOrientationQuestions];
+                     }
+                   });
+    _heldQuestion.cancelButton = Keep;
+}
+
+/// The default honeycombs don't change, so a game needs one of its own first.
+- (void)askForOwnHoneycomb {
+    if (!IsDefaultHoneycomb(_honeycombId)) {
+        [self askForHeldLayout];
+        return;
+    }
+    __weak GameViewController* const weak_self = self;
+    NSString* const suggested = NewHoneycombName(self.gameFile);
+    AskWithOwnKeyboard(
+        _heldHost, @"New Honeycomb", nil, suggested, suggested, nil, OwnKeyboardText, @"Create",
+        ^(NSString* text) {
+          NSString* const typed =
+              [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+          GameViewController* const strong = weak_self;
+          [strong createHoneycombNamed:typed.length > 0 ? typed : suggested];
+          if (strong && IsDefaultHoneycomb(strong->_honeycombId)) {
+              [strong endOrientationQuestions]; // That was told.
+          } else {
+              [strong askForHeldLayout];
+          }
+        },
+        ^{
+          [weak_self endOrientationQuestions];
+        });
+}
+
+- (void)askForHeldLayout {
+    __weak GameViewController* const weak_self = self;
+    AskForArrangement(_heldHost, DefaultArrangements(), !_honeycomb.landscape,
+                      ^(std::optional<Honeybee::Arrangement> arrangement) {
+                        if (arrangement) {
+                            [weak_self beginHeldLayout:*arrangement];
+                        } else {
+                            [weak_self endOrientationQuestions];
+                        }
+                      });
+}
+
+/// As when it's chosen in the editor's options
+- (void)beginHeldLayout:(Honeybee::Arrangement)arrangement {
+    std::string error;
+    const auto shown_model =
+        LoadHoneycomb(DefaultHoneycomb(Honeybee::ArrangementOf(_honeycomb)), error);
+    if (!shown_model || !Honeybee::HasOwnCells(_honeycomb, *shown_model)) {
+        [self endOrientationQuestions];
+        [self showLayout:arrangement import:false];
+        return;
+    }
+    __weak GameViewController* const weak_self = self;
+    ShowDialog(_heldHost, @"New Layout", nil, nil,
+               @[
+                   [DialogButton title:@"Start from Default" style:DialogPlain],
+                   [DialogButton title:@"Import Current Layout" style:DialogPlain],
+                   [DialogButton title:@"Cancel" style:DialogPlain],
+               ],
+               ^(NSInteger button) {
+                 [weak_self endOrientationQuestions];
+                 if (button < 2) {
+                     [weak_self showLayout:arrangement import:button == 1];
+                 }
+               });
+}
+
+- (void)endOrientationQuestions {
+    _heldQuestion = nil;
+    UIView* const host = _heldHost;
+    _heldHost = nil;
+    host.userInteractionEnabled = NO;
+    // The last question fades out in it.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+      [host removeFromSuperview];
+    });
+    if (!_telling) {
+        [self closeMenu];
+    }
 }
 
 // Settings of a cell ----------------------------------------------------------------------------
@@ -1400,20 +1684,12 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     if (!_editor || self.presentedViewController) {
         return;
     }
-    Arrangements models{};
-    for (std::size_t i = 0; i < models.size(); ++i) {
-        std::string error;
-        auto model = LoadHoneycomb(DefaultHoneycomb(static_cast<Honeybee::Arrangement>(i)), error);
-        if (model) {
-            models[i] = std::move(*model);
-        }
-    }
     bool can_switch = false;
     for (HoneycombEntry* entry in HoneycombsFor(Honeybee::GetGameId())) {
         can_switch |= ![entry.identifier isEqualToString:_honeycombId];
     }
     HoneycombOptions* const options =
-        [[HoneycombOptions alloc] initWithModels:models
+        [[HoneycombOptions alloc] initWithModels:DefaultArrangements()
                                           chosen:Honeybee::ArrangementOf(self.honeycomb)
                                        canSwitch:can_switch
                                           locked:_editor.locked];
@@ -1499,6 +1775,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     if (!_editor) {
         return;
     }
+    [self rememberLandscape];
     _editor.editor.SwitchLayout(model, import);
     [_controls forgetSwitches];
     [_editor finishChange];
@@ -1918,6 +2195,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     AudioCore::RestartCoreAudio();
     if (!_menuOpen) {
         [self setGamePaused:false];
+        [self checkOrientation];
     }
 }
 
@@ -1965,6 +2243,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     [self removePauseMenu];
     _menuOpen = false;
     [self setGamePaused:false];
+    [self checkOrientation];
 }
 
 // Save states ------------------------------------------------------------------------------------

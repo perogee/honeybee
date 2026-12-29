@@ -7,6 +7,7 @@
 #import "honeybee/ios/banner_view.h"
 #import "honeybee/ios/import_view.h"
 #import "honeybee/ios/look.h"
+#import "honeybee/ios/menu_pad.h"
 #import "honeybee/ios/mii_maker.h"
 #import "honeybee/ios/mii_view.h"
 #import "honeybee/ios/online.h"
@@ -49,7 +50,7 @@ bool SetupDone() {
 }
 
 /// One page of the setup. What's on it keeps its place in the design, for screens of any height.
-@interface SetupPage : UIView
+@interface SetupPage : UIView <PadTouchable>
 - (instancetype)initWithHoneycomb:(bool)honeycomb;
 /// What's added next keeps its distance to this height in the design, however high the screen is,
 /// for things that belong together. 0 ends that.

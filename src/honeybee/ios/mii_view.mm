@@ -735,6 +735,11 @@ void PrepareMiis() {
     _spin_began = 0;
 }
 
+- (void)turnBy:(float)radians {
+    _turning = 0;
+    _turn += radians;
+}
+
 - (void)drag:(UIPanGestureRecognizer*)drag {
     constexpr CGFloat RadiansPerPoint = 0.012;
     _held = drag.state == UIGestureRecognizerStateBegan ||
