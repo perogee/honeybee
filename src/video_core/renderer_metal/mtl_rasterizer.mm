@@ -109,9 +109,14 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     if (const char* value = std::getenv("HONEYBEE_CHECKERBOARD"); value && *value) {
         checkerboard_set = *value != '0';
     }
-    if (const char* value = std::getenv("HONEYBEE_SHORT_STAGES"); value && *value == '0') {
-        use_short_stages = false;
-    }
+    const auto is_off = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value && *value == '0';
+    };
+    use_short_stages = !is_off("HONEYBEE_SHORT_STAGES");
+    use_one_size = !is_off("HONEYBEE_ONE_SIZE");
+    use_in_place = !is_off("HONEYBEE_IN_PLACE");
+    use_leave_out = !is_off("HONEYBEE_LEAVE_OUT");
 }
 
 RasterizerMetal::~RasterizerMetal() {
@@ -823,7 +828,12 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
 
     Pica::Shader::FSConfig fs_config{regs};
-    fs_config.lighting.LeaveOutUnused(regs.lighting);
+    if (use_leave_out) {
+        fs_config.lighting.LeaveOutUnused(regs.lighting);
+    }
+    if (use_one_size) {
+        fs_config.texture.FindOneSizeUnits(regs.texturing);
+    }
     // Without a depth test or write, nothing uses the depth the shader works out.
     const bool uses_depth =
         ds.depth_test &&
@@ -844,7 +854,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
                                                    ? Pica::FramebufferRegs::LogicOp::Copy
                                                    : merger.logic_op.Value());
     bool in_place = false;
-    if (may_read_in_place) {
+    if (may_read_in_place && use_in_place) {
         Surface& surface = res_cache.GetTextureSurface(draw_textures[0]);
         id<MTLTexture> target = framebuffer->Attachment(SurfaceType::Color);
         if (target && surface.Texture() == target) {

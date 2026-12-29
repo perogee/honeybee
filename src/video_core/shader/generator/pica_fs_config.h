@@ -161,6 +161,9 @@ static_assert(std::has_unique_object_representations_v<TextureBorder>);
 struct TextureConfig {
     explicit TextureConfig(const Pica::TexturingRegs& regs);
 
+    /// Notes the units that needn't work out how large their texture appears.
+    void FindOneSizeUnits(const Pica::TexturingRegs& regs);
+
     union {
         u32 raw{};
         BitField<0, 3, Pica::TexturingRegs::TextureConfig::TextureType> texture0_type;
@@ -169,6 +172,8 @@ struct TextureConfig {
         BitField<12, 3, Pica::TexturingRegs::FogMode> fog_mode;
         BitField<15, 1, u32> fog_flip;
         BitField<16, 1, u32> shadow_texture_orthographic;
+        /// Units whose texture has one size and one filter for it, a bit each (Metal only)
+        BitField<17, 3, u32> one_size_units;
     };
     std::array<TextureBorder, 3> texture_border_color{};
     std::array<TevStageConfigRaw, 6> tev_stages{};

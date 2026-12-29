@@ -231,6 +231,9 @@ private:
     std::chrono::steady_clock::time_point front_since{}; ///< When the GPU could begin the first one
     bool use_pieces = true;
     bool use_short_stages = true;
+    bool use_one_size = true;
+    bool use_in_place = true;
+    bool use_leave_out = true;
     double frame_uber_pixels = 0.0;       ///< Of this frame, with what was left out
     u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
     u32 light_frames = 0;                 ///< In a row, with little for the ubershaders

@@ -218,6 +218,15 @@ vec2 TexCoordChange(vec2 uv) {
     return max(abs(dfdx(uv)), abs(dfdy(uv)));
 }
 
+// How far a texture is scaled down, in halvings. The settings say when that makes no difference: the
+// texture has one size, and the same filter whether it's scaled up or down.
+float SizeStep(thread const Ctx& c, int unit, vec2 uv, ivec2 size) {
+    if ((u_tex2.y & (64 << unit)) != 0) {
+        return 0.0;
+    }
+    return LodFromDerivatives(TexCoordChange(uv), size) + tex_lod_bias[unit];
+}
+
 vec4 SampleTexUnit0(thread const Ctx& c, texture2d<float> tex0, sampler tex0_s,
                     texturecube<float> tex0_cube, texture2d<uint> shadow_texture_px
 #ifndef LEAN
@@ -228,10 +237,8 @@ vec4 SampleTexUnit0(thread const Ctx& c, texture2d<float> tex0, sampler tex0_s,
     int type = u_tex.x;
     vec4 result;
     if (type == TEX_2D) {
-        vec2 duv = TexCoordChange(texcoord0);
-        result = tex0.sample(tex0_s, texcoord0,
-                             level(LodFromDerivatives(duv, ivec2(tex0.get_width(), tex0.get_height())) +
-                                   tex_lod_bias[0]));
+        const ivec2 size = ivec2(tex0.get_width(), tex0.get_height());
+        result = tex0.sample(tex0_s, texcoord0, level(SizeStep(c, 0, texcoord0, size)));
     } else if (type == TEX_PROJECTION_2D) {
         result = tex0.sample(tex0_s, texcoord0 / texcoord0_w);
     } else if (type == TEX_CUBE) {
@@ -250,19 +257,15 @@ vec4 SampleTexUnit0(thread const Ctx& c, texture2d<float> tex0, sampler tex0_s,
 }
 
 vec4 SampleTexUnit1(thread const Ctx& c, texture2d<float> tex1, sampler tex1_s) {
-    vec2 duv = TexCoordChange(texcoord1);
-    vec4 result = tex1.sample(tex1_s, texcoord1,
-                              level(LodFromDerivatives(duv, ivec2(tex1.get_width(), tex1.get_height())) +
-                                    tex_lod_bias[1]));
+    const ivec2 size = ivec2(tex1.get_width(), tex1.get_height());
+    vec4 result = tex1.sample(tex1_s, texcoord1, level(SizeStep(c, 1, texcoord1, size)));
     return OutsideBorder(c, 1, texcoord1) ? tex_border_color[1] : result;
 }
 
 vec4 SampleTexUnit2(thread const Ctx& c, texture2d<float> tex2, sampler tex2_s) {
     vec2 uv = u_tex.y != 0 ? texcoord1 : texcoord2;
-    vec2 duv = TexCoordChange(uv);
-    vec4 result = tex2.sample(tex2_s, uv,
-                              level(LodFromDerivatives(duv, ivec2(tex2.get_width(), tex2.get_height())) +
-                                    tex_lod_bias[2]));
+    const ivec2 size = ivec2(tex2.get_width(), tex2.get_height());
+    vec4 result = tex2.sample(tex2_s, uv, level(SizeStep(c, 2, uv, size)));
     return OutsideBorder(c, 2, uv) ? tex_border_color[2] : result;
 }
 

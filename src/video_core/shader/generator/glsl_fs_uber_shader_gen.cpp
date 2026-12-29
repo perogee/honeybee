@@ -144,6 +144,7 @@ void PackUberFSConfig(const FSConfig& original, const Profile& profile, UberFSCo
                static_cast<s32>(tex.texture2_use_coord1.Value()),
                static_cast<s32>(tex.combiner_buffer_input.Value()),
                static_cast<s32>(tex.fog_mode.Value())};
+    border_mask |= static_cast<s32>(tex.one_size_units.Value() << 6);
     out.tex2 = {static_cast<s32>(tex.fog_flip.Value()), border_mask,
                 static_cast<s32>(config.proctex.enable.Value()), ComputeTexelMask(config)};
 

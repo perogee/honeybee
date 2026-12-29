@@ -49,6 +49,19 @@ void FramebufferConfig::ApplyProfile(const Profile& profile) {
     }
 }
 
+void TextureConfig::FindOneSizeUnits(const Pica::TexturingRegs& regs) {
+    const auto units = regs.GetTextures();
+    u32 found = 0;
+    for (u32 unit = 0; unit < units.size(); unit++) {
+        const auto& config = units[unit].config;
+        if (units[unit].enabled && config.lod.min_level == 0 && config.lod.max_level == 0 &&
+            config.min_filter == config.mag_filter) {
+            found |= 1 << unit;
+        }
+    }
+    one_size_units.Assign(found);
+}
+
 TextureConfig::TextureConfig(const Pica::TexturingRegs& regs) {
     texture0_type.Assign(regs.texture0.type);
     texture2_use_coord1.Assign(regs.main_config.texture2_use_coord1 != 0);

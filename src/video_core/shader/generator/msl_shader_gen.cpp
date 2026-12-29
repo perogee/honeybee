@@ -1381,6 +1381,10 @@ vec4 shadowTextureCube(thread const Ctx& c, texture2d<uint> face0, texture2d<uin
         }
 
         const auto lod_sample = [&](u32 unit, u32 coord) {
+            if ((config.texture.one_size_units & (1 << unit)) != 0) {
+                return fmt::format("return tex{0}.sample(tex{0}_s, texcoord{1}, level(0.0));",
+                                   unit, coord);
+            }
             return fmt::format("return tex{0}.sample(tex{0}_s, texcoord{1}, level(getLod("
                                "texcoord{1} * vec2(tex{0}.get_width(), tex{0}.get_height())) + "
                                "tex_lod_bias[{0}]));",
