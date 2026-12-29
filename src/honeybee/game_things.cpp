@@ -71,10 +71,15 @@ bool IsSamePart(const Element& element, const Part& part) {
         return element.piece == part.piece && IsSameColor(element.color, part.color) &&
                is_at_its_place();
     }
-    // A text that the game draws has another length every time.
-    return element.piece == part.piece || (IsDrawn(element.piece) && IsDrawn(part.piece) &&
-                                           HasSameTexture(element.piece, part.piece) &&
-                                           is_at_its_place());
+    if (element.piece == part.piece) {
+        return true;
+    }
+    // A text that the game draws has another length every time. Older honeycombs have a hash of
+    // what happened to be in the memory.
+    return IsDrawn(element.piece) && HasSameTexture(element.piece, part.piece) &&
+           is_at_its_place() &&
+           (IsDrawn(part.piece) || (element.piece.width == part.piece.width &&
+                                    element.piece.height == part.piece.height));
 }
 
 bool IsLetter(const TexturePiece& piece, const Rect& rect) {

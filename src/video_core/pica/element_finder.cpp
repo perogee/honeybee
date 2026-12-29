@@ -186,11 +186,13 @@ u32 CountHoles(const std::vector<u8>& ink, s32 width, s32 height) {
 }
 
 bool IsWanted(const WantedPiece& wanted, const TexturePiece& piece) {
-    if (wanted.piece.texels == TexturePiece::Drawn && piece.texels == TexturePiece::Drawn) {
-        // More or less can be in there every time, like in a text.
-        return wanted.piece.format == piece.format &&
-               wanted.piece.texture_width == piece.texture_width &&
-               wanted.piece.texture_height == piece.texture_height;
+    if (piece.texels == TexturePiece::Drawn && wanted.piece.format == piece.format &&
+        wanted.piece.texture_width == piece.texture_width &&
+        wanted.piece.texture_height == piece.texture_height &&
+        // More or less can be in there every time, like in a text. Older honeycombs have a hash.
+        (wanted.piece.texels == TexturePiece::Drawn ||
+         (wanted.piece.width == piece.width && wanted.piece.height == piece.height))) {
+        return true;
     }
     if (!wanted.any_length) {
         return wanted.piece == piece;
