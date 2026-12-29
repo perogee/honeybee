@@ -536,10 +536,12 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     float light_distance = 0.0;
     vec3 refl_value = vec3(0.0);
     float dot_product = 0.0;
+#if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
     ivec4 light = u_lights[light_index];
     int num = light.x & 7;
     int flags = light.w;
-#if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
+    const bool directional = light.y != 0;
+    const bool two_sided_diffuse = light.z != 0;
     // The light's number is a constant here, so these read the uniforms directly.
 #define LIGHT_VEC(field) vec3(light_src[num].field)
 #define LIGHT_ATTEN_BIAS light_src[num].dist_atten_bias
@@ -556,10 +558,15 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #define LIGHT_SP_PLACE slot.info.x
 #define LIGHT_DA_PLACE slot.info.y
 #define LIGHT_TWO_SIDED slot.info.z
+    // Worked out once per draw, by PrepareUberDraw: lights that add nothing aren't there.
+    const int flags = slot.info.w;
+    const bool directional = (flags & 0x20) != 0;
+    const bool two_sided_diffuse = (flags & 0x40) != 0;
 #endif
 #define TABLE(lut, sampler) \
     (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
 
+#if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
     // Zero colors make a part add exactly nothing: its table reads are left out.
     bool has_specular = any(LIGHT_VEC(specular_0) != vec3(0.0)) ||
                         any(LIGHT_VEC(specular_1) != vec3(0.0));
@@ -574,9 +581,18 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     if (!has_specular && !has_diffuse && !has_fresnel) {
         return;
     }
+#else
+    bool has_specular = (flags & 0x100) != 0;
+    const bool has_diffuse = (flags & 0x80) != 0;
+#ifndef LIGHT_NO_FRESNEL
+    const bool has_fresnel = (flags & 0x200) != 0 && u_lut[LUT_FR].x != 0;
+#else
+    const bool has_fresnel = false;
+#endif
+#endif
 
     vec3 light_vector = LIGHT_VEC(position);
-    if (light.y == 0) {
+    if (!directional) {
         light_vector += view;
     }
     light_distance = length(light_vector);
@@ -616,7 +632,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 #undef SPOT_ATTEN
 
-    if (light.z != 0) {
+    if (two_sided_diffuse) {
         dot_product = abs(float(dot(l.light_vector, l.normal)));
     } else {
         dot_product = max(float(dot(l.light_vector, l.normal)), 0.0);
@@ -714,7 +730,11 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     float clamp_highlights = 1.0;
     float geo_factor = 1.0;
     Lv l;
+#ifdef USE_CONSTANTS
     l.input_mask = LightingInputMask(c);
+#else
+    l.input_mask = u_light_count >> 8; // From PrepareUberDraw
+#endif
     l.light_vector = vec3(0.0);
     l.spot_dir = vec3(0.0);
     l.half_direction = vec3(0.0);
@@ -758,7 +778,7 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     l.view_direction = vec3(normalize(view));
 
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
-    int src_num = clamp(u_light_count, 0, NUM_LIGHTS);
+    int src_num = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
     for (int light_index = 0; light_index < src_num; ++light_index) {
         ApplyLight(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
                    geo_factor);
@@ -872,20 +892,41 @@ uint Multiplier(uint scale) {
 }
 
 #ifdef SHORT_STAGES
-// Most stages replace or multiply, with these sources as they are (or alpha from red).
-bool IsShortSource(uint source) {
-    return ((1u << source) & 0xC009u) != 0u; // Vertex color, texture 0, constant, previous
+// The sources a short stage can have, by the numbers PrepareUberDraw gives them.
+vec4 GetShortSource(thread const Ctx& c, thread const St& s, uint source, int stage) {
+#ifndef UNLIT
+    if (source >= 4u) {
+        return source == 4u ? s.primary_fragment_color : s.secondary_fragment_color;
+    }
+#endif
+    vec4 v = source == 1u ? s.texel0 : s.rounded_primary_color;
+    v = source == 2u ? const_color[stage] : v;
+    return source == 3u ? s.combiner_output : v;
 }
 
-vec4 GetShortSource(thread const Ctx& c, thread const St& s, uint source, int stage) {
-    vec4 v = source == 3u ? s.texel0 : s.rounded_primary_color;
-    v = source == 14u ? const_color[stage] : v;
-    return source == 15u ? s.combiner_output : v;
+// Most stages replace or multiply, with common sources as they are (or alpha from red). How is
+// worked out once per draw, by PrepareUberDraw.
+void RunShortStage(thread const Ctx& c, thread St& s, uint how, int index) {
+    vec3 rgb = GetShortSource(c, s, extract_bits(how, 2, 3), index).rgb;
+    if ((how & 0x100u) != 0u) {
+        rgb = rgb * GetShortSource(c, s, extract_bits(how, 5, 3), index).rgb;
+    }
+    vec4 source = GetShortSource(c, s, extract_bits(how, 18, 3), index);
+    float a = (how & 0x2000000u) != 0u ? source.r : source.a;
+    if ((how & 0x1000000u) != 0u) {
+        source = GetShortSource(c, s, extract_bits(how, 21, 3), index);
+        a = a * ((how & 0x4000000u) != 0u ? source.r : source.a);
+    }
+    vec3 color_output = byteround(clamp(rgb, vec3(0.0), vec3(1.0)));
+    float alpha_output = byteround(clamp(a, 0.0, 1.0));
+    float color_mul = float(Multiplier(extract_bits(how, 0, 2)));
+    float alpha_mul = float(Multiplier(extract_bits(how, 16, 2)));
+    s.combiner_output = vec4(clamp(color_output * color_mul, vec3(0.0), vec3(1.0)),
+                             clamp(alpha_output * alpha_mul, 0.0, 1.0));
 }
 #endif
 
-void RunTevStage(thread const Ctx& c, thread St& s, int index) {
-    uvec4 stage = u_tev[index];
+void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
     uint cs1 = extract_bits(stage.x, 0, 4);
     uint cs2 = extract_bits(stage.x, 4, 4);
     uint cs3 = extract_bits(stage.x, 8, 4);
@@ -910,30 +951,6 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
         bool first = index == 0;
         vec3 color_output;
         float alpha_output;
-#ifdef SHORT_STAGES
-        uint color_1 = first && cs1 == 15u ? cs3 : cs1;
-        uint color_2 = first && cs2 == 15u ? cs3 : cs2;
-        uint alpha_1 = first && as1 == 15u ? as3 : as1;
-        uint alpha_2 = first && as2 == 15u ? as3 : as2;
-        bool is_short = color_op <= 1u && alpha_op <= 1u && cm1 == 0u && (am1 | 2u) == 2u &&
-                        IsShortSource(color_1) && IsShortSource(alpha_1) &&
-                        (color_op == 0u || (cm2 == 0u && IsShortSource(color_2))) &&
-                        (alpha_op == 0u || ((am2 | 2u) == 2u && IsShortSource(alpha_2)));
-        if (is_short) {
-            vec3 rgb = GetShortSource(c, s, color_1, index).rgb;
-            if (color_op != 0u) {
-                rgb = rgb * GetShortSource(c, s, color_2, index).rgb;
-            }
-            vec4 source = GetShortSource(c, s, alpha_1, index);
-            float a = am1 != 0u ? source.r : source.a;
-            if (alpha_op != 0u) {
-                source = GetShortSource(c, s, alpha_2, index);
-                a = a * (am2 != 0u ? source.r : source.a);
-            }
-            color_output = byteround(clamp(rgb, vec3(0.0), vec3(1.0)));
-            alpha_output = byteround(clamp(a, 0.0, 1.0));
-        } else {
-#endif
         vec3 color_results_1 = ColorModifier(cm1, GetSource(c, s, first && cs1 == 15u ? cs3 : cs1, index));
         // Only a few operations use all three sources, so don't pay for the others.
         vec3 color_results_2 = vec3(0.0);
@@ -971,12 +988,21 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
                 AlphaCombine(alpha_op, alpha_results_1, alpha_results_2, alpha_results_3),
                 0.0, 1.0));
         }
-#ifdef SHORT_STAGES
-        }
-#endif
 
         s.combiner_output = vec4(clamp(color_output * float(color_mul), vec3(0.0), vec3(1.0)),
                                  clamp(alpha_output * float(alpha_mul), 0.0, 1.0));
+    }
+}
+
+void RunTevStage(thread const Ctx& c, thread St& s, int index) {
+    uvec4 stage = u_tev[index];
+#ifdef SHORT_STAGES
+    if ((stage.w & 0x80000000u) != 0u) {
+        RunShortStage(c, s, stage.w, index);
+    } else
+#endif
+    {
+        RunAnyStage(c, s, stage, index);
     }
 
     s.combiner_buffer = s.next_combiner_buffer;
@@ -1250,7 +1276,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     s.next_combiner_buffer = tev_combiner_buffer_color;
     int num_stages = min(u_fb2.w, NUM_TEV_STAGES);
-#ifdef SHORT_STAGES
+#if defined(SHORT_STAGES) && defined(UNLIT)
     // The first one, often the only one, apart: known by number, its settings are worked out
     // once per draw instead of for each pixel.
     if (num_stages > 0) {
@@ -1466,6 +1492,110 @@ u32 LightingTier(const GLSL::UberFSConfigData& config) {
     return 1;
 }
 
+namespace {
+/// How a stage's short form works (RunShortStage), in the bits its scales leave free: 2-4 and 5-7
+/// the color's sources, 8 whether they're multiplied; 18-20, 21-23 and 24 the same for the alpha,
+/// 25 and 26 whether those are red; 31 whether there's a short form.
+u32 ShortStage(const std::array<u32, 4>& stage, bool first) {
+    const auto bits = [](u32 value, u32 offset, u32 count) {
+        return (value >> offset) & ((1u << count) - 1);
+    };
+    const u32 scales = stage[3] & 0x00030003;
+    const auto source = [&](u32 offset) {
+        const u32 number = bits(stage[0], offset, 4);
+        // On the first stage, "previous" means the third source.
+        return first && number == 15 ? bits(stage[0], offset < 16 ? 8 : 24, 4) : number;
+    };
+    // Vertex color, texture 0, constant, previous; lit: the light's two colors.
+    const auto code = [](u32 number) -> u32 {
+        switch (number) {
+        case 0:
+            return 0;
+        case 3:
+            return 1;
+        case 14:
+            return 2;
+        case 15:
+            return 3;
+        case 1:
+            return 4;
+        case 2:
+            return 5;
+        default:
+            return 8;
+        }
+    };
+    const u32 color_op = bits(stage[2], 0, 4);
+    const u32 alpha_op = bits(stage[2], 16, 4);
+    const u32 color_modifiers = bits(stage[1], 0, 4) | (color_op ? bits(stage[1], 4, 4) : 0);
+    const u32 red_1 = bits(stage[1], 12, 3);
+    const u32 red_2 = alpha_op ? bits(stage[1], 16, 3) : 0;
+    const u32 color_1 = code(source(0));
+    const u32 color_2 = color_op ? code(source(4)) : 0;
+    const u32 alpha_1 = code(source(16));
+    const u32 alpha_2 = alpha_op ? code(source(20)) : 0;
+    const bool passes_through = color_op == 0 && alpha_op == 0 && bits(stage[0], 0, 4) == 15 &&
+                                bits(stage[0], 16, 4) == 15 && color_modifiers == 0 &&
+                                red_1 == 0 && (scales & 3) % 3 == 0 && (scales >> 16) % 3 == 0;
+    if (passes_through || color_op > 1 || alpha_op > 1 || color_modifiers != 0 ||
+        (red_1 | 2) != 2 || (red_2 | 2) != 2 || ((color_1 | color_2 | alpha_1 | alpha_2) & 8)) {
+        return scales;
+    }
+    return scales | color_1 << 2 | color_2 << 5 | color_op << 8 | alpha_1 << 18 | alpha_2 << 21 |
+           alpha_op << 24 | (red_1 >> 1) << 25 | (red_2 >> 1) << 26 | 1u << 31;
+}
+} // Anonymous namespace
+
+std::array<UberLight, 8> PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs) {
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        config.tev[i][3] = ShortStage(config.tev[i], i == 0);
+    }
+
+    std::array<UberLight, 8> out{};
+    if (config.light[0][0] == 0) {
+        return out;
+    }
+    const auto vec = [](const Common::Vec3f& v) { return std::array<f32, 4>{v.x, v.y, v.z, 0.0f}; };
+    const auto any = [](const Common::Vec3f& v) {
+        return v.x != 0.0f || v.y != 0.0f || v.z != 0.0f;
+    };
+    const auto place = [&](u32 sampler) {
+        return fs.lighting_lut_offset[sampler / 4][sampler % 4];
+    };
+    const u32 slots = static_cast<u32>(std::clamp(config.light[0][1], 0, 8));
+    u32 count = 0;
+    for (u32 slot = 0; slot < slots; ++slot) {
+        const auto& light = config.lights[slot];
+        const u32 num = static_cast<u32>(light[0]) & 7;
+        const auto& src = fs.light_src[num];
+        const bool diffuse = any(src.diffuse) || any(src.ambient);
+        const bool specular = any(src.specular_0) || any(src.specular_1);
+        const bool last = slot == slots - 1; // Its fresnel counts whatever its colors are.
+        if (!diffuse && !specular && !(last && config.lut[3][0] != 0)) {
+            continue; // Adds exactly nothing.
+        }
+        const s32 flags = (light[3] & 0x1F) | (light[1] != 0 ? 0x20 : 0) |
+                          (light[2] != 0 ? 0x40 : 0) | (diffuse ? 0x80 : 0) |
+                          (specular ? 0x100 : 0) | (last ? 0x200 : 0);
+        out[count++] = {vec(src.position),
+                        vec(src.spot_direction),
+                        vec(src.specular_0),
+                        vec(src.specular_1),
+                        vec(src.diffuse),
+                        vec(src.ambient),
+                        {src.dist_atten_bias, src.dist_atten_scale, 0.0f, 0.0f},
+                        {place(8 + num), place(16 + num), config.lights[num][2], flags}};
+    }
+    s32 inputs = 0;
+    for (const auto& lut : config.lut) {
+        if (lut[0] != 0) {
+            inputs |= 1 << (lut[2] & 7);
+        }
+    }
+    config.light[0][1] = static_cast<s32>(count) | inputs << 8;
+    return out;
+}
+
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
                                        bool shadow, u32 light_tier, bool simple_combiners,
@@ -1512,15 +1642,14 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";
-        if (!use_constants) {
-            out += "#define SHORT_STAGES\n";
-        }
     }
     if (variant == UberVariant::Opaque || variant == UberVariant::OpaqueUnlit) {
         out += "#define OPAQUE\n";
     }
     if (use_constants) {
         out += "#define USE_CONSTANTS\n";
+    } else {
+        out += "#define SHORT_STAGES\n";
     }
     if (material_only) {
         out += "#define MATERIAL_ONLY\n";

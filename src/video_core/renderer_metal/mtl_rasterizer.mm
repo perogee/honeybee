@@ -28,44 +28,6 @@ using VideoCore::PixelFormat;
 using VideoCore::SurfaceType;
 namespace Binding = Pica::Shader::Generator::MSL::Binding;
 
-/// One light for the ubershader, in slot order: UberLight in msl_shader_defs.h.
-struct UberLight {
-    std::array<f32, 4> position;
-    std::array<f32, 4> spot_direction;
-    std::array<f32, 4> specular_0;
-    std::array<f32, 4> specular_1;
-    std::array<f32, 4> diffuse;
-    std::array<f32, 4> ambient;
-    std::array<f32, 4> atten;
-    std::array<s32, 4> info;
-};
-static_assert(sizeof(UberLight) == 128);
-
-/// The draw's lights as the ubershader's light loop reads them: slot i holds the light the
-/// configuration puts in slot i, with its two table places and the tables' two-sided flag (taken,
-/// as the shaders do, from the slot numbered like the light).
-std::array<UberLight, 8> SlotLights(const Pica::Shader::Generator::FSUniformData& fs,
-                                    const Pica::Shader::Generator::GLSL::UberFSConfigData& uber) {
-    std::array<UberLight, 8> out{};
-    const auto vec = [](const Common::Vec3f& v) { return std::array<f32, 4>{v.x, v.y, v.z, 0.0f}; };
-    const auto place = [&](u32 sampler) {
-        return fs.lighting_lut_offset[sampler / 4][sampler % 4];
-    };
-    for (u32 slot = 0; slot < out.size(); ++slot) {
-        const u32 num = static_cast<u32>(uber.lights[slot][0]) & 7;
-        const auto& src = fs.light_src[num];
-        out[slot] = {vec(src.position),
-                     vec(src.spot_direction),
-                     vec(src.specular_0),
-                     vec(src.specular_1),
-                     vec(src.diffuse),
-                     vec(src.ambient),
-                     {src.dist_atten_bias, src.dist_atten_scale, 0.0f, 0.0f},
-                     {place(8 + num), place(16 + num), uber.lights[num][2], 0}};
-    }
-    return out;
-}
-
 constexpr u32 VertexBufferSize = 64_MiB;
 constexpr u32 TextureBufferSize = 16_MiB;
 
@@ -990,8 +952,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
         bound.luts = true;
     }
     if (uses_uber && (!bound.uber || !same_bytes(uber, bound.uber_data))) {
-        [encoder setFragmentBytes:&uber length:sizeof(uber) atIndex:Binding::UberConfig];
-        const auto lights = SlotLights(fs_data, uber);
+        auto prepared = uber;
+        const auto lights = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data);
+        [encoder setFragmentBytes:&prepared length:sizeof(prepared) atIndex:Binding::UberConfig];
         [encoder setFragmentBytes:lights.data() length:sizeof(lights) atIndex:Binding::UberLights];
         bound.uber_data = uber;
         bound.uber = true;

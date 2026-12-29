@@ -4,9 +4,11 @@
 
 #pragma once
 
+#include <array>
 #include <string>
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
+#include "video_core/shader/generator/shader_uniforms.h"
 
 /**
  * Metal Shading Language for the native Metal renderer: the same math as the GLSL generator
@@ -101,6 +103,27 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
  * can't be split like that.
  */
 bool ClearSceneSettings(GLSL::UberFSConfigData& config);
+
+/// One light for the ubershader, in the order of the light loop: UberLight in msl_shader_defs.h.
+struct UberLight {
+    std::array<f32, 4> position;
+    std::array<f32, 4> spot_direction;
+    std::array<f32, 4> specular_0;
+    std::array<f32, 4> specular_1;
+    std::array<f32, 4> diffuse;
+    std::array<f32, 4> ambient;
+    std::array<f32, 4> atten;
+    std::array<s32, 4> info;
+};
+static_assert(sizeof(UberLight) == 128);
+
+/**
+ * Works out once what is the same for all of a draw's pixels, for the ubershaders that take their
+ * configuration from buffers: puts it into config, and returns the lights that add something, each
+ * with its two table places and the tables' two-sided flag (taken, as the shaders do, from the
+ * slot numbered like the light). All of it are choices, no math, so the pixels stay the same.
+ */
+std::array<UberLight, 8> PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs);
 
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
 /// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.

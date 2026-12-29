@@ -103,7 +103,8 @@ struct UberLight {
     float4 diffuse;
     float4 ambient;
     float4 atten; // x: distance attenuation bias, y: scale
-    int4 info;    // x: spot table place, y: distance table place, z: the tables' two-sided flag
+    int4 info;    // x: spot table place, y: distance table place, z: the tables' two-sided flag,
+                  // w: flags (PrepareUberDraw)
 };
 
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
