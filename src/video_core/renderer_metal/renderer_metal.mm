@@ -9,6 +9,8 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -654,6 +656,25 @@ MTLRenderPassDescriptor* ClearingPass(id<MTLTexture> target) {
 }
 
 /// Draws the screens, mirrors and cursor where `layout` places them, on `width` x `height` pixels.
+/// HONEYBEE_SHOWN_LOG=<file> gets when each picture was on the display, in seconds. 0 is never.
+void LogWhenShown(id<CAMetalDrawable> drawable) {
+    static std::FILE* const log = [] {
+        const char* path = std::getenv("HONEYBEE_SHOWN_LOG");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    if (!log) {
+        return;
+    }
+    // The perf log row this frame ends gets the same number.
+    const u64 frame =
+        VideoCore::g_perf_counters.frames_presented.load(std::memory_order_relaxed) + 1;
+    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+      std::fprintf(log, "%llu,%.6f\n", static_cast<unsigned long long>(frame),
+                   shown.presentedTime);
+      std::fflush(log);
+    }];
+}
+
 void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
                    const Layout::FramebufferLayout& layout, u32 width, u32 height,
                    const std::array<Screen, 2>& screens, const Frontend::EmuWindow& window) {
@@ -1111,6 +1132,7 @@ void RendererMetal::SwapBuffers() {
             EncodePresent(s, encoder, window_layout, width, height, screens, render_window);
             s.scheduler.EndEncoding();
             if (drawable) {
+                LogWhenShown(drawable);
                 [s.scheduler.CommandBuffer() presentDrawable:drawable];
             }
         }
