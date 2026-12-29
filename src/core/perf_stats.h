@@ -201,6 +201,14 @@ public:
     void SetIdleTask(std::function<void(std::chrono::microseconds)> task);
 
 private:
+    /**
+     * Where the emulation starts within the display's frames is chance, and it hardly changes
+     * while both go equally fast. With nothing finished before it's needed, every frame that takes
+     * a bit longer is late. So it runs slightly faster for a moment, until pictures wait for the
+     * display and not for this.
+     */
+    void GetAhead();
+
     /// Emulated system time (in microseconds) at the last limiter invocation
     std::chrono::microseconds previous_system_time_us{0};
     /// Walltime at the last limiter invocation
@@ -208,6 +216,9 @@ private:
 
     /// Accumulated difference between walltime and emulated time
     std::chrono::microseconds frame_limiting_delta_err{0};
+
+    /// How much of the waiting was left out since the start or the last stall
+    std::chrono::microseconds head_start{0};
 
     /// Whether to use frame advancing (i.e. frame by frame)
     std::atomic_bool frame_advancing_enabled;

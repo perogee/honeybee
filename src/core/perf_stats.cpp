@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <iterator>
 #include <mutex>
 #include <numeric>
@@ -314,8 +315,12 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
         std::chrono::duration<double, std::chrono::microseconds::period>(
             (current_system_time_us - previous_system_time_us) / sleep_scale));
     frame_limiting_delta_err -= duration_cast<microseconds>(now - previous_walltime);
+    if (frame_limiting_delta_err <= -max_lag_time_us) {
+        head_start = microseconds::zero(); // It's somewhere else now.
+    }
     frame_limiting_delta_err =
         std::clamp(frame_limiting_delta_err, -max_lag_time_us, max_lag_time_us);
+    GetAhead();
 
     // Idle work first, leaving a millisecond for sleep granularity; it counts like sleeping.
     if (idle_task && frame_limiting_delta_err > 1ms) {
@@ -334,6 +339,23 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
 
     previous_system_time_us = current_system_time_us;
     previous_walltime = now;
+}
+
+void FrameLimiter::GetAhead() {
+    // For tests: HONEYBEE_HEAD_START=1
+    static const bool is_on = [] {
+        const char* value = std::getenv("HONEYBEE_HEAD_START");
+        return value && *value == '1';
+    }();
+    constexpr microseconds a_frame{16667};
+    constexpr microseconds most_at_once{200};
+    if (!is_on || frame_limiting_delta_err <= microseconds::zero()) {
+        return;
+    }
+    const microseconds less =
+        std::min({frame_limiting_delta_err, most_at_once, a_frame - head_start});
+    frame_limiting_delta_err -= less;
+    head_start += less;
 }
 
 void FrameLimiter::SetIdleTask(std::function<void(std::chrono::microseconds)> task) {
