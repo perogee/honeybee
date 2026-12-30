@@ -86,7 +86,7 @@ constexpr u32 ShapeUbershader(u32 shape, bool opaque) {
 /// What a pixel costs with the ubershader for a shape of layers, as a share of the wide ones'
 constexpr double ShapeShare(u32 shape) {
     constexpr std::array<double, Pica::Shader::Generator::MSL::NumLayerShapes> shares{
-        0.35, 0.3, 0.4, 0.5, 0.8, 0.8, 1.0};
+        0.2, 0.2, 0.3, 0.35, 0.3, 0.4, 0.4, 0.5, 0.5, 0.8, 0.8, 1.0};
     return shares[shape];
 }
 

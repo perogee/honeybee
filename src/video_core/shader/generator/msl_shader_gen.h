@@ -190,7 +190,9 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
                          std::optional<u32> shape = std::nullopt);
 
 /// How many shapes there are ready-made shaders for.
-constexpr u32 NumLayerShapes = 7;
+constexpr u32 NumLayerShapes = 12;
+/// The first ones are a single step.
+constexpr u32 NumOneStepShapes = 4;
 
 /**
  * Whether a configuration is a layer without lights, fog or the W-buffer that a smaller shader can

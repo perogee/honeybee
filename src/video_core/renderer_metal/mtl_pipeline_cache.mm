@@ -898,7 +898,8 @@ void PipelineCache::PrepareMaterial(const Pica::Shader::FSConfig& config) {
     Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, uber);
     // (Layers of the first shape, a texture and a color, hardly gain from one.)
     const auto layer = Pica::Shader::Generator::MSL::GetLayer(uber);
-    if (layer.kind != LayerKind::Shape || layer.shape != 0) {
+    if (layer.kind != LayerKind::Shape ||
+        layer.shape >= Pica::Shader::Generator::MSL::NumOneStepShapes) {
         const u64 hash = AddMaterial(uber, BloomIndex(config, uber));
         if (hash != 0) {
             --materials.at(hash).shaders; // Not the game's yet
