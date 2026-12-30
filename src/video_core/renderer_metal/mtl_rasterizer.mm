@@ -295,7 +295,7 @@ void RasterizerMetal::AddFoundStages(const Pica::Shader::StageSearch::Stages& st
         regs.texturing.tev_combiner_buffer_input.update_mask_rgb.Value());
     found->texturing.tev_combiner_buffer_input.update_mask_a.Assign(
         regs.texturing.tev_combiner_buffer_input.update_mask_a.Value());
-    found->rasterizer.depthmap_enable = Pica::RasterizerRegs::DepthBuffering::ZBuffering;
+    found->rasterizer.depthmap_enable.Assign(Pica::RasterizerRegs::DepthBuffering::ZBuffering);
     Pica::Shader::FSConfig config{*found};
     config.lighting = lighting;
     config.LeaveOutUnused(pipeline_cache.GetProfile());
