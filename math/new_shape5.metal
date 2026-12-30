@@ -111,7 +111,6 @@ struct UberStage {
     float4 start;
     float4 x;
     float4 y;
-    float4 xy;
     float4 z;
     float4 w;
     float4 xy;
