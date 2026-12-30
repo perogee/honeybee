@@ -12,6 +12,7 @@
 #include "honeybee/game_files.h"
 #import "honeybee/ios/banner_view.h"
 #import "honeybee/ios/importer.h"
+#import "honeybee/ios/scouting.h"
 #include "honeybee/own_mii.h"
 
 NSString* GamesFolder() {
@@ -123,6 +124,7 @@ void DeleteSharedCopies(NSArray<NSURL*>* urls) {
 
 void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float part),
                  void (^done)(ImportResult* result)) {
+    HoldScouting(true);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       NSMutableArray<NSString*>* const problems = [NSMutableArray array];
       ImportResult* const result = [[ImportResult alloc] init];
@@ -179,6 +181,9 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
         show(name);
       };
       const auto prepare = ^(NSString* game) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          ScoutGame(game);
+        });
         dispatch_group_enter(preparing);
         PrepareBanner(game, ^{
           ++*icons;
@@ -279,6 +284,7 @@ void ImportFiles(NSArray<NSURL*>* urls, void (^progress)(NSString* name, float p
       result.problems = problems;
       dispatch_async(dispatch_get_main_queue(), ^{
         done(result);
+        HoldScouting(false);
       });
     });
 }

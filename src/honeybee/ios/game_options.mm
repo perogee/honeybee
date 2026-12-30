@@ -15,9 +15,11 @@
 #import "honeybee/ios/importer.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/online.h"
+#import "honeybee/ios/scouting.h"
 #import "honeybee/ios/shared_list.h"
 #import "honeybee/ios/sounds.h"
 #include "honeybee/saved_data.h"
+#include "honeybee/scout.h"
 #include "honeybee/session.h"
 
 namespace {
@@ -127,9 +129,9 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
                  if (button != Everything && button != KeepSaves) {
                      return;
                  }
+                 // What belongs to the game is read from its file, so that goes last.
+                 const u64 identifier = Honeybee::ReadGameId(PathOf(game));
                  if (button == Everything) {
-                     // What belongs to the game is read from its file, so that goes last.
-                     const u64 identifier = Honeybee::ReadGameId(PathOf(game));
                      DeleteSaves(game);
                      DeleteStates(identifier);
                      if (identifier != 0) {
@@ -140,6 +142,9 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
                      removeItemAtPath:[GamesFolder() stringByAppendingPathComponent:game]
                                 error:nil];
                  DeleteGameLogs(game);
+                 DontScout(game);
+                 const std::string shaders = Honeybee::GetShaderListPath(identifier);
+                 [NSFileManager.defaultManager removeItemAtPath:@(shaders.c_str()) error:nil];
                  deleted();
                });
 }

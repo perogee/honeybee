@@ -155,12 +155,15 @@ void Initialize(const std::string& user_dir);
 /// Writes a line to the log.
 void Log(const std::string& text);
 
-/// Writes the log and the frame times (frames.csv) to `dir` from now on. Only while no game runs.
+/// Writes the log to `dir` from now on, and the next game's frame times (frames.csv).
 void SetLogFolder(const std::string& dir);
 
 /// For crash reports: the game's registers r0-r15 on the running core. False if no game runs.
 /// Reads them without a lock; the PC can be a little behind.
 bool ReadGameRegisters(std::array<u32, 16>& regs);
+
+/// What every game runs with. Start does this itself.
+void ApplySettings(const Options& options);
 
 /// Starts a game on its own thread. `listener` has to live until OnStopped.
 void Start(const Options& options, Listener& listener);

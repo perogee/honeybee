@@ -25,6 +25,7 @@
 #include "honeybee/editor.h"
 #include "honeybee/game_things.h"
 #include "honeybee/honeycomb.h"
+#include "honeybee/scout.h"
 #include "honeybee/session.h"
 
 namespace {
@@ -348,6 +349,35 @@ int main(int argc, char** argv) {
     ShowWindow(window, SW_SHOWNOACTIVATE);
 
     Honeybee::Initialize(argv[1]);
+    // HONEYBEE_SCOUT=<seconds> scouts so much of the game first, and with HONEYBEE_SCOUT_FOR=<ms>
+    // the game starts after so long, whether that's done or not.
+    if (const char* scout = std::getenv("HONEYBEE_SCOUT")) {
+        const char* const limit = std::getenv("HONEYBEE_SCOUT_FOR");
+        const ULONGLONG longest = limit ? std::strtoull(limit, nullptr, 10) : ~0ULL;
+        const Honeybee::ScoutOptions what{.path = argv[2],
+                                          .surface = window,
+                                          .use_jit = jit,
+                                          .seconds = static_cast<unsigned>(std::atoi(scout))};
+        static std::atomic_bool scouting{true};
+        if (!Honeybee::Scout(what, [](bool finished) {
+                std::printf("scout: %s\n", finished ? "finished" : "stopped");
+                scouting = false;
+            })) {
+            scouting = false;
+        }
+        for (const ULONGLONG begin = GetTickCount64();
+             scouting && GetTickCount64() - begin < longest;) {
+            MSG message;
+            while (PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE)) {
+                DispatchMessageA(&message);
+            }
+            Sleep(10);
+        }
+        if (seconds == 0) {
+            Honeybee::WaitForScout();
+            return 0;
+        }
+    }
     Printer printer;
     Honeybee::CellInput input;
     Honeybee::GameThingReader reader;

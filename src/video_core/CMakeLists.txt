@@ -148,8 +148,12 @@ if (ENABLE_SOFTWARE_RENDERER)
 endif()
 if (ENABLE_METAL)
     target_sources(video_core PRIVATE
+        renderer_metal/mtl_ahead.h
+        renderer_metal/mtl_ahead.mm
         renderer_metal/mtl_common.h
         renderer_metal/mtl_core.mm
+        renderer_metal/mtl_helper_shaders.h
+        renderer_metal/mtl_libraries.h
         renderer_metal/mtl_pipeline_cache.h
         renderer_metal/mtl_pipeline_cache.mm
         renderer_metal/mtl_rasterizer.h
@@ -159,12 +163,16 @@ if (ENABLE_METAL)
         renderer_metal/mtl_rasterizer_cache.mm
         renderer_metal/mtl_recorder.h
         renderer_metal/mtl_recorder.mm
+        renderer_metal/mtl_screen_shaders.h
+        renderer_metal/mtl_shader_list.cpp
+        renderer_metal/mtl_shader_list.h
         renderer_metal/mtl_texture_runtime.h
         renderer_metal/mtl_texture_runtime.mm
         renderer_metal/renderer_metal.h
         renderer_metal/renderer_metal.mm
     )
     set_source_files_properties(
+        renderer_metal/mtl_ahead.mm
         renderer_metal/mtl_core.mm
         renderer_metal/mtl_pass_timer.mm
         renderer_metal/mtl_pipeline_cache.mm

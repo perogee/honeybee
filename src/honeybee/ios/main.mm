@@ -9,6 +9,7 @@
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/main_screen.h"
 #import "honeybee/ios/menu_pad.h"
+#import "honeybee/ios/scouting.h"
 #import "honeybee/ios/sounds.h"
 #include "honeybee/session.h"
 
@@ -34,6 +35,7 @@
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     WakeMenuPad();
+    GoOnScouting(); // A game may have been in its way.
     // After a game. The main screen does this by itself when it's the one that's there.
     if (self.topViewController != self.viewControllers.firstObject) {
         StartMenuMusic();
@@ -59,6 +61,7 @@ void StartLookDriver();
     Honeybee::Log(DescribeApp().UTF8String);
     DeleteHalfGames();
     UseMenuAudio();
+    StartScouting();
 
     return YES;
 }

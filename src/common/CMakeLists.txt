@@ -94,6 +94,7 @@ add_library(honeybee_common STATIC EXCLUDE_FROM_ALL
     thread.h
     thread_queue_list.h
     thread_worker.h
+    work_thread.h
     threadsafe_queue.h
     timer.cpp
     timer.h

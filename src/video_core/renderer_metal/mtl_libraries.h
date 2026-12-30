@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 #include "common/common_types.h"
+#include "video_core/renderer_metal/mtl_helper_shaders.h"
+#include "video_core/renderer_metal/mtl_screen_shaders.h"
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/msl_shader_gen.h"
 #include "video_core/shader/generator/profile.h"
@@ -42,14 +44,15 @@ constexpr u32 NumVariants = static_cast<u32>(Pica::Shader::Generator::GLSL::Uber
 /// then shadow rendering; then the lean lit tiers 1-2 (MSL::LightingTier), each Lean and Opaque
 /// with and without self-blending; then simple combiners (unlit Lean, both); then, for the
 /// W-buffer, with a depth output: the lean lit tiers again, and Lean and Opaque unlit; then simple
-/// layers (MSL::IsSimpleLayer), without and with self-blending.
+/// layers (MSL::GetLayerKind), without and with self-blending; then plain ones, the same.
 constexpr u32 ShadowUbershader = NumVariants * 2 + 2;
 constexpr u32 TierUbershaderBase = NumVariants * 2 + 3;
 constexpr u32 CombinerUbershaderBase = TierUbershaderBase + 8;
 constexpr u32 DepthTierUbershaderBase = CombinerUbershaderBase + 2;
 constexpr u32 DepthUnlitUbershaderBase = DepthTierUbershaderBase + 8;
 constexpr u32 SimpleUbershaderBase = DepthUnlitUbershaderBase + 4;
-constexpr u32 NumUbershaders = SimpleUbershaderBase + 2;
+constexpr u32 PlainUbershaderBase = SimpleUbershaderBase + 2;
+constexpr u32 NumUbershaders = PlainUbershaderBase + 2;
 
 /// The lean lit ubershader of a tier (1-2) for Lean (else Opaque), with or without self-blending.
 constexpr u32 TierUbershader(u32 tier, bool opaque, bool self_blend) {
@@ -112,8 +115,10 @@ inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
     }
     if (index >= SimpleUbershaderBase) {
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, UberVariant::LeanUnlit, index != SimpleUbershaderBase, false, false, false, 0,
-            false, false, true);
+            profile, UberVariant::LeanUnlit, UbershaderSelfBlends(index), false, false, false, 0,
+            false, false,
+            index >= PlainUbershaderBase ? Pica::Shader::Generator::MSL::LayerKind::Plain
+                                         : Pica::Shader::Generator::MSL::LayerKind::Simple);
     }
     if (index >= DepthUnlitUbershaderBase) {
         const u32 sub = index - DepthUnlitUbershaderBase;
@@ -192,6 +197,8 @@ inline std::string BloomLibrary(const Pica::Shader::Profile& profile, u32 varian
 struct Library {
     std::string name;
     std::string source;
+    /// Made with the default options, like MakeLibrary does it, not PipelineCache's.
+    bool is_plain = false;
 };
 
 /// All of them, with the names of their files.
@@ -206,6 +213,8 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
     for (u32 v = 0; v < NumBloomLibraries; ++v) {
         out.push_back({"bloom_" + std::to_string(v), BloomLibrary(profile, v)});
     }
+    out.push_back({"helpers", HelperShaderSource, true});
+    out.push_back({"screens", ScreenShaderSource, true});
     return out;
 }
 

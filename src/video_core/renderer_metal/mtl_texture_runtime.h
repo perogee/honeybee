@@ -135,6 +135,32 @@ private:
     VideoCore::PixelFormat open_color_format = VideoCore::PixelFormat::Invalid;
 };
 
+/**
+ * The pipelines BlitHelper draws with, for every format a game can draw to. They stay for as long
+ * as the app runs. Only one thread at a time uses them.
+ */
+class BlitPipelines {
+public:
+    static BlitPipelines& Get();
+
+    id<MTLRenderPipelineState> ColorBlitPipeline(MTLPixelFormat format);
+    id<MTLRenderPipelineState> DepthBlitPipeline(MTLPixelFormat format);
+    id<MTLRenderPipelineState> ConvertPipeline(MTLPixelFormat format);
+    id<MTLRenderPipelineState> ClearPipeline(MTLPixelFormat format, bool is_depth);
+    /// For a clear drawn in the open pass: its attachments, writing only the one cleared.
+    id<MTLRenderPipelineState> InPassClearPipeline(MTLPixelFormat color, MTLPixelFormat depth,
+                                                   bool stencil, bool is_depth);
+    id<MTLRenderPipelineState> MarkPipeline(MTLPixelFormat color, MTLPixelFormat depth);
+    id<MTLRenderPipelineState> FillPipeline(MTLPixelFormat format);
+
+private:
+    BlitPipelines();
+
+    Device device;
+    id<MTLLibrary> library;
+    std::unordered_map<u64, id<MTLRenderPipelineState>> pipelines;
+};
+
 /// Draws and computes for the texture runtime: scaled copies, clears, format conversions.
 class BlitHelper {
 public:
@@ -216,15 +242,6 @@ public:
                              id<MTLTexture> color, const VideoCore::TextureCopy& copy);
 
 private:
-    /// The pipelines below for every format a game can draw to.
-    void PrebuildPipelines();
-    id<MTLRenderPipelineState> ColorBlitPipeline(MTLPixelFormat format);
-    id<MTLRenderPipelineState> DepthBlitPipeline(MTLPixelFormat format);
-    id<MTLRenderPipelineState> ConvertPipeline(MTLPixelFormat format);
-    id<MTLRenderPipelineState> ClearPipeline(MTLPixelFormat format, bool is_depth);
-    /// For a clear drawn in the open pass: its attachments, writing only the one cleared.
-    id<MTLRenderPipelineState> InPassClearPipeline(MTLPixelFormat color, MTLPixelFormat depth,
-                                                   bool stencil, bool is_depth);
     /// Draws a clear of part of a texture level (width x height) in a pass that draws to it, with
     /// these attachment formats and size; leaves the whole pass in the viewport and scissor.
     void DrawClear(id<MTLRenderCommandEncoder> encoder, MTLPixelFormat color_format,
@@ -235,8 +252,6 @@ private:
     void FillGaps();
     /// Something else is written to all or part of a texture.
     void Overwritten(id<MTLTexture> texture);
-    id<MTLRenderPipelineState> MarkPipeline(MTLPixelFormat color, MTLPixelFormat depth);
-    id<MTLRenderPipelineState> FillPipeline(MTLPixelFormat format);
     id<MTLTexture> marked_depth = nil; ///< Its blocks are marked,
     u32 marked_width = 0;              ///< from the top left up to here.
     u32 marked_height = 0;
@@ -275,13 +290,12 @@ private:
     Device& device;
     Scheduler& scheduler;
     RenderManager& render_manager;
-    id<MTLLibrary> library;
+    BlitPipelines& made = BlitPipelines::Get();
     id<MTLSamplerState> linear_sampler;
     id<MTLSamplerState> nearest_sampler;
     id<MTLDepthStencilState> write_depth_stencil;
     id<MTLDepthStencilState> write_depth; ///< Depth only, the stencil kept
     id<MTLDepthStencilState> no_depth;
-    std::unordered_map<u64, id<MTLRenderPipelineState>> pipelines;
 };
 
 /**

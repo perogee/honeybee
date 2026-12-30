@@ -108,8 +108,17 @@ public:
     virtual void SwitchDiskResources([[maybe_unused]] u64 title_id) {}
 
     /// Waits, while the game loads, for work the renderer started in the background that the
-    /// first scenes need (Metal: its ubershader pipelines).
-    virtual void FinishStartupWork([[maybe_unused]] const std::atomic_bool& stop_loading) {}
+    /// first scenes need (Metal: its ubershader pipelines, and the shaders of a list).
+    virtual void FinishStartupWork([[maybe_unused]] const std::atomic_bool& stop_loading,
+                                   [[maybe_unused]] const DiskResourceLoadCallback& callback) {}
+
+    /// Notes the shaders the game draws with from now on.
+    virtual void StartShaderList() {}
+    /// Waits until they're all made, and writes them to a file. When it's stopped, what there is.
+    virtual void SaveShaderList([[maybe_unused]] const std::string& path,
+                                [[maybe_unused]] const std::atomic_bool& stop) {}
+    /// Starts making the shaders in such a file, if it's there; FinishStartupWork waits for them.
+    virtual void LoadShaderList([[maybe_unused]] const std::string& path) {}
 
     static void SetSwitchDiskResourcesCallback(const DiskResourceLoadCallback& callback) {
         switch_disk_resources_callback = callback;

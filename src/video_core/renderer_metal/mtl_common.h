@@ -69,6 +69,13 @@ private:
     FormatTraits null_traits{};
 };
 
+/// One of the libraries the build made ahead of time, if it's there and made from this source.
+id<MTLLibrary> PrebuiltLibrary(id<MTLDevice> device, const std::string& name,
+                               const std::string& source);
+/// The same, or else made now, with the default options.
+id<MTLLibrary> MakeLibrary(id<MTLDevice> device, const std::string& name,
+                           const std::string& source);
+
 /**
  * Hands work to the GPU: one command buffer at a time, with one encoder open in it. Each command
  * buffer gets a tick when it starts; the GPU's tick says which of them it has finished.

@@ -1041,9 +1041,12 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
     const uint how = c.stages[index].how.x;
     if ((how & 0x800u) != 0u) {
         RunReadyStage(c, s, c.stages[index]);
-    } else if ((how & 0x1000u) != 0u) {
+    }
+#ifndef PLAIN_LAYER // It has only those
+    else if ((how & 0x1000u) != 0u) {
         RunAnyStage(c, s, u_tev[index], index);
     }
+#endif
 #endif
 
     s.combiner_buffer = s.next_combiner_buffer;
@@ -1268,9 +1271,11 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #else
     float depth = -gl_FragCoord.z * depth_scale + depth_offset;
 #endif
+#ifndef PLAIN_LAYER
     if (u_fb.z != 0) { // W-buffer (fog reads the depth too)
         depth = (-gl_FragCoord.z * depth_scale + depth_offset) / gl_FragCoord.w;
     }
+#endif
 
     // Every texture unit the configuration uses, in uniform control flow.
     int texel_mask = u_tex2.w;
@@ -1312,15 +1317,21 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     }
 #endif
 
-#ifdef SIMPLE_LAYER
+#if defined(SIMPLE_LAYER) || defined(PLAIN_LAYER)
     vec4 texel = vec4(0.0);
     if ((texel_mask & 1) != 0) {
         const ivec2 size = ivec2(tex0.get_width(), tex0.get_height());
         texel = tex0.sample(tex0_s, texcoord0, level(SizeStep(c, 0, texcoord0, size)));
     }
+#endif
+#ifdef SIMPLE_LAYER
     s.combiner_output = SimpleLayer(s.primary_steps, texel * 255.0, uber_draw.stages[0]);
 #else
+#ifdef PLAIN_LAYER
+    s.texel0 = texel * 255.0;
+#else
     s.texel0 = SAMPLE_UNIT(0) * 255.0;
+#endif
     s.texel1 = SAMPLE_UNIT(1) * 255.0;
     s.texel2 = SAMPLE_UNIT(2) * 255.0;
     s.texel3 = clamp(SAMPLE_UNIT(3), vec4(0.0), vec4(1.0)) * 255.0;
@@ -1366,7 +1377,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     s.combiner_output *= 1.0 / 255.0;
 
-#ifndef SIMPLE_LAYER
+#if !defined(SIMPLE_LAYER) && !defined(PLAIN_LAYER)
     int fog_mode = u_tex.w;
     if (fog_mode == FOG_FOG) {
         float fog_index = u_tex2.x != 0 ? (1.0 - float(depth)) * 128.0 : depth * 128.0;
@@ -1793,28 +1804,34 @@ bool PassesOn(const std::array<u32, 4>& stage) {
 }
 } // Anonymous namespace
 
-bool IsSimpleLayer(const GLSL::UberFSConfigData& config) {
+LayerKind GetLayerKind(const GLSL::UberFSConfigData& config) {
     constexpr s32 NoFog = static_cast<s32>(TexturingRegs::FogMode::None);
     constexpr s32 Texture2D = static_cast<s32>(TexturingRegs::TextureConfig::Texture2D);
     constexpr s32 Always = static_cast<s32>(FramebufferRegs::CompareFunc::Always);
     constexpr s32 Border0 = 3; // Outside of texture 0 there's a border color.
+    constexpr s32 ProcTex = 8;
     const bool plain = config.fb[0] == Always && config.fb[1] == 0 && config.fb[2] == 0 &&
                        config.fb2[0] == 0 && config.tex[3] == NoFog && config.light[0][0] == 0;
     if (!plain || ((config.tex2[3] & 1) != 0 &&
                    (config.tex[0] != Texture2D || (config.tex2[1] & Border0) != 0))) {
-        return false;
+        return LayerKind::Any;
     }
+    bool simple = true;
     u32 stages = 0;
     for (u32 i = 0; i < ActiveStages(config); ++i) {
         if (PassesOn(config.tev[i])) {
             continue;
         }
         UberStage stage{};
-        if (++stages > 1 || !SimpleStage(config.tev[i], i == 0, {}, stage)) {
-            return false;
+        simple = simple && ++stages == 1 && SimpleStage(config.tev[i], i == 0, {}, stage);
+        if (!simple && !ReadyStage(config.tev[i], i == 0, {}, stage)) {
+            return LayerKind::Any;
         }
     }
-    return stages == 1;
+    if (simple) {
+        return stages == 1 ? LayerKind::Simple : LayerKind::Any;
+    }
+    return (config.tex2[3] & ProcTex) == 0 ? LayerKind::Plain : LayerKind::Any;
 }
 
 UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs,
@@ -1882,7 +1899,7 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
                                        bool shadow, u32 light_tier, bool simple_combiners,
-                                       bool material_only, bool simple_layer) {
+                                       bool material_only, LayerKind layers) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
@@ -1935,8 +1952,9 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     if (material_only) {
         out += "#define MATERIAL_ONLY\n";
     }
-    if (simple_layer) {
-        out += "#define SIMPLE_LAYER\n#define OPAQUE\n";
+    if (layers != LayerKind::Any) {
+        out += layers == LayerKind::Simple ? "#define SIMPLE_LAYER\n" : "#define PLAIN_LAYER\n";
+        out += "#define OPAQUE\n";
     }
     out += FSUniformsDef;
     out += HelpersDef;

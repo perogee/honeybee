@@ -61,7 +61,11 @@ public:
         reads_in_place = in_place;
     }
     bool AccelerateDrawBatch(bool is_indexed) override;
-    void FinishStartupWork(const std::atomic_bool& stop_loading) override;
+    void FinishStartupWork(const std::atomic_bool& stop_loading,
+                           const VideoCore::DiskResourceLoadCallback& callback) override;
+    void StartShaderList() override;
+    void SaveShaderList(const std::string& path, const std::atomic_bool& stop) override;
+    void LoadShaderList(const std::string& path) override;
     /// Sends Swarm's waiting copies (before the frame is shown).
     void FlushSwarm();
     void FlushAll() override;
@@ -135,7 +139,8 @@ private:
     Device& device;
     Scheduler& scheduler;
     RenderManager& render_manager;
-    PipelineCache pipeline_cache;
+    std::unique_ptr<PipelineCache> own_pipeline_cache;
+    PipelineCache& pipeline_cache;
     TextureRuntime runtime;
     RasterizerCache res_cache;
 

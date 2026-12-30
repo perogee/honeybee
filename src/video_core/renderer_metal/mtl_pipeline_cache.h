@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -21,6 +22,7 @@
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/renderer_metal/mtl_common.h"
 #include "video_core/renderer_metal/mtl_libraries.h"
+#include "video_core/renderer_metal/mtl_shader_list.h"
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/profile.h"
@@ -31,42 +33,6 @@ struct ShaderSetup;
 }
 
 namespace Metal {
-
-/// What a render pipeline is made of besides its shaders.
-struct PipelineKey { // No padding: hashed as bytes
-    u64 fs_hash = 0;
-    VideoCore::PixelFormat color = VideoCore::PixelFormat::Invalid;
-    VideoCore::PixelFormat depth = VideoCore::PixelFormat::Invalid;
-    u8 blend_enable = 0;
-    u8 write_mask = 0; ///< PICA order: red 1, green 2, blue 4, alpha 8
-    u8 shadow = 0;
-    u8 pad = 0;
-    Pica::FramebufferRegs::BlendEquation color_eq{};
-    Pica::FramebufferRegs::BlendEquation alpha_eq{};
-    Pica::FramebufferRegs::BlendFactor src_color{};
-    Pica::FramebufferRegs::BlendFactor dst_color{};
-    Pica::FramebufferRegs::BlendFactor src_alpha{};
-    Pica::FramebufferRegs::BlendFactor dst_alpha{};
-    u32 pad2 = 0;
-    u64 vs_hash = 0;     ///< 0: the trivial vertex shader (vertices from the CPU)
-    u64 layout_hash = 0; ///< 0: RasterizerAccelerated::HardwareVertex
-
-    bool operator==(const PipelineKey&) const = default;
-};
-
-/// How a draw's vertex data reaches the PICA program's input registers (on the GPU path).
-struct VertexLayout { // No padding: hashed as bytes
-    struct Attribute {
-        u8 binding = 0;
-        u8 type = 0; ///< Pica::PipelineRegs::VertexAttributeFormat
-        u8 size = 0; ///< 1 to 4 components
-        u8 pad = 0;
-        u32 offset = 0;
-    };
-    std::array<Attribute, 16> attributes{}; ///< By input register
-    std::array<u32, 16> strides{};          ///< By binding; 0: the same data for every vertex
-    u32 binding_count = 0;
-};
 
 /// The depth and stencil tests, which Metal keeps in an object of their own.
 struct DepthStencilKey { // No padding: hashed as bytes
@@ -91,7 +57,7 @@ struct DepthStencilKey { // No padding: hashed as bytes
  */
 class PipelineCache {
 public:
-    PipelineCache(Device& device);
+    PipelineCache();
     ~PipelineCache();
 
     const Pica::Shader::Profile& GetProfile() const {
@@ -102,9 +68,30 @@ public:
     bool IsReady() const {
         return startup_ready;
     }
+    /// Whether everything that every game needs is there: the ubershaders with all their pipelines
+    bool IsPrepared() const {
+        return !use_ubershaders || rest_done;
+    }
+    /// Draws a little with an ubershader, unseen, to see how fast this GPU is with them.
+    void MeasureUbershaders();
+    /// Milliseconds per million pixels, 0 if it isn't known
+    double UbershaderTime() const {
+        return uber_time;
+    }
+    /// What belongs to the game that drew with it, but not its shaders
+    void ForgetGame();
+    std::size_t NumShaders() const {
+        return fragment_shaders.size() + vertex_shaders.size();
+    }
+
+    /// See VideoCore::RasterizerInterface.
+    void StartShaderList();
+    void SaveShaderList(const std::string& path, const std::atomic_bool& stop);
+    void LoadShaderList(const std::string& path);
+
     /// Whether a material can be made ahead without a draw's shader waiting for it.
     bool HasRoomForLater() const {
-        return queen_queue.empty() && queen_running.size() == queen_later.size();
+        return queen_queue.empty() && queen_running.size() == queen_later.size() && !loading;
     }
     /// Makes the shader for a configuration's material ahead of any draw with it.
     void PrepareMaterial(const Pica::Shader::FSConfig& config);
@@ -170,7 +157,7 @@ public:
      * for a pass that has BlitHelper::MarksFor's in its place. nil until it's made.
      */
     id<MTLRenderPipelineState> GetMarkedPipeline(PipelineKey key);
-    /// The one for simple layers (MSL::IsSimpleLayer), quicker than the others
+    /// The one for simple layers (MSL::GetLayerKind), quicker than the others
     bool UsingSimple() const {
         return using_simple;
     }
@@ -210,7 +197,7 @@ private:
         bool bloom = false; ///< Specialized from the Bloom library (else its own source)
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
-        bool simple = false; ///< MSL::IsSimpleLayer
+        Pica::Shader::Generator::MSL::LayerKind layer{};
         /// Pipelines its draws asked for while it's compiled: they're started once it's there.
         std::vector<PipelineKey> wanted;
     };
@@ -275,8 +262,8 @@ private:
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
     /// Then the lean ones: lit tiers, simple combiners, lit tiers and unlit writing the depth
-    /// (Libraries::TierUbershader), and those for simple layers.
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 24;
+    /// (Libraries::TierUbershader), and those for simple and plain layers.
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 26;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);
@@ -303,8 +290,10 @@ public:
         CollectFinished();
     }
 
-    /// Waits, while the game loads, until every ubershader pipeline is made (StartupWait at most).
-    void FinishStartupWork(const std::atomic_bool& stop);
+    /// Waits, while the game loads, until every ubershader pipeline is made and those of the list
+    /// that LoadShaderList got (StartupWait at most).
+    void FinishStartupWork(const std::atomic_bool& stop,
+                           const std::function<void(std::size_t, std::size_t)>& progress);
 
     /// Whether the current fragment shader reads what's in the color target.
     bool CurrentReadsDestination() const {
@@ -334,8 +323,8 @@ private:
      */
     bool petal = false;
     id<MTL4Compiler> petal_compiler; ///< For pipelines made now
-    /// Background compiles take turns among these: each works through its jobs one at a time.
-    static constexpr u32 PetalCompilers = 4;
+    /// Background compiles take turns among these, one for each that Metal does at once: each works
+    /// through its jobs one at a time.
     std::vector<id<MTL4Compiler>> petal_compilers;
     std::size_t petal_next = 0;
     id<MTL4Compiler> NextPetalCompiler() {
@@ -379,11 +368,11 @@ private:
      * before an unlit one, before a vertex program the interpreter covers, before prewarming,
      * before materials that nothing draws with yet.
      */
-    static constexpr std::size_t QueenLimit = 4; ///< As many as Metal compiles at once
+    std::size_t queen_limit = 4; ///< As many as Metal compiles at once on this device
     /// Vertex shaders at once, so fragment shaders and pipelines don't queue behind them in Metal.
     static constexpr u32 QueenVertexLimit = 1;
     /// Jobs for later at once, so one for a draw never waits for all of them.
-    static constexpr std::size_t QueenLaterLimit = 2;
+    std::size_t queen_later_limit = 2;
     enum QueenKind : u32 { QueenFragment, QueenVertex, QueenPipeline, QueenPetalBase };
     struct QueenJob {
         u32 kind;
@@ -436,7 +425,7 @@ private:
     /// Compiles the selected shader and its pipeline now, while the game waits.
     id<MTLRenderPipelineState> WaitForShader(PipelineKey key);
 
-    Device& device;
+    Device device;
     Pica::Shader::Profile profile{};
     MTLVertexDescriptor* vertex_descriptor;
     id<MTLFunction> vertex_function;
@@ -446,6 +435,32 @@ private:
     std::unordered_map<u64, id<MTLDepthStencilState>> depth_stencil_states;
     std::unordered_map<u64, VertexShader> vertex_shaders;
     std::unordered_map<u64, MTLVertexDescriptor*> vertex_layouts;
+    std::unordered_map<u64, VertexLayout> known_layouts; ///< What those were made from
+
+    /// What the game draws with, for its list
+    struct Noted {
+        ShaderList list;
+        std::unordered_map<u64, std::size_t> shaders; ///< Where they are in the list
+        std::unordered_set<u64> programs;
+        std::unordered_set<u64> layouts;
+        std::unordered_set<u64> pipelines;
+    };
+    std::unique_ptr<Noted> noted; ///< Only while a list is made
+    void Note(const PipelineKey& key);
+    /// Compiles a vertex program's shader, or finds out that it can't be.
+    void AddVertexShader(u64 hash, const Pica::ShaderSetup& setup,
+                         const Pica::Shader::Generator::PicaVSConfig& config);
+
+    /// The list whose shaders are made while the game loads
+    struct Loading {
+        ShaderList list;
+        std::size_t next = 0;       ///< The next one that isn't started yet
+        std::vector<u64> pipelines; ///< Those started
+        std::size_t made = 0;       ///< How many of those are there, from the first on
+    };
+    std::unique_ptr<Loading> loading;
+    /// Starts what can be; false once all of it is there.
+    bool ContinueLoading();
     u64 current_vs = 0;
     u64 current_layout = 0;
     std::optional<Pica::Shader::Generator::PicaVSConfig> vs_config; ///< Of the last program
@@ -493,10 +508,12 @@ private:
     bool using_material = false;
     bool using_simple = false;
     bool use_simple = true;
+    bool use_plain = true;
     bool use_open_materials = true;
     /// The kind of Bloom library a material's shader comes from, for one a draw's own does.
     static u32 MaterialLibrary(
         u32 bloom_index, const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
+    double uber_time = 0.0; ///< UbershaderTime
     u32 uber_given = 0; ///< The ubershader of GetUberPipeline's last pipeline
     /// Notes that a draw gets the pipeline GetUberPipeline gave.
     void UseUberPipeline();
@@ -505,5 +522,10 @@ private:
     s32 self_blend_state = 0;
     Pica::Shader::Generator::GLSL::UberFSConfigData uber_config{};
 };
+
+/// The one that PrepareAhead made, as far as it got, or a new one.
+std::unique_ptr<PipelineCache> TakePipelineCache();
+/// For the next game
+void KeepPipelineCache(std::unique_ptr<PipelineCache> cache);
 
 } // namespace Metal

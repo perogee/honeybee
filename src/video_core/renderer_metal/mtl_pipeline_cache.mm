@@ -3,9 +3,11 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <span>
 #include <thread>
 #include <fmt/format.h>
 #include "common/hash.h"
@@ -23,6 +25,12 @@ namespace Metal {
 namespace {
 
 using Pica::FramebufferRegs;
+using Pica::Shader::Generator::MSL::LayerKind;
+
+/// Whether an ubershader takes its numbers as PrepareUberDraw gives them for simple layers.
+constexpr bool UsesSimpleNumbers(u32 index) {
+    return index >= Libraries::SimpleUbershaderBase && index < Libraries::PlainUbershaderBase;
+}
 
 /// fs_hash of the ubershaders' pipelines, plus the ubershader's index
 constexpr u64 UberHashBase = 0x55424552'00000000ULL;
@@ -136,9 +144,16 @@ MTLColorWriteMask WriteMask(u8 pica_mask) {
 
 } // Anonymous namespace
 
-PipelineCache::PipelineCache(Device& device_)
-    : device{device_}, finished{std::make_shared<Finished>()} {
+PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
     profile = Libraries::MakeProfile();
+    // Some of them stay free for what draws wait for.
+    std::size_t slots = device.Get().maximumConcurrentCompilationTaskCount;
+    // For tests: HONEYBEE_COMPILE_SLOTS=<how many>
+    if (const char* value = std::getenv("HONEYBEE_COMPILE_SLOTS"); value && *value) {
+        slots = static_cast<std::size_t>(std::atoi(value));
+    }
+    queen_limit = std::clamp<std::size_t>(slots, 2, 8);
+    queen_later_limit = queen_limit / 2;
 
     @autoreleasepool {
         const std::string trivial = Pica::Shader::Generator::MSL::GenerateTrivialVertexShader();
@@ -180,6 +195,9 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* simple = std::getenv("HONEYBEE_SIMPLE_LAYERS"); simple && *simple == '0') {
         use_simple = false;
     }
+    if (const char* plain = std::getenv("HONEYBEE_PLAIN_LAYERS"); plain && *plain == '0') {
+        use_plain = false;
+    }
     if (const char* open = std::getenv("HONEYBEE_OPEN_MATERIALS"); open && *open == '0') {
         use_open_materials = false;
     }
@@ -193,7 +211,7 @@ PipelineCache::PipelineCache(Device& device_)
                                                      error:&error];
         };
         petal_compiler = make();
-        for (u32 i = 0; i < PetalCompilers && petal_compiler; ++i) {
+        for (std::size_t i = 0; i < queen_limit && petal_compiler; ++i) {
             if (id<MTL4Compiler> compiler = make()) {
                 petal_compilers.push_back(compiler);
             }
@@ -216,28 +234,11 @@ PipelineCache::PipelineCache(Device& device_)
 PipelineCache::~PipelineCache() = default;
 
 id<MTLLibrary> PipelineCache::Prebuilt(const std::string& name, const std::string& source) {
-    @autoreleasepool {
-        NSString* base =
-            [[[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"metal"]
-                stringByAppendingPathComponent:@(name.c_str())];
-        NSString* hash = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".hash"]
-                                                   encoding:NSUTF8StringEncoding
-                                                      error:nil];
-        if (!hash || fmt::format("{:016x}", Libraries::SourceHash(source)) != hash.UTF8String) {
-            return nil; // Not there, or made from another source
-        }
-        NSError* error = nil;
-        id<MTLLibrary> library = [device.Get()
-            newLibraryWithURL:[NSURL fileURLWithPath:[base stringByAppendingString:@".metallib"]]
-                        error:&error];
-        if (!library) {
-            LOG_ERROR(Render, "Metal: prebuilt {} didn't load: {}", name,
-                      error ? error.localizedDescription.UTF8String : "");
-            return nil;
-        }
+    id<MTLLibrary> library = PrebuiltLibrary(device.Get(), name, source);
+    if (library) {
         ++prebuilt_count;
-        return library;
     }
+    return library;
 }
 
 MTLCompileOptions* PipelineCache::CompileOptions() {
@@ -564,9 +565,7 @@ void PipelineCache::QueueUberRest() {
         {PixelFormat::RGB8, PixelFormat::D24S8},
     }};
     std::vector<u32> indices{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1};
-    // (Without the simple layers': PrewarmUber made the ones they mostly need.)
-    for (u32 index = Libraries::TierUbershaderBase; index < Libraries::SimpleUbershaderBase;
-         ++index) {
+    for (u32 index = Libraries::TierUbershaderBase; index < Libraries::NumUbershaders; ++index) {
         indices.push_back(index);
     }
     for (const Target& target : targets) {
@@ -711,8 +710,6 @@ MTLVertexFormat VertexFormat(u8 type, u8 size) {
 bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
                                                 Pica::ShaderSetup& setup,
                                                 const VertexLayout& layout) {
-    using Pica::Shader::Generator::AttribLoadFlags;
-    using Format = Pica::PipelineRegs::VertexAttributeFormat;
     CollectFinished();
 
     Pica::Shader::Generator::PicaVSConfig config{regs, setup};
@@ -729,28 +726,14 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
     VertexShader& shader = it->second;
     if (is_new) {
         VideoCore::Bump(VideoCore::g_perf_counters.new_vs_configs);
-        Pica::Shader::Generator::ExtraVSConfig extra{};
-        extra.use_clip_planes = 1;
-        extra.separable_shader = 1;
-        extra.sanitize_mul = profile.enable_accurate_mul ? 1 : 0;
-        // Metal reads whole numbers as whole numbers: the shader makes them floats.
-        for (u32 i = 0; i < 16; ++i) {
-            const auto type = static_cast<Format>(layout.attributes[i].type);
-            extra.load_flags[i] = type == Format::FLOAT   ? AttribLoadFlags::Float
-                                  : type == Format::UBYTE ? AttribLoadFlags::Uint
-                                                          : AttribLoadFlags::Sint;
-        }
-        const std::string source =
-            Pica::Shader::Generator::MSL::GenerateVertexShader(setup, config, extra);
-        if (source.empty()) {
-            shader.failed = true;
-        } else if (use_ubershaders) {
-            shader.compiling = true;
-            CompileInBackground(hash, source, true);
-        } else {
-            shader.function = Compile(source, true);
-            shader.failed = shader.function == nil;
-        }
+        AddVertexShader(hash, setup, config);
+    }
+    if (noted && noted->programs.insert(hash).second) {
+        const auto code = std::span{setup.GetProgramCode()}.first(setup.GetBiggestProgramSize());
+        const auto swizzles =
+            std::span{setup.GetSwizzleData()}.first(setup.GetBiggestSwizzleSize());
+        noted->list.programs.push_back(
+            {config, {code.begin(), code.end()}, {swizzles.begin(), swizzles.end()}});
     }
     if (!shader.function) {
         return false;
@@ -761,9 +744,39 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
     return true;
 }
 
+void PipelineCache::AddVertexShader(u64 hash, const Pica::ShaderSetup& setup,
+                                    const Pica::Shader::Generator::PicaVSConfig& config) {
+    using Pica::Shader::Generator::AttribLoadFlags;
+    using Format = Pica::PipelineRegs::VertexAttributeFormat;
+    VertexShader& shader = vertex_shaders[hash];
+    Pica::Shader::Generator::ExtraVSConfig extra{};
+    extra.use_clip_planes = 1;
+    extra.separable_shader = 1;
+    extra.sanitize_mul = profile.enable_accurate_mul ? 1 : 0;
+    // Metal reads whole numbers as whole numbers: the shader makes them floats.
+    for (u32 i = 0; i < 16; ++i) {
+        const auto type = static_cast<Format>(config.state.input_vertex_attributes[i].type);
+        extra.load_flags[i] = type == Format::FLOAT   ? AttribLoadFlags::Float
+                              : type == Format::UBYTE ? AttribLoadFlags::Uint
+                                                      : AttribLoadFlags::Sint;
+    }
+    const std::string source =
+        Pica::Shader::Generator::MSL::GenerateVertexShader(setup, config, extra);
+    if (source.empty()) {
+        shader.failed = true;
+    } else if (use_ubershaders) {
+        shader.compiling = true;
+        CompileInBackground(hash, source, true);
+    } else {
+        shader.function = Compile(source, true);
+        shader.failed = shader.function == nil;
+    }
+}
+
 u64 PipelineCache::AddVertexLayout(const VertexLayout& layout) {
     const u64 layout_hash = Common::ComputeHash64(&layout, sizeof(layout)) | 1;
     if (!vertex_layouts.contains(layout_hash)) {
+        known_layouts.emplace(layout_hash, layout);
         MTLVertexDescriptor* desc = [MTLVertexDescriptor vertexDescriptor];
         for (u32 i = 0; i < 16; ++i) {
             const auto& attribute = layout.attributes[i];
@@ -843,7 +856,10 @@ void PipelineCache::AddFragmentShader(const Pica::Shader::FSConfig& config, u64 
         Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile);
     if (shader.uber_compatible) {
         Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, shader.uber);
-        shader.simple = use_simple && Pica::Shader::Generator::MSL::IsSimpleLayer(shader.uber);
+        shader.layer = Pica::Shader::Generator::MSL::GetLayerKind(shader.uber);
+        if (shader.layer == LayerKind::Simple ? !use_simple : !use_plain) {
+            shader.layer = LayerKind::Any;
+        }
         shader.compiling = true;
         const u32 bloom_index = BloomIndex(config, shader.uber);
         id<MTLLibrary> library = bloom_libraries[bloom_index];
@@ -870,7 +886,8 @@ void PipelineCache::PrepareMaterial(const Pica::Shader::FSConfig& config) {
     }
     Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
     Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, uber);
-    if (!Pica::Shader::Generator::MSL::IsSimpleLayer(uber)) { // (Those have a shader already.)
+    // (Those have a shader already.)
+    if (Pica::Shader::Generator::MSL::GetLayerKind(uber) != LayerKind::Simple) {
         const u64 hash = AddMaterial(uber, BloomIndex(config, uber));
         if (hash != 0) {
             --materials.at(hash).shaders; // Not the game's yet
@@ -1106,18 +1123,20 @@ double PipelineCache::QueenScore(const QueenJob& job) const {
     const bool lit = shader != fragment_shaders.end() && shader->second.config.lighting.enable;
     const auto draws = queen_draws.find(job.owner);
     // Until then, a simple layer has an ubershader that costs less.
-    const bool simple = shader != fragment_shaders.end() && shader->second.simple;
+    const bool simple =
+        shader != fragment_shaders.end() && shader->second.layer == LayerKind::Simple;
     const double weight = lit ? 4.0 : simple ? 0.5 : 1.0;
     return 1000.0 * weight * (1.0 + (draws != queen_draws.end() ? draws->second : 0)) +
            age;
 }
 
 void PipelineCache::QueenPump() {
-    while (queen_running.size() < QueenLimit && !queen_queue.empty()) {
+    while (queen_running.size() < queen_limit && !queen_queue.empty()) {
         std::size_t best = 0;
         double best_score = -1.0;
-        const bool vertex_full = queen_vertex_running >= QueenVertexLimit;
-        const bool later_full = queen_later.size() >= QueenLaterLimit;
+        // While the game loads, nothing else waits.
+        const bool vertex_full = !loading && queen_vertex_running >= QueenVertexLimit;
+        const bool later_full = queen_later.size() >= queen_later_limit;
         for (std::size_t i = 0; i < queen_queue.size(); ++i) {
             if ((vertex_full && queen_queue[i].kind == QueenVertex) ||
                 (later_full && IsForLater(queen_queue[i]))) {
@@ -1374,20 +1393,314 @@ void PipelineCache::BuildInBackground(u64 hash, MTLRenderPipelineDescriptor* des
         prewarming.contains(hash));
 }
 
-void PipelineCache::FinishStartupWork(const std::atomic_bool& stop) {
+void PipelineCache::FinishStartupWork(
+    const std::atomic_bool& stop, const std::function<void(std::size_t, std::size_t)>& progress) {
     if (!use_ubershaders) {
         return;
     }
     const auto start = std::chrono::steady_clock::now();
+    const std::size_t listed = loading ? loading->list.shaders.size() : 0;
     CollectFinished(); // Also starts the next ones
-    while (!rest_done && !stop && std::chrono::steady_clock::now() - start < StartupWait) {
+    bool in_list = ContinueLoading();
+    std::size_t told = 0;
+    while ((!rest_done || in_list) && !stop &&
+           std::chrono::steady_clock::now() - start < StartupWait) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        CollectFinished();
+        in_list = ContinueLoading();
+        if (in_list && progress && loading->next == listed) {
+            const std::size_t made = loading->made * listed / loading->pipelines.size();
+            if (made != told) {
+                told = made;
+                progress(made, listed);
+            }
+        }
+    }
+    loading.reset(); // What isn't there yet is made while the game runs.
+    LOG_INFO(
+        Render, "Metal: loading waited {:.0f} ms for {} listed shaders and the ubershaders ({})",
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+        listed, rest_done && !in_list ? "ready" : "time limit");
+}
+
+void PipelineCache::ForgetGame() {
+    current = nullptr;
+    current_hash = 0;
+    current_reads_destination = false;
+    using_ubershader = using_material = using_simple = false;
+    vs_config.reset();
+    UseTrivialVertexShader();
+    queen_draws.clear();
+    queen_vs_draws.clear();
+    noted.reset();
+    loading.reset();
+}
+
+void PipelineCache::StartShaderList() {
+    if (use_ubershaders) {
+        noted = std::make_unique<Noted>();
+    }
+}
+
+void PipelineCache::Note(const PipelineKey& key) {
+    if (!noted->pipelines.insert(Common::ComputeHash64(&key, sizeof(key))).second) {
+        return;
+    }
+    ShaderList& list = noted->list;
+    const auto [it, is_new] = noted->shaders.try_emplace(key.fs_hash, list.shaders.size());
+    if (is_new) {
+        list.shaders.push_back({current->config, {}});
+    }
+    list.shaders[it->second].keys.push_back(key);
+    if (key.layout_hash != 0 && noted->layouts.insert(key.layout_hash).second) {
+        list.layouts.push_back(known_layouts.at(key.layout_hash));
+    }
+}
+
+void PipelineCache::SaveShaderList(const std::string& path, const std::atomic_bool& stop) {
+    if (!noted) {
+        return;
+    }
+    // The system keeps what's made, so the game's start only has to look it up.
+    constexpr std::chrono::seconds Longest{60};
+    const auto start = std::chrono::steady_clock::now();
+    CollectFinished();
+    while (IsCompiling() && !stop && std::chrono::steady_clock::now() - start < Longest) {
         std::this_thread::sleep_for(std::chrono::milliseconds{2});
         CollectFinished();
     }
-    LOG_INFO(
-        Render, "Metal: loading waited {:.0f} ms for the ubershader pipelines ({})",
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
-        rest_done ? "ready" : "time limit");
+    // Pipelines with the vertex interpreter or without the program only stood in for the ones with
+    // the program's own shader, if there are such.
+    for (auto& shader : noted->list.shaders) {
+        const auto has_program = [](const PipelineKey& key) {
+            return key.vs_hash != 0 && key.vs_hash != InterpreterHash;
+        };
+        const std::vector<PipelineKey> all = shader.keys;
+        std::erase_if(shader.keys, [&](const PipelineKey& key) {
+            return !has_program(key) && std::ranges::any_of(all, [&](PipelineKey other) {
+                if (!has_program(other)) {
+                    return false;
+                }
+                other.vs_hash = key.vs_hash;
+                other.layout_hash = key.layout_hash;
+                return other == key;
+            });
+        });
+    }
+    const auto& list = noted->list;
+    const bool written = list.Write(path);
+    LOG_INFO(Render, "Metal: {} shaders and {} vertex programs {}", list.shaders.size(),
+             list.programs.size(), written ? "listed" : "couldn't be listed");
+    noted.reset();
+}
+
+void PipelineCache::LoadShaderList(const std::string& path) {
+    if (!use_ubershaders) {
+        return;
+    }
+    auto list = ShaderList::Read(path);
+    if (!list) {
+        return;
+    }
+    loading = std::make_unique<Loading>(Loading{.list = std::move(*list)});
+    const auto setup = std::make_unique<Pica::ShaderSetup>();
+    for (const ShaderList::Program& program : loading->list.programs) {
+        const u64 hash = program.config.Hash();
+        if (vertex_shaders.contains(hash)) {
+            continue;
+        }
+        Pica::ProgramCode code{};
+        Pica::SwizzleData swizzles{};
+        std::ranges::copy(program.code, code.begin());
+        std::ranges::copy(program.swizzles, swizzles.begin());
+        setup->UpdateProgramCode(code);
+        setup->UpdateSwizzleData(swizzles);
+        AddVertexShader(hash, *setup, program.config);
+    }
+    for (const VertexLayout& layout : loading->list.layouts) {
+        AddVertexLayout(layout);
+    }
+}
+
+bool PipelineCache::ContinueLoading() {
+    if (!loading) {
+        return false;
+    }
+    // Pipelines need their vertex shader, and shaders are made from Bloom's libraries.
+    const auto is_compiling = [this](const ShaderList::Program& program) {
+        const auto it = vertex_shaders.find(program.config.Hash());
+        return it != vertex_shaders.end() && it->second.compiling;
+    };
+    if (!startup_ready || std::ranges::any_of(loading->list.programs, is_compiling)) {
+        return true;
+    }
+    if (loading->next < loading->list.shaders.size()) {
+        // One each time, as one that no ubershader can stand in for is made right here.
+        const ShaderList::Shader& listed = loading->list.shaders[loading->next++];
+        const u64 hash = listed.config.Hash();
+        if (!fragment_shaders.contains(hash)) {
+            AddFragmentShader(listed.config, hash);
+        }
+        FragmentShader& shader = fragment_shaders.at(hash);
+        for (PipelineKey key : listed.keys) {
+            key.fs_hash = hash;
+            const auto vertex_shader = vertex_shaders.find(key.vs_hash);
+            if (key.vs_hash != 0 &&
+                (vertex_shader == vertex_shaders.end() || !vertex_shader->second.function ||
+                 (key.layout_hash != 0 && !vertex_layouts.contains(key.layout_hash)))) {
+                continue;
+            }
+            const u64 pipeline = Common::ComputeHash64(&key, sizeof(key));
+            loading->pipelines.push_back(pipeline);
+            if (shader.compiling) {
+                if (std::ranges::find(shader.wanted, key) == shader.wanted.end()) {
+                    shader.wanted.push_back(key);
+                }
+            } else if (shader.function &&
+                       pipelines.try_emplace(pipeline, Pipeline{nil, true}).second) {
+                Build(pipeline, shader.function, key);
+            }
+        }
+        return true;
+    }
+    const auto is_there = [this](u64 hash) {
+        const auto it = pipelines.find(hash);
+        return it != pipelines.end() && !it->second.building;
+    };
+    while (loading->made < loading->pipelines.size() &&
+           (is_there(loading->pipelines[loading->made]) || !IsCompiling())) {
+        ++loading->made;
+    }
+    return loading->made < loading->pipelines.size();
+}
+
+void PipelineCache::MeasureUbershaders() {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    namespace MSL = Pica::Shader::Generator::MSL;
+    namespace Binding = MSL::Binding;
+    // For tests: HONEYBEE_GPU_TEST=0
+    if (const char* value = std::getenv("HONEYBEE_GPU_TEST"); value && *value == '0') {
+        return;
+    }
+    constexpr NSUInteger Side = 2048;
+    constexpr int Passes = 4;
+    constexpr int Rounds = 4; // The GPU only speeds up once it has work.
+    PipelineKey key{};
+    key.fs_hash = UberHashBase + static_cast<u32>(UberVariant::OpaqueUnlit) * 2;
+    key.color = VideoCore::PixelFormat::RGBA8;
+    key.write_mask = 0xF;
+    const auto it = pipelines.find(Common::ComputeHash64(&key, sizeof(key)));
+    if (it == pipelines.end() || !it->second.state) {
+        return;
+    }
+    @autoreleasepool {
+        id<MTLDevice> dev = device.Get();
+        // Two stages: a texture times the vertex color, then times a constant
+        Pica::Shader::Generator::GLSL::UberFSConfigData config{};
+        config.fb = {1, 0, 0, 3};
+        config.fb2[3] = 2;
+        config.tex2[3] = 1;
+        constexpr u32 Multiply = 1 | 1 << 16;
+        constexpr u32 PassOn = 15 | 15 << 16;
+        config.tev.fill({PassOn, 0, 0, 0});
+        config.tev[0] = {3 << 4 | 3 << 20, 0, Multiply, 0};
+        config.tev[1] = {15 | 14 << 4 | 15 << 16 | 14 << 20, 0, Multiply, 0};
+        auto settings = std::make_unique<Pica::Shader::Generator::FSUniformData>();
+        settings->const_color[1] = {0.5f, 0.5f, 0.5f, 1.0f};
+        const auto numbers = MSL::PrepareUberDraw(config, *settings);
+        const auto buffer = [dev](const void* data, std::size_t size) {
+            return [dev newBufferWithBytes:data
+                                    length:size
+                                   options:MTLResourceStorageModeShared];
+        };
+        id<MTLBuffer> empty = [dev newBufferWithLength:16384 options:MTLResourceStorageModeShared];
+        id<MTLBuffer> uniforms = buffer(settings.get(), sizeof(*settings));
+        id<MTLBuffer> uber = buffer(&config, sizeof(config));
+        id<MTLBuffer> draw = buffer(&numbers, sizeof(numbers));
+        // RasterizerAccelerated::HardwareVertex, for one triangle over all of it
+        constexpr std::size_t Floats = 22;
+        std::array<float, Floats * 3> vertices{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            float* const vertex = vertices.data() + i * Floats;
+            const float x = i == 1 ? 3.0f : -1.0f;
+            const float y = i == 2 ? 3.0f : -1.0f;
+            const std::array<float, 10> start{x, y, -0.5f, 1.0f, 1.0f, 0.8f, 0.6f, 1.0f, x, y};
+            std::ranges::copy(start, vertex);
+        }
+        // Clip plane, viewport, depth's scale and offset; the plane
+        struct {
+            u32 enable_clip = 0;
+            u32 flip = 0;
+            float depth_scale = -1.0f;
+            float depth_offset = 0.0f;
+            std::array<float, 4> clip{};
+        } const vertex_settings{};
+        MTLTextureDescriptor* const small =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                               width:64
+                                                              height:64
+                                                           mipmapped:NO];
+        small.usage = MTLTextureUsageShaderRead;
+        small.storageMode = MTLStorageModeShared;
+        id<MTLTexture> texture = [dev newTextureWithDescriptor:small];
+        const std::vector<u32> pixels(64 * 64, 0xFFC08040);
+        [texture replaceRegion:MTLRegionMake2D(0, 0, 64, 64)
+                   mipmapLevel:0
+                     withBytes:pixels.data()
+                   bytesPerRow:64 * 4];
+        id<MTLSamplerState> sampler =
+            [dev newSamplerStateWithDescriptor:[MTLSamplerDescriptor new]];
+        MTLTextureDescriptor* const big =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                               width:Side
+                                                              height:Side
+                                                           mipmapped:NO];
+        big.usage = MTLTextureUsageRenderTarget;
+        big.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> target = [dev newTextureWithDescriptor:big];
+        double quickest = 0.0;
+        for (int round = 0; round < Rounds; ++round) {
+            id<MTLCommandBuffer> commands = [device.Queue() commandBuffer];
+            for (int i = 0; i < Passes; ++i) {
+                MTLRenderPassDescriptor* const pass =
+                    [MTLRenderPassDescriptor renderPassDescriptor];
+                pass.colorAttachments[0].texture = target;
+                pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                id<MTLRenderCommandEncoder> encoder =
+                    [commands renderCommandEncoderWithDescriptor:pass];
+                [encoder setRenderPipelineState:it->second.state];
+                [encoder setVertexBytes:vertices.data()
+                                 length:sizeof(vertices)
+                                atIndex:Binding::VertexBuffers];
+                [encoder setVertexBytes:&vertex_settings
+                                 length:sizeof(vertex_settings)
+                                atIndex:Binding::VSUniforms];
+                [encoder setFragmentBuffer:uniforms offset:0 atIndex:Binding::FSUniforms];
+                for (const u32 table : {Binding::LutLF, Binding::LutRG, Binding::LutRGBA}) {
+                    [encoder setFragmentBuffer:empty offset:0 atIndex:table];
+                }
+                [encoder setFragmentBuffer:uber offset:0 atIndex:Binding::UberConfig];
+                [encoder setFragmentBuffer:draw offset:0 atIndex:Binding::UberDraw];
+                for (NSUInteger unit = 0; unit < 3; ++unit) {
+                    [encoder setFragmentTexture:texture atIndex:unit];
+                    [encoder setFragmentSamplerState:sampler atIndex:unit];
+                }
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                [encoder endEncoding];
+            }
+            [commands commit];
+            [commands waitUntilCompleted];
+            if (commands.status != MTLCommandBufferStatusCompleted) {
+                return; // The app isn't in front.
+            }
+            const double time = (commands.GPUEndTime - commands.GPUStartTime) * 1000.0 /
+                                (static_cast<double>(Side * Side) * Passes / 1e6);
+            quickest = round == 0 ? time : std::min(quickest, time);
+        }
+        uber_time = quickest;
+        LOG_INFO(Render, "Metal: a million pixels with an ubershader take {:.3f} ms", uber_time);
+    }
 }
 
 std::string PipelineCache::FragmentSource(const Pica::Shader::FSConfig& config) const {
@@ -1490,8 +1803,10 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     if (depth_index != 0) {
         index = depth_index;
     }
-    if (lean && current->simple) {
-        index = Libraries::SimpleUbershaderBase + (self_blend ? 1 : 0);
+    if (lean && current->layer != LayerKind::Any) {
+        index = (current->layer == LayerKind::Simple ? Libraries::SimpleUbershaderBase
+                                                     : Libraries::PlainUbershaderBase) +
+                (self_blend ? 1 : 0);
     }
     if (key.shadow) {
         index = ShadowUbershader;
@@ -1622,11 +1937,11 @@ id<MTLRenderPipelineState> PipelineCache::GetMarkedPipeline(PipelineKey key) {
     key.layout_hash = current_layout;
     id<MTLRenderPipelineState> state = GetUberPipeline(key, false);
     // (Never the simple layers' one: that takes other numbers.)
-    return uber_given < Libraries::SimpleUbershaderBase ? state : nil;
+    return UsesSimpleNumbers(uber_given) ? nil : state;
 }
 
 void PipelineCache::UseUberPipeline() {
-    using_simple = uber_given >= Libraries::SimpleUbershaderBase;
+    using_simple = UsesSimpleNumbers(uber_given);
     using_ubershader = !using_simple;
     CountUberDraw();
     uber_config = current->uber;
@@ -1649,6 +1964,9 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     const bool wait = key.vs_hash == 0 || !use_ubershaders;
     PipelineKey own = key;
     own.fs_hash = current_hash;
+    if (noted) {
+        Note(own);
+    }
     if (force_ubershaders && shader.uber_compatible) {
         if (id<MTLRenderPipelineState> state = GetUberPipeline(key, wait)) {
             UseUberPipeline();

@@ -4,7 +4,8 @@
 # Refer to the license.txt file included.
 
 # Compiles the shader libraries Metal needs from the start, with the options the app compiles them
-# with at run time (PipelineCache::CompileOptions), into <output folder>. Run from the repository.
+# with at run time (PipelineCache::CompileOptions, or none for the plain ones), into
+# <output folder>. Run from the repository.
 set -euo pipefail
 out=$1
 work=$(mktemp -d)
@@ -21,8 +22,12 @@ clang++ -std=c++20 -O1 -DFMT_HEADER_ONLY -DXXH_INLINE_ALL -w -Wno-invalid-specia
 mkdir -p "$out"
 for source in "$work"/*.metal; do
     name=$(basename "$source" .metal)
-    xcrun -sdk iphoneos metal -std=metal3.2 -fmetal-math-mode=safe -fpreserve-invariance \
-        -mios-version-min=27.0 -c "$source" -o "$work/$name.air"
+    options=(-fmetal-math-mode=safe -fpreserve-invariance)
+    if [ -e "$work/$name.plain" ]; then
+        options=(-fmetal-math-mode=fast)
+    fi
+    xcrun -sdk iphoneos metal -std=metal3.2 "${options[@]}" -mios-version-min=27.0 \
+        -c "$source" -o "$work/$name.air"
     xcrun -sdk iphoneos metallib "$work/$name.air" -o "$out/$name.metallib"
     cp "$work/$name.hash" "$out/"
 done

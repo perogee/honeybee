@@ -14,7 +14,8 @@ import sys
 
 failed = False
 folders = ["src/honeybee/ios", "src/video_core/renderer_metal"]
-for source in sorted(path for folder in folders for path in pathlib.Path(folder).glob("*.mm")):
+headers = (path for folder in folders for path in pathlib.Path(folder).glob("*_shaders.h"))
+for source in sorted(headers):
     text = source.read_text(encoding="utf-8")
     for shader in re.finditer(r'ShaderSource = @?R"\((.*?)\)"', text, re.DOTALL):
         # Errors then name the line in the source file.

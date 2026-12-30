@@ -26,6 +26,7 @@
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/pause_menu.h"
+#import "honeybee/ios/scouting.h"
 #import "honeybee/ios/shared_list.h"
 #import "honeybee/ios/stack_settings.h"
 #include "honeybee/session.h"
@@ -582,6 +583,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     [audio setActive:YES error:nil];
 
     GetListener().controller = self;
+    DontScout(self.gameFile); // It has its first start now.
     StartGameLogs(self.gameFile);
     Honeybee::Options options{};
     options.path = _path.fileSystemRepresentation;

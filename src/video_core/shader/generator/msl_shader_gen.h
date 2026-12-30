@@ -25,6 +25,9 @@ struct ExtraVSConfig;
 
 namespace Pica::Shader::Generator::MSL {
 
+/// Which layers an ubershader is for, see GetLayerKind
+enum class LayerKind { Any, Simple, Plain };
+
 /// Where the shaders find their resources.
 namespace Binding {
 // Vertex buffers (vertex stage): the uniforms at 0, vertex data from VertexBuffers on.
@@ -91,13 +94,14 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  * @param simple_combiners Without the combiner operations UsesSimpleCombiners rules out.
  * @param material_only With use_constants: what ClearSceneSettings and ClearDrawSettings clear
  *                      comes from the buffers.
- * @param simple_layer Only for IsSimpleLayer's configurations.
+ * @param layers Only for configurations that are such layers (GetLayerKind).
  */
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
                                        bool depth_output = true, bool shadow = false,
                                        u32 light_tier = 0, bool simple_combiners = false,
-                                       bool material_only = false, bool simple_layer = false);
+                                       bool material_only = false,
+                                       LayerKind layers = LayerKind::Any);
 
 /**
  * Clears what a scene sets rather than a material: the fog, how many lights there are and what each
@@ -157,12 +161,12 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
                          bool simple_layer = false);
 
 /**
- * Whether a configuration is a simple layer: one color stage that adds and multiplies no more than
- * the vertex color, texture 0 and constants, and no lights, fog or alpha test. Effects that cover
- * whole screens are mostly these, in every game, so one small shader draws them all, with the
- * numbers from UberDraw.
+ * Whether a configuration is a plain layer: no lights, fog, alpha test or border, and only color
+ * stages that UberDraw has the numbers for. A simple one has a single stage that adds and
+ * multiplies no more than the vertex color, texture 0 and constants. Effects that cover whole
+ * screens are mostly these, in every game, so two small shaders draw them all.
  */
-bool IsSimpleLayer(const GLSL::UberFSConfigData& config);
+LayerKind GetLayerKind(const GLSL::UberFSConfigData& config);
 
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
 /// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.

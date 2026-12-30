@@ -33,6 +33,7 @@ set(SOURCES
     pause_menu.mm
     profile_card.mm
     rows_controller.mm
+    scouting.mm
     setup.mm
     shared_list.mm
     sounds.mm
@@ -70,6 +71,7 @@ add_executable(honeybee
     own_keyboard.h
     profile_card.h
     rows_controller.h
+    scouting.h
     setup.h
     shared_list.h
     sounds.h

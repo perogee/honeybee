@@ -12,6 +12,7 @@
 #include "video_core/custom_textures/material.h"
 #include "video_core/perf_counters.h"
 #include "video_core/rasterizer_cache/utils.h"
+#include "video_core/renderer_metal/mtl_helper_shaders.h"
 #include "video_core/renderer_metal/mtl_texture_runtime.h"
 
 namespace Metal {
@@ -25,156 +26,6 @@ using namespace Common::Literals;
 
 constexpr u32 UploadBufferSize = 64_MiB;
 constexpr u32 DownloadBufferSize = 16_MiB;
-
-constexpr const char* HelperSource = R"(
-#include <metal_stdlib>
-using namespace metal;
-
-struct BlitOut {
-    float4 position [[position]];
-    float2 uv;
-};
-
-// rects[0]: where to draw, in clip space (left, top, right, bottom); rects[1]: what to read (u, v).
-vertex BlitOut blit_vertex(uint id [[vertex_id]], constant float4* rects [[buffer(0)]]) {
-    const float2 corner = float2(float(id & 1), float(id >> 1));
-    BlitOut out;
-    out.position = float4(mix(rects[0].xy, rects[0].zw, corner), 0.0, 1.0);
-    out.uv = mix(rects[1].xy, rects[1].zw, corner);
-    return out;
-}
-
-fragment float4 blit_color(BlitOut in [[stage_in]], texture2d<float> source [[texture(0)]],
-                           sampler sample [[sampler(0)]]) {
-    return source.sample(sample, in.uv);
-}
-
-struct DepthStencilOut {
-    float depth [[depth(any)]];
-    uint stencil [[stencil]];
-};
-
-fragment DepthStencilOut blit_depth_stencil(BlitOut in [[stage_in]],
-                                            texture2d<float> depth [[texture(0)]],
-                                            texture2d<uint> stencil [[texture(1)]]) {
-    const uint2 at = uint2(in.uv * float2(depth.get_width(), depth.get_height()));
-    DepthStencilOut out;
-    out.depth = depth.read(at).x;
-    out.stencil = stencil.read(at).x;
-    return out;
-}
-
-struct DepthOut {
-    float depth [[depth(any)]];
-};
-
-fragment DepthOut blit_depth(BlitOut in [[stage_in]], texture2d<float> depth [[texture(0)]]) {
-    const uint2 at = uint2(in.uv * float2(depth.get_width(), depth.get_height()));
-    DepthOut out;
-    out.depth = depth.read(at).x;
-    return out;
-}
-
-fragment float4 clear_color(BlitOut in [[stage_in]], constant float4& value [[buffer(0)]]) {
-    return value;
-}
-
-fragment DepthOut clear_depth(BlitOut in [[stage_in]], constant float4& value [[buffer(0)]]) {
-    DepthOut out;
-    out.depth = value.x;
-    return out;
-}
-
-// Every other block; then all but each fourth; then every other one of those.
-bool left_out(uint2 block, uint halvings) {
-    if (halvings == 1) {
-        return ((block.x + block.y) & 1) != 0;
-    }
-    return ((block.x | block.y) & 1) != 0 ||
-           (halvings > 2 && (((block.x + block.y) >> 1) & 1) != 0);
-}
-
-struct StencilOut {
-    uint stencil [[stencil]];
-};
-
-fragment StencilOut mark_blocks(BlitOut in [[stage_in]], constant uint& marks [[buffer(0)]]) {
-    const uint2 block = uint2(in.position.xy) / 2;
-    StencilOut out;
-    out.stencil = ((left_out(block, 1) ? 0x80 : 0) | (left_out(block, 2) ? 0x40 : 0) |
-                   (left_out(block, 3) ? 0x20 : 0)) & marks;
-    return out;
-}
-
-// From the four blocks around it that were drawn, each with the pixel in the same corner. They're
-// two blocks apart, or for an eighth of the pixels, on a grid turned by 45 degrees.
-float4 fill_wide(uint2 at, texture2d<float> source, uint2 size, bool turned) {
-    float2 place = float2(at / 2) / 2.0;
-    if (turned) {
-        place = float2(place.x + place.y, place.x - place.y) / 2.0;
-    }
-    const float2 first = floor(place);
-    const float2 part = place - first;
-    float4 sum = 0.0;
-    float total = 0.0;
-    for (uint i = 0; i < 4; ++i) {
-        const float2 step = float2(i & 1, i >> 1);
-        float2 found = first + step;
-        if (turned) {
-            found = float2(found.x + found.y, found.x - found.y);
-        }
-        const float2 pixel = found * 4.0 + float2(at & 1);
-        const float2 share = mix(1.0 - part, part, step);
-        // (The smallest share keeps corners of the picture from having none.)
-        const float weight = all(pixel >= 0.0) && all(pixel < float2(size))
-                                 ? max(share.x * share.y, 1.0 / 4096.0)
-                                 : 0.0;
-        sum += weight > 0.0 ? source.read(uint2(max(pixel, 0.0))) * weight : float4(0.0);
-        total += weight;
-    }
-    return total > 0.0 ? sum / total : source.read(at);
-}
-
-// size: width and height, and how often the pixels were halved. For every other block: from those
-// to the sides, or above and below, rather those that are more alike, so edges stay whole.
-fragment float4 fill_gaps(BlitOut in [[stage_in]], texture2d<float> source [[texture(0)]],
-                          constant uint4& settings [[buffer(0)]]) {
-    const uint2 at = uint2(in.position.xy);
-    const uint2 size = settings.xy;
-    if (!left_out(at / 2, settings.z)) {
-        discard_fragment();
-    }
-    if (settings.z > 1) {
-        return fill_wide(at, source, size, settings.z > 2);
-    }
-    const uint2 block = at & ~1u;
-    const bool2 has_before = block > 0;
-    const bool2 has_after = block + 2 < size;
-    const uint2 before = select(block + 2, block - 1, has_before);
-    const uint2 after = select(block - 1, block + 2, has_after);
-    const float4 left = source.read(uint2(before.x, at.y));
-    const float4 right = source.read(uint2(after.x, at.y));
-    const float4 top = source.read(uint2(at.x, before.y));
-    const float4 bottom = source.read(uint2(at.x, after.y));
-    const float2 place = (float2(at - block) + 1.0) / 3.0;
-    const float across = dot(abs(left - right), float4(1.0));
-    const float down = dot(abs(top - bottom), float4(1.0));
-    const float share = (down + 1.0 / 1024.0) / (across + down + 2.0 / 1024.0);
-    return mix(mix(top, bottom, place.y), mix(left, right, place.x), share);
-}
-
-// See Vulkan's vulkan_d24s8_to_rgba8.comp. offset: from where it's drawn to where it's read.
-fragment float4 d24s8_to_rgba8(BlitOut in [[stage_in]], texture2d<float> depth [[texture(0)]],
-                               texture2d<uint> stencil [[texture(1)]],
-                               constant int2& offset [[buffer(0)]]) {
-    const uint2 at = uint2(int2(in.position.xy) + offset);
-    const uint depth_value = uint(depth.read(at).x * 4294967295.0);
-    const uint stencil_value = stencil.read(at).x;
-    const uint4 components =
-        uint4(stencil_value, (uint3(depth_value) >> uint3(24u, 16u, 8u)) & 0xFFu);
-    return float4(components) / 255.0;
-}
-)";
 
 /// A 2D view of one level and slice of a texture.
 id<MTLTexture> LevelView(id<MTLTexture> texture, u32 level, u32 slice, MTLPixelFormat format) {
@@ -458,13 +309,6 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
                   clear);
     });
     @autoreleasepool {
-        NSError* error = nil;
-        library = [device.Get() newLibraryWithSource:@(HelperSource) options:nil error:&error];
-        if (!library) {
-            LOG_CRITICAL(Render, "Metal: helper shaders didn't compile: {}",
-                         error.localizedDescription.UTF8String);
-            return;
-        }
         MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
         sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
         sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
@@ -497,10 +341,19 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
         no_depth =
             [device.Get() newDepthStencilStateWithDescriptor:[MTLDepthStencilDescriptor new]];
     }
-    PrebuildPipelines();
 }
 
-void BlitHelper::PrebuildPipelines() {
+BlitPipelines& BlitPipelines::Get() {
+    static BlitPipelines pipelines;
+    return pipelines;
+}
+
+BlitPipelines::BlitPipelines() {
+    library = MakeLibrary(device.Get(), "helpers", HelperShaderSource);
+    if (!library) {
+        LOG_CRITICAL(Render, "Metal: helper shaders didn't compile");
+        return;
+    }
     // Made while the game loads: made at a draw or an upload, Metal's compiler may first finish
     // the ubershader pipelines it's making in the background, hundreds of milliseconds.
     using VideoCore::PixelFormat;
@@ -546,7 +399,7 @@ BlitHelper::~BlitHelper() {
     scheduler.SetBeforeEncoder(nullptr);
 }
 
-id<MTLRenderPipelineState> BlitHelper::ColorBlitPipeline(MTLPixelFormat format) {
+id<MTLRenderPipelineState> BlitPipelines::ColorBlitPipeline(MTLPixelFormat format) {
     const u64 key = (u64{1} << 40) | format;
     if (auto it = pipelines.find(key); it != pipelines.end()) {
         return it->second;
@@ -567,7 +420,7 @@ id<MTLRenderPipelineState> BlitHelper::ColorBlitPipeline(MTLPixelFormat format) 
     }
 }
 
-id<MTLRenderPipelineState> BlitHelper::DepthBlitPipeline(MTLPixelFormat format) {
+id<MTLRenderPipelineState> BlitPipelines::DepthBlitPipeline(MTLPixelFormat format) {
     const u64 key = (u64{2} << 40) | format;
     if (auto it = pipelines.find(key); it != pipelines.end()) {
         return it->second;
@@ -593,7 +446,7 @@ id<MTLRenderPipelineState> BlitHelper::DepthBlitPipeline(MTLPixelFormat format) 
     }
 }
 
-id<MTLRenderPipelineState> BlitHelper::ConvertPipeline(MTLPixelFormat format) {
+id<MTLRenderPipelineState> BlitPipelines::ConvertPipeline(MTLPixelFormat format) {
     const u64 key = (u64{7} << 40) | format;
     if (auto it = pipelines.find(key); it != pipelines.end()) {
         return it->second;
@@ -614,7 +467,7 @@ id<MTLRenderPipelineState> BlitHelper::ConvertPipeline(MTLPixelFormat format) {
     }
 }
 
-id<MTLRenderPipelineState> BlitHelper::ClearPipeline(MTLPixelFormat format, bool is_depth) {
+id<MTLRenderPipelineState> BlitPipelines::ClearPipeline(MTLPixelFormat format, bool is_depth) {
     const u64 key = (u64{is_depth ? 4u : 3u} << 40) | format;
     if (auto it = pipelines.find(key); it != pipelines.end()) {
         return it->second;
@@ -643,9 +496,9 @@ id<MTLRenderPipelineState> BlitHelper::ClearPipeline(MTLPixelFormat format, bool
     }
 }
 
-id<MTLRenderPipelineState> BlitHelper::InPassClearPipeline(MTLPixelFormat color,
-                                                           MTLPixelFormat depth, bool stencil,
-                                                           bool is_depth) {
+id<MTLRenderPipelineState> BlitPipelines::InPassClearPipeline(MTLPixelFormat color,
+                                                              MTLPixelFormat depth, bool stencil,
+                                                              bool is_depth) {
     const u64 key = (u64{is_depth ? 6u : 5u} << 40) | (u64{stencil} << 39) |
                     (static_cast<u64>(color) << 20) | static_cast<u64>(depth);
     if (auto it = pipelines.find(key); it != pipelines.end()) {
@@ -676,7 +529,7 @@ id<MTLRenderPipelineState> BlitHelper::InPassClearPipeline(MTLPixelFormat color,
     }
 }
 
-id<MTLRenderPipelineState> BlitHelper::MarkPipeline(MTLPixelFormat color, MTLPixelFormat depth) {
+id<MTLRenderPipelineState> BlitPipelines::MarkPipeline(MTLPixelFormat color, MTLPixelFormat depth) {
     const u64 key = (u64{8} << 40) | (static_cast<u64>(color) << 20) | static_cast<u64>(depth);
     if (auto it = pipelines.find(key); it != pipelines.end()) {
         return it->second;
@@ -700,7 +553,7 @@ id<MTLRenderPipelineState> BlitHelper::MarkPipeline(MTLPixelFormat color, MTLPix
     }
 }
 
-id<MTLRenderPipelineState> BlitHelper::FillPipeline(MTLPixelFormat format) {
+id<MTLRenderPipelineState> BlitPipelines::FillPipeline(MTLPixelFormat format) {
     const u64 key = (u64{9} << 40) | format;
     if (auto it = pipelines.find(key); it != pipelines.end()) {
         return it->second;
@@ -762,8 +615,8 @@ void BlitHelper::DrawMarks(bool marks) {
     const u32 width = render_manager.Width();
     const u32 height = render_manager.Height();
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
-    [encoder setRenderPipelineState:MarkPipeline(render_manager.ColorFormat(),
-                                                 render_manager.DepthFormat())];
+    [encoder setRenderPipelineState:made.MarkPipeline(render_manager.ColorFormat(),
+                                                      render_manager.DepthFormat())];
     [encoder setDepthStencilState:write_marks];
     [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(width),
                                      static_cast<double>(height), 0.0, 1.0}];
@@ -824,7 +677,7 @@ void BlitHelper::FillGaps() {
         id<MTLRenderCommandEncoder> encoder = scheduler.BeginRender(pass);
         constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
         const std::array<u32, 4> settings = {width, height, gap_halvings, 0};
-        [encoder setRenderPipelineState:FillPipeline(color.pixelFormat)];
+        [encoder setRenderPipelineState:made.FillPipeline(color.pixelFormat)];
         [encoder setDepthStencilState:no_depth];
         [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(width),
                                          static_cast<double>(height), 0.0, 1.0}];
@@ -873,8 +726,8 @@ void BlitHelper::DrawClear(id<MTLRenderCommandEncoder> encoder, MTLPixelFormat c
                                            static_cast<float>(clear.color.green),
                                            static_cast<float>(clear.color.blue),
                                            static_cast<float>(clear.color.alpha)};
-    [encoder setRenderPipelineState:InPassClearPipeline(color_format, depth_format, pass_stencil,
-                                                        clear.depth)];
+    [encoder setRenderPipelineState:made.InPassClearPipeline(color_format, depth_format,
+                                                             pass_stencil, clear.depth)];
     [encoder setDepthStencilState:!clear.depth                    ? no_depth
                                   : clear.stencil && pass_stencil ? write_depth_stencil
                                                                   : write_depth];
@@ -1023,7 +876,7 @@ void BlitHelper::Execute(const PendingBlit& blit) {
         };
         [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
         if (is_depth) {
-            [encoder setRenderPipelineState:DepthBlitPipeline(format)];
+            [encoder setRenderPipelineState:made.DepthBlitPipeline(format)];
             [encoder setDepthStencilState:write_depth_stencil];
             [encoder setFragmentTexture:LevelView(source, src_level, src_slice,
                                                   has_stencil ? MTLPixelFormatDepth32Float_Stencil8
@@ -1035,7 +888,7 @@ void BlitHelper::Execute(const PendingBlit& blit) {
                                     atIndex:1];
             }
         } else {
-            [encoder setRenderPipelineState:ColorBlitPipeline(format)];
+            [encoder setRenderPipelineState:made.ColorBlitPipeline(format)];
             [encoder setDepthStencilState:no_depth];
             [encoder setFragmentTexture:LevelView(source, src_level, src_slice, source.pixelFormat)
                                 atIndex:0];
@@ -1137,7 +990,7 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
                 is_depth ? std::array<float, 4>{value.depth, 0, 0, 0}
                          : std::array<float, 4>{value.color[0], value.color[1], value.color[2],
                                                 value.color[3]};
-            [encoder setRenderPipelineState:ClearPipeline(texture.pixelFormat, is_depth)];
+            [encoder setRenderPipelineState:made.ClearPipeline(texture.pixelFormat, is_depth)];
             [encoder setDepthStencilState:is_depth ? write_depth_stencil : no_depth];
             if (is_depth && has_stencil) {
                 [encoder setStencilReferenceValue:value.stencil];
@@ -1172,7 +1025,7 @@ void BlitHelper::ConvertD24S8ToRGBA8(id<MTLTexture> depth_stencil, id<MTLTexture
             static_cast<s32>(copy.src_offset.x) - static_cast<s32>(copy.dst_offset.x),
             static_cast<s32>(copy.src_offset.y) - static_cast<s32>(copy.dst_offset.y),
         };
-        [encoder setRenderPipelineState:ConvertPipeline(color.pixelFormat)];
+        [encoder setRenderPipelineState:made.ConvertPipeline(color.pixelFormat)];
         [encoder setDepthStencilState:no_depth];
         [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
         [encoder setFragmentBytes:offset.data() length:sizeof(offset) atIndex:0];

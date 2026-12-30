@@ -28,6 +28,8 @@ add_library(honeybee_session STATIC
     own_mii.h
     saved_data.cpp
     saved_data.h
+    scout.cpp
+    scout.h
     session.cpp
     session.h
     value_finder.cpp

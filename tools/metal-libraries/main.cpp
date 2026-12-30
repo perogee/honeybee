@@ -9,6 +9,8 @@
 #include <fstream>
 #include <string>
 #include <fmt/format.h>
+#include "honeybee/ios/banner_shaders.h"
+#include "honeybee/ios/mii_shaders.h"
 #include "video_core/renderer_metal/mtl_libraries.h"
 
 int main(int argc, char** argv) {
@@ -17,11 +19,16 @@ int main(int argc, char** argv) {
         return 1;
     }
     const std::string folder = argv[1];
-    const auto profile = Metal::Libraries::MakeProfile();
-    for (const auto& library : Metal::Libraries::All(profile)) {
+    auto libraries = Metal::Libraries::All(Metal::Libraries::MakeProfile());
+    libraries.push_back({"banners", BannerShaderSource, true});
+    libraries.push_back({"miis", MiiShaderSource, true});
+    for (const auto& library : libraries) {
         std::ofstream{folder + "/" + library.name + ".metal", std::ios::binary} << library.source;
         std::ofstream{folder + "/" + library.name + ".hash", std::ios::binary}
             << fmt::format("{:016x}", Metal::Libraries::SourceHash(library.source));
+        if (library.is_plain) {
+            std::ofstream{folder + "/" + library.name + ".plain", std::ios::binary};
+        }
     }
     return 0;
 }

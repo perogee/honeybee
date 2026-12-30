@@ -5,14 +5,58 @@
 #include <algorithm>
 #include <chrono>
 #include <thread>
+#include <fmt/format.h>
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "video_core/perf_counters.h"
 #include "video_core/renderer_metal/mtl_common.h"
+#include "video_core/renderer_metal/mtl_libraries.h"
 #include "video_core/renderer_metal/mtl_pass_timer.h"
 
 namespace Metal {
+
+id<MTLLibrary> PrebuiltLibrary(id<MTLDevice> device, const std::string& name,
+                               const std::string& source) {
+    @autoreleasepool {
+        NSString* base =
+            [[[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"metal"]
+                stringByAppendingPathComponent:@(name.c_str())];
+        NSString* hash = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".hash"]
+                                                   encoding:NSUTF8StringEncoding
+                                                      error:nil];
+        if (!hash || fmt::format("{:016x}", Libraries::SourceHash(source)) != hash.UTF8String) {
+            return nil; // Not there, or made from another source
+        }
+        NSError* error = nil;
+        id<MTLLibrary> library = [device
+            newLibraryWithURL:[NSURL fileURLWithPath:[base stringByAppendingString:@".metallib"]]
+                        error:&error];
+        if (!library) {
+            LOG_ERROR(Render, "Metal: prebuilt {} didn't load: {}", name,
+                      error ? error.localizedDescription.UTF8String : "");
+        }
+        return library;
+    }
+}
+
+id<MTLLibrary> MakeLibrary(id<MTLDevice> device, const std::string& name,
+                           const std::string& source) {
+    if (id<MTLLibrary> library = PrebuiltLibrary(device, name, source)) {
+        return library;
+    }
+    @autoreleasepool {
+        NSError* error = nil;
+        id<MTLLibrary> library = [device newLibraryWithSource:@(source.c_str())
+                                                      options:nil
+                                                        error:&error];
+        if (!library) {
+            LOG_ERROR(Render, "Metal: {} didn't compile: {}", name,
+                      error ? error.localizedDescription.UTF8String : "");
+        }
+        return library;
+    }
+}
 
 // Device -------------------------------------------------------------------------------------
 

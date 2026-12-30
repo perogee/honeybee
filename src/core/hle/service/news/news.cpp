@@ -146,7 +146,7 @@ void Module::Interface::ResetNotifications(Kernel::HLERequestContext& ctx) {
         news->notification_ids[i] = i;
     }
 
-    const std::string& nand_directory = FileUtil::GetUserPath(FileUtil::UserPath::NANDDir);
+    const std::string& nand_directory = FileUtil::GetConsolePath(FileUtil::UserPath::NANDDir);
     FileSys::ArchiveFactory_SystemSaveData systemsavedata_factory(nand_directory);
 
     FileSys::Path archive_path(news_system_savedata_id);
@@ -646,7 +646,7 @@ Result Module::DeleteNotification(const u32 notification_id) {
 }
 
 Result Module::LoadNewsDBSavedata() {
-    const std::string& nand_directory = FileUtil::GetUserPath(FileUtil::UserPath::NANDDir);
+    const std::string& nand_directory = FileUtil::GetConsolePath(FileUtil::UserPath::NANDDir);
     FileSys::ArchiveFactory_SystemSaveData systemsavedata_factory(nand_directory);
 
     // Open the SystemSaveData archive 0x00010035

@@ -89,12 +89,14 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
                                  VideoCore::RendererBase& renderer, Device& device_,
                                  Scheduler& scheduler_, RenderManager& render_manager_)
     : RasterizerAccelerated{memory, pica}, device{device_}, scheduler{scheduler_},
-      render_manager{render_manager_}, pipeline_cache{device_},
+      render_manager{render_manager_}, own_pipeline_cache{TakePipelineCache()},
+      pipeline_cache{*own_pipeline_cache},
       runtime{device_, scheduler_, render_manager_},
       res_cache{memory, custom_tex_manager, runtime, regs, renderer},
       vertex_buffer{device_, scheduler_, VertexBufferSize, "Vertices"},
       texture_buffer{device_, scheduler_, TextureBufferSize, "Proctex tables"},
       texture_lf_buffer{device_, scheduler_, TextureBufferSize, "Lighting tables"} {
+    uber_time = pipeline_cache.UbershaderTime();
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
     scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) {
         bound_pass = ~0ULL;
@@ -134,6 +136,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
 
 RasterizerMetal::~RasterizerMetal() {
     scheduler.Finish();
+    KeepPipelineCache(std::move(own_pipeline_cache));
 }
 
 void RasterizerMetal::FlushSwarm() {
@@ -1341,8 +1344,30 @@ void RasterizerMetal::CountUbershader(bool uses_uber) const {
     }
 }
 
-void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
-    pipeline_cache.FinishStartupWork(stop_loading);
+void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading,
+                                        const VideoCore::DiskResourceLoadCallback& callback) {
+    pipeline_cache.FinishStartupWork(
+        stop_loading, [&callback](std::size_t value, std::size_t total) {
+            if (callback) {
+                callback(VideoCore::LoadCallbackStage::Build, value, total, {});
+            }
+        });
+}
+
+void RasterizerMetal::StartShaderList() {
+    pipeline_cache.StartShaderList();
+}
+
+void RasterizerMetal::SaveShaderList(const std::string& path, const std::atomic_bool& stop) {
+    pipeline_cache.SaveShaderList(path, stop);
+}
+
+void RasterizerMetal::LoadShaderList(const std::string& path) {
+    // For tests: HONEYBEE_SHADER_LIST=0
+    if (const char* value = std::getenv("HONEYBEE_SHADER_LIST"); value && *value == '0') {
+        return;
+    }
+    pipeline_cache.LoadShaderList(path);
 }
 
 void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer, bool in_place) {

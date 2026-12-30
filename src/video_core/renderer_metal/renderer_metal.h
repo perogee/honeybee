@@ -40,4 +40,7 @@ private:
     std::unique_ptr<State> state;
 };
 
+/// Makes what every game's screens are shown with.
+void PrepareScreens();
+
 } // namespace Metal
