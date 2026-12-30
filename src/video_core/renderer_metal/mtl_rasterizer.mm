@@ -163,8 +163,7 @@ bool RasterizerMetal::LeavesOutBlocks(const Framebuffer& framebuffer) {
         return *checkerboard_set;
     }
     // A first guess, before the GPU's times say it (MeasureFrames)
-    constexpr double TooLong = 12.0; // Milliseconds
-    checkerboard |= frame_uber_pixels * uber_time > TooLong;
+    checkerboard |= frame_uber_pixels * uber_time > TimeForFrame();
     return checkerboard;
 }
 
@@ -185,13 +184,21 @@ void RasterizerMetal::LearnPieces() {
     }
 }
 
+double RasterizerMetal::TimeForFrame() const {
+    // Some of it is left for showing the picture, and for what else uses the GPU.
+    constexpr double PerFrame = 13.0; // Milliseconds
+    // Games draw every frame or every other one. More between two is only a pause.
+    return PerFrame * static_cast<double>(std::clamp<u64>(frame_number - last_drawn_frame, 1, 2));
+}
+
 void RasterizerMetal::MeasureFrames() {
-    constexpr double TooLong = 10.0; // Milliseconds
-    constexpr double Little = 4.0;
+    constexpr double Little = 4.0; // Milliseconds
     // The next pictures are left alone once there's been little to do for a while.
     constexpr u32 Enough = 30;
     if (frame_draws) {
-        frame_times.push_back({frame_tick, scheduler.CurrentTick(), frame_ubershaders});
+        frame_times.push_back(
+            {frame_tick, scheduler.CurrentTick(), TimeForFrame(), frame_ubershaders});
+        last_drawn_frame = frame_number;
     }
     frame_draws = frame_ubershaders = false;
     frame_tick = scheduler.CurrentTick();
@@ -207,7 +214,7 @@ void RasterizerMetal::MeasureFrames() {
         // What a picture takes longer than the last one with only its own shaders. How much a draw
         // covers isn't known, so this says more than any guess.
         const double longer = time - plain_time;
-        checkerboard |= longer > TooLong;
+        checkerboard |= frame.ubershaders && time > frame.available && longer > Little;
         light_frames = longer < Little ? light_frames + 1 : 0;
         checkerboard &= light_frames < Enough;
         frame_times.pop_front();

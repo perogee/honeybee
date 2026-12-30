@@ -199,6 +199,7 @@ private:
     void LearnPieces();   ///< Learns the ubershaders' speed from the pieces the GPU finished.
     /// Learns how much longer the ubershaders make a frame, for the checkerboard.
     void MeasureFrames();
+    double TimeForFrame() const; ///< That the GPU has for this frame's picture (milliseconds)
     double TimeAhead() const; ///< Of the ubershader work the GPU still has (milliseconds)
 
     /// Whether this ubershader draw leaves out every other block of pixels (see BlitHelper): when
@@ -243,10 +244,12 @@ private:
     struct FrameTime {
         u64 begin; ///< Its first tick
         u64 end;
+        double available; ///< TimeForFrame
         bool ubershaders; ///< Or materials' shaders
     };
     std::deque<FrameTime> frame_times; ///< Frames with draws the GPU isn't known to have finished
     u64 frame_tick = 0;                ///< This frame's first
+    u64 last_drawn_frame = 0;
     bool frame_draws = false;
     bool frame_ubershaders = false;
     double plain_time = 0.0; ///< Of the last frame with only its own shaders, in milliseconds
