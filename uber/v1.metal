@@ -18,7 +18,7 @@ template <typename T> T spvFAdd(T l, T r) { return fma(T(1), l, r); }
 #define BINDING_LUT_RG 2
 #define BINDING_LUT_RGBA 3
 #define BINDING_UBER_CONFIG 4
-#define BINDING_UBER_LIGHTS 5
+#define BINDING_UBER_DRAW 5
 #define BINDING_TEXTURE_CUBE 3
 #define BINDING_SHADOW_TEXTURE 10
 #define BINDING_SHADOW_CUBE_FACES 4
@@ -102,11 +102,27 @@ struct UberLight {
                   // w: flags (PrepareUberDraw)
 };
 
+/// A color stage worked out once per draw (Metal::UberStage, RunReadyStage).
+struct UberStage {
+    float4 start;
+    float4 x;
+    float4 y;
+    float4 xy;
+    float4 scale;
+    uint4 how; // x and y: each source and which of its parts; x: flags (PrepareUberDraw)
+};
+
+struct UberDraw {
+    UberLight lights[8];
+    UberStage stages[6];
+};
+
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
 struct Ctx {
     constant FSData* fs;
     constant UberCfg* u;          // Ubershader only
     constant UberLight* lights;   // Ubershader only, without function constants
+    constant UberStage* stages;   // The same
     const device float2* lut_lf;
     const device float2* lut_rg;
     const device float4* lut_rgba;
@@ -1147,38 +1163,42 @@ uint Multiplier(uint scale) {
     return scale < 3u ? (1u << scale) : 1u;
 }
 
-#ifdef SHORT_STAGES
-// The sources a short stage can have, by the numbers PrepareUberDraw gives them.
-vec4 GetShortSource(thread const Ctx& c, thread const St& s, uint source, int stage) {
-#ifndef UNLIT
-    if (source >= 4u) {
-        return source == 4u ? s.primary_fragment_color : s.secondary_fragment_color;
-    }
-#endif
-    vec4 v = source == 1u ? s.texel0 : s.primary_steps;
-    v = source == 2u ? whole_steps(const_color[stage]) : v;
-    return source == 3u ? s.combiner_output : v;
+#ifndef USE_CONSTANTS
+// One of a source's parts for all of the color, or its own three, and one for the alpha
+vec4 TakeParts(vec4 v, uint how) {
+    const uint color = extract_bits(how, 4, 3);
+    const uint alpha = extract_bits(how, 7, 2);
+    vec3 rgb = v.rgb;
+    rgb = color == 1u ? v.aaa : rgb;
+    rgb = color == 2u ? v.rrr : rgb;
+    rgb = color == 3u ? v.ggg : rgb;
+    rgb = color == 4u ? v.bbb : rgb;
+    float a = v.a;
+    a = alpha == 1u ? v.r : a;
+    a = alpha == 2u ? v.g : a;
+    a = alpha == 3u ? v.b : a;
+    return vec4(rgb, a);
 }
 
-// Most stages replace or multiply, with common sources as they are (or alpha from red). How is
-// worked out once per draw, by PrepareUberDraw.
-void RunShortStage(thread const Ctx& c, thread St& s, uint how, int index) {
-    vec3 rgb = GetShortSource(c, s, extract_bits(how, 2, 3), index).rgb;
-    if ((how & 0x100u) != 0u) {
-        rgb = rgb * GetShortSource(c, s, extract_bits(how, 5, 3), index).rgb * (1.0 / 255.0);
+// A stage that PrepareUberDraw could write as start + x * X + y * Y + xy * X * Y, with X and Y two
+// of its sources and all the rest worked out once per draw.
+void RunReadyStage(thread const Ctx& c, thread St& s, constant UberStage& stage) {
+    const uint how = stage.how.x;
+    vec4 x = GetSource(c, s, how & 0xFu, 0);
+    if ((how & 0x200u) != 0u) {
+        x = TakeParts(x, how);
     }
-    vec4 source = GetShortSource(c, s, extract_bits(how, 18, 3), index);
-    float a = (how & 0x2000000u) != 0u ? source.r : source.a;
-    if ((how & 0x1000000u) != 0u) {
-        source = GetShortSource(c, s, extract_bits(how, 21, 3), index);
-        a = a * ((how & 0x4000000u) != 0u ? source.r : source.a) * (1.0 / 255.0);
+    vec4 color = fma(x, stage.x, stage.start);
+    if ((how & 0x400u) != 0u) {
+        const uint how_y = stage.how.y;
+        vec4 y = GetSource(c, s, how_y & 0xFu, 0);
+        if ((how_y & 0x200u) != 0u) {
+            y = TakeParts(y, how_y);
+        }
+        color = fma(y, fma(x, stage.xy, stage.y), color);
     }
-    vec3 color_output = whole_step(rgb);
-    float alpha_output = whole_step(a);
-    float color_mul = float(Multiplier(extract_bits(how, 0, 2)));
-    float alpha_mul = float(Multiplier(extract_bits(how, 16, 2)));
-    s.combiner_output = vec4(min(color_output * color_mul, vec3(255.0)),
-                             min(alpha_output * alpha_mul, 255.0));
+    color = floor(clamp(color, vec4(0.0), vec4(255.0)) + 0.5);
+    s.combiner_output = min(color * stage.scale, vec4(255.0));
 }
 #endif
 
@@ -1265,15 +1285,16 @@ void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
 }
 
 void RunTevStage(thread const Ctx& c, thread St& s, int index) {
-    uvec4 stage = u_tev[index];
-#ifdef SHORT_STAGES
-    if ((stage.w & 0x80000000u) != 0u) {
-        RunShortStage(c, s, stage.w, index);
-    } else
-#endif
-    {
-        RunAnyStage(c, s, stage, index);
+#ifdef USE_CONSTANTS
+    RunAnyStage(c, s, u_tev[index], index);
+#else
+    const uint how = c.stages[index].how.x;
+    if ((how & 0x800u) != 0u) {
+        RunReadyStage(c, s, c.stages[index]);
+    } else if ((how & 0x1000u) != 0u) {
+        RunAnyStage(c, s, u_tev[index], index);
     }
+#endif
 
     s.combiner_buffer = s.next_combiner_buffer;
     if (index < 4) {
@@ -1420,7 +1441,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
 #if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
-    , constant UberLight* uber_lights [[buffer(BINDING_UBER_LIGHTS)]]
+    , constant UberDraw& uber_draw [[buffer(BINDING_UBER_DRAW)]]
 #endif
     , texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]]
     , texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]]
@@ -1447,7 +1468,8 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     c.fs = &fs_data;
 #if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     c.u = &uber_cfg;
-    c.lights = uber_lights;
+    c.lights = uber_draw.lights;
+    c.stages = uber_draw.stages;
 #endif
     c.lut_lf = lut_lf;
     c.lut_rg = lut_rg;
@@ -1550,19 +1572,20 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     s.next_combiner_buffer = whole_steps(tev_combiner_buffer_color);
     int num_stages = min(u_fb2.w, NUM_TEV_STAGES);
-#if defined(SHORT_STAGES) && defined(UNLIT)
-    // The first one, often the only one, apart: known by number, its settings are worked out
-    // once per draw instead of for each pixel.
-    if (num_stages > 0) {
-        RunTevStage(c, s, 0);
-    }
-    for (int i = 1; i < num_stages; ++i) {
-        RunTevStage(c, s, i);
-    }
-#else
+#ifdef USE_CONSTANTS
     for (int i = 0; i < num_stages; ++i) {
         RunTevStage(c, s, i);
     }
+#else
+    // Each known by number: more of what its settings choose is worked out once per draw.
+#define RUN_STAGE(i) if (num_stages > (i)) { RunTevStage(c, s, i); }
+    RUN_STAGE(0)
+    RUN_STAGE(1)
+    RUN_STAGE(2)
+    RUN_STAGE(3)
+    RUN_STAGE(4)
+    RUN_STAGE(5)
+#undef RUN_STAGE
 #endif
 
 #ifndef OPAQUE
