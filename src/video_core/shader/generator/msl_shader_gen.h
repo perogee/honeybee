@@ -39,7 +39,7 @@ constexpr unsigned LutLF = 1;
 constexpr unsigned LutRG = 2;
 constexpr unsigned LutRGBA = 3;
 constexpr unsigned UberConfig = 4; ///< The ubershader's GLSL::UberFSConfigData
-constexpr unsigned UberLights = 5; ///< The ubershader's lights in slot order (UberLight)
+constexpr unsigned UberDraw = 5; ///< What the ubershader has worked out per draw (UberDraw)
 // Fragment textures; samplers 0-2 go with textures 0-2, and the cube map uses sampler 0.
 constexpr unsigned TextureCube = 3;
 constexpr unsigned ShadowCubeFaces = 4; ///< 4 to 9
@@ -117,13 +117,33 @@ struct UberLight {
 };
 static_assert(sizeof(UberLight) == 128);
 
+/// A color stage as start + x * X + y * Y + xy * X * Y, with X and Y two of its sources: UberStage
+/// in msl_shader_defs.h.
+struct UberStage {
+    std::array<f32, 4> start;
+    std::array<f32, 4> x;
+    std::array<f32, 4> y;
+    std::array<f32, 4> xy;
+    std::array<f32, 4> scale;
+    /// 0 and 1: X and Y, with the source in bits 0-3, its part for the color in 4-6 and for the
+    /// alpha in 7-8, and 9 if either isn't its own. In 0 also: 10 there's a Y; 11 it's written like
+    /// this; 12 it can't be, and goes by its settings. Without 11 and 12 it hands on what it gets.
+    std::array<u32, 4> how;
+};
+static_assert(sizeof(UberStage) == 96);
+
+struct UberDraw {
+    std::array<UberLight, 8> lights;
+    std::array<UberStage, 6> stages;
+};
+
 /**
  * Works out once what is the same for all of a draw's pixels, for the ubershaders that take their
  * configuration from buffers: puts it into config, and returns the lights that add something, each
  * with its two table places and the tables' two-sided flag (taken, as the shaders do, from the
- * slot numbered like the light). All of it are choices, no math, so the pixels stay the same.
+ * slot numbered like the light), and the color stages.
  */
-std::array<UberLight, 8> PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs);
+UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs);
 
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
 /// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.

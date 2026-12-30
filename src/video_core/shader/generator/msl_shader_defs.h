@@ -107,11 +107,27 @@ struct UberLight {
                   // w: flags (PrepareUberDraw)
 };
 
+/// A color stage worked out once per draw (Metal::UberStage, RunReadyStage).
+struct UberStage {
+    float4 start;
+    float4 x;
+    float4 y;
+    float4 xy;
+    float4 scale;
+    uint4 how; // x and y: each source and which of its parts; x: flags (PrepareUberDraw)
+};
+
+struct UberDraw {
+    UberLight lights[8];
+    UberStage stages[6];
+};
+
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
 struct Ctx {
     constant FSData* fs;
     constant UberCfg* u;          // Ubershader only
     constant UberLight* lights;   // Ubershader only, without function constants
+    constant UberStage* stages;   // The same
     const device float2* lut_lf;
     const device float2* lut_rg;
     const device float4* lut_rgba;

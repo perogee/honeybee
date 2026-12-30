@@ -1127,7 +1127,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setFragmentBytes:&fs_data length:sizeof(fs_data) atIndex:Binding::FSUniforms];
         bound.fs_data = fs_data;
         bound.fs = true;
-        bound.uber = false; // Its lights are made from them too.
+        bound.uber = false; // Its lights and color stages are made from them too.
     }
     if (!bound.luts) {
         [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
@@ -1137,9 +1137,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
     if (uses_uber && (!bound.uber || !same_bytes(uber, bound.uber_data))) {
         auto prepared = uber;
-        const auto lights = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data);
+        const auto draw = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data);
         [encoder setFragmentBytes:&prepared length:sizeof(prepared) atIndex:Binding::UberConfig];
-        [encoder setFragmentBytes:lights.data() length:sizeof(lights) atIndex:Binding::UberLights];
+        [encoder setFragmentBytes:&draw length:sizeof(draw) atIndex:Binding::UberDraw];
         bound.uber_data = uber;
         bound.uber = true;
     }
