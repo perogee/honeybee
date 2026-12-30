@@ -161,6 +161,11 @@ public:
     std::optional<u32> UsingShape() const {
         return using_shape;
     }
+    /// What a pixel costs with the last pipeline's ubershader, as a share of the wide ones'. 0 if
+    /// it's the game's own shader or the material's.
+    double UbershaderShare() const {
+        return using_shape ? Libraries::ShapeShare(*using_shape) : using_ubershader ? 1.0 : 0.0;
+    }
     /// The ubershader of the last pipeline given for one
     u32 GivenUbershader() const {
         return uber_given;

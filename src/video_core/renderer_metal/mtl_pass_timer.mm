@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -64,14 +65,17 @@ struct PassTimer::Shared {
     u64 first_frame = 0;
     MTLTimestamp cpu_start = 0, gpu_start = 0;
     std::chrono::steady_clock::time_point clock_start;
+    std::FILE* file = nullptr;
+    u64 buffers = 0;
 
     void Done(id<MTLCounterSampleBuffer> buffer, const std::vector<std::string>& kinds,
-              double buffer_ms) {
+              double buffer_ms, u64 submitted_frame) {
         NSData* data = [buffer resolveCounterRange:NSMakeRange(0, kinds.size() * TimesPerPass)];
         const auto* times = static_cast<const MTLCounterResultTimestamp*>(data.bytes);
         std::scoped_lock lock{mutex};
         free.push_back(buffer);
         busy_ms += buffer_ms;
+        ++buffers;
         for (std::size_t i = 0; times && i < kinds.size(); ++i) {
             const auto length = [&](std::size_t first) {
                 const u64 begin = times[i * TimesPerPass + first].timestamp;
@@ -80,6 +84,13 @@ struct PassTimer::Shared {
                                    end != MTLCounterErrorValue && end > begin;
                 return timed ? static_cast<double>(end - begin) : 0.0;
             };
+            if (file) {
+                // Frame, command buffer, when its vertices and pixels began and ended, kind
+                const auto* time = times + i * TimesPerPass;
+                std::fprintf(file, "%llu;%llu;%llu;%llu;%llu;%llu;%s\n", submitted_frame, buffers,
+                             time[0].timestamp, time[1].timestamp, time[2].timestamp,
+                             time[3].timestamp, kinds[i].c_str());
+            }
             Total& total = totals[kinds[i]];
             ++total.passes;
             total.vertex += length(0);
@@ -118,7 +129,7 @@ struct PassTimer::Shared {
 
 std::unique_ptr<PassTimer> PassTimer::Make(id<MTLDevice> device) {
     const char* on = std::getenv("HONEYBEE_METAL_PASS_TIMES");
-    if (!on || *on != '1' ||
+    if (!on || *on == '0' || *on == '\0' ||
         ![device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) {
         return nullptr;
     }
@@ -136,6 +147,10 @@ PassTimer::PassTimer(id<MTLDevice> device, id<MTLCounterSet> set)
     shared->set = set;
     [device sampleTimestamps:&shared->cpu_start gpuTimestamp:&shared->gpu_start];
     shared->clock_start = std::chrono::steady_clock::now();
+    const char* const on = std::getenv("HONEYBEE_METAL_PASS_TIMES");
+    if (on && *on != '1') {
+        shared->file = std::fopen(on, "w");
+    }
 }
 
 PassTimer::~PassTimer() = default;
@@ -207,8 +222,9 @@ void PassTimer::Submit(id<MTLCommandBuffer> buffer) {
     const std::vector<std::string> timed = std::move(kinds);
     kinds.clear();
     samples = nil;
+    const u64 frame = VideoCore::g_perf_counters.frames_presented.load() + 1;
     [buffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
-      state->Done(times, timed, (done.GPUEndTime - done.GPUStartTime) * 1e3);
+      state->Done(times, timed, (done.GPUEndTime - done.GPUStartTime) * 1e3, frame);
     }];
 }
 

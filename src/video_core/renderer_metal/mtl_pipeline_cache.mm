@@ -1954,9 +1954,13 @@ id<MTLRenderPipelineState> PipelineCache::GetMarkedPipeline(PipelineKey key) {
     key.depth = VideoCore::PixelFormat::D24S8;
     key.vs_hash = current_vs;
     key.layout_hash = current_layout;
+    const u32 given = uber_given;
     id<MTLRenderPipelineState> state = GetUberPipeline(key, false);
-    // (Never one for a shape of layers: that takes other numbers.)
-    return ShapeOf(uber_given) ? nil : state;
+    if (!state || ShapeOf(uber_given) != ShapeOf(given)) {
+        uber_given = given; // (One for another shape of layers takes other numbers.)
+        return nil;
+    }
+    return state;
 }
 
 void PipelineCache::UseUberPipeline() {

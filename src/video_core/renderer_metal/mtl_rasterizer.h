@@ -266,6 +266,15 @@ private:
     double frame_uber_pixels = 0.0;       ///< Of this frame, with what was left out
     double frame_uber_drawn = 0.0;        ///< The same without it
     double last_uber_pixels = 0.0;        ///< Of the last frame that drew something
+    /// What the ubershaders have to draw into a texture, in millions of the wide ones' pixels
+    struct TargetWork {
+        u64 frame = 0;       ///< The last one that drew into it
+        double now = 0.0;    ///< In that frame, so far
+        double before = 0.0; ///< In the one before it that did
+    };
+    std::unordered_map<const void*, TargetWork> target_works;
+    TargetWork* target_work = nullptr;    ///< The last draw's
+    bool use_shape_detail = true;
     u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
     u32 light_frames = 0;                 ///< In a row, with little for the ubershaders
     struct FrameTime {

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -80,6 +81,13 @@ constexpr u32 DepthUnlitUbershader(bool opaque, bool self_blend) {
 /// The ubershader for a shape of layers. (None blends itself.)
 constexpr u32 ShapeUbershader(u32 shape, bool opaque) {
     return ShapeUbershaderBase + shape * 2 + (opaque ? 1 : 0);
+}
+
+/// What a pixel costs with the ubershader for a shape of layers, as a share of the wide ones'
+constexpr double ShapeShare(u32 shape) {
+    constexpr std::array<double, Pica::Shader::Generator::MSL::NumLayerShapes> shares{
+        0.35, 0.3, 0.4, 0.5, 0.8, 0.8, 1.0};
+    return shares[shape];
 }
 
 /// Whether an ubershader is for layers of a shape that may have an alpha or scissor test.

@@ -219,6 +219,10 @@ public:
     void UnmarkBlocks(id<MTLTexture> depth);
     /// A draw left blocks out, or used the depth of one that did. It reaches to right and bottom.
     void LeftGaps(id<MTLTexture> color, u32 right, u32 bottom, u32 halvings);
+    /// Whether this texture is to be filled in anyway
+    bool HasGaps(id<MTLTexture> color) const {
+        return color && gap_color == color;
+    }
     /// A draw that left blocks out wrote this depth.
     void LeftDepthGaps(id<MTLTexture> depth, u32 right, u32 bottom, u32 halvings) {
         if (gap_depth != depth) {

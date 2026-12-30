@@ -34,6 +34,8 @@ constexpr u32 VertexBufferSize = 64_MiB;
 constexpr u32 TextureBufferSize = 16_MiB;
 /// Milliseconds of ubershader work in a frame that aren't worth leaving pixels out for
 constexpr double LittleTime = 4.0;
+/// What filling in a pixel costs, as a share of the wide ubershaders' time for one
+constexpr double FillShare = 0.4;
 
 /// Registers that only choose vertices, start something, or load data that is compared by itself:
 /// the rest is a draw's setup.
@@ -123,6 +125,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     if (is_off("HONEYBEE_DETAIL")) {
         most_halvings = 1; // Only the checkerboard, and only with the game's depth buffer
     }
+    use_shape_detail = !is_off("HONEYBEE_SHAPE_DETAIL");
     use_one_size = !is_off("HONEYBEE_ONE_SIZE");
     use_in_place = !is_off("HONEYBEE_IN_PLACE");
     use_leave_out = !is_off("HONEYBEE_LEAVE_OUT");
@@ -151,11 +154,18 @@ void RasterizerMetal::CountWork() {
     frame_ubershaders |= pipeline_cache.UsingUberConfig();
     const double pixels = Pixels(static_cast<double>(bound.scissor.width),
                                  static_cast<double>(bound.scissor.height));
-    if (pipeline_cache.UsingUbershader()) {
-        const double drawn = pixels / static_cast<double>(1u << halvings);
-        frame_uber_pixels += pixels;
+    const double share = use_shape_detail || pipeline_cache.UsingUbershader()
+                             ? pipeline_cache.UbershaderShare()
+                             : 0.0;
+    if (share > 0.0) {
+        const double work = pixels * share;
+        const double drawn = work / static_cast<double>(1u << halvings);
+        frame_uber_pixels += work;
         frame_uber_drawn += drawn;
         uber_pixels += drawn;
+        if (target_work && pipeline_cache.UbershaderTestsFirst()) {
+            target_work->now += work;
+        }
     } else {
         other_pixels += pixels;
     }
@@ -363,6 +373,10 @@ void RasterizerMetal::TickFrame() {
         for (auto it = kept_data.begin(); it != kept_data.end();) {
             it = it->second.frame + Unused < frame_number ? kept_data.erase(it) : std::next(it);
         }
+        target_work = nullptr;
+        std::erase_if(target_works, [this](const auto& work) {
+            return work.second.frame + Unused < frame_number;
+        });
     }
 }
 
@@ -1077,9 +1091,25 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (ds_key.stencil_test) {
         stencil_frame = frame_number;
     }
-    halvings = pipeline_cache.UsingUbershader() && pipeline_cache.UbershaderTestsFirst()
-                   ? wanted_halvings
-                   : 0;
+    const bool can_leave_out =
+        pipeline_cache.UsingUbershader() || (use_shape_detail && pipeline_cache.UsingShape());
+    halvings = can_leave_out && pipeline_cache.UbershaderTestsFirst() ? wanted_halvings : 0;
+    target_work = &target_works[(__bridge const void*)color_target];
+    if (target_work->frame != frame_number) {
+        *target_work = {.frame = frame_number, .before = target_work->now};
+    }
+    if (halvings != 0 && use_shape_detail && !blit_helper.HasGaps(color_target)) {
+        // Only if all that's drawn into it saves more than filling it in takes
+        const double pixels = Pixels(static_cast<double>(scissor_rect.GetWidth()),
+                                     static_cast<double>(scissor_rect.GetHeight()));
+        const double work = std::max(target_work->before,
+                                     target_work->now + pixels * pipeline_cache.UbershaderShare());
+        const double filled = Pixels(static_cast<double>(scissor_rect.right),
+                                     static_cast<double>(scissor_rect.top));
+        if (work * (1.0 - 1.0 / static_cast<double>(1u << halvings)) <= filled * FillShare) {
+            halvings = 0;
+        }
+    }
     id<MTLTexture> marks = nil;
     if (halvings != 0 && !can_mark) {
         id<MTLRenderPipelineState> marked = pipeline_cache.GetMarkedPipeline(pipeline_key);

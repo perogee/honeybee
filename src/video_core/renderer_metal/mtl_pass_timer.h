@@ -13,7 +13,8 @@
 namespace Metal {
 
 /**
- * HONEYBEE_METAL_PASS_TIMES=1: what the GPU spends its time on, for tests. Every pass is timed as it
+ * HONEYBEE_METAL_PASS_TIMES=1, or a file that gets a line per pass (see Shared::Done): what the
+ * GPU spends its time on, for tests. Every pass is timed as it
  * is, and the log says every few hundred frames how much time passes of each kind took. A kind is
  * who began the pass, the targets' size and format, and what they load and store.
  */
