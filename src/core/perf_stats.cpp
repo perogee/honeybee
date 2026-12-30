@@ -342,10 +342,10 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
 }
 
 void FrameLimiter::GetAhead() {
-    // For tests: HONEYBEE_HEAD_START=1
+    // For tests: HONEYBEE_HEAD_START=0
     static const bool is_on = [] {
         const char* value = std::getenv("HONEYBEE_HEAD_START");
-        return value && *value == '1';
+        return !value || *value != '0';
     }();
     constexpr microseconds a_frame{16667};
     constexpr microseconds most_at_once{200};
