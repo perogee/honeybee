@@ -23,8 +23,8 @@ vertex V vs(uint id [[vertex_id]], uint layer [[instance_id]], constant int& awa
     v.tc0 = c + s; v.tc1 = c.yx * 1.3; v.tc2 = c * 0.7 + 0.1; v.tc0w = 1.0; v.nq = normalize(float4(c * 0.3, 0.2, 1.0)) * (away != 0 && id == 1 ? -1.0 : 1.0); v.nqf = half4(v.nq); v.vw = float3(c.x - 0.6, c.y - 0.4, 1.0); return v; }
 )";
 
-enum Way { OldWide, NewWide, OldSmall, NewSmall, OldOwn, NewOwn, RelaxedWide, RelaxedSmall, RelaxedOwn, Ways };
-static const char* names[Ways] = {"wide before", "now", "| small before", "now", "| own before", "now", "| relaxed: wide", "small", "own"};
+enum Way { OldWide, NewWide, LoopWide, AnyWide, ChoiceWide, OldSmall, NewSmall, OldOwn, NewOwn, Ways };
+static const char* names[Ways] = {"wide before", "now", "(lights in a loop)", "(any stages)", "(any inputs)", "| small before", "now", "| own before", "now"};
 int main() { @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice(); id<MTLCommandQueue> queue = [device newCommandQueue];
     constexpr int Width = 2400, Height = 4000, Layers = 4, Rounds = 7, Timed = 10, Cases = 100;
@@ -37,11 +37,14 @@ int main() { @autoreleasepool {
     MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new]; sd.sAddressMode = sd.tAddressMode = MTLSamplerAddressModeRepeat; id<MTLSamplerState> sharp = [device newSamplerStateWithDescriptor:sd];
     sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear; id<MTLSamplerState> smooth = [device newSamplerStateWithDescriptor:sd];
     id<MTLBuffer> table = [device newBufferWithLength:65536 options:MTLResourceStorageModeShared]; // Tables as the 3DS has them: 12-bit values and the way to the next one
-    for (int i = 0; i < 24; ++i) { int value[257]; for (int k = 0; k < 257; ++k) value[k] = int(4095.0f * powf(k / 256.0f, 2.0f + i * 3.0f));
+    for (int i = 0; i < 24; ++i) { int value[257]; for (int k = 0; k < 257; ++k) value[k] = int(4095.0f * (i < 8 ? powf(k / 256.0f, 2.0f + i) : 0.2f + 0.8f * sqrtf(k / 256.0f)));
         for (int k = 0; k < 256; ++k) { float* e = (float*)table.contents + (i * 256 + k) * 2; e[0] = value[k] / 4095.0f; e[1] = floorf((value[k + 1] - value[k]) * 2047.0f / 4095.0f + 0.5f) / 2047.0f; } }
     id<MTLBuffer> back = [device newBufferWithLength:Width * 512 * 4 options:MTLResourceStorageModeShared];
     std::map<std::string, id<MTLLibrary>> libraries;
-    const auto library = [&](const std::string& name, MTLMathMode mode) { auto& l = libraries[name + std::to_string(int(mode))]; if (!l) { NSString* text = [NSString stringWithContentsOfFile:@(("math/" + name + ".metal").c_str()) encoding:NSUTF8StringEncoding error:&error];
+    const auto library = [&](const std::string& name, MTLMathMode mode) { auto& l = libraries[name + std::to_string(int(mode))]; if (!l) { std::string file = name; const char* kinds[3][2] = {{"loop", "#define ONE_LIGHT_LOOP\n"}, {"any", "#undef READY_STAGES\n"}, {"choice", "#undef USUAL_INPUTS\n"}}; std::string first;
+        for (auto& k : kinds) if (file.size() > strlen(k[0]) && file.ends_with(k[0])) { file.resize(file.size() - strlen(k[0])); first = k[1]; }
+        NSMutableString* text = [NSMutableString stringWithContentsOfFile:@(("math/" + file + ".metal").c_str()) encoding:NSUTF8StringEncoding error:&error];
+        if (!first.empty()) { const NSRange at = [text rangeOfString:@"struct LightSrc"]; [text insertString:@(first.c_str()) atIndex:at.location]; }
         l = [device newLibraryWithSource:text options:options(mode) error:&error]; if (!l) { printf("%s doesn't compile: %.1500s\n", name.c_str(), error.localizedDescription.UTF8String); exit(1); } } return l; };
     std::map<std::string, id<MTLRenderPipelineState>> states;
     const auto state = [&](const std::string& name, MTLMathMode mode, const unsigned* constants, int number, bool blend) { auto& p = states[name + std::to_string(int(mode)) + "," + std::to_string(constants ? number : -1) + (blend ? "b" : "")]; if (!p) {
@@ -51,10 +54,10 @@ int main() { @autoreleasepool {
         p = [device newRenderPipelineStateWithDescriptor:q error:&error]; if (!p) { printf("%s: %.1500s\n", name.c_str(), error.localizedDescription.UTF8String); exit(1); } } return p; };
     int away = 0;
     const auto draw = [&](int way, int i, id<MTLSamplerState> s, int layers, std::vector<uint8_t>* out) { @autoreleasepool {
-        const bool now = way != OldWide && way != OldSmall && way != OldOwn, small = way == OldSmall || way == NewSmall || way == RelaxedSmall, own = way == OldOwn || way == NewOwn || way == RelaxedOwn; const MTLMathMode mode = way >= RelaxedWide ? MTLMathModeRelaxed : MTLMathModeSafe;
-        const int* kind = now ? new_kind[i] : old_kind[i]; if (small && kind[0] == 0) return -1.0;
-        std::string name = std::string(now ? "new_" : "old_") + (own ? "own_" : ""); const std::string lit = kind[2] ? "lit" + std::to_string(kind[2] - 1) : "unlit"; const bool shape = small && kind[0] == (now ? 2 : 1);
-        name += !small ? lit : shape ? (now ? "shape" + std::to_string(kind[1]) : "simple") : "plain";
+        const bool now = way != OldWide && way != OldSmall && way != OldOwn, small = way == OldSmall || way == NewSmall, own = way == OldOwn || way == NewOwn; const MTLMathMode mode = MTLMathModeSafe; const char* change = way == LoopWide ? "loop" : way == AnyWide ? "any" : way == ChoiceWide ? "choice" : "";
+        const int* kind = now ? new_kind[i] : old_kind[i]; if ((small && kind[0] == 0) || (*change && kind[2] < 2)) return -1.0;
+        std::string name = std::string(now ? "new_" : "old_") + (own ? "own_" : ""); const int tier = kind[own ? 3 : 2]; const std::string lit = tier == 100 ? "ready" : tier ? "lit" + std::to_string(tier - 1) : "unlit"; const bool shape = small && kind[0] == 2;
+        name += !small ? lit : shape ? "shape" + std::to_string(kind[1]) : "plain"; name += change;
         id<MTLRenderPipelineState> p = state(name, mode, own ? configs[i] : nullptr, i, !out);
         id<MTLCommandBuffer> b = [queue commandBuffer]; MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = target; pass.colorAttachments[0].loadAction = MTLLoadActionClear; pass.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -66,11 +69,11 @@ int main() { @autoreleasepool {
         [b commit]; [b waitUntilCompleted]; if (b.status == MTLCommandBufferStatusError) printf("failed: %s\n", b.error.localizedDescription.UTF8String);
         if (out) out->assign((uint8_t*)back.contents, (uint8_t*)back.contents + back.length); return (b.GPUEndTime - b.GPUStartTime) * 1e3; } };
     printf("%s, ms for %d layers of %dx%d, middle of %d\n", device.name.UTF8String, Layers, Width, Height, Rounds);
-    const char* what[Timed] = {"texture x color", "and x constant", "3 textures", "effect, 6 steps", "blend by color", "6 mixed steps", "lit, 1 light", "lit, 4 lights", "lit, 8 lights", "lit, 4 plain lights"};
+    const char* what[Timed] = {"texture x color", "and x constant", "3 textures", "effect, 6 steps", "blend by color", "6 mixed steps", "diffuse, 3 steps", "3 tables, 3 steps", "shadow, 5 steps", "7 spots, 5 steps"};
     for (int i = 0; i < Timed; ++i) { std::vector<double> t[Ways]; for (int r = -1; r < Rounds; ++r) for (int w = 0; w < Ways; ++w) { const double v = draw(w, i, smooth, Layers, nullptr); if (r >= 0 && v > 0) t[w].push_back(v); }
         printf("%-20s", what[i]); for (int w = 0; w < Ways; ++w) if (!t[w].empty()) { std::sort(t[w].begin(), t[w].end()); printf(" %s %.1f", names[w], t[w][Rounds / 2]); } printf("\n"); fflush(stdout); }
     const auto compare = [&](const char* title, int x, int y) { long total[2] = {}, off[2] = {}, more[2] = {}; int most[2] = {}, shown = 0; for (int i = 0; i < Cases; ++i) for (int f = 0; f < 2; ++f) { std::vector<uint8_t> a, b; if (draw(x, i, f ? smooth : sharp, 1, &a) < 0 || draw(y, i, f ? smooth : sharp, 1, &b) < 0) continue;
         long n = 0, big = 0; int m = 0; for (size_t k = 0; k < a.size(); ++k) { const int v = abs(a[k] - b[k]); n += v != 0; big += v > 2; m = std::max(m, v); } const int lit = new_kind[i][2] != 0; total[lit] += long(a.size()); off[lit] += n; more[lit] += big; most[lit] = std::max(most[lit], m); if (big > 5000 && shown++ < 6) printf("  setting %d %s: %ld of %zu differ, %ld by more than 2, max %d\n", i, f ? "smooth" : "sharp", n, a.size(), big, m); }
         for (int l = 0; l < 2; ++l) printf("%s, %s: %ld of %ld values differ (%.4f%%), %ld by more than 2, max %d\n", title, l ? "lit" : "unlit", off[l], total[l], total[l] ? 100.0 * off[l] / total[l] : 0.0, more[l], most[l]); fflush(stdout); };
-    compare("wide, before and now", OldWide, NewWide); compare("own, before and now", OldOwn, NewOwn); compare("now, wide and own", NewWide, NewOwn); compare("now, wide and small", NewWide, NewSmall); compare("before, wide and own", OldWide, OldOwn); compare("own, now and relaxed", NewOwn, RelaxedOwn);
+    compare("ubershader, before and now", OldWide, NewWide); compare("own, before and now", OldOwn, NewOwn); compare("now, ubershader and own", NewWide, NewOwn); compare("now, ubershader and small", NewWide, NewSmall); compare("now, first light by number or not", NewWide, LoopWide);
 }}

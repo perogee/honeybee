@@ -25,7 +25,7 @@ template <typename T> T spvFAdd(T l, T r) { return fma(T(1), l, r); }
 #define VERTEX_DEPTH_RANGE
 #define LEAN
 #define UNLIT
-#define LAYER_SHAPE { vec4 s0 = vertex_color; vec4 s1 = texel0; vec4 color = WithX(s0, uber_draw.stages[0]); color = WithY(color, s0, s1, uber_draw.stages[0]); previous = Finished(color, uber_draw.stages[0]); if ((uber_draw.stages[0].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[0].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 color = WithX(s0, uber_draw.stages[1]); previous = Finished(color, uber_draw.stages[1]); if ((uber_draw.stages[1].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[1].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 s1 = buffer_color; vec4 color = WithX(s0, uber_draw.stages[2]); color = WithY(color, s0, s1, uber_draw.stages[2]); previous = Finished(color, uber_draw.stages[2]); if ((uber_draw.stages[2].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[2].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 s1 = texel0; vec4 s2 = buffer_color; vec4 color = WithX(s0, uber_draw.stages[3]); color = WithY(color, s0, s1, uber_draw.stages[3]); color = WithZ(color, s0, s2, uber_draw.stages[3]); previous = Finished(color, uber_draw.stages[3]); if ((uber_draw.stages[3].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[3].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 color = WithX(s0, uber_draw.stages[4]); previous = Finished(color, uber_draw.stages[4]); if ((uber_draw.stages[4].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[4].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 s1 = buffer_color; vec4 color = WithX(s0, uber_draw.stages[5]); color = WithY(color, s0, s1, uber_draw.stages[5]); previous = Finished(color, uber_draw.stages[5]); }
+#define LAYER_SHAPE { vec4 s0 = vertex_color; vec4 s1 = texel0; vec4 color = WithX(s0, uber_draw.stages[0]); color = WithY(color, s0, s1, uber_draw.stages[0]); previous = Finished(color, uber_draw.stages[0]); if ((uber_draw.stages[0].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[0].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 color = WithX(s0, uber_draw.stages[1]); previous = Finished(color, uber_draw.stages[1]); if ((uber_draw.stages[1].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[1].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 s1 = buffer_color; vec4 color = WithX(s0, uber_draw.stages[2]); color = WithY(color, s0, s1, uber_draw.stages[2]); previous = Finished(color, uber_draw.stages[2]); if ((uber_draw.stages[2].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[2].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 s1 = texel0; vec4 s2 = buffer_color; vec4 color = WithX(s0, uber_draw.stages[3]); color = WithY(color, s0, s1, uber_draw.stages[3]); color = WithZ(color, s0, s1, s2, uber_draw.stages[3]); previous = Finished(color, uber_draw.stages[3]); if ((uber_draw.stages[3].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[3].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 color = WithX(s0, uber_draw.stages[4]); previous = Finished(color, uber_draw.stages[4]); if ((uber_draw.stages[4].how.x & 16384u) != 0u) { buffer_color.rgb = previous.rgb; } if ((uber_draw.stages[4].how.x & 32768u) != 0u) { buffer_color.a = previous.a; } } { vec4 s0 = previous; vec4 s1 = buffer_color; vec4 color = WithX(s0, uber_draw.stages[5]); color = WithY(color, s0, s1, uber_draw.stages[5]); previous = Finished(color, uber_draw.stages[5]); }
 #define OPAQUE
 
 struct LightSrc {
@@ -93,11 +93,11 @@ struct UberCfg {
 /// The ubershader's lights in slot order (Metal::UberLight): everything about a light in one
 /// place, so the light loop reads it without first looking up the light's number.
 struct UberLight {
-    float4 position;
-    float4 spot_direction;
+    float4 position;       // w: how much of the view is added, 1 unless it's directional
+    float4 spot_direction; // w: 1 for two-sided diffuse light
     float4 specular_0;
     float4 specular_1;
-    float4 diffuse;
+    float4 diffuse;        // w: 1 for two-sided tables
     float4 ambient;
     float4 atten; // x: distance attenuation bias, y: scale
     int4 info;    // x: spot table place, y: distance table place, z: the tables' two-sided flag,
@@ -111,15 +111,30 @@ struct UberStage {
     float4 y;
     float4 xy;
     float4 z;
+    float4 w;
+    float4 xy;
     float4 xz;
+    float4 yz;
     float4 scale; // From steps_of to what the stage hands on
     float4 shift;
-    uint4 how; // x, y and z: each source and which of its parts; x: flags (PrepareUberDraw)
+    uint4 how; // Each source and which of its parts; x: flags (PrepareUberDraw)
+};
+
+/// How a lighting table is read (Metal::UberTable, TableValue).
+struct UberTable {
+    float scale;
+    float steps;  // Entries for 1
+    float offset; // The entry for 0
+    float sided;  // -1: negative inputs have entries of their own. 0: they count as 0 or, for
+                  // two-sided lights, as positive ones.
+    packed_float3 usual_input; // How much of n_h, n_v and l_n it takes (USUAL_INPUTS)
+    int flip;                  // The negative half comes second.
 };
 
 struct UberDraw {
     UberLight lights[8];
     UberStage stages[6];
+    UberTable tables[7];
 };
 
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
@@ -128,6 +143,7 @@ struct Ctx {
     constant UberCfg* u;          // Ubershader only
     constant UberLight* lights;   // Ubershader only, without function constants
     constant UberStage* stages;   // The same
+    constant UberTable* tables;   // The same
     const device float2* lut_lf;
     const device float2* lut_rg;
     const device float4* lut_rgba;
@@ -818,6 +834,33 @@ float LutScale(thread const Ctx& c, int lut) {
 #endif
 }
 
+#ifndef USE_CONSTANTS
+// What a table gives, with how it's read as numbers instead of choices
+float TableValue(thread const Ctx& c, int place, float pos, constant UberTable& table,
+                 float two_sided) {
+    // Negative inputs: the same with 1, 0 with 0, and as they are with -1
+    const float sides = fma(table.sided + 1.0, two_sided, table.sided);
+    pos = max(pos, -pos * sides);
+    const int index = int(min(uint(fma(pos, table.steps, table.offset)), 255u));
+    const float delta = fma(pos, table.steps, table.offset - float(index));
+    return table.scale * LookupLightingLUT(c, place, index ^ table.flip, delta);
+}
+
+float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
+#ifdef USUAL_INPUTS
+    if (lut == LUT_SP) {
+        return l.l_s;
+    }
+    if (lut == LUT_RR) {
+        return l.n_h;
+    }
+    return dot(vec3(l.n_h, l.n_v, l.l_n), vec3(c.tables[lut].usual_input));
+#else
+    return LightingLutInput(c, l, u_lut[lut].z);
+#endif
+}
+#endif
+
 // One light's share of the lighting, for the light in slot light_index.
 void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num, vec4 shadow,
                 thread vec4& diffuse_sum, thread vec4& specular_sum,
@@ -847,13 +890,18 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #define LIGHT_SP_PLACE slot.info.x
 #define LIGHT_DA_PLACE slot.info.y
 #define LIGHT_TWO_SIDED slot.info.z
+#define LIGHT_BY_NUMBERS
     // Worked out once per draw, by PrepareUberDraw: lights that add nothing aren't there.
     const int flags = slot.info.w;
-    const bool directional = (flags & 0x20) != 0;
-    const bool two_sided_diffuse = (flags & 0x40) != 0;
 #endif
-#define TABLE(lut, sampler) \
-    (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
+#ifdef USE_CONSTANTS
+#define TABLE_AT(lut, place) \
+    (LutScale(c, lut) * LightingLutValue(c, l, lut, place, LIGHT_TWO_SIDED))
+#else
+#define TABLE_AT(lut, place) \
+    TableValue(c, place, TableInput(c, l, lut), c.tables[lut], slot.diffuse.w)
+#endif
+#define TABLE(lut, sampler) TABLE_AT(lut, LutPlace(c, sampler))
 
 #if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
     // Zero colors make a part add exactly nothing: its table reads are left out.
@@ -871,7 +919,11 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         return;
     }
 #else
+#ifndef LIGHT_DIFFUSE_ONLY
     bool has_specular = (flags & 0x100) != 0;
+#else
+    bool has_specular = false;
+#endif
     const bool has_diffuse = (flags & 0x80) != 0;
 #ifndef LIGHT_NO_FRESNEL
     const bool has_fresnel = (flags & 0x200) != 0 && u_lut[LUT_FR].x != 0;
@@ -880,10 +932,14 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #endif
 #endif
 
+#ifdef LIGHT_BY_NUMBERS
+    const vec3 light_vector = fma(view, vec3(slot.position.w), LIGHT_VEC(position));
+#else
     vec3 light_vector = LIGHT_VEC(position);
     if (!directional) {
         light_vector += view;
     }
+#endif
     const float square = max(dot(light_vector, light_vector), 1e-20);
     const float to_unit = rsqrt(square);
     light_distance = square * to_unit;
@@ -903,11 +959,18 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     l.spot_dir = vec3(LIGHT_VEC(spot_direction));
     LightInputs(c, l);
 
+#ifndef LIGHT_DIFFUSE_ONLY
     const bool has_spot = (flags & 2) != 0 && u_lut[LUT_SP].x != 0;
+#else
+    const bool has_spot = false;
+#endif
+#ifndef USUAL_INPUTS
     // Its table can also be read by one of the halfway inputs, which come later.
     const bool spot_first = has_spot && u_lut[LUT_SP].z >= 2 && u_lut[LUT_SP].z <= 4;
-#define SPOT_ATTEN                                                                                \
-    (LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED))
+#else
+    const bool spot_first = has_spot;
+#endif
+#define SPOT_ATTEN TABLE_AT(LUT_SP, LIGHT_SP_PLACE)
     float spot_atten = 1.0;
     if (spot_first) {
         spot_atten = SPOT_ATTEN;
@@ -922,11 +985,15 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 #undef SPOT_ATTEN
 
+#ifdef LIGHT_BY_NUMBERS
+    dot_product = max(l.l_n, -l.l_n * slot.spot_direction.w); // Two-sided with 1
+#else
     if (two_sided_diffuse) {
         dot_product = abs(l.l_n);
     } else {
         dot_product = max(l.l_n, 0.0);
     }
+#endif
 
     if (u_light[1].y != 0) {
         clamp_highlights = sign(dot_product);
@@ -1010,7 +1077,9 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #undef LIGHT_SP_PLACE
 #undef LIGHT_DA_PLACE
 #undef LIGHT_TWO_SIDED
+#undef LIGHT_BY_NUMBERS
 #undef TABLE
+#undef TABLE_AT
 }
 
 void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
@@ -1076,7 +1145,17 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
     int src_num = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
-    for (int light_index = 0; light_index < src_num; ++light_index) {
+    int first = 0;
+#if defined(USUAL_INPUTS) && !defined(ONE_LIGHT_LOOP)
+    // The first one known by number: what its settings choose is worked out once per draw. Most
+    // draws have no other.
+    if (src_num > 0) {
+        ApplyLight(c, l, 0, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
+                   geo_factor);
+    }
+    first = 1;
+#endif
+    for (int light_index = first; light_index < src_num; ++light_index) {
         ApplyLight(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
                    geo_factor);
     }
@@ -1235,8 +1314,8 @@ vec4 TakeParts(vec4 v, uint how) {
     return vec4(rgb, a);
 }
 
-// Stages that PrepareUberDraw could write as start + x * X + y * Y + xy * X * Y + z * Z +
-// xz * X * Z, with X, Y and Z some of its sources and all the rest worked out once per draw
+// Stages that PrepareUberDraw could write as sums and products of up to four of their sources,
+// with all the rest worked out once per draw
 vec4 WithX(vec4 x, constant UberStage& stage) {
     return fma(x, stage.x, stage.start);
 }
@@ -1245,8 +1324,8 @@ vec4 WithY(vec4 color, vec4 x, vec4 y, constant UberStage& stage) {
     return fma(y, fma(x, stage.xy, stage.y), color);
 }
 
-vec4 WithZ(vec4 color, vec4 x, vec4 z, constant UberStage& stage) {
-    return fma(z, fma(x, stage.xz, stage.z), color);
+vec4 WithZ(vec4 color, vec4 x, vec4 y, vec4 z, constant UberStage& stage) {
+    return fma(z, fma(y, stage.yz, fma(x, stage.xz, stage.z)), color);
 }
 
 vec4 Finished(vec4 color, constant UberStage& stage) {
@@ -1254,22 +1333,52 @@ vec4 Finished(vec4 color, constant UberStage& stage) {
 }
 
 #ifndef LAYER_SHAPE
-vec4 ReadySource(thread const Ctx& c, thread const St& s, uint how) {
-    vec4 v = GetSource(c, s, how & 0xFu, 0);
+vec4 ReadySource(thread const St& s, uint how) {
+    vec4 v;
+    switch (how & 0xFu) {
+    case 0u: v = s.primary; break;
+#ifndef UNLIT
+    case 1u: v = s.primary_fragment_color; break;
+    case 2u: v = s.secondary_fragment_color; break;
+#endif
+    case 3u: v = s.texel0; break;
+    case 4u: v = s.texel1; break;
+    case 5u: v = s.texel2; break;
+#ifndef LEAN
+    case 6u: v = s.texel3; break;
+#endif
+    case 13u: v = s.combiner_buffer; break;
+    default: v = s.combiner_output; break;
+    }
     if ((how & 0x200u) != 0u) {
         v = TakeParts(v, how);
     }
     return v;
 }
 
-void RunReadyStage(thread const Ctx& c, thread St& s, constant UberStage& stage) {
+// X is what the stage gets (the first one gets nothing, so there it's the vertices' color): nearly
+// all stages use that, and only the others have to be picked.
+void RunReadyStage(thread St& s, constant UberStage& stage, int index) {
     const uint how = stage.how.x;
-    const vec4 x = ReadySource(c, s, how);
+    vec4 x = index == 0 ? s.primary : s.combiner_output;
+    if ((how & 0x200u) != 0u) {
+        x = TakeParts(x, how);
+    }
+    vec4 y = vec4(0.0);
     vec4 color = WithX(x, stage);
     if ((how & 0x400u) != 0u) {
-        color = WithY(color, x, ReadySource(c, s, stage.how.y), stage);
-        if ((how & 0x10000u) != 0u) {
-            color = WithZ(color, x, ReadySource(c, s, stage.how.z), stage);
+        y = ReadySource(s, stage.how.y);
+        color = WithY(color, x, y, stage);
+        if ((how & 0x20000u) != 0u) {
+            color = fma(ReadySource(s, stage.how.w), stage.w, color);
+        }
+    }
+    if ((how & 0x10000u) != 0u) {
+        const vec4 z = ReadySource(s, stage.how.z);
+        if ((how & 0x40000u) != 0u) {
+            color = saturate(color) * fma(z, stage.z, stage.xz);
+        } else {
+            color = WithZ(color, x, y, z, stage);
         }
     }
     s.combiner_output = Finished(color, stage);
@@ -1365,9 +1474,9 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
 #else
     const uint how = c.stages[index].how.x;
     if ((how & 0x800u) != 0u) {
-        RunReadyStage(c, s, c.stages[index]);
+        RunReadyStage(s, c.stages[index], index);
     }
-#ifndef PLAIN_LAYER // It has only those
+#ifndef READY_STAGES // It has only those
     else if ((how & 0x1000u) != 0u) {
         RunAnyStage(c, s, u_tev[index], index);
     }
@@ -1547,6 +1656,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     c.u = &uber_cfg;
     c.lights = uber_draw.lights;
     c.stages = uber_draw.stages;
+    c.tables = uber_draw.tables;
 #endif
     c.lut_lf = lut_lf;
     c.lut_rg = lut_rg;
@@ -1706,12 +1816,12 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     int fog_mode = u_tex.w;
     if (fog_mode == FOG_FOG) {
         float fog_index = u_tex2.x != 0 ? (1.0 - float(depth)) * 128.0 : depth * 128.0;
-        float fog_i = clamp(floor(fog_index), 0.0, 127.0);
-        float fog_f = fog_index - fog_i;
-        vec2 fog_lut_entry = texelFetch(texture_buffer_lut_lf, int(fog_i) + fog_lut_offset).rg;
-        float fog_factor = clamp(fog_lut_entry.r + fog_lut_entry.g * fog_f, 0.0, 1.0);
-        s.combiner_output.rgb =
-            byteround(mix(fog_color.rgb, s.combiner_output.rgb, fog_factor));
+        int fog_i = int(min(uint(max(fog_index, 0.0)), 127u));
+        float fog_f = fog_index - float(fog_i);
+        vec2 fog_lut_entry = texelFetch(texture_buffer_lut_lf, fog_i + fog_lut_offset).rg;
+        float fog_factor = clamp(fma(fog_lut_entry.g, fog_f, fog_lut_entry.r), 0.0, 1.0);
+        vec3 fog = fog_color.rgb;
+        s.combiner_output.rgb = byteround(fma(s.combiner_output.rgb - fog, vec3(fog_factor), fog));
     }
 #endif
 #ifndef LEAN
