@@ -1474,12 +1474,23 @@ std::string ConstantConfig(bool material_only) {
             out += "#define u_lights (c.u->lights)\n";
             continue;
         }
+        if (material_only && name == "u_fb") {
+            out += fmt::format("#define u_fb (int4(c.u->fb.xy, {}.z, c.u->fb.w))\n",
+                               next_vector(type));
+            continue;
+        }
         if (material_only && name == "u_tex") {
-            out += fmt::format("#define u_tex (int4({}.xyz, c.u->tex.w))\n", next_vector(type));
+            out += fmt::format("#define u_tex (int4(c.u->tex.xy, {}.z, c.u->tex.w))\n",
+                               next_vector(type));
             continue;
         }
         if (material_only && name == "u_tex2") {
-            out += fmt::format("#define u_tex2 (int4(c.u->tex2.x, {}.yzw))\n", next_vector(type));
+            out += fmt::format("#define u_tex2 (int4(c.u->tex2.xy, {}.zw))\n", next_vector(type));
+            continue;
+        }
+        if (material_only && name == "u_fb2") {
+            const std::string value = next_vector(type);
+            out += fmt::format("#define u_fb2 (int4({0}.x, c.u->fb2.y, {0}.zw))\n", value);
             continue;
         }
         if (count == 0) {
@@ -1549,6 +1560,16 @@ bool ClearSceneSettings(GLSL::UberFSConfigData& config) {
     config.light[0][1] = 0;
     config.lights = {};
     return true;
+}
+
+void ClearDrawSettings(GLSL::UberFSConfigData& config) {
+    config.fb[0] = static_cast<s32>(FramebufferRegs::CompareFunc::Always);
+    config.fb[1] = 0; // Scissor
+    config.fb[3] = static_cast<s32>(FramebufferRegs::LogicOp::Copy);
+    config.tex[0] = static_cast<s32>(TexturingRegs::TextureConfig::Texture2D);
+    config.tex[1] = 0;  // Which coordinates texture 2 has
+    config.tex2[1] = 0; // Borders, textures of one size
+    config.fb2[1] = 0;  // How shadow textures are projected
 }
 
 u32 LightingTier(const GLSL::UberFSConfigData& config) {

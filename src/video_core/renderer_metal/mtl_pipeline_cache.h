@@ -98,6 +98,19 @@ public:
         return profile;
     }
 
+    /// Whether the shaders that loading makes are there
+    bool IsReady() const {
+        return startup_ready;
+    }
+    /// Makes the shader for a configuration's material ahead of any draw with it.
+    void PrepareMaterial(const Pica::Shader::FSConfig& config);
+
+    /// Whether the last ubershader's stencil test comes before its work, so what fails that costs
+    /// nothing: not if it can discard pixels or writes the depth.
+    bool UbershaderTestsFirst() const {
+        return Libraries::UbershaderTestsFirst(uber_given);
+    }
+
     /**
      * Selects the fragment shader for the configuration. A new one that the ubershader can stand
      * in for compiles in the background; others compile now.
@@ -199,9 +212,10 @@ private:
     };
 
     /**
-     * Bloom's shader for a material: everything fixed but what a scene sets, which it reads like
-     * the ubershader (MSL::ClearSceneSettings). A new scene mostly brings known materials with
-     * other lights and fog, so its draws have this one until their own is made.
+     * Bloom's shader for a material: how colors and light are worked out is fixed, and it reads
+     * the rest like the ubershader (MSL::ClearSceneSettings, ClearDrawSettings). New draws mostly
+     * bring known materials with other lights, fog, textures or tests, so they have this one until
+     * their own is made. Its open pipelines are made ahead, so any draw soon has one.
      */
     struct Material {
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
@@ -222,6 +236,7 @@ private:
         id<MTLFunction> function; ///< Kept, so its address isn't reused
         id<MTLLibrary> library;
         NSString* name;
+        MTLFunctionConstantValues* constants = nil; ///< If it's specialized
     };
 
     /// A draw's pipeline waiting for the open one Petal makes it from.
@@ -303,7 +318,8 @@ private:
     /// The same, made now.
     id<MTLRenderPipelineState> BuildNowFor(id<MTLFunction> fragment, const PipelineKey& key);
 
-    void Register(id<MTLFunction> function, id<MTLLibrary> library, NSString* name);
+    void Register(id<MTLFunction> function, id<MTLLibrary> library, NSString* name,
+                  MTLFunctionConstantValues* constants = nil);
     std::unordered_map<const void*, FunctionSource> sources;
 
     /**
@@ -467,6 +483,10 @@ private:
     bool using_material = false;
     bool using_simple = false;
     bool use_simple = true;
+    bool use_open_materials = true;
+    /// The kind of Bloom library a material's shader comes from, for one a draw's own does.
+    static u32 MaterialLibrary(
+        u32 bloom_index, const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
     u32 uber_given = 0; ///< The ubershader of GetUberPipeline's last pipeline
     /// Notes that a draw gets the pipeline GetUberPipeline gave.
     void UseUberPipeline();

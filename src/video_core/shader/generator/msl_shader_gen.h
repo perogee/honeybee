@@ -89,7 +89,8 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  * @param shadow The General ubershader for shadow rendering, which writes no color.
  * @param light_tier Without the lighting parts the tier leaves out (LightingTier).
  * @param simple_combiners Without the combiner operations UsesSimpleCombiners rules out.
- * @param material_only With use_constants: what ClearSceneSettings clears comes from the buffers.
+ * @param material_only With use_constants: what ClearSceneSettings and ClearDrawSettings clear
+ *                      comes from the buffers.
  * @param simple_layer Only for IsSimpleLayer's configurations.
  */
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
@@ -104,6 +105,13 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
  * can't be split like that.
  */
 bool ClearSceneSettings(GLSL::UberFSConfigData& config);
+
+/**
+ * Clears what else a material's shader reads from the buffers: alpha test, scissor, and the
+ * textures' types and borders. What's left is how colors and light are worked out, which a game's
+ * shaders share far more often than all of their settings.
+ */
+void ClearDrawSettings(GLSL::UberFSConfigData& config);
 
 /// One light for the ubershader, in the order of the light loop: UberLight in msl_shader_defs.h.
 struct UberLight {

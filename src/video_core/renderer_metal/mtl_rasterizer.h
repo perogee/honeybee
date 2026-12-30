@@ -12,6 +12,7 @@
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_metal/mtl_pipeline_cache.h"
 #include "video_core/renderer_metal/mtl_texture_runtime.h"
+#include "video_core/shader/stage_search.h"
 
 namespace VideoCore {
 class CustomTexManager;
@@ -188,6 +189,16 @@ private:
     std::unordered_map<u64, KeptData> kept_data;
     u64 frame_number = 0;
     Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};
+
+    /// Bloom: makes shaders for color stages found in the game's memory.
+    void PrepareFoundStages();
+    void AddFoundStages(const Pica::Shader::StageSearch::Stages& stages,
+                        const Pica::Shader::LightConfig& lighting);
+    std::optional<Pica::Shader::StageSearch> stage_search;
+    /// The lighting settings the game drew with, for stages that use the light
+    std::vector<Pica::Shader::LightConfig> known_lighting;
+    std::vector<Pica::Shader::StageSearch::Stages> lit_stages; ///< Found, for those yet to come
+    std::deque<Pica::Shader::FSConfig> found_configs;          ///< To be prepared
 
     /**
      * While ubershaders draw more than the GPU keeps up with, a picture's work goes to it in

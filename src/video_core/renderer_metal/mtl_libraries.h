@@ -79,6 +79,22 @@ constexpr bool UbershaderWritesDepth(u32 index) {
     return index < 2 || index >= DepthTierUbershaderBase;
 }
 
+/// Whether an ubershader's stencil test comes first: it never discards or writes the depth.
+constexpr bool UbershaderTestsFirst(u32 index) {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    if (UbershaderWritesDepth(index)) {
+        return false;
+    }
+    if (index >= SimpleUbershaderBase) {
+        return true;
+    }
+    if (index >= TierUbershaderBase) {
+        return index < CombinerUbershaderBase && (index - TierUbershaderBase) % 4 >= 2;
+    }
+    const auto variant = static_cast<UberVariant>(index / 2);
+    return variant == UberVariant::Opaque || variant == UberVariant::OpaqueUnlit;
+}
+
 /// Whether an ubershader blends with what's there (needs a color target).
 constexpr bool UbershaderSelfBlends(u32 index) {
     if (index >= TierUbershaderBase) {

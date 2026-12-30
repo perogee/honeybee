@@ -180,6 +180,9 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* simple = std::getenv("HONEYBEE_SIMPLE_LAYERS"); simple && *simple == '0') {
         use_simple = false;
     }
+    if (const char* open = std::getenv("HONEYBEE_OPEN_MATERIALS"); open && *open == '0') {
+        use_open_materials = false;
+    }
     if (const char* force = std::getenv("HONEYBEE_FORCE_UBERSHADER"); force && *force == '1') {
         force_ubershaders = true; // Every draw with an ubershader that can be
     }
@@ -266,10 +269,11 @@ id<MTLFunction> PipelineCache::Compile(const std::string& source, bool vertex) {
     }
 }
 
-void PipelineCache::Register(id<MTLFunction> function, id<MTLLibrary> library, NSString* name) {
+void PipelineCache::Register(id<MTLFunction> function, id<MTLLibrary> library, NSString* name,
+                             MTLFunctionConstantValues* constants) {
     if (function && library) {
         sources.insert_or_assign((__bridge const void*)function,
-                                 FunctionSource{function, library, name});
+                                 FunctionSource{function, library, name, constants});
     }
 }
 
@@ -374,7 +378,7 @@ void PipelineCache::CollectFinished() {
         retries.swap(finished->petal_retries);
     }
     for (const FunctionSource& source : new_sources) {
-        Register(source.function, source.library, source.name);
+        Register(source.function, source.library, source.name, source.constants);
     }
     for (const auto& entry : shaders) {
         QueenDone(QueenFragment, entry.first);
@@ -452,6 +456,22 @@ void PipelineCache::CollectFinished() {
             material->second.failed = function == nil;
             if (function) {
                 start(function, material->second.keys);
+            }
+            if (function && use_open_materials && petal) {
+                // The open pipelines: a draw only needs its formats and blending added then.
+                for (const u64 vs_hash : {u64{0}, InterpreterHash}) {
+                    PipelineKey key{};
+                    key.fs_hash = hash;
+                    key.vs_hash = vs_hash;
+                    key.color = VideoCore::PixelFormat::RGBA8;
+                    key.depth = VideoCore::PixelFormat::D24S8;
+                    key.write_mask = 0xF;
+                    const auto vertex_shader = vertex_shaders.find(vs_hash);
+                    if (vs_hash == 0 ||
+                        (vertex_shader != vertex_shaders.end() && vertex_shader->second.function)) {
+                        start(function, {key});
+                    }
+                }
             }
             continue;
         }
@@ -842,8 +862,42 @@ void PipelineCache::AddFragmentShader(const Pica::Shader::FSConfig& config, u64 
     fragment_shaders.insert_or_assign(hash, std::move(shader));
 }
 
+void PipelineCache::PrepareMaterial(const Pica::Shader::FSConfig& config) {
+    if (!use_ubershaders || !use_open_materials || config.framebuffer.shadow_rendering ||
+        !Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile) ||
+        Pica::Shader::Generator::MSL::ReadsDestination(config, profile)) {
+        return;
+    }
+    Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
+    Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, uber);
+    if (!Pica::Shader::Generator::MSL::IsSimpleLayer(uber)) { // (Those have a shader already.)
+        AddMaterial(uber, BloomIndex(config, uber));
+    }
+}
+
+u32 PipelineCache::MaterialLibrary(
+    u32 bloom_index, const Pica::Shader::Generator::GLSL::UberFSConfigData& config) {
+    using Pica::Shader::Generator::GLSL::UberVariant;
+    // Its draws may have an alpha test or not.
+    if (bloom_index == static_cast<u32>(UberVariant::Opaque)) {
+        return static_cast<u32>(UberVariant::Lean);
+    }
+    if (bloom_index == static_cast<u32>(UberVariant::OpaqueUnlit)) {
+        return Pica::Shader::Generator::MSL::UsesSimpleCombiners(config)
+                   ? Libraries::BloomCombinerLibrary()
+                   : static_cast<u32>(UberVariant::LeanUnlit);
+    }
+    if (bloom_index >= Libraries::BloomTierBase && bloom_index < Libraries::BloomCombinerBase) {
+        return Libraries::BloomTierBase + ((bloom_index - Libraries::BloomTierBase) & ~1u);
+    }
+    return bloom_index;
+}
+
 u64 PipelineCache::AddMaterial(const Pica::Shader::Generator::GLSL::UberFSConfigData& config,
                                u32 bloom_index) {
+    if (use_open_materials) {
+        bloom_index = MaterialLibrary(bloom_index, config);
+    }
     id<MTLLibrary> library = bloom_libraries[Libraries::NumBloomKinds + bloom_index];
     struct {
         Pica::Shader::Generator::GLSL::UberFSConfigData uber;
@@ -851,6 +905,9 @@ u64 PipelineCache::AddMaterial(const Pica::Shader::Generator::GLSL::UberFSConfig
     } key{config, bloom_index};
     if (!library || !Pica::Shader::Generator::MSL::ClearSceneSettings(key.uber)) {
         return 0;
+    }
+    if (use_open_materials) {
+        Pica::Shader::Generator::MSL::ClearDrawSettings(key.uber);
     }
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     const auto [it, is_new] = materials.try_emplace(hash);
@@ -910,6 +967,7 @@ void PipelineCache::SpecializeInBackground(
     id<MTLLibrary> library) {
     ++compiles_in_flight;
     std::shared_ptr<Finished> shared = finished;
+    const bool open = use_open_materials && materials.contains(hash); // Petal needs its source.
     @autoreleasepool {
         MTLFunctionDescriptor* desc = DescribeBloom(config);
         QueenDispatch(QueenFragment, hash, hash, ^{
@@ -921,6 +979,10 @@ void PipelineCache::SpecializeInBackground(
                              }
                              std::scoped_lock lock{shared->mutex};
                              shared->shaders.emplace_back(hash, function);
+                             if (open && function) {
+                                 shared->sources.push_back(
+                                     {function, library, @"fs_uber", desc.constantValues});
+                             }
                            }];
         });
     }
@@ -1082,11 +1144,18 @@ MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragm
     if (!fragment || !vertex || fs == sources.end() || vs == sources.end()) {
         return nil; // Not an ubershader: made the usual way
     }
-    const auto function_descriptor = [](const FunctionSource& source) {
+    const auto function_descriptor =
+        [](const FunctionSource& source) -> MTL4FunctionDescriptor* {
         MTL4LibraryFunctionDescriptor* named = [MTL4LibraryFunctionDescriptor new];
         named.library = source.library;
         named.name = source.name;
-        return named;
+        if (!source.constants) {
+            return named;
+        }
+        MTL4SpecializedFunctionDescriptor* specialized = [MTL4SpecializedFunctionDescriptor new];
+        specialized.functionDescriptor = named;
+        specialized.constantValues = source.constants;
+        return specialized;
     };
     color = !key.shadow && key.color != VideoCore::PixelFormat::Invalid;
     struct {
@@ -1375,14 +1444,14 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
                             key.color != VideoCore::PixelFormat::Invalid && !key.shadow;
     using Pica::Shader::Generator::GLSL::UberVariant;
     auto variant =
-        Pica::Shader::Generator::GLSL::GetUberVariant(current->uber, profile, self_blend);
+        Pica::Shader::Generator::GLSL::GetUberVariant(current->uber, profile, false);
     const bool writes_depth = key.depth != VideoCore::PixelFormat::Invalid &&
                               !current->config.framebuffer.no_depth_output;
     // The W-buffer alone made it General: a lean one works out that depth too, and the lean lit
     // tiers and unlit ones have versions that write it.
     u32 depth_index = 0;
     if (lean && !key.shadow && variant == UberVariant::General) {
-        const auto lean_variant = LeanDepthVariant(current->uber, self_blend);
+        const auto lean_variant = LeanDepthVariant(current->uber, false);
         if (lean_variant != UberVariant::General) {
             if (!writes_depth) {
                 variant = lean_variant;

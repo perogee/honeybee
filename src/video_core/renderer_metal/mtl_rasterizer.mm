@@ -11,6 +11,7 @@
 #include "common/literals.h"
 #include "common/logging/log.h"
 #include "common/math_util.h"
+#include "common/settings.h"
 #include "core/memory.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
@@ -124,6 +125,11 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     use_leave_out = !is_off("HONEYBEE_LEAVE_OUT");
     use_clean_up = !is_off("HONEYBEE_CLEAN_UP");
     use_corner_check = !is_off("HONEYBEE_CORNER_CHECK");
+    if (!is_off("HONEYBEE_STAGE_SEARCH")) {
+        const std::size_t size =
+            Settings::values.is_new_3ds.GetValue() ? Memory::FCRAM_N3DS_SIZE : Memory::FCRAM_SIZE;
+        stage_search.emplace(std::span<const u8>{memory.GetFCRAMPointer(0), size});
+    }
 }
 
 RasterizerMetal::~RasterizerMetal() {
@@ -274,7 +280,66 @@ void RasterizerMetal::HandOverPiece() {
     }
 }
 
+void RasterizerMetal::AddFoundStages(const Pica::Shader::StageSearch::Stages& stages,
+                                     const Pica::Shader::LightConfig& lighting) {
+    // Only what decides the material matters: the rest is as a game starts, or as it is now.
+    static constexpr std::array<u32, 6> Registers = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
+    auto found = std::make_unique<Pica::RegsInternal>();
+    for (std::size_t stage = 0; stage < stages.size(); ++stage) {
+        found->reg_array[Registers[stage]] = stages[stage][0];
+        found->reg_array[Registers[stage] + 1] = stages[stage][1];
+        found->reg_array[Registers[stage] + 2] = stages[stage][2];
+        found->reg_array[Registers[stage] + 4] = stages[stage][3];
+    }
+    found->texturing.tev_combiner_buffer_input.update_mask_rgb.Assign(
+        regs.texturing.tev_combiner_buffer_input.update_mask_rgb.Value());
+    found->texturing.tev_combiner_buffer_input.update_mask_a.Assign(
+        regs.texturing.tev_combiner_buffer_input.update_mask_a.Value());
+    found->rasterizer.depthmap_enable = Pica::RasterizerRegs::DepthBuffering::ZBuffering;
+    Pica::Shader::FSConfig config{*found};
+    config.lighting = lighting;
+    config.LeaveOutUnused(pipeline_cache.GetProfile());
+    found_configs.push_back(config);
+}
+
+void RasterizerMetal::PrepareFoundStages() {
+    if (!stage_search || !pipeline_cache.IsReady()) {
+        return;
+    }
+    stage_search->Continue();
+    // A few with each frame, so none of them takes noticeably longer
+    if (!found_configs.empty()) {
+        pipeline_cache.PrepareMaterial(found_configs.front());
+        found_configs.pop_front();
+        return;
+    }
+    const auto stages = stage_search->Take();
+    if (!stages) {
+        return;
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.found_stages);
+    const bool lit = std::ranges::any_of(*stages, [](const auto& stage) {
+        const auto uses_light = [&stage](u32 offset) {
+            const u32 source = (stage[0] >> offset) & 0xF;
+            return source == 1 || source == 2;
+        };
+        return uses_light(0) || uses_light(4) || uses_light(8) || uses_light(16) ||
+               uses_light(20) || uses_light(24);
+    });
+    if (!lit) {
+        Pica::LightingRegs unlit{};
+        unlit.disable.Assign(1);
+        AddFoundStages(*stages, Pica::Shader::LightConfig{unlit});
+        return;
+    }
+    lit_stages.push_back(*stages);
+    for (const auto& lighting : known_lighting) {
+        AddFoundStages(*stages, lighting);
+    }
+}
+
 void RasterizerMetal::TickFrame() {
+    PrepareFoundStages();
     repeat.valid = false;
     LearnPieces();
     MeasureFrames();
@@ -900,6 +965,26 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (use_clean_up) {
         fs_config.LeaveOutUnused(pipeline_cache.GetProfile());
     }
+    if (stage_search && fs_config.lighting.enable) {
+        // The lights themselves aren't part of a material.
+        const auto material_part = [](Pica::Shader::LightConfig lighting) {
+            lighting.src_num.Assign(0);
+            lighting.lights = {};
+            return lighting;
+        };
+        const auto lighting = material_part(fs_config.lighting);
+        const auto same = [&](const auto& known) {
+            const auto other = material_part(known);
+            return std::memcmp(&other, &lighting, sizeof(other)) == 0;
+        };
+        constexpr std::size_t MostLighting = 8;
+        if (known_lighting.size() < MostLighting && std::ranges::none_of(known_lighting, same)) {
+            known_lighting.push_back(fs_config.lighting);
+            for (const auto& stages : lit_stages) {
+                AddFoundStages(stages, fs_config.lighting);
+            }
+        }
+    }
 
     PipelineKey pipeline_key = key;
     pipeline_key.color = framebuffer->Format(SurfaceType::Color);
@@ -986,10 +1071,13 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (ds_key.stencil_test) {
         stencil_frame = frame_number;
     }
-    halvings = pipeline_cache.UsingUbershader() ? wanted_halvings : 0;
+    halvings = pipeline_cache.UsingUbershader() && pipeline_cache.UbershaderTestsFirst()
+                   ? wanted_halvings
+                   : 0;
     id<MTLTexture> marks = nil;
     if (halvings != 0 && !can_mark) {
-        if (id<MTLRenderPipelineState> marked = pipeline_cache.GetMarkedPipeline(pipeline_key)) {
+        id<MTLRenderPipelineState> marked = pipeline_cache.GetMarkedPipeline(pipeline_key);
+        if (marked && pipeline_cache.UbershaderTestsFirst()) {
             pipeline = marked;
             marks = blit_helper.MarksFor(color_target);
         } else {
