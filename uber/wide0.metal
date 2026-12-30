@@ -114,7 +114,6 @@ struct UberStage {
 struct UberDraw {
     UberLight lights[8];
     UberStage stages[6];
-    uint4 detail; // x: how many times the pixels drawn are halved
 };
 
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
@@ -1202,16 +1201,6 @@ void RunReadyStage(thread const Ctx& c, thread St& s, constant UberStage& stage)
 }
 #endif
 
-// Whether a block of 2x2 pixels is left out when the pixels drawn are halved this many times: every
-// other one; then all but each fourth; then every other one of those. As mtl_texture_runtime.mm.
-bool LeavesOut(uvec2 block, uint halvings) {
-    if (halvings == 1u) {
-        return ((block.x + block.y) & 1u) != 0u;
-    }
-    return ((block.x | block.y) & 1u) != 0u ||
-           (halvings > 2u && (((block.x + block.y) >> 1) & 1u) != 0u);
-}
-
 #ifdef SIMPLE_LAYER
 // The same for the one stage of a simple layer: X is the vertex color, Y texture 0.
 vec4 SimpleLayer(vec4 x, vec4 y, constant UberStage& stage) {
@@ -1515,18 +1504,6 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #endif
     FragOut frag_out;
 
-#if !defined(USE_CONSTANTS) && !defined(OPAQUE) && !defined(SHADOW_RENDERING)
-    if (uber_draw.detail.x != 0u &&
-        LeavesOut(uint2(in.i_position.xy) >> 1, uber_draw.detail.x)) {
-        discard_fragment();
-        frag_out.color = vec4(0.0);
-#ifdef DEPTH_OUTPUT
-        frag_out.depth = 0.0;
-#endif
-        return frag_out;
-    }
-#endif
-
     St s;
     s.primary_steps = whole_steps(primary_color);
     s.primary_fragment_color = vec4(0.0);
@@ -1604,7 +1581,6 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     if ((texel_mask & 1) != 0) {
         const ivec2 size = ivec2(tex0.get_width(), tex0.get_height());
         texel = tex0.sample(tex0_s, texcoord0, level(SizeStep(c, 0, texcoord0, size)));
-        texel = OutsideBorder(c, 0, texcoord0) ? tex_border_color[0] : texel;
     }
     s.combiner_output = SimpleLayer(s.primary_steps, texel * 255.0, uber_draw.stages[0]);
 #else
@@ -1654,6 +1630,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     s.combiner_output *= 1.0 / 255.0;
 
+#ifndef SIMPLE_LAYER
     int fog_mode = u_tex.w;
     if (fog_mode == FOG_FOG) {
         float fog_index = u_tex2.x != 0 ? (1.0 - float(depth)) * 128.0 : depth * 128.0;
@@ -1665,6 +1642,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         s.combiner_output.rgb =
             byteround(mix(fog_color.rgb, s.combiner_output.rgb, fog_factor));
     }
+#endif
 #ifndef LEAN
     else if (fog_mode == FOG_GAS) {
         // Unimplemented gas mode: transparent pixel, fixed-function depth.

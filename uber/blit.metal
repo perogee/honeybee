@@ -56,7 +56,7 @@ fragment DepthOut clear_depth(BlitOut in [[stage_in]], constant float4& value [[
     return out;
 }
 
-// As LeavesOut in msl_fs_uber_shader_gen.cpp
+// Every other block; then all but each fourth; then every other one of those.
 bool left_out(uint2 block, uint halvings) {
     if (halvings == 1) {
         return ((block.x + block.y) & 1) != 0;
