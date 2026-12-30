@@ -41,10 +41,10 @@ int main() { @autoreleasepool {
         for (int k = 0; k < 256; ++k) { float* e = (float*)table.contents + (i * 256 + k) * 2; e[0] = value[k] / 4095.0f; e[1] = floorf((value[k + 1] - value[k]) * 2047.0f / 4095.0f + 0.5f) / 2047.0f; } }
     id<MTLBuffer> back = [device newBufferWithLength:Width * 512 * 4 options:MTLResourceStorageModeShared];
     std::map<std::string, id<MTLLibrary>> libraries;
-    const auto library = [&](const std::string& name, MTLMathMode mode) { id<MTLLibrary>& l = libraries[name + std::to_string(int(mode))]; if (!l) { NSString* text = [NSString stringWithContentsOfFile:@(("math/" + name + ".metal").c_str()) encoding:NSUTF8StringEncoding error:&error];
+    const auto library = [&](const std::string& name, MTLMathMode mode) { auto& l = libraries[name + std::to_string(int(mode))]; if (!l) { NSString* text = [NSString stringWithContentsOfFile:@(("math/" + name + ".metal").c_str()) encoding:NSUTF8StringEncoding error:&error];
         l = [device newLibraryWithSource:text options:options(mode) error:&error]; if (!l) { printf("%s doesn't compile: %.1500s\n", name.c_str(), error.localizedDescription.UTF8String); exit(1); } } return l; };
     std::map<std::string, id<MTLRenderPipelineState>> states;
-    const auto state = [&](const std::string& name, MTLMathMode mode, const unsigned* constants, int number, bool blend) { id<MTLRenderPipelineState>& p = states[name + std::to_string(int(mode)) + "," + std::to_string(constants ? number : -1) + (blend ? "b" : "")]; if (!p) {
+    const auto state = [&](const std::string& name, MTLMathMode mode, const unsigned* constants, int number, bool blend) { auto& p = states[name + std::to_string(int(mode)) + "," + std::to_string(constants ? number : -1) + (blend ? "b" : "")]; if (!p) {
         MTLFunctionConstantValues* values = [MTLFunctionConstantValues new]; if (constants) [values setConstantValues:constants type:MTLDataTypeUInt withRange:NSMakeRange(0, 144)];
         MTLRenderPipelineDescriptor* q = [MTLRenderPipelineDescriptor new]; q.vertexFunction = vs; q.fragmentFunction = constants ? [library(name, mode) newFunctionWithName:@"fs_uber" constantValues:values error:&error] : [library(name, mode) newFunctionWithName:@"fs_uber"];
         MTLRenderPipelineColorAttachmentDescriptor* a = q.colorAttachments[0]; a.pixelFormat = MTLPixelFormatRGBA8Unorm; a.blendingEnabled = blend; a.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha; a.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
