@@ -25,6 +25,7 @@ template <typename T> T spvFAdd(T l, T r) { return fma(T(1), l, r); }
 #define SELF_BLEND
 #define LEAN
 #define UNLIT
+#define OPAQUE
 
 struct LightSrc {
     packed_float3 specular_0; float pad0;
@@ -1306,9 +1307,12 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
     const uint how = c.stages[index].how.x;
     if ((how & 0x800u) != 0u) {
         RunReadyStage(c, s, c.stages[index]);
-    } else if ((how & 0x1000u) != 0u) {
+    }
+#ifndef PLAIN_LAYER // It has only those
+    else if ((how & 0x1000u) != 0u) {
         RunAnyStage(c, s, u_tev[index], index);
     }
+#endif
 #endif
 
     s.combiner_buffer = s.next_combiner_buffer;
@@ -1533,9 +1537,11 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #else
     float depth = -gl_FragCoord.z * depth_scale + depth_offset;
 #endif
+#ifndef PLAIN_LAYER
     if (u_fb.z != 0) { // W-buffer (fog reads the depth too)
         depth = (-gl_FragCoord.z * depth_scale + depth_offset) / gl_FragCoord.w;
     }
+#endif
 
     // Every texture unit the configuration uses, in uniform control flow.
     int texel_mask = u_tex2.w;
@@ -1577,15 +1583,21 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     }
 #endif
 
-#ifdef SIMPLE_LAYER
+#if defined(SIMPLE_LAYER) || defined(PLAIN_LAYER)
     vec4 texel = vec4(0.0);
     if ((texel_mask & 1) != 0) {
         const ivec2 size = ivec2(tex0.get_width(), tex0.get_height());
         texel = tex0.sample(tex0_s, texcoord0, level(SizeStep(c, 0, texcoord0, size)));
     }
+#endif
+#ifdef SIMPLE_LAYER
     s.combiner_output = SimpleLayer(s.primary_steps, texel * 255.0, uber_draw.stages[0]);
 #else
+#ifdef PLAIN_LAYER
+    s.texel0 = texel * 255.0;
+#else
     s.texel0 = SAMPLE_UNIT(0) * 255.0;
+#endif
     s.texel1 = SAMPLE_UNIT(1) * 255.0;
     s.texel2 = SAMPLE_UNIT(2) * 255.0;
     s.texel3 = clamp(SAMPLE_UNIT(3), vec4(0.0), vec4(1.0)) * 255.0;
@@ -1631,7 +1643,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 
     s.combiner_output *= 1.0 / 255.0;
 
-#ifndef SIMPLE_LAYER
+#if !defined(SIMPLE_LAYER) && !defined(PLAIN_LAYER)
     int fog_mode = u_tex.w;
     if (fog_mode == FOG_FOG) {
         float fog_index = u_tex2.x != 0 ? (1.0 - float(depth)) * 128.0 : depth * 128.0;
