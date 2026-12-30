@@ -85,28 +85,67 @@ fragment DepthOut clear_depth(BlitOut in [[stage_in]], constant float4& value [[
     return out;
 }
 
-bool left_out(uint2 at) {
-    const uint2 block = at / 2;
-    return ((block.x + block.y) & 1) != 0;
+// Every other block; then all but each fourth; then every other one of those.
+bool left_out(uint2 block, uint halvings) {
+    if (halvings == 1) {
+        return ((block.x + block.y) & 1) != 0;
+    }
+    return ((block.x | block.y) & 1) != 0 ||
+           (halvings > 2 && (((block.x + block.y) >> 1) & 1) != 0);
 }
 
 struct StencilOut {
     uint stencil [[stencil]];
 };
 
-fragment StencilOut mark_blocks(BlitOut in [[stage_in]], constant uint& mark [[buffer(0)]]) {
+fragment StencilOut mark_blocks(BlitOut in [[stage_in]], constant uint& marks [[buffer(0)]]) {
+    const uint2 block = uint2(in.position.xy) / 2;
     StencilOut out;
-    out.stencil = left_out(uint2(in.position.xy)) ? mark : 0;
+    out.stencil = ((left_out(block, 1) ? 0x80 : 0) | (left_out(block, 2) ? 0x40 : 0) |
+                   (left_out(block, 3) ? 0x20 : 0)) & marks;
     return out;
 }
 
-// From the blocks to the sides, or above and below: rather those that are more alike, so edges
-// stay whole.
+// From the four blocks around it that were drawn, each with the pixel in the same corner. They're
+// two blocks apart, or for an eighth of the pixels, on a grid turned by 45 degrees.
+float4 fill_wide(uint2 at, texture2d<float> source, uint2 size, bool turned) {
+    float2 place = float2(at / 2) / 2.0;
+    if (turned) {
+        place = float2(place.x + place.y, place.x - place.y) / 2.0;
+    }
+    const float2 first = floor(place);
+    const float2 part = place - first;
+    float4 sum = 0.0;
+    float total = 0.0;
+    for (uint i = 0; i < 4; ++i) {
+        const float2 step = float2(i & 1, i >> 1);
+        float2 found = first + step;
+        if (turned) {
+            found = float2(found.x + found.y, found.x - found.y);
+        }
+        const float2 pixel = found * 4.0 + float2(at & 1);
+        const float2 share = mix(1.0 - part, part, step);
+        // (The smallest share keeps corners of the picture from having none.)
+        const float weight = all(pixel >= 0.0) && all(pixel < float2(size))
+                                 ? max(share.x * share.y, 1.0 / 4096.0)
+                                 : 0.0;
+        sum += weight > 0.0 ? source.read(uint2(max(pixel, 0.0))) * weight : float4(0.0);
+        total += weight;
+    }
+    return total > 0.0 ? sum / total : source.read(at);
+}
+
+// size: width and height, and how often the pixels were halved. For every other block: from those
+// to the sides, or above and below, rather those that are more alike, so edges stay whole.
 fragment float4 fill_gaps(BlitOut in [[stage_in]], texture2d<float> source [[texture(0)]],
-                          constant uint2& size [[buffer(0)]]) {
+                          constant uint4& settings [[buffer(0)]]) {
     const uint2 at = uint2(in.position.xy);
-    if (!left_out(at)) {
+    const uint2 size = settings.xy;
+    if (!left_out(at / 2, settings.z)) {
         discard_fragment();
+    }
+    if (settings.z > 1) {
+        return fill_wide(at, source, size, settings.z > 2);
     }
     const uint2 block = at & ~1u;
     const bool2 has_before = block > 0;
@@ -284,9 +323,10 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, u32 right, u3
     ++pass_number;
 }
 
-void RenderManager::BeginRendering(const Framebuffer* framebuffer, u32 right, u32 bottom) {
+void RenderManager::BeginRendering(const Framebuffer* framebuffer, u32 right, u32 bottom,
+                                   id<MTLTexture> marks) {
     using VideoCore::SurfaceType;
-    const Targets targets{
+    Targets targets{
         .color = (__bridge void*)framebuffer->Attachment(SurfaceType::Color),
         .depth = (__bridge void*)framebuffer->Attachment(SurfaceType::DepthStencil),
         .color_level = framebuffer->color_level,
@@ -295,6 +335,10 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, u32 right, u3
         .stencil =
             framebuffer->Attachment(SurfaceType::DepthStencil) != nil && framebuffer->HasStencil(),
     };
+    if (marks) {
+        targets.depth = (__bridge void*)marks;
+        targets.stencil = true;
+    }
     if (open && scheduler.RenderEncoder() && targets == current && right <= area_width &&
         bottom <= area_height) {
         Reaches(right, bottom);
@@ -311,7 +355,14 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, u32 right, u3
             pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
             pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         }
-        if (id<MTLTexture> depth = framebuffer->Attachment(SurfaceType::DepthStencil)) {
+        if (marks) {
+            pass.depthAttachment.texture = marks;
+            pass.depthAttachment.loadAction = MTLLoadActionClear;
+            pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+            pass.stencilAttachment.texture = marks;
+            pass.stencilAttachment.loadAction = MTLLoadActionClear;
+            pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
+        } else if (id<MTLTexture> depth = framebuffer->Attachment(SurfaceType::DepthStencil)) {
             pass.depthAttachment.texture = depth;
             pass.depthAttachment.level = framebuffer->depth_level;
             pass.depthAttachment.loadAction = MTLLoadActionLoad;
@@ -439,7 +490,7 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
         depth.backFaceStencil = nil;
         write_depth = [device.Get() newDepthStencilStateWithDescriptor:depth];
         MTLDepthStencilDescriptor* marks = [MTLDepthStencilDescriptor new];
-        stencil.writeMask = LeftOutBit;
+        stencil.writeMask = LeftOutBits;
         marks.frontFaceStencil = stencil;
         marks.backFaceStencil = stencil;
         write_marks = [device.Get() newDepthStencilStateWithDescriptor:marks];
@@ -681,6 +732,23 @@ void BlitHelper::MarkBlocks(id<MTLTexture> depth) {
     marked_height = render_manager.Height();
 }
 
+id<MTLTexture> BlitHelper::MarksFor(id<MTLTexture> color) {
+    if (!pass_marks || pass_marks.width != color.width || pass_marks.height != color.height) {
+        @autoreleasepool {
+            MTLTextureDescriptor* desc = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8
+                                             width:color.width
+                                            height:color.height
+                                         mipmapped:NO];
+            desc.storageMode = MTLStorageModeMemoryless;
+            desc.usage = MTLTextureUsageRenderTarget;
+            pass_marks = [device.Get() newTextureWithDescriptor:desc];
+            pass_marks.label = @"marks";
+        }
+    }
+    return pass_marks;
+}
+
 void BlitHelper::UnmarkBlocks(id<MTLTexture> depth) {
     if (depth && marked_depth == depth) {
         DrawMarks(false);
@@ -690,7 +758,7 @@ void BlitHelper::UnmarkBlocks(id<MTLTexture> depth) {
 
 void BlitHelper::DrawMarks(bool marks) {
     constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-    const u32 mark = marks ? LeftOutBit : 0;
+    const u32 mark = marks ? LeftOutBits : 0;
     const u32 width = render_manager.Width();
     const u32 height = render_manager.Height();
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
@@ -707,11 +775,12 @@ void BlitHelper::DrawMarks(bool marks) {
     render_manager.Touched();
 }
 
-void BlitHelper::LeftGaps(id<MTLTexture> color, u32 right, u32 bottom) {
+void BlitHelper::LeftGaps(id<MTLTexture> color, u32 right, u32 bottom, u32 halvings) {
     if (gap_color != color) {
         gap_color = color; // Another one's were filled in when this one's pass began.
-        gap_right = gap_bottom = 0;
+        gap_right = gap_bottom = gap_halvings = 0;
     }
+    gap_halvings = std::max(gap_halvings, halvings);
     gap_right = std::max(gap_right, right);
     gap_bottom = std::max(gap_bottom, bottom);
 }
@@ -754,13 +823,13 @@ void BlitHelper::FillGaps() {
         pass.renderTargetHeight = height;
         id<MTLRenderCommandEncoder> encoder = scheduler.BeginRender(pass);
         constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-        const std::array<u32, 2> size = {width, height};
+        const std::array<u32, 4> settings = {width, height, gap_halvings, 0};
         [encoder setRenderPipelineState:FillPipeline(color.pixelFormat)];
         [encoder setDepthStencilState:no_depth];
         [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(width),
                                          static_cast<double>(height), 0.0, 1.0}];
         [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
-        [encoder setFragmentBytes:size.data() length:sizeof(size) atIndex:0];
+        [encoder setFragmentBytes:settings.data() length:sizeof(settings) atIndex:0];
         [encoder setFragmentTexture:gap_source atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         scheduler.EndEncoding();
@@ -784,7 +853,7 @@ void BlitHelper::TickFrame() {
     }
     constexpr u32 Kept = 60;
     if (++frames_without_gaps == Kept) {
-        gap_source = marked_depth = gap_depth = nil;
+        gap_source = marked_depth = gap_depth = pass_marks = nil;
     }
 }
 
@@ -994,7 +1063,7 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
         if (texture == gap_color && covers(gap_right, gap_bottom)) {
             gap_color = nil;
         }
-        if (texture == gap_depth && covers(marked_width, marked_height)) {
+        if (texture == gap_depth && covers(gap_depth_right, gap_depth_bottom)) {
             gap_depth = nil;
         }
         if (texture == marked_depth) {

@@ -39,9 +39,11 @@ public:
     /**
      * Opens a render encoder for the framebuffer, or keeps the one that's open for it. The draw
      * reaches to right and bottom: a pass only covers what's drawn to its framebuffer (so far, or
-     * by this draw), so the rest isn't loaded and stored each time.
+     * by this draw), so the rest isn't loaded and stored each time. marks: BlitHelper::MarksFor's
+     * texture, in place of the depth buffer that the framebuffer doesn't have.
      */
-    void BeginRendering(const Framebuffer* framebuffer, u32 right, u32 bottom);
+    void BeginRendering(const Framebuffer* framebuffer, u32 right, u32 bottom,
+                        id<MTLTexture> marks = nil);
 
     /**
      * Swarm merge: a draw to a depth buffer alone, when the open pass draws to that depth buffer
@@ -165,26 +167,46 @@ public:
                const VideoCore::ClearValue& value, bool is_depth, bool has_stencil);
 
     /**
-     * Checkerboard: while the ubershaders have too much to draw, their draws leave out every other
-     * block of 2x2 pixels. The stencil buffer's top bit marks those, so the GPU drops them before
-     * it shades anything. Whatever else is drawn may be wrong there too (what was left out has no
-     * depth either), so all of them are filled in from the blocks next to them, right before
-     * anything reads the picture.
+     * While the ubershaders have too much to draw, their draws leave out blocks of 2x2 pixels:
+     * every other one (a checkerboard), or three or seven of eight. The stencil buffer's top bits
+     * mark those, so the GPU drops them before it shades anything (dropped by the shader, they
+     * would cost as much as drawn). Whatever else is drawn may be wrong there too (what was left
+     * out has no depth either), so all of them are filled in from the blocks around them, right
+     * before anything reads the picture.
      */
-    static constexpr u32 LeftOutBit = 0x80;
+    static constexpr u32 LeftOutBits = 0xE0;
+    static constexpr u32 MostHalvings = 3;
+    /// The mark of the blocks left out when the pixels are halved this many times (1 to 3)
+    static constexpr u32 LeftOutBit(u32 halvings) {
+        return 0x100 >> halvings;
+    }
     /// Marks the blocks to leave out in the open pass, if they aren't yet.
     void MarkBlocks(id<MTLTexture> depth);
+    /// For draws without a depth buffer: a stencil buffer for the marks, that only exists within a
+    /// pass.
+    id<MTLTexture> MarksFor(id<MTLTexture> color);
+    /// A pass with that one began.
+    void ForgetMarks() {
+        marked_depth = nil;
+    }
     /// Takes the marks away again, for a game's own use of the stencil buffer.
     void UnmarkBlocks(id<MTLTexture> depth);
     /// A draw left blocks out, or used the depth of one that did. It reaches to right and bottom.
-    void LeftGaps(id<MTLTexture> color, u32 right, u32 bottom);
+    void LeftGaps(id<MTLTexture> color, u32 right, u32 bottom, u32 halvings);
     /// A draw that left blocks out wrote this depth.
-    void LeftDepthGaps(id<MTLTexture> depth) {
-        gap_depth = depth;
+    void LeftDepthGaps(id<MTLTexture> depth, u32 right, u32 bottom, u32 halvings) {
+        if (gap_depth != depth) {
+            gap_depth = depth;
+            gap_depth_right = gap_depth_bottom = gap_depth_halvings = 0;
+        }
+        gap_depth_right = std::max(gap_depth_right, right);
+        gap_depth_bottom = std::max(gap_depth_bottom, bottom);
+        gap_depth_halvings = std::max(gap_depth_halvings, halvings);
         gap_depth_frames = 0;
     }
-    bool HasDepthGaps(id<MTLTexture> depth) const {
-        return depth && gap_depth == depth;
+    /// How often the pixels in this depth were halved
+    u32 DepthGaps(id<MTLTexture> depth) const {
+        return depth && gap_depth == depth ? gap_depth_halvings : 0;
     }
     /// The frame is over: forgets textures that no draw needs anymore.
     void TickFrame();
@@ -219,10 +241,15 @@ private:
     u32 marked_width = 0;              ///< from the top left up to here.
     u32 marked_height = 0;
     id<MTLTexture> gap_depth = nil;
+    u32 gap_depth_right = 0;
+    u32 gap_depth_bottom = 0;
+    u32 gap_depth_halvings = 0;
     u32 gap_depth_frames = 0; ///< Since a draw left some
     id<MTLTexture> gap_color = nil; ///< To be filled in
     u32 gap_right = 0;
     u32 gap_bottom = 0;
+    u32 gap_halvings = 0;
+    id<MTLTexture> pass_marks = nil; ///< MarksFor
     id<MTLTexture> gap_source = nil; ///< The picture with its gaps, to fill them from
     u32 frames_without_gaps = 0;
     id<MTLDepthStencilState> write_marks;

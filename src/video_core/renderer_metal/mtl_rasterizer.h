@@ -197,14 +197,21 @@ private:
     void CountWork();     ///< A draw was encoded.
     void HandOverPiece(); ///< After a draw: hands over what there is and waits, if it's worth it.
     void LearnPieces();   ///< Learns the ubershaders' speed from the pieces the GPU finished.
-    /// Learns how much longer the ubershaders make a frame, for the checkerboard.
+    /// Learns how much longer the ubershaders make a frame, for HalvingsFor.
     void MeasureFrames();
     double TimeForFrame() const; ///< That the GPU has for this frame's picture (milliseconds)
     double TimeAhead() const; ///< Of the ubershader work the GPU still has (milliseconds)
 
-    /// Whether this ubershader draw leaves out every other block of pixels (see BlitHelper): when
-    /// drawing all of them takes the GPU too long.
-    bool LeavesOutBlocks(const Framebuffer& framebuffer);
+    /**
+     * How often an ubershader draw halves its pixels (see BlitHelper): as often as it takes for the
+     * GPU to be done in time, with what the frame's ubershader draws still to come may need.
+     * @param pixels Millions of pixels the draw may cover
+     */
+    u32 HalvingsFor(const Framebuffer& framebuffer, double pixels) const;
+    /// Millions of pixels a rectangle has
+    static double Pixels(double width, double height) {
+        return width * height / 1e6;
+    }
 
     /// The color and depth targets of the last draw that used both, and its pass's textures.
     struct DepthTarget {
@@ -239,6 +246,8 @@ private:
     bool use_clean_up = true;
     bool use_corner_check = true;
     double frame_uber_pixels = 0.0;       ///< Of this frame, with what was left out
+    double frame_uber_drawn = 0.0;        ///< The same without it
+    double last_uber_pixels = 0.0;        ///< Of the last frame that drew something
     u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
     u32 light_frames = 0;                 ///< In a row, with little for the ubershaders
     struct FrameTime {
@@ -246,6 +255,8 @@ private:
         u64 end;
         double available; ///< TimeForFrame
         bool ubershaders; ///< Or materials' shaders
+        u32 halvings;     ///< The most a draw had
+        bool could_halve; ///< Ubershaders had a good part in it.
     };
     std::deque<FrameTime> frame_times; ///< Frames with draws the GPU isn't known to have finished
     u64 frame_tick = 0;                ///< This frame's first
@@ -253,9 +264,11 @@ private:
     bool frame_draws = false;
     bool frame_ubershaders = false;
     double plain_time = 0.0; ///< Of the last frame with only its own shaders, in milliseconds
-    bool checkerboard = false;            ///< On until the ubershaders have little to do
-    bool leaves_out_blocks = false;       ///< The last draw did.
-    std::optional<bool> checkerboard_set; ///< For tests: always, or never
+    u32 least_halvings = 0; ///< The least they need, until the ubershaders have little to do
+    u32 frame_halvings = 0; ///< The most so far: the blocks left out later are left out before too.
+    u32 most_halvings = 3;
+    u32 halvings = 0;                ///< The last draw's
+    std::optional<u32> halvings_set; ///< For tests: always this often
 
     /// What a draw binds to the fragment stage (see MSL::Binding).
     std::array<id<MTLTexture>, 12> textures{};
@@ -282,6 +295,7 @@ private:
         bool vs_pica = false;
         bool fs = false;
         bool uber = false;
+        bool uber_simple = false; ///< Its numbers are those of a simple layer.
         bool luts = false;
         bool vertex_data = false; ///< The interpreter's
         u32 vertex_buffers = 0; ///< One bit for each that is bound

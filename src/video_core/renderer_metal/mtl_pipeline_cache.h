@@ -143,10 +143,19 @@ public:
     /// started.
     bool HasOwnPipeline(PipelineKey key);
 
-    /// Whether GetPipeline gave a pipeline that needs UberConfig(): the ubershader's or the
-    /// material's.
+    /// Whether GetPipeline gave a pipeline that needs UberConfig(): the ubershader's, the simple
+    /// layers' or the material's.
     bool UsingUberConfig() const {
-        return using_ubershader || using_material;
+        return using_ubershader || using_material || using_simple;
+    }
+    /**
+     * After GetPipeline gave an ubershader's pipeline for a draw without a depth buffer: the same
+     * for a pass that has BlitHelper::MarksFor's in its place. nil until it's made.
+     */
+    id<MTLRenderPipelineState> GetMarkedPipeline(PipelineKey key);
+    /// The one for simple layers (MSL::IsSimpleLayer), quicker than the others
+    bool UsingSimple() const {
+        return using_simple;
     }
     bool UsingUbershader() const {
         return using_ubershader;
@@ -184,6 +193,7 @@ private:
         bool bloom = false; ///< Specialized from the Bloom library (else its own source)
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
+        bool simple = false; ///< MSL::IsSimpleLayer
         /// Pipelines its draws asked for while it's compiled: they're started once it's there.
         std::vector<PipelineKey> wanted;
     };
@@ -246,8 +256,8 @@ private:
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
     /// Then the lean ones: lit tiers, simple combiners, lit tiers and unlit writing the depth
-    /// (Libraries::TierUbershader).
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 22;
+    /// (Libraries::TierUbershader), and those for simple layers.
+    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 24;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);
@@ -455,6 +465,11 @@ private:
     bool force_ubershaders = false;
     bool using_ubershader = false;
     bool using_material = false;
+    bool using_simple = false;
+    bool use_simple = true;
+    u32 uber_given = 0; ///< The ubershader of GetUberPipeline's last pipeline
+    /// Notes that a draw gets the pipeline GetUberPipeline gave.
+    void UseUberPipeline();
     bool uber_self_blend = false;
     bool uber_logic_op = false; ///< A logic op only the shader can do
     s32 self_blend_state = 0;

@@ -315,6 +315,9 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
         std::chrono::duration<double, std::chrono::microseconds::period>(
             (current_system_time_us - previous_system_time_us) / sleep_scale));
     frame_limiting_delta_err -= duration_cast<microseconds>(now - previous_walltime);
+    if (current_system_time_us < previous_system_time_us) {
+        is_starting = true; // Another game, whose time begins again
+    }
     if (frame_limiting_delta_err <= -max_lag_time_us) {
         head_start = microseconds::zero(); // It's somewhere else now.
     }
@@ -342,20 +345,22 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
 }
 
 void FrameLimiter::GetAhead() {
-    // For tests: HONEYBEE_HEAD_START=0
-    static const bool is_on = [] {
+    // For tests, HONEYBEE_HEAD_START: 0 for none, 1 for slowly as a game starts, too
+    static const char set = [] {
         const char* value = std::getenv("HONEYBEE_HEAD_START");
-        return !value || *value != '0';
+        return value ? *value : '\0';
     }();
     constexpr microseconds a_frame{16667};
     constexpr microseconds most_at_once{200};
-    if (!is_on || frame_limiting_delta_err <= microseconds::zero()) {
+    if (set == '0' || frame_limiting_delta_err <= microseconds::zero()) {
         return;
     }
-    const microseconds less =
-        std::min({frame_limiting_delta_err, most_at_once, a_frame - head_start});
+    const bool at_once = is_starting && set != '1';
+    const microseconds less = std::min(
+        {frame_limiting_delta_err, at_once ? a_frame : most_at_once, a_frame - head_start});
     frame_limiting_delta_err -= less;
     head_start += less;
+    is_starting &= head_start < a_frame;
 }
 
 void FrameLimiter::SetIdleTask(std::function<void(std::chrono::microseconds)> task) {

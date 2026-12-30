@@ -177,6 +177,9 @@ PipelineCache::PipelineCache(Device& device_)
     if (const char* lean = std::getenv("HONEYBEE_LEAN_DEPTH"); lean && *lean == '0') {
         lean_depth = false;
     }
+    if (const char* simple = std::getenv("HONEYBEE_SIMPLE_LAYERS"); simple && *simple == '0') {
+        use_simple = false;
+    }
     if (const char* force = std::getenv("HONEYBEE_FORCE_UBERSHADER"); force && *force == '1') {
         force_ubershaders = true; // Every draw with an ubershader that can be
     }
@@ -541,7 +544,9 @@ void PipelineCache::QueueUberRest() {
         {PixelFormat::RGB8, PixelFormat::D24S8},
     }};
     std::vector<u32> indices{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1};
-    for (u32 index = Libraries::TierUbershaderBase; index < Libraries::NumUbershaders; ++index) {
+    // (Without the simple layers': PrewarmUber made the ones they mostly need.)
+    for (u32 index = Libraries::TierUbershaderBase; index < Libraries::SimpleUbershaderBase;
+         ++index) {
         indices.push_back(index);
     }
     for (const Target& target : targets) {
@@ -818,6 +823,7 @@ void PipelineCache::AddFragmentShader(const Pica::Shader::FSConfig& config, u64 
         Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile);
     if (shader.uber_compatible) {
         Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, shader.uber);
+        shader.simple = use_simple && Pica::Shader::Generator::MSL::IsSimpleLayer(shader.uber);
         shader.compiling = true;
         const u32 bloom_index = BloomIndex(config, shader.uber);
         id<MTLLibrary> library = bloom_libraries[bloom_index];
@@ -1398,6 +1404,9 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     if (depth_index != 0) {
         index = depth_index;
     }
+    if (lean && current->simple) {
+        index = Libraries::SimpleUbershaderBase + (self_blend ? 1 : 0);
+    }
     if (key.shadow) {
         index = ShadowUbershader;
     }
@@ -1435,6 +1444,7 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
         const u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
         const auto it = pipelines.find(hash);
         if (it != pipelines.end() && it->second.state) {
+            uber_given = static_cast<u32>(uber_key.fs_hash - UberHashBase);
             return it->second.state;
         }
         if (it == pipelines.end()) {
@@ -1448,6 +1458,7 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
     if (!UberKey(key, uber_key, function)) {
         return nil;
     }
+    uber_given = static_cast<u32>(uber_key.fs_hash - UberHashBase);
     u64 hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
     if (uber_key.fs_hash - UberHashBase >= Libraries::TierUbershaderBase) {
         // A lean one: until its pipeline is made (in the background), the wider one it stands in
@@ -1465,6 +1476,7 @@ id<MTLRenderPipelineState> PipelineCache::GetUberPipeline(const PipelineKey& key
         if (!UberKey(key, uber_key, function, false, false)) {
             return nil;
         }
+        uber_given = static_cast<u32>(uber_key.fs_hash - UberHashBase);
         hash = Common::ComputeHash64(&uber_key, sizeof(uber_key));
     }
     if (const auto it = pipelines.find(hash); it != pipelines.end()) {
@@ -1518,10 +1530,30 @@ id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
     }
 }
 
+id<MTLRenderPipelineState> PipelineCache::GetMarkedPipeline(PipelineKey key) {
+    key.depth = VideoCore::PixelFormat::D24S8;
+    key.vs_hash = current_vs;
+    key.layout_hash = current_layout;
+    id<MTLRenderPipelineState> state = GetUberPipeline(key, false);
+    // (Never the simple layers' one: that takes other numbers.)
+    return uber_given < Libraries::SimpleUbershaderBase ? state : nil;
+}
+
+void PipelineCache::UseUberPipeline() {
+    using_simple = uber_given >= Libraries::SimpleUbershaderBase;
+    using_ubershader = !using_simple;
+    if (using_ubershader) {
+        CountUberDraw(); // (Of simple layers their own shader is less urgent.)
+    }
+    uber_config = current->uber;
+    uber_config.fb2[2] = self_blend_state;
+}
+
 id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     CollectFinished();
     using_ubershader = false;
     using_material = false;
+    using_simple = false;
     key.vs_hash = current_vs;
     key.layout_hash = current_layout;
     if (!current || !vertex_function) {
@@ -1535,10 +1567,7 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     own.fs_hash = current_hash;
     if (force_ubershaders && shader.uber_compatible) {
         if (id<MTLRenderPipelineState> state = GetUberPipeline(key, wait)) {
-            using_ubershader = true;
-            CountUberDraw();
-            uber_config = shader.uber;
-            uber_config.fb2[2] = self_blend_state;
+            UseUberPipeline();
             return state;
         }
     }
@@ -1571,10 +1600,7 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
             return state;
         }
         if (id<MTLRenderPipelineState> state = GetUberPipeline(key, wait)) {
-            using_ubershader = true;
-            CountUberDraw();
-            uber_config = shader.uber;
-            uber_config.fb2[2] = self_blend_state;
+            UseUberPipeline();
             return state;
         }
     }

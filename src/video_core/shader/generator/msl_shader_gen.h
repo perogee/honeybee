@@ -90,12 +90,13 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  * @param light_tier Without the lighting parts the tier leaves out (LightingTier).
  * @param simple_combiners Without the combiner operations UsesSimpleCombiners rules out.
  * @param material_only With use_constants: what ClearSceneSettings clears comes from the buffers.
+ * @param simple_layer Only for IsSimpleLayer's configurations.
  */
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
                                        bool depth_output = true, bool shadow = false,
                                        u32 light_tier = 0, bool simple_combiners = false,
-                                       bool material_only = false);
+                                       bool material_only = false, bool simple_layer = false);
 
 /**
  * Clears what a scene sets rather than a material: the fog, how many lights there are and what each
@@ -142,8 +143,18 @@ struct UberDraw {
  * configuration from buffers: puts it into config, and returns the lights that add something, each
  * with its two table places and the tables' two-sided flag (taken, as the shaders do, from the
  * slot numbered like the light), and the color stages.
+ * @param simple_layer For the ubershader of simple layers: its one color stage comes first.
  */
-UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs);
+UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs,
+                         bool simple_layer = false);
+
+/**
+ * Whether a configuration is a simple layer: one color stage that adds and multiplies no more than
+ * the vertex color, texture 0 and constants, and no lights, fog or alpha test. Effects that cover
+ * whole screens are mostly these, in every game, so one small shader draws them all, with the
+ * numbers from UberDraw.
+ */
+bool IsSimpleLayer(const GLSL::UberFSConfigData& config);
 
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
 /// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.

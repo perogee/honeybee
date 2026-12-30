@@ -204,8 +204,9 @@ private:
     /**
      * Where the emulation starts within the display's frames is chance, and it hardly changes
      * while both go equally fast. With nothing finished before it's needed, every frame that takes
-     * a bit longer is late. So it runs slightly faster for a moment, until pictures wait for the
-     * display and not for this.
+     * a bit longer is late. So it doesn't wait until it's a frame ahead as a game starts, and runs
+     * slightly faster for a moment after a stall, until pictures wait for the display and not for
+     * this.
      */
     void GetAhead();
 
@@ -219,6 +220,8 @@ private:
 
     /// How much of the waiting was left out since the start or the last stall
     std::chrono::microseconds head_start{0};
+    /// Whether a game just started: nothing moves on the screen yet, so it can all go at once.
+    bool is_starting = true;
 
     /// Whether to use frame advancing (i.e. frame by frame)
     std::atomic_bool frame_advancing_enabled;

@@ -191,7 +191,9 @@ struct PerfCounters {
     /// Thousands of pixels that ubershader draws may cover, and the microseconds expected for them
     std::atomic<u64> uber_kpixels{0};
     std::atomic<u64> uber_expected_us{0};
-    std::atomic<u64> checkered_draws{0}; ///< Ubershader draws that left out every other block
+    std::atomic<u64> checkered_draws{0}; ///< Ubershader draws that left blocks of pixels out
+    std::atomic<u64> halvings{0};        ///< How often those halved the pixels, added up
+    std::atomic<u64> simple_draws{0};    ///< With the ubershader for simple layers
     std::atomic<u64> gap_fills{0};       ///< Pictures those were filled in for
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
@@ -293,6 +295,8 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(uber_kpixels);
     HONEYBEE_PERF_COUNTER(uber_expected_us);
     HONEYBEE_PERF_COUNTER(checkered_draws);
+    HONEYBEE_PERF_COUNTER(halvings);
+    HONEYBEE_PERF_COUNTER(simple_draws);
     HONEYBEE_PERF_COUNTER(gap_fills);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
