@@ -14,11 +14,12 @@ G=src/video_core/shader/generator
 clang++ -std=c++20 -O1 -DFMT_HEADER_ONLY -DXXH_INLINE_ALL -w -Wno-invalid-specialization \
     -Isrc -Iexternals/fmt/include -Iexternals/boost -isystem externals/nihstro/include -Iexternals/xxHash \
     tools/metal-libraries/main.cpp tools/metal-libraries/stubs.cpp \
-    $G/msl_fs_uber_shader_gen.cpp $G/msl_shader_gen.cpp $G/msl_vs_shader_gen.cpp \
+    $G/msl_fs_uber_shader_gen.cpp $G/msl_pollen.cpp $G/msl_shader_gen.cpp \
+    $G/msl_vs_shader_gen.cpp \
     $G/glsl_shader_gen.cpp $G/glsl_fs_uber_shader_gen.cpp $G/glsl_fs_shader_gen.cpp \
     $G/glsl_shader_decompiler.cpp $G/shader_gen.cpp $G/pica_fs_config.cpp \
     src/video_core/pica/shader_setup.cpp -o "$work/tool"
-mkdir "$work/mini"
+mkdir "$work/mini" "$work/finishes"
 "$work/tool" "$work"
 mkdir -p "$out"
 for source in "$work"/*.metal; do
@@ -54,7 +55,17 @@ mini() {
     ls -la
     cp ./*.metallib mini_linked.metal mini_names.txt "$out/"
 }
+# Every finish of the mini shaders, only to see whether they compile and how long they take
+finishes() {
+    cd "$work/finishes"
+    time find . -name '*.metal' -print0 | xargs -0 -P 3 -I {} xcrun -sdk iphoneos metal \
+        -std=metal3.2 -fmetal-math-mode=safe -fpreserve-invariance -mios-version-min=27.0 \
+        -c {} -o {}.air
+    echo "finishes: $(ls ./*.metal | wc -l), compiled: $(ls ./*.air | wc -l)"
+    ls -la ./*.air
+}
 out=$(cd "$out" && pwd)
 set +e
 (mini)
+(finishes)
 exit 0

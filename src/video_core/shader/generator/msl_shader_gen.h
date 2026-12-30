@@ -28,13 +28,20 @@ struct ExtraVSConfig;
 namespace Pica::Shader::Generator::MSL {
 
 /// Which layers an ubershader is for, see GetLayer
-enum class LayerKind { Any, Plain, Shape };
+enum class LayerKind {
+    Any,
+    Plain,
+    Shape,
+    Pollen, ///< Its color stages are put in later, see Pollen::Generate
+};
 
 struct Layer {
     LayerKind kind = LayerKind::Any;
     u32 shape = 0;      ///< With LayerKind::Shape
     bool opaque = true; ///< No alpha or scissor test
     bool plain = false; ///< Fits the ubershader for plain layers too
+    /// With LayerKind::Pollen: no fog, and texture 0 is a usual one without a border color
+    bool simple = true;
 };
 
 /// Where the shaders find their resources.
@@ -227,6 +234,9 @@ constexpr u32 NumOneStepShapes = 4;
  */
 Layer GetLayer(const GLSL::UberFSConfigData& config);
 
+/// Whether a configuration has none of what a layer can't have, whatever its color stages are.
+bool IsSimpleLayer(const GLSL::UberFSConfigData& config);
+
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
 /// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.
 u32 LightingTier(const GLSL::UberFSConfigData& config);
@@ -237,6 +247,9 @@ u32 LightingTier(const GLSL::UberFSConfigData& config);
  * 1 diffuse light only; 2 all but shadow and fresnel; 3 with those.
  */
 u32 UberLightingTier(const GLSL::UberFSConfigData& config);
+
+/// The same with any color stages: 0 is also for lights that need everything.
+u32 LightsTier(const GLSL::UberFSConfigData& config);
 
 /// Whether UberDraw has the numbers for all of a configuration's color stages.
 bool StagesReady(const GLSL::UberFSConfigData& config);

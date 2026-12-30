@@ -97,7 +97,10 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     shader/generator/glsl_shader_decompiler.h
     shader/generator/glsl_shader_gen.cpp
     shader/generator/glsl_shader_gen.h
+    shader/generator/msl_color_recipe.h
     shader/generator/msl_fs_uber_shader_gen.cpp
+    shader/generator/msl_pollen.cpp
+    shader/generator/msl_pollen.h
     shader/generator/msl_shader_defs.h
     shader/generator/msl_shader_gen.cpp
     shader/generator/msl_shader_gen.h

@@ -36,6 +36,10 @@ int main(int argc, char** argv) {
         std::ofstream{folder + "/mini/" + library.name + ".metal", std::ios::binary}
             << library.source;
     }
+    for (const auto& library : Metal::MiniTest::Finishes(Metal::Libraries::MakeProfile())) {
+        std::ofstream{folder + "/finishes/" + library.name + ".metal", std::ios::binary}
+            << library.source;
+    }
     std::ofstream{folder + "/mini/mini.mtlp-json", std::ios::binary}
         << Metal::MiniTest::PipelinesScript();
     return 0;

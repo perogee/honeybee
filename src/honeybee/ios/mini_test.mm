@@ -28,7 +28,8 @@ constexpr int Width = 2400;
 constexpr int Height = 4000;
 constexpr int Layers = 4;
 constexpr int Rounds = 9;
-constexpr int Rows = 512; ///< Compared
+constexpr int Rows = 512;     ///< Compared
+constexpr int NumNumbers = 5; ///< A chain's kinds of numbers
 
 using Clock = std::chrono::steady_clock;
 double Ms(Clock::time_point start) {
@@ -65,7 +66,7 @@ private:
         id<MTLRenderPipelineState> state;
         id<MTLVisibleFunctionTable> table;
         std::array<u32, 6> calls{};
-        bool any = false; ///< Takes the numbers like the ubershaders
+        int numbers = 0; ///< Which of the chain's draws it takes: 1 is for the ubershaders
     };
 
     void Out(const std::string& line) {
@@ -226,6 +227,7 @@ private:
         const auto& chains = MiniTest::Chains();
         id<MTLLibrary> whole = Load("mini_whole");
         id<MTLLibrary> blocks = Load("mini_blocks");
+        id<MTLLibrary> pollen = Load("mini_pollen");
         id<MTLLibrary> ready =
             Load(fmt::format("uber_{}", Libraries::CombinerUbershader(true, false)));
         id<MTLLibrary> any = Load(fmt::format(
@@ -241,9 +243,9 @@ private:
         for (std::size_t i = 0; i < chains.size(); ++i) {
             const auto& chain = chains[i];
             const auto add = [&](const std::string& name, id<MTLRenderPipelineState> state,
-                                 bool like_uber = false) {
+                                 int numbers = 0) {
                 if (state) {
-                    ways[i].push_back({name, state, nil, {}, like_uber});
+                    ways[i].push_back({name, state, nil, {}, numbers});
                 }
             };
             for (const char* kind : {"whole", "fixed"}) {
@@ -257,8 +259,18 @@ private:
             if (steps == 6) {
                 AddCalled(i, chain, 6, 1, "called, 1 step each");
             }
-            add("ubershader, ready steps", ready_state, true);
-            add("ubershader, any steps", any_state, true);
+            add("ubershader, ready steps", ready_state, 1);
+            add("ubershader, any steps", any_state, 1);
+            const auto add_pollen = [&](MiniTest::PollenKind kind, const std::string& name) {
+                const std::string function = MiniTest::PollenOf(chain, kind).Name();
+                add(name,
+                    Build(Describe([pollen newFunctionWithName:@(function.c_str())], true),
+                          function),
+                    2 + static_cast<int>(kind));
+            };
+            add_pollen(MiniTest::PollenKind::Sums, "Pollen");
+            add_pollen(MiniTest::PollenKind::Inputs, "Pollen, three inputs");
+            add_pollen(MiniTest::PollenKind::Everything, "Pollen, reads everything");
         }
     }
 
@@ -437,10 +449,16 @@ private:
         back = [device newBufferWithLength:Width * Rows * 4 options:MTLResourceStorageModeShared];
         const auto& chains = MiniTest::Chains();
         for (const auto& chain : chains) {
-            for (const bool any : {false, true}) {
+            using MiniTest::PollenKind;
+            using MiniTest::PollenNumbers;
+            for (const auto& numbers : {MiniTest::Numbers(chain, false),
+                                        MiniTest::Numbers(chain, true),
+                                        PollenNumbers(chain, PollenKind::Sums),
+                                        PollenNumbers(chain, PollenKind::Inputs),
+                                        PollenNumbers(chain, PollenKind::Everything)}) {
                 id<MTLBuffer> buffer = [device newBufferWithLength:sizeof(UberDraw)
                                                            options:MTLResourceStorageModeShared];
-                static_cast<UberDraw*>(buffer.contents)->stages = MiniTest::Numbers(chain, any);
+                static_cast<UberDraw*>(buffer.contents)->stages = numbers;
                 draws.push_back(buffer);
             }
             UberFSConfigData config{};
@@ -474,7 +492,7 @@ private:
             [encoder setFragmentBytes:&configs[index]
                                length:sizeof(UberFSConfigData)
                               atIndex:Binding::UberConfig];
-            [encoder setFragmentBuffer:draws[index * 2 + (way.any ? 1 : 0)]
+            [encoder setFragmentBuffer:draws[index * NumNumbers + way.numbers]
                                 offset:0
                                atIndex:Binding::UberDraw];
             for (NSUInteger i = 0; i < images.size(); ++i) {
@@ -527,6 +545,9 @@ private:
         for (std::size_t i = 0; i < ways.size(); ++i) {
             std::vector<u8> first;
             for (const Way& way : ways[i]) {
+                if (way.numbers > 2) {
+                    continue; // (These draw something else.)
+                }
                 std::vector<u8> picture;
                 if (Draw(i, way, &picture) < 0.0) {
                     continue;

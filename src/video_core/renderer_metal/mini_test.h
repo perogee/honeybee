@@ -11,6 +11,7 @@
 #include <vector>
 #include <fmt/format.h>
 #include "video_core/renderer_metal/mtl_libraries.h"
+#include "video_core/shader/generator/msl_pollen.h"
 #include "video_core/shader/generator/msl_shader_gen.h"
 
 /**
@@ -19,6 +20,7 @@
  */
 namespace Metal::MiniTest {
 
+namespace Pollen = Pica::Shader::Generator::MSL::Pollen;
 using Pica::Shader::Generator::MSL::MiniShader;
 using Pica::Shader::Generator::MSL::UberStage;
 using Join = MiniShader::Join;
@@ -79,6 +81,133 @@ inline std::array<UberStage, 6> Numbers(const Chain& chain, bool any) {
             stage.yz = {0.1f, 0.1f, 0.2f, 0.0f};
         }
     }
+    return out;
+}
+
+/// How a chain is made as Pollen's mini shaders
+enum class PollenKind {
+    Sums,       ///< Steps that add up their sources and products
+    Inputs,     ///< Steps with three inputs that have settings
+    Everything, ///< Those, and each could read everything
+};
+
+inline u32 PollenSource(char c) {
+    return c == 'V'   ? Pollen::VertexColor
+           : c == 'B' ? Pollen::Buffer
+           : c == 'P' ? Pollen::Previous
+                      : Pollen::Texture0 + static_cast<u32>(c - '0');
+}
+
+inline Pollen::Mini PollenOf(const Chain& chain, PollenKind kind) {
+    Pollen::Mini out{.count = static_cast<u32>(chain.steps.size())};
+    for (std::size_t i = 0; i < chain.steps.size(); ++i) {
+        Pollen::Step& step = out.steps[i];
+        step.any = kind != PollenKind::Sums;
+        for (const char c : chain.steps[i]) {
+            step.sources |= 1u << PollenSource(c);
+        }
+        if (kind == PollenKind::Everything) {
+            step.sources = (1u << Pollen::NumSources) - 1;
+        }
+    }
+    return out;
+}
+
+/// Its numbers. Only those of Sums give the same picture as Numbers.
+inline std::array<UberStage, 6> PollenNumbers(const Chain& chain, PollenKind kind) {
+    const std::array<UberStage, 6> sums = Numbers(chain, false);
+    const Pollen::Mini mini = PollenOf(chain, kind);
+    std::array<UberStage, 6> out{};
+    for (std::size_t i = 0; i < chain.steps.size(); ++i) {
+        const std::string& step = chain.steps[i];
+        const UberStage& from = sums[i];
+        UberStage& to = out[i];
+        to.start = from.start;
+        to.scale = from.scale;
+        to.shift = from.shift;
+        std::array<u32, 3> place{};
+        for (std::size_t k = 0; k < step.size(); ++k) {
+            for (u32 source = 0; source < PollenSource(step[k]); ++source) {
+                place[k] += mini.steps[i].sources >> source & 1;
+            }
+        }
+        const u32 saves = from.how[0] & 0xC000;
+        if (kind == PollenKind::Sums) {
+            to.how[0] = saves;
+            const std::array singles = {&UberStage::x, &UberStage::y, &UberStage::z};
+            // By the two places added up
+            const std::array pairs = {&UberStage::xy, &UberStage::xy, &UberStage::xz,
+                                      &UberStage::yz};
+            for (std::size_t k = 0; k < step.size(); ++k) {
+                to.*singles[place[k]] = from.*singles[k];
+                for (std::size_t other = k + 1; other < step.size(); ++other) {
+                    to.*pairs[place[k] + place[other]] = from.*pairs[k + other];
+                }
+            }
+            continue;
+        }
+        // The first input times the second, plus the third
+        to.how[0] = saves | 8 | 8 << 4;
+        const std::array factors = {&UberStage::x, &UberStage::z, &UberStage::xy};
+        const std::array numbers = {&UberStage::start, &UberStage::y, &UberStage::w};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const bool is_source = k < step.size();
+            (to.*factors[k]).fill(is_source ? 1.0f : 0.0f);
+            (to.*numbers[k]).fill(is_source ? 0.0f : k == 1 ? 0.9f : 0.05f);
+            to.how[k + 1] = is_source ? place[k] | place[k] << 10 : 0;
+        }
+    }
+    return out;
+}
+
+inline std::vector<Pollen::Mini> PollenMinis() {
+    std::set<Pollen::Mini> out;
+    for (const Chain& chain : Chains()) {
+        for (const auto kind : {PollenKind::Sums, PollenKind::Inputs, PollenKind::Everything}) {
+            out.insert(PollenOf(chain, kind));
+        }
+    }
+    return {out.begin(), out.end()};
+}
+
+/// Every finish there is with a few steps, to see that they compile and how big they are
+inline std::vector<Libraries::Library> Finishes(const Pica::Shader::Profile& profile) {
+    using Pollen::Finish;
+    constexpr u32 All = (1u << Pollen::NumSources) - 1;
+    const auto one = [](u32 sources, bool any) {
+        return Pollen::Mini{.count = 1, .steps = {Pollen::Step{sources, any}}};
+    };
+    Pollen::Mini all{.count = 6, .delayed = true};
+    all.steps.fill({All, true});
+    const u32 texture = 1u << Pollen::Texture0;
+    const u32 light = 1u << Pollen::DiffuseLight | 1u << Pollen::SpecularLight;
+    const auto minis = [&](bool lit) {
+        return std::vector<Pollen::Mini>{
+            one(texture | (lit ? light : 1u << Pollen::VertexColor), false),
+            one(texture | (lit ? light : 1u << Pollen::VertexColor), true), all};
+    };
+    std::vector<Libraries::Library> out;
+    const auto add = [&](const Finish& finish) {
+        out.push_back({"finish_" + finish.Name(),
+                       Pollen::Generate(profile, finish, minis(finish.lit))});
+    };
+    add({.simple = true});
+    add({.simple = true, .opaque = true});
+    add({.simple = true, .self_blend = true});
+    for (const bool depth : {false, true}) {
+        for (const bool blend : {false, true}) {
+            add({.lit = true, .everything = true, .depth_output = depth, .self_blend = blend});
+            add({.depth_output = depth, .self_blend = blend});
+            for (u32 tier = 0; tier < 4; ++tier) {
+                add({.lit = true, .light_tier = tier, .depth_output = depth, .self_blend = blend});
+            }
+        }
+        add({.opaque = true, .depth_output = depth});
+        for (u32 tier = 0; tier < 4; ++tier) {
+            add({.opaque = true, .lit = true, .light_tier = tier, .depth_output = depth});
+        }
+    }
+    add({.everything = true, .shadow = true});
     return out;
 }
 
@@ -208,6 +337,8 @@ inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile)
     out.push_back({"mini_whole", GenerateMiniShaders(profile, whole)});
     out.push_back({"mini_blocks", GenerateMiniShaders(profile, called)});
     out.push_back({"mini_short", GenerateMiniShaders(profile, ShortOnes())});
+    out.push_back({"mini_pollen", Pollen::Generate(profile, {.simple = true, .opaque = true},
+                                                   PollenMinis())});
     out.push_back(
         {"mini_linked", GenerateMiniShaders(profile, {{"linked", six, Join::Linked, 3}})});
     return out;
