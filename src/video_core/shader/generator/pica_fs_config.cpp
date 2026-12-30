@@ -143,6 +143,35 @@ void LightConfig::LeaveOutUnused(const Pica::LightingRegs& regs) {
     }
 }
 
+void LightConfig::LeaveOutUnread(bool reads_diffuse, bool reads_specular) {
+    if (!reads_diffuse) {
+        enable_primary_alpha.Assign(0);
+        shadow_primary.Assign(0);
+    }
+    if (!reads_specular) {
+        enable_secondary_alpha.Assign(0);
+        shadow_secondary.Assign(0);
+        clamp_highlights.Assign(0);
+        lut_d0 = lut_d1 = lut_rr = lut_rg = lut_rb = {};
+        for (auto& light : lights) {
+            light.geometric_factor_0.Assign(0);
+            light.geometric_factor_1.Assign(0);
+        }
+    }
+    if (!enable_primary_alpha && !enable_secondary_alpha) {
+        lut_fr = {};
+        shadow_alpha.Assign(0);
+    }
+    if (!shadow_primary && !shadow_secondary && !shadow_alpha) {
+        enable_shadow.Assign(0);
+        shadow_invert.Assign(0);
+        shadow_selector.Assign(0);
+        for (auto& light : lights) {
+            light.shadow_enable.Assign(0);
+        }
+    }
+}
+
 LightConfig::LightConfig(const Pica::LightingRegs& regs) {
     if (regs.disable) {
         return;
@@ -367,6 +396,10 @@ void FSConfig::LeaveOutUnused(const Profile& profile) {
         }();
         lighting = unlit;
         texture.always_corrects_corners.Assign(0);
+    }
+    if (lighting.enable) {
+        lighting.LeaveOutUnread(reads(Source::PrimaryFragmentColor),
+                                reads(Source::SecondaryFragmentColor));
     }
     if (!reads(Source::Texture3)) {
         static const ProcTexConfig unused{Pica::TexturingRegs{}};

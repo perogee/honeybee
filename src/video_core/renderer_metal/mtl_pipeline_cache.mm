@@ -863,6 +863,8 @@ void PipelineCache::AddFragmentShader(const Pica::Shader::FSConfig& config, u64 
         Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile);
     if (shader.uber_compatible) {
         Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, shader.uber);
+        shader.light_tier = Pica::Shader::Generator::MSL::UberLightingTier(shader.uber);
+        shader.stages_ready = Pica::Shader::Generator::MSL::StagesReady(shader.uber);
         shader.layer = Pica::Shader::Generator::MSL::GetLayer(shader.uber);
         shader.layer.plain &= use_plain;
         if (shader.layer.kind == LayerKind::Shape ? !use_shapes : !shader.layer.plain) {
@@ -1131,10 +1133,10 @@ double PipelineCache::QueenScore(const QueenJob& job) const {
     const auto shader = fragment_shaders.find(job.owner);
     const bool lit = shader != fragment_shaders.end() && shader->second.config.lighting.enable;
     const auto draws = queen_draws.find(job.owner);
-    // Until then, a simple layer has an ubershader that costs less.
-    const bool simple =
-        shader != fragment_shaders.end() && shader->second.layer == LayerKind::Simple;
-    const double weight = lit ? 4.0 : simple ? 0.5 : 1.0;
+    // Until then, a shape of layers has an ubershader that costs less.
+    const bool shape =
+        shader != fragment_shaders.end() && shader->second.layer.kind == LayerKind::Shape;
+    const double weight = lit ? 4.0 : shape ? 0.5 : 1.0;
     return 1000.0 * weight * (1.0 + (draws != queen_draws.end() ? draws->second : 0)) +
            age;
 }
@@ -1741,28 +1743,30 @@ Pica::Shader::Generator::GLSL::UberVariant PipelineCache::LeanDepthVariant(
 
 u32 PipelineCache::LeanDepthUber(
     Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
-    const Pica::Shader::Generator::GLSL::UberFSConfigData& config) const {
+    const FragmentShader& shader) const {
     using Pica::Shader::Generator::GLSL::UberVariant;
-    if (lean_depth && (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit)) {
+    if (lean_depth && shader.stages_ready &&
+        (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit)) {
         return Libraries::DepthUnlitUbershader(variant == UberVariant::OpaqueUnlit, self_blend);
     }
-    const u32 tier = LeanTier(variant, config);
-    return tier ? Libraries::DepthTierUbershader(
-                      tier, variant == Pica::Shader::Generator::GLSL::UberVariant::Opaque,
-                      self_blend)
-                : 0;
+    const bool lit = variant == UberVariant::Lean || variant == UberVariant::Opaque;
+    return lit && shader.light_tier != 0
+               ? Libraries::DepthTierUbershader(shader.light_tier, variant == UberVariant::Opaque,
+                                                self_blend)
+               : 0;
 }
 
 u32 PipelineCache::LeanUber(Pica::Shader::Generator::GLSL::UberVariant variant, bool self_blend,
-                            const Pica::Shader::Generator::GLSL::UberFSConfigData& config) {
+                            const FragmentShader& shader) {
     using Pica::Shader::Generator::GLSL::UberVariant;
-    if (const u32 tier = LeanTier(variant, config)) {
-        return Libraries::TierUbershader(tier, variant == UberVariant::Opaque, self_blend);
+    if (shader.light_tier != 0 &&
+        (variant == UberVariant::Lean || variant == UberVariant::Opaque)) {
+        return Libraries::TierUbershader(shader.light_tier, variant == UberVariant::Opaque,
+                                         self_blend);
     }
-    // (Only where pixels can be discarded: opaque unlit draws gain nothing.)
-    if (variant == UberVariant::LeanUnlit &&
-        Pica::Shader::Generator::MSL::UsesSimpleCombiners(config)) {
-        return Libraries::CombinerUbershader(self_blend);
+    if (shader.stages_ready &&
+        (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit)) {
+        return Libraries::CombinerUbershader(variant == UberVariant::OpaqueUnlit, self_blend);
     }
     return 0;
 }
@@ -1799,7 +1803,7 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
             if (!writes_depth) {
                 variant = lean_variant;
             } else {
-                depth_index = LeanDepthUber(lean_variant, self_blend, current->uber);
+                depth_index = LeanDepthUber(lean_variant, self_blend, *current);
             }
         }
     }
@@ -1809,7 +1813,7 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
         index = NumUbershaders + (self_blend ? 1 : 0);
     }
     if (lean) {
-        if (const u32 lean_index = LeanUber(variant, self_blend, current->uber)) {
+        if (const u32 lean_index = LeanUber(variant, self_blend, *current)) {
             index = lean_index;
         }
     }

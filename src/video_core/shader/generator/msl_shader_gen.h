@@ -98,8 +98,10 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  * @param depth_output Writes the depth: General, or a lean one for the W-buffer. False for targets
  *                     without a depth buffer.
  * @param shadow The General ubershader for shadow rendering, which writes no color.
- * @param light_tier Without the lighting parts the tier leaves out (LightingTier).
- * @param simple_combiners Without the combiner operations UsesSimpleCombiners rules out.
+ * @param light_tier Without the lighting parts the tier leaves out: LightingTier, or without
+ *                   use_constants UberLightingTier.
+ * @param simple_combiners Without the combiner operations UsesSimpleCombiners rules out, or without
+ *                         use_constants for stages that UberDraw has the numbers for (StagesReady).
  * @param material_only With use_constants: what ClearSceneSettings and ClearDrawSettings clear
  *                      comes from the buffers.
  * @param layer Only for configurations that are such layers (GetLayer).
@@ -137,29 +139,45 @@ struct UberLight {
 };
 static_assert(sizeof(UberLight) == 128);
 
-/// A color stage as start + x * X + y * Y + xy * X * Y + z * Z + xz * X * Z, with X, Y and Z up to
-/// three of its sources: UberStage in msl_shader_defs.h.
+/// A color stage as start + x * X + y * Y + z * Z + w * W + xy * X * Y + xz * X * Z + yz * Y * Z,
+/// with X to W up to four of its sources. Or, limited first, start + x * X + y * Y + w * W +
+/// xy * X * Y times xz + z * Z. UberStage in msl_shader_defs.h.
 struct UberStage {
     std::array<f32, 4> start;
     std::array<f32, 4> x;
     std::array<f32, 4> y;
-    std::array<f32, 4> xy;
     std::array<f32, 4> z;
+    std::array<f32, 4> w;
+    std::array<f32, 4> xy;
     std::array<f32, 4> xz;
+    std::array<f32, 4> yz;
     std::array<f32, 4> scale; ///< What it's multiplied with at the end, from rounded steps
     std::array<f32, 4> shift;
-    /// 0-2: X, Y and Z, with the source in bits 0-3, its part for the color in 4-6 and for the
-    /// alpha in 7-8, and 9 if either isn't its own. In 0 also: 10 there's a Y; 16 there's a Z; 11
-    /// it's written like this; 12 it can't be, and goes by its settings. Without 11 and 12 it hands
-    /// on what it gets. 13: a later stage reads the combiner buffer; 14 and 15: the color and the
-    /// alpha go there.
+    /// X, Y, Z and W, with the source in bits 0-3, its part for the color in 4-6 and for the alpha
+    /// in 7-8, and 9 if either isn't its own. X is always what the stage gets, for the first one
+    /// the vertices' color (but not in the shapes of layers). In 0 also: 10, 16 and 17 there's a Y,
+    /// a Z and a W; 18 it's limited, then multiplied; 11 it's written like this; 12 it can't be,
+    /// and goes by its settings. Without 11 and 12 it hands on what it gets. 13: a later stage
+    /// reads the combiner buffer; 14 and 15: the color and the alpha go there.
     std::array<u32, 4> how;
 };
-static_assert(sizeof(UberStage) == 144);
+static_assert(sizeof(UberStage) == 176);
+
+/// How a lighting table is read: UberTable in msl_shader_defs.h.
+struct UberTable {
+    f32 scale;
+    f32 steps;
+    f32 offset;
+    f32 sided;
+    std::array<f32, 3> usual_input;
+    s32 flip;
+};
+static_assert(sizeof(UberTable) == 32);
 
 struct UberDraw {
     std::array<UberLight, 8> lights;
     std::array<UberStage, 6> stages;
+    std::array<UberTable, 7> tables;
 };
 
 /**
@@ -186,6 +204,16 @@ Layer GetLayer(const GLSL::UberFSConfigData& config);
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
 /// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.
 u32 LightingTier(const GLSL::UberFSConfigData& config);
+
+/**
+ * The same for the ubershaders that take their configuration from buffers. All of them are for
+ * tables with the inputs that games usually give them and stages UberDraw has the numbers for:
+ * 1 diffuse light only; 2 all but shadow and fresnel; 3 with those.
+ */
+u32 UberLightingTier(const GLSL::UberFSConfigData& config);
+
+/// Whether UberDraw has the numbers for all of a configuration's color stages.
+bool StagesReady(const GLSL::UberFSConfigData& config);
 
 /// Whether the active combiner stages use only replace, modulate and add.
 bool UsesSimpleCombiners(const GLSL::UberFSConfigData& config);

@@ -41,29 +41,30 @@ inline Pica::Shader::Profile MakeProfile() {
 
 constexpr u32 NumVariants = static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::Count);
 /// Every variant with and without self-blending, then General without a depth output (both),
-/// then shadow rendering; then the lean lit tiers 1-2 (MSL::LightingTier), each Lean and Opaque
-/// with and without self-blending; then simple combiners (unlit Lean, both); then, for the
+/// then shadow rendering; then the lean lit tiers 1-3 (MSL::UberLightingTier), each Lean and Opaque
+/// with and without self-blending; then ready stages (unlit Lean and Opaque, both); then, for the
 /// W-buffer, with a depth output: the lean lit tiers again, and Lean and Opaque unlit; then plain
 /// layers (MSL::GetLayer), without and with self-blending; then the shapes of layers, each with and
 /// without tests.
 constexpr u32 ShadowUbershader = NumVariants * 2 + 2;
 constexpr u32 TierUbershaderBase = NumVariants * 2 + 3;
-constexpr u32 CombinerUbershaderBase = TierUbershaderBase + 8;
-constexpr u32 DepthTierUbershaderBase = CombinerUbershaderBase + 2;
-constexpr u32 DepthUnlitUbershaderBase = DepthTierUbershaderBase + 8;
+constexpr u32 CombinerUbershaderBase = TierUbershaderBase + 12;
+constexpr u32 DepthTierUbershaderBase = CombinerUbershaderBase + 4;
+constexpr u32 DepthUnlitUbershaderBase = DepthTierUbershaderBase + 12;
 constexpr u32 PlainUbershaderBase = DepthUnlitUbershaderBase + 4;
 constexpr u32 ShapeUbershaderBase = PlainUbershaderBase + 2;
 constexpr u32 NumUbershaders =
     ShapeUbershaderBase + Pica::Shader::Generator::MSL::NumLayerShapes * 2;
 
-/// The lean lit ubershader of a tier (1-2) for Lean (else Opaque), with or without self-blending.
+/// The lean lit ubershader of a tier (1-3) for Lean (else Opaque), with or without self-blending.
 constexpr u32 TierUbershader(u32 tier, bool opaque, bool self_blend) {
     return TierUbershaderBase + (tier - 1) * 4 + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
 }
 
-/// The simple-combiner ubershader for unlit Lean, with or without self-blending.
-constexpr u32 CombinerUbershader(bool self_blend) {
-    return CombinerUbershaderBase + (self_blend ? 1 : 0);
+/// The ubershader with only ready stages for unlit Lean (else Opaque), with or without
+/// self-blending.
+constexpr u32 CombinerUbershader(bool opaque, bool self_blend) {
+    return CombinerUbershaderBase + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
 }
 
 /// The lean lit ubershader of a tier that writes the depth (for the W-buffer).
@@ -71,7 +72,7 @@ constexpr u32 DepthTierUbershader(u32 tier, bool opaque, bool self_blend) {
     return DepthTierUbershaderBase + (tier - 1) * 4 + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
 }
 
-/// The lean unlit ubershader that writes the depth (for the W-buffer).
+/// The lean unlit ubershader that writes the depth (for the W-buffer), with only ready stages.
 constexpr u32 DepthUnlitUbershader(bool opaque, bool self_blend) {
     return DepthUnlitUbershaderBase + (opaque ? 2 : 0) + (self_blend ? 1 : 0);
 }
@@ -104,7 +105,7 @@ constexpr bool UbershaderTestsFirst(u32 index) {
         return !IsOpenShape(index);
     }
     if (index >= TierUbershaderBase) {
-        return index < CombinerUbershaderBase && (index - TierUbershaderBase) % 4 >= 2;
+        return index < DepthTierUbershaderBase && (index - TierUbershaderBase) % 4 >= 2;
     }
     const auto variant = static_cast<UberVariant>(index / 2);
     return variant == UberVariant::Opaque || variant == UberVariant::OpaqueUnlit;
@@ -125,8 +126,9 @@ inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
     using Pica::Shader::Generator::GLSL::UberVariant;
     if (index >= CombinerUbershaderBase && index < DepthTierUbershaderBase) {
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
-            profile, UberVariant::LeanUnlit, index != CombinerUbershaderBase, false, false, false,
-            0, true);
+            profile,
+            index - CombinerUbershaderBase >= 2 ? UberVariant::OpaqueUnlit : UberVariant::LeanUnlit,
+            UbershaderSelfBlends(index), false, false, false, 0, true);
     }
     if (index >= PlainUbershaderBase) {
         using namespace Pica::Shader::Generator::MSL;
@@ -144,7 +146,7 @@ inline std::string Ubershader(const Pica::Shader::Profile& profile, u32 index) {
         const u32 sub = index - DepthUnlitUbershaderBase;
         return Pica::Shader::Generator::MSL::GenerateUberFragmentShader(
             profile, sub >= 2 ? UberVariant::OpaqueUnlit : UberVariant::LeanUnlit, (sub & 1) != 0,
-            false, true);
+            false, true, false, 0, true);
     }
     if (index >= TierUbershaderBase) {
         const bool depth = index >= DepthTierUbershaderBase;

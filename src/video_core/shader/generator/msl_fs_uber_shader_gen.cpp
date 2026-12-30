@@ -528,6 +528,33 @@ float LutScale(thread const Ctx& c, int lut) {
 #endif
 }
 
+#ifndef USE_CONSTANTS
+// What a table gives, with how it's read as numbers instead of choices
+float TableValue(thread const Ctx& c, int place, float pos, constant UberTable& table,
+                 float two_sided) {
+    // Negative inputs: the same with 1, 0 with 0, and as they are with -1
+    const float sides = fma(table.sided + 1.0, two_sided, table.sided);
+    pos = max(pos, -pos * sides);
+    const int index = int(min(uint(fma(pos, table.steps, table.offset)), 255u));
+    const float delta = fma(pos, table.steps, table.offset - float(index));
+    return table.scale * LookupLightingLUT(c, place, index ^ table.flip, delta);
+}
+
+float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
+#ifdef USUAL_INPUTS
+    if (lut == LUT_SP) {
+        return l.l_s;
+    }
+    if (lut == LUT_RR) {
+        return l.n_h;
+    }
+    return dot(vec3(l.n_h, l.n_v, l.l_n), vec3(c.tables[lut].usual_input));
+#else
+    return LightingLutInput(c, l, u_lut[lut].z);
+#endif
+}
+#endif
+
 // One light's share of the lighting, for the light in slot light_index.
 void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num, vec4 shadow,
                 thread vec4& diffuse_sum, thread vec4& specular_sum,
@@ -557,13 +584,18 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #define LIGHT_SP_PLACE slot.info.x
 #define LIGHT_DA_PLACE slot.info.y
 #define LIGHT_TWO_SIDED slot.info.z
+#define LIGHT_BY_NUMBERS
     // Worked out once per draw, by PrepareUberDraw: lights that add nothing aren't there.
     const int flags = slot.info.w;
-    const bool directional = (flags & 0x20) != 0;
-    const bool two_sided_diffuse = (flags & 0x40) != 0;
 #endif
-#define TABLE(lut, sampler) \
-    (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
+#ifdef USE_CONSTANTS
+#define TABLE_AT(lut, place) \
+    (LutScale(c, lut) * LightingLutValue(c, l, lut, place, LIGHT_TWO_SIDED))
+#else
+#define TABLE_AT(lut, place) \
+    TableValue(c, place, TableInput(c, l, lut), c.tables[lut], slot.diffuse.w)
+#endif
+#define TABLE(lut, sampler) TABLE_AT(lut, LutPlace(c, sampler))
 
 #if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
     // Zero colors make a part add exactly nothing: its table reads are left out.
@@ -581,7 +613,11 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         return;
     }
 #else
+#ifndef LIGHT_DIFFUSE_ONLY
     bool has_specular = (flags & 0x100) != 0;
+#else
+    bool has_specular = false;
+#endif
     const bool has_diffuse = (flags & 0x80) != 0;
 #ifndef LIGHT_NO_FRESNEL
     const bool has_fresnel = (flags & 0x200) != 0 && u_lut[LUT_FR].x != 0;
@@ -590,10 +626,14 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #endif
 #endif
 
+#ifdef LIGHT_BY_NUMBERS
+    const vec3 light_vector = fma(view, vec3(slot.position.w), LIGHT_VEC(position));
+#else
     vec3 light_vector = LIGHT_VEC(position);
     if (!directional) {
         light_vector += view;
     }
+#endif
     const float square = max(dot(light_vector, light_vector), 1e-20);
     const float to_unit = rsqrt(square);
     light_distance = square * to_unit;
@@ -613,11 +653,18 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     l.spot_dir = vec3(LIGHT_VEC(spot_direction));
     LightInputs(c, l);
 
+#ifndef LIGHT_DIFFUSE_ONLY
     const bool has_spot = (flags & 2) != 0 && u_lut[LUT_SP].x != 0;
+#else
+    const bool has_spot = false;
+#endif
+#ifndef USUAL_INPUTS
     // Its table can also be read by one of the halfway inputs, which come later.
     const bool spot_first = has_spot && u_lut[LUT_SP].z >= 2 && u_lut[LUT_SP].z <= 4;
-#define SPOT_ATTEN                                                                                \
-    (LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED))
+#else
+    const bool spot_first = has_spot;
+#endif
+#define SPOT_ATTEN TABLE_AT(LUT_SP, LIGHT_SP_PLACE)
     float spot_atten = 1.0;
     if (spot_first) {
         spot_atten = SPOT_ATTEN;
@@ -632,11 +679,15 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 #undef SPOT_ATTEN
 
+#ifdef LIGHT_BY_NUMBERS
+    dot_product = max(l.l_n, -l.l_n * slot.spot_direction.w); // Two-sided with 1
+#else
     if (two_sided_diffuse) {
         dot_product = abs(l.l_n);
     } else {
         dot_product = max(l.l_n, 0.0);
     }
+#endif
 
     if (u_light[1].y != 0) {
         clamp_highlights = sign(dot_product);
@@ -720,7 +771,9 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #undef LIGHT_SP_PLACE
 #undef LIGHT_DA_PLACE
 #undef LIGHT_TWO_SIDED
+#undef LIGHT_BY_NUMBERS
 #undef TABLE
+#undef TABLE_AT
 }
 
 void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
@@ -786,7 +839,17 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
     int src_num = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
-    for (int light_index = 0; light_index < src_num; ++light_index) {
+    int first = 0;
+#ifdef LIGHT_DIFFUSE_ONLY
+    // The first one known by number: what its settings choose is worked out once per draw. Only
+    // light this simple gains from it.
+    if (src_num > 0) {
+        ApplyLight(c, l, 0, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
+                   geo_factor);
+    }
+    first = 1;
+#endif
+    for (int light_index = first; light_index < src_num; ++light_index) {
         ApplyLight(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
                    geo_factor);
     }
@@ -945,8 +1008,8 @@ vec4 TakeParts(vec4 v, uint how) {
     return vec4(rgb, a);
 }
 
-// Stages that PrepareUberDraw could write as start + x * X + y * Y + xy * X * Y + z * Z +
-// xz * X * Z, with X, Y and Z some of its sources and all the rest worked out once per draw
+// Stages that PrepareUberDraw could write as sums and products of up to four of their sources,
+// with all the rest worked out once per draw
 vec4 WithX(vec4 x, constant UberStage& stage) {
     return fma(x, stage.x, stage.start);
 }
@@ -955,8 +1018,8 @@ vec4 WithY(vec4 color, vec4 x, vec4 y, constant UberStage& stage) {
     return fma(y, fma(x, stage.xy, stage.y), color);
 }
 
-vec4 WithZ(vec4 color, vec4 x, vec4 z, constant UberStage& stage) {
-    return fma(z, fma(x, stage.xz, stage.z), color);
+vec4 WithZ(vec4 color, vec4 x, vec4 y, vec4 z, constant UberStage& stage) {
+    return fma(z, fma(y, stage.yz, fma(x, stage.xz, stage.z)), color);
 }
 
 vec4 Finished(vec4 color, constant UberStage& stage) {
@@ -964,22 +1027,52 @@ vec4 Finished(vec4 color, constant UberStage& stage) {
 }
 
 #ifndef LAYER_SHAPE
-vec4 ReadySource(thread const Ctx& c, thread const St& s, uint how) {
-    vec4 v = GetSource(c, s, how & 0xFu, 0);
+vec4 ReadySource(thread const St& s, uint how) {
+    vec4 v;
+    switch (how & 0xFu) {
+    case 0u: v = s.primary; break;
+#ifndef UNLIT
+    case 1u: v = s.primary_fragment_color; break;
+    case 2u: v = s.secondary_fragment_color; break;
+#endif
+    case 3u: v = s.texel0; break;
+    case 4u: v = s.texel1; break;
+    case 5u: v = s.texel2; break;
+#ifndef LEAN
+    case 6u: v = s.texel3; break;
+#endif
+    case 13u: v = s.combiner_buffer; break;
+    default: v = s.combiner_output; break;
+    }
     if ((how & 0x200u) != 0u) {
         v = TakeParts(v, how);
     }
     return v;
 }
 
-void RunReadyStage(thread const Ctx& c, thread St& s, constant UberStage& stage) {
+// X is what the stage gets (the first one gets nothing, so there it's the vertices' color): nearly
+// all stages use that, and only the others have to be picked.
+void RunReadyStage(thread St& s, constant UberStage& stage, int index) {
     const uint how = stage.how.x;
-    const vec4 x = ReadySource(c, s, how);
+    vec4 x = index == 0 ? s.primary : s.combiner_output;
+    if ((how & 0x200u) != 0u) {
+        x = TakeParts(x, how);
+    }
+    vec4 y = vec4(0.0);
     vec4 color = WithX(x, stage);
     if ((how & 0x400u) != 0u) {
-        color = WithY(color, x, ReadySource(c, s, stage.how.y), stage);
-        if ((how & 0x10000u) != 0u) {
-            color = WithZ(color, x, ReadySource(c, s, stage.how.z), stage);
+        y = ReadySource(s, stage.how.y);
+        color = WithY(color, x, y, stage);
+        if ((how & 0x20000u) != 0u) {
+            color = fma(ReadySource(s, stage.how.w), stage.w, color);
+        }
+    }
+    if ((how & 0x10000u) != 0u) {
+        const vec4 z = ReadySource(s, stage.how.z);
+        if ((how & 0x40000u) != 0u) {
+            color = saturate(color) * fma(z, stage.z, stage.xz);
+        } else {
+            color = WithZ(color, x, y, z, stage);
         }
     }
     s.combiner_output = Finished(color, stage);
@@ -1075,9 +1168,9 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
 #else
     const uint how = c.stages[index].how.x;
     if ((how & 0x800u) != 0u) {
-        RunReadyStage(c, s, c.stages[index]);
+        RunReadyStage(s, c.stages[index], index);
     }
-#ifndef PLAIN_LAYER // It has only those
+#ifndef READY_STAGES // It has only those
     else if ((how & 0x1000u) != 0u) {
         RunAnyStage(c, s, u_tev[index], index);
     }
@@ -1257,6 +1350,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     c.u = &uber_cfg;
     c.lights = uber_draw.lights;
     c.stages = uber_draw.stages;
+    c.tables = uber_draw.tables;
 #endif
     c.lut_lf = lut_lf;
     c.lut_rg = lut_rg;
@@ -1632,6 +1726,8 @@ u32 LightingTier(const GLSL::UberFSConfigData& config) {
 
 namespace {
 constexpr u32 PrimaryColor = 0;
+constexpr u32 PrimaryFragmentColor = 1;
+constexpr u32 SecondaryFragmentColor = 2;
 constexpr u32 Texture0 = 3;
 constexpr u32 Texture1 = 4;
 constexpr u32 Texture2 = 5;
@@ -1644,16 +1740,16 @@ constexpr u32 Bits(u32 value, u32 offset, u32 count) {
     return (value >> offset) & ((1u << count) - 1);
 }
 
-/// A color component of a stage, or its alpha, as a sum of products of up to three of the stage's
+/// A color component of a stage, or its alpha, as a sum of products of up to four of the stage's
 /// sources: each factor's number has a bit for every source in its product.
 struct StageTerms {
-    std::array<f32, 8> factors{};
+    std::array<f32, 16> factors{};
 
     /// The product, unless it takes one source twice.
     static std::optional<StageTerms> Multiply(const StageTerms& a, const StageTerms& b) {
         StageTerms out;
-        for (u32 i = 0; i < 8; ++i) {
-            for (u32 j = 0; j < 8; ++j) {
+        for (u32 i = 0; i < 16; ++i) {
+            for (u32 j = 0; j < 16 && a.factors[i] != 0.0f; ++j) {
                 const f32 product = a.factors[i] * b.factors[j];
                 if (product == 0.0f) {
                     continue;
@@ -1669,7 +1765,7 @@ struct StageTerms {
 
     StageTerms Plus(const StageTerms& other, f32 scale) const {
         StageTerms out = *this;
-        for (u32 i = 0; i < 8; ++i) {
+        for (u32 i = 0; i < 16; ++i) {
             out.factors[i] += other.factors[i] * scale;
         }
         return out;
@@ -1678,6 +1774,8 @@ struct StageTerms {
 
 /// What a stage does, with its constant color and settings worked out
 struct StageForm {
+    static constexpr u32 NoSlot = 4;
+
     struct Used {
         u32 source = NoSource;
         u32 color_part = ~0u; ///< Not used for the color
@@ -1690,30 +1788,94 @@ struct StageForm {
             return color << 4 | alpha << 7 | (color || alpha ? 0x200 : 0);
         }
     };
-    std::array<Used, 3> used;
+    std::array<Used, 4> used;
     std::array<StageTerms, 4> terms; ///< Red, green, blue, alpha
+    /// What the terms are multiplied with once they're limited, if it's not 1
+    std::array<std::optional<StageTerms>, 4> multipliers;
+    std::array<bool, 4> is_product{}; ///< The terms are one product: any part may come last.
     std::array<f32, 4> scale{};
 
-    /// Its numbers with the source in slot order[0] as X and so on. False if two others than X
-    /// are multiplied with each other.
-    bool Write(const std::array<u32, 3>& order, UberStage& out) const {
+    bool HasMultiplier() const {
+        return std::ranges::any_of(multipliers, [](const auto& m) { return m.has_value(); });
+    }
+
+    /**
+     * Its numbers with the source in slot order[0] as X and so on, up to W. False if it can't be
+     * written with these.
+     * @param multiply Limited, then multiplied with Z
+     */
+    bool Write(const std::array<u32, 4>& order, bool multiply, UberStage& out) const {
+        const auto bit = [&order](u32 place) {
+            return order[place] == NoSlot ? 0u : 1u << order[place];
+        };
+        const u32 x = bit(0), y = bit(1), z = bit(2), w = bit(3);
         for (u32 k = 0; k < 4; ++k) {
-            const auto factor = [&](std::initializer_list<u32> slots) {
-                u32 index = 0;
-                for (const u32 slot : slots) {
-                    index |= 1u << order[slot];
-                }
-                return terms[k].factors[index];
+            StageTerms left = terms[k];
+            const auto take = [&left](u32 slots) {
+                const f32 factor = slots == 0 ? 0.0f : left.factors[slots];
+                left.factors[slots] = slots == 0 ? left.factors[0] : 0.0f;
+                return factor;
             };
-            if (factor({1, 2}) != 0.0f || factor({0, 1, 2}) != 0.0f) {
-                return false;
+            out.z[k] = out.xz[k] = out.yz[k] = 0.0f;
+            if (multiply) {
+                StageTerms by;
+                by.factors[0] = 1.0f;
+                const auto has_z = [&](u32 slots) {
+                    return left.factors[slots] != 0.0f && (slots & z) != 0;
+                };
+                bool takes_z = false;
+                for (u32 slots = 0; slots < 16; ++slots) {
+                    takes_z |= has_z(slots);
+                }
+                if (multipliers[k]) {
+                    if (takes_z) {
+                        return false;
+                    }
+                    by = *multipliers[k];
+                } else if (takes_z) {
+                    // A product with Z in all of it: the rest, multiplied with Z
+                    if (!is_product[k]) {
+                        return false;
+                    }
+                    StageTerms rest;
+                    for (u32 slots = 0; slots < 16; ++slots) {
+                        if (left.factors[slots] == 0.0f) {
+                            continue;
+                        }
+                        if ((slots & z) == 0) {
+                            return false;
+                        }
+                        rest.factors[slots & ~z] = left.factors[slots];
+                    }
+                    left = rest;
+                    by = {};
+                    by.factors[z] = 1.0f;
+                }
+                for (u32 slots = 1; slots < 16; ++slots) {
+                    if (by.factors[slots] != 0.0f && slots != z) {
+                        return false;
+                    }
+                }
+                out.z[k] = z == 0 ? 0.0f : by.factors[z];
+                out.xz[k] = by.factors[0];
+            } else {
+                if (multipliers[k]) {
+                    return false;
+                }
+                out.z[k] = take(z);
+                out.xz[k] = x == 0 || z == 0 ? 0.0f : take(x | z);
+                out.yz[k] = y == 0 || z == 0 ? 0.0f : take(y | z);
             }
-            out.start[k] = factor({});
-            out.x[k] = factor({0});
-            out.y[k] = factor({1});
-            out.xy[k] = factor({0, 1});
-            out.z[k] = factor({2});
-            out.xz[k] = factor({0, 2});
+            out.x[k] = take(x);
+            out.y[k] = take(y);
+            out.w[k] = take(w);
+            out.xy[k] = x == 0 || y == 0 ? 0.0f : take(x | y);
+            out.start[k] = left.factors[0];
+            for (u32 slots = 1; slots < 16; ++slots) {
+                if (left.factors[slots] != 0.0f) {
+                    return false;
+                }
+            }
             // From the 1024 more that rounding leaves (steps_of): exact, as 1024 is a power of 2
             out.scale[k] = scale[k] * (1.0f / 255.0f);
             out.shift[k] = out.scale[k] * -1024.0f;
@@ -1734,8 +1896,8 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
     StageForm out;
     for (const bool alpha : {false, true}) {
         const u32 op = Bits(stage[2], alpha ? 16 : 0, 4);
-        if (op == 6 || op == 7 || op == 9) {
-            return std::nullopt; // A dot product, or limited before it's multiplied
+        if (op == 6 || op == 7) {
+            return std::nullopt; // A dot product
         }
         // Per component of the color
         std::array<std::array<StageTerms, 3>, 3> terms;
@@ -1766,7 +1928,7 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
             u32 term = 0;
             if (source != Constant && !empty) {
                 u32 slot = 0;
-                for (; slot < 3; ++slot) {
+                for (; slot < out.used.size(); ++slot) {
                     auto& use = out.used[slot];
                     u32& used_part = alpha ? use.alpha_part : use.color_part;
                     if (use.source == NoSource ||
@@ -1776,7 +1938,7 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
                         break;
                     }
                 }
-                if (slot == 3) {
+                if (slot == out.used.size()) {
                     return std::nullopt;
                 }
                 term = 1u << slot;
@@ -1815,6 +1977,7 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
                 break;
             case 2:
             case 3:
+            case 9:
                 result = a.Plus(b, 1.0f);
                 break;
             case 4:
@@ -1836,8 +1999,11 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
                 result = result->Plus(b, 1.0f);
             } else if (op == 8) {
                 result = result->Plus(c, 1.0f);
+            } else if (op == 9) {
+                out.multipliers[alpha ? 3 : k] = c;
             }
             out.terms[alpha ? 3 : k] = *result;
+            out.is_product[alpha ? 3 : k] = op <= 1;
         }
         const u32 scale = Bits(stage[3], alpha ? 16 : 0, 2);
         for (u32 k = alpha ? 3 : 0; k < (alpha ? 4u : 3u); ++k) {
@@ -1847,25 +2013,78 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
     return out;
 }
 
+constexpr u32 HasY = 0x400;
+constexpr u32 IsReady = 0x800;
+constexpr u32 HasZ = 0x10000;
+constexpr u32 HasW = 0x20000;
+constexpr u32 Multiplies = 0x40000;
+
 /// The numbers of a stage for RunReadyStage. False if it can't be written like that.
-bool ReadyStage(const StageForm& form, UberStage& out) {
-    constexpr std::array<std::array<u32, 3>, 3> Orders = {{{0, 1, 2}, {1, 0, 2}, {2, 0, 1}}};
-    const u32 count = static_cast<u32>(std::ranges::count_if(
-        form.used, [](const auto& used) { return used.source != NoSource; }));
-    for (const auto& order : Orders) {
-        if (order[0] != 0 && count < 3) {
-            break; // (Two need no order.)
+bool ReadyStage(const StageForm& form, bool first, UberStage& out) {
+    constexpr u32 None = StageForm::NoSlot;
+    const u32 always_x = first ? PrimaryColor : Previous;
+    const auto write = [&](u32 multiplier, bool multiply) {
+        // X is what the stage gets, if it uses that: best in the parts it has already.
+        u32 x = None;
+        for (u32 slot = 0; slot < form.used.size(); ++slot) {
+            if (slot != multiplier && form.used[slot].source == always_x &&
+                (x == None || form.used[slot].Parts() == 0)) {
+                x = slot;
+            }
         }
-        if (!form.Write(order, out)) {
-            continue;
+        std::array<u32, 3> others = {None, None, None};
+        u32 count = 0;
+        for (u32 slot = 0; slot < form.used.size(); ++slot) {
+            if (form.used[slot].source == NoSource || slot == x || slot == multiplier) {
+                continue;
+            }
+            if (count == others.size()) {
+                return false;
+            }
+            others[count++] = slot;
         }
-        for (u32 i = 0; i < 3; ++i) {
-            out.how[i] = form.used[order[i]].source | form.used[order[i]].Parts();
+        if (count > (multiply ? 2u : 3u)) {
+            return false;
         }
-        out.how[0] |= 0x800 | (count > 1 ? 0x400 : 0) | (count > 2 ? 0x10000 : 0);
+        // W is only added, so it matters which one that is.
+        for (u32 turn = 0; turn < std::max(count, 1u); ++turn) {
+            std::array<u32, 4> order = {x, None, multiplier, None};
+            const auto other = [&](u32 index) {
+                return index < count ? others[(index + turn) % count] : None;
+            };
+            order[1] = other(0);
+            order[multiply ? 3 : 2] = other(1);
+            if (!multiply) {
+                order[3] = other(2);
+            }
+            if (!form.Write(order, multiply, out)) {
+                continue;
+            }
+            out.how = {};
+            for (u32 place = 0; place < order.size(); ++place) {
+                if (order[place] != None) {
+                    const auto& used = form.used[order[place]];
+                    out.how[place] = used.source | used.Parts();
+                } else {
+                    out.how[place] = always_x;
+                }
+            }
+            out.how[0] |= IsReady | (order[1] != None ? HasY : 0) |
+                          (order[2] != None || multiply ? HasZ : 0) |
+                          (order[3] != None ? HasW : 0) | (multiply ? Multiplies : 0);
+            return true;
+        }
+        return false;
+    };
+    if (!form.HasMultiplier() && write(None, false)) {
         return true;
     }
-    return false;
+    for (u32 slot = 0; slot < form.used.size(); ++slot) {
+        if (form.used[slot].source != NoSource && write(slot, true)) {
+            return true;
+        }
+    }
+    return write(None, true);
 }
 
 /// Whether a stage hands on what it gets.
@@ -1874,6 +2093,24 @@ bool PassesOn(const std::array<u32, 4>& stage) {
     const u32 alpha_scale = (stage[3] >> 16) & 3;
     return (stage[2] & 0x000F000F) == 0 && (stage[0] & 0x000F000F) == 0x000F000F &&
            (stage[1] & 0x700F) == 0 && color_scale % 3 == 0 && alpha_scale % 3 == 0;
+}
+
+/// The sources the stages read, a bit each.
+u32 ReadSources(const GLSL::UberFSConfigData& config) {
+    u32 out = 0;
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        const auto& stage = config.tev[i];
+        for (u32 offset = 0; offset < 32 && !PassesOn(stage); offset += 16) {
+            const u32 op = Bits(stage[2], offset, 4);
+            for (u32 k = 0; k < 3; ++k) {
+                // (The first stage's third source stands in for "previous".)
+                if (TakesSource(op, k) || (i == 0 && k == 2)) {
+                    out |= 1u << Bits(stage[0], offset + k * 4, 4);
+                }
+            }
+        }
+    }
+    return out;
 }
 
 /// Whether a stage reads the combiner buffer.
@@ -1965,16 +2202,17 @@ bool FitShape(const GLSL::UberFSConfigData& config, const FSUniformData* fs, u32
         bool found = false;
         for (u32 at = static_cast<u32>(last + 1); at < shape.stages.size() && !found; ++at) {
             const auto& sources = shape.stages[at];
-            std::array<u32, 3> order = {3, 3, 3};
+            constexpr u32 None = StageForm::NoSlot;
+            std::array<u32, 4> order = {None, None, None, None};
             u32 placed = 0, count = 0;
-            for (u32 slot = 0; slot < 3; ++slot) {
+            for (u32 slot = 0; slot < form->used.size(); ++slot) {
                 const auto& used = form->used[slot];
                 if (used.source == NoSource) {
                     continue;
                 }
                 ++count;
                 for (u32 k = 0; k < 3; ++k) {
-                    if (order[k] == 3 && sources[k] == used.source &&
+                    if (order[k] == None && sources[k] == used.source &&
                         (used.Parts() == 0 || any_parts)) {
                         order[k] = slot;
                         ++placed;
@@ -1983,20 +2221,9 @@ bool FitShape(const GLSL::UberFSConfigData& config, const FSUniformData* fs, u32
                 }
             }
             if (placed == count) {
-                // The others are slots without anything in them.
-                u32 free = 0;
-                for (u32& slot : order) {
-                    if (slot != 3) {
-                        continue;
-                    }
-                    while (form->used[free].source != NoSource) {
-                        ++free;
-                    }
-                    slot = free++;
-                }
-                found = form->Write(order, out[at]);
+                found = form->Write(order, false, out[at]);
                 for (u32 k = 0; found && k < 3; ++k) {
-                    out[at].how[k] = form->used[order[k]].Parts();
+                    out[at].how[k] = order[k] == None ? 0 : form->used[order[k]].Parts();
                 }
             }
             if (found) {
@@ -2111,7 +2338,7 @@ std::string ShapeCode(u32 index) {
             out += fmt::format("color = WithY(color, s0, s1, {}); ", stage);
         }
         if (!values[2].empty()) {
-            out += fmt::format("color = WithZ(color, s0, s2, {}); ", stage);
+            out += fmt::format("color = WithZ(color, s0, s1, s2, {}); ", stage);
         }
         out += fmt::format("previous = Finished(color, {}); ", stage);
         const bool read_later =
@@ -2130,6 +2357,51 @@ std::string ShapeCode(u32 index) {
 }
 } // Anonymous namespace
 
+bool StagesReady(const GLSL::UberFSConfigData& config) {
+    const bool lit = config.light[0][0] != 0;
+    bool any_before = false;
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        if (PassesOn(config.tev[i])) {
+            continue;
+        }
+        // Any constant color would do whose parts differ, so that none of the terms cancel out.
+        const auto form =
+            FormOf(config.tev[i], i == 0, !any_before, lit, {0.41f, 0.32f, 0.23f, 0.17f});
+        UberStage stage{};
+        if (!form || !ReadyStage(*form, i == 0, stage)) {
+            return false;
+        }
+        any_before = true;
+    }
+    return true;
+}
+
+u32 UberLightingTier(const GLSL::UberFSConfigData& config) {
+    if (LightingTier(config) == 0) {
+        return 0;
+    }
+    const bool specular = (ReadSources(config) & (1 << SecondaryFragmentColor)) != 0;
+    bool spot = false;
+    for (s32 slot = 0; slot < std::clamp(config.light[0][1], 0, 8); ++slot) {
+        spot |= (config.lights[slot][3] & 2) != 0;
+    }
+    spot &= config.lut[2][0] != 0;
+    const bool fresnel = config.lut[3][0] != 0;
+    // The usual inputs: 0 n_h, 2 n_v, 3 l_n, 4 l_s
+    const auto usual = [&config](u32 lut, std::initializer_list<s32> inputs) {
+        return config.lut[lut][0] == 0 ||
+               std::ranges::find(inputs, config.lut[lut][2]) != inputs.end();
+    };
+    if ((specular && (!usual(0, {0, 2, 3}) || !usual(1, {0, 2, 3}) || !usual(4, {0}))) ||
+        (spot && !usual(2, {4})) || !usual(3, {0, 2, 3}) || !StagesReady(config)) {
+        return 0;
+    }
+    if (config.light[2][1] != 0 || fresnel) {
+        return 3;
+    }
+    return specular || spot ? 2 : 1;
+}
+
 Layer GetLayer(const GLSL::UberFSConfigData& config) {
     constexpr s32 NoFog = static_cast<s32>(TexturingRegs::FogMode::None);
     constexpr s32 Texture2D = static_cast<s32>(TexturingRegs::TextureConfig::Texture2D);
@@ -2144,19 +2416,10 @@ Layer GetLayer(const GLSL::UberFSConfigData& config) {
         return out;
     }
     out.opaque = config.fb[0] == Always && config.fb[1] == 0;
-    out.plain = out.opaque;
-    bool any_before = false;
-    for (u32 i = 0; i < ActiveStages(config); ++i) {
-        if (PassesOn(config.tev[i])) {
-            continue;
-        }
-        const auto form = FormOf(config.tev[i], i == 0, !any_before, false, {});
-        UberStage stage{};
-        if (!form || !ReadyStage(*form, stage)) {
-            return Layer{};
-        }
-        any_before = true;
+    if (!StagesReady(config)) {
+        return Layer{};
     }
+    out.plain = out.opaque;
     out.kind = out.plain ? LayerKind::Plain : LayerKind::Any;
     std::array<UberStage, 6> stages;
     for (u32 i = 0; i < NumLayerShapes; ++i) {
@@ -2189,7 +2452,7 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
         if (!PassesOn(config.tev[i])) {
             const auto form =
                 FormOf(config.tev[i], i == 0, !any_before, lit, fs.const_color[i]);
-            if (!form || !ReadyStage(*form, stage)) {
+            if (!form || !ReadyStage(*form, i == 0, stage)) {
                 stage = {};
                 stage.how[0] = 0x1000; // As its settings say (RunAnyStage)
             }
@@ -2206,7 +2469,10 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
     if (config.light[0][0] == 0) {
         return out;
     }
-    const auto vec = [](const Common::Vec3f& v) { return std::array<f32, 4>{v.x, v.y, v.z, 0.0f}; };
+    const auto vec = [](const Common::Vec3f& v, bool w = false) {
+        return std::array<f32, 4>{v.x, v.y, v.z, w ? 1.0f : 0.0f};
+    };
+    const u32 read = ReadSources(config);
     const auto any = [](const Common::Vec3f& v) {
         return v.x != 0.0f || v.y != 0.0f || v.z != 0.0f;
     };
@@ -2219,8 +2485,10 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
         const auto& light = config.lights[slot];
         const u32 num = static_cast<u32>(light[0]) & 7;
         const auto& src = fs.light_src[num];
-        const bool diffuse = any(src.diffuse) || any(src.ambient);
-        const bool specular = any(src.specular_0) || any(src.specular_1);
+        const bool diffuse = (read & (1 << PrimaryFragmentColor)) != 0 &&
+                             (any(src.diffuse) || any(src.ambient));
+        const bool specular = (read & (1 << SecondaryFragmentColor)) != 0 &&
+                              (any(src.specular_0) || any(src.specular_1));
         const bool last = slot == slots - 1; // Its fresnel counts whatever its colors are.
         if (!diffuse && !specular && !(last && config.lut[3][0] != 0)) {
             continue; // Adds exactly nothing.
@@ -2228,11 +2496,11 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
         const s32 flags = (light[3] & 0x1F) | (light[1] != 0 ? 0x20 : 0) |
                           (light[2] != 0 ? 0x40 : 0) | (diffuse ? 0x80 : 0) |
                           (specular ? 0x100 : 0) | (last ? 0x200 : 0);
-        out.lights[count++] = {vec(src.position),
-                               vec(src.spot_direction),
+        out.lights[count++] = {vec(src.position, light[1] == 0),
+                               vec(src.spot_direction, light[2] != 0),
                                vec(src.specular_0),
                                vec(src.specular_1),
-                               vec(src.diffuse),
+                               vec(src.diffuse, config.lights[num][2] != 0),
                                vec(src.ambient),
                                {src.dist_atten_bias, src.dist_atten_scale, 0.0f, 0.0f},
                                {place(8 + num), place(16 + num), config.lights[num][2], flags}};
@@ -2244,6 +2512,17 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
         }
     }
     config.light[0][1] = static_cast<s32>(count) | inputs << 8;
+    for (u32 i = 0; i < out.tables.size(); ++i) {
+        const auto& lut = config.lut[i];
+        const bool sides = lut[1] == 0; // Negative inputs have entries of their own.
+        out.tables[i] = {.scale = config.lut_scale[i / 4][i % 4],
+                         .steps = sides ? 128.0f : 256.0f,
+                         .offset = sides ? 128.0f : 0.0f,
+                         .sided = sides ? -1.0f : 0.0f,
+                         .usual_input = {lut[2] == 0 ? 1.0f : 0.0f, lut[2] == 2 ? 1.0f : 0.0f,
+                                         lut[2] == 3 ? 1.0f : 0.0f},
+                         .flip = sides ? 128 : 0};
+    }
     return out;
 }
 
@@ -2285,11 +2564,18 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     if (light_tier != 0) {
         out += "#define LIGHT_NO_BUMP\n#define LIGHT_NO_RGB\n#define NO_DOT3\n";
     }
-    if (light_tier == 1) {
+    if (light_tier != 0 && !use_constants) {
+        out += "#define READY_STAGES\n#define USUAL_INPUTS\n";
+    }
+    if (light_tier == 1 && !use_constants) {
+        out += "#define LIGHT_DIFFUSE_ONLY\n";
+    }
+    if (light_tier == 1 || (light_tier == 2 && !use_constants)) {
         out += "#define LIGHT_NO_SHADOW\n#define LIGHT_NO_FRESNEL\n";
     }
     if (simple_combiners) {
-        out += "#define SIMPLE_COMBINERS\n#define NO_DOT3\n";
+        out += use_constants ? "#define SIMPLE_COMBINERS\n#define NO_DOT3\n"
+                             : "#define READY_STAGES\n#define NO_DOT3\n";
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";
@@ -2306,7 +2592,7 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     if (layer.kind == LayerKind::Shape) {
         out += ShapeCode(layer.shape);
     } else if (layer.kind == LayerKind::Plain) {
-        out += "#define PLAIN_LAYER\n";
+        out += "#define PLAIN_LAYER\n#define READY_STAGES\n";
     }
     if (layer.kind != LayerKind::Any && layer.opaque) {
         out += "#define OPAQUE\n";

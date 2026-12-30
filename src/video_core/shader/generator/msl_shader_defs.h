@@ -96,11 +96,11 @@ struct UberCfg {
 /// The ubershader's lights in slot order (Metal::UberLight): everything about a light in one
 /// place, so the light loop reads it without first looking up the light's number.
 struct UberLight {
-    float4 position;
-    float4 spot_direction;
+    float4 position;       // w: how much of the view is added, 1 unless it's directional
+    float4 spot_direction; // w: 1 for two-sided diffuse light
     float4 specular_0;
     float4 specular_1;
-    float4 diffuse;
+    float4 diffuse;        // w: 1 for two-sided tables
     float4 ambient;
     float4 atten; // x: distance attenuation bias, y: scale
     int4 info;    // x: spot table place, y: distance table place, z: the tables' two-sided flag,
@@ -112,17 +112,31 @@ struct UberStage {
     float4 start;
     float4 x;
     float4 y;
-    float4 xy;
     float4 z;
+    float4 w;
+    float4 xy;
     float4 xz;
+    float4 yz;
     float4 scale; // From steps_of to what the stage hands on
     float4 shift;
-    uint4 how; // x, y and z: each source and which of its parts; x: flags (PrepareUberDraw)
+    uint4 how; // Each source and which of its parts; x: flags (PrepareUberDraw)
+};
+
+/// How a lighting table is read (Metal::UberTable, TableValue).
+struct UberTable {
+    float scale;
+    float steps;  // Entries for 1
+    float offset; // The entry for 0
+    float sided;  // -1: negative inputs have entries of their own. 0: they count as 0 or, for
+                  // two-sided lights, as positive ones.
+    packed_float3 usual_input; // How much of n_h, n_v and l_n it takes (USUAL_INPUTS)
+    int flip;                  // The negative half comes second.
 };
 
 struct UberDraw {
     UberLight lights[8];
     UberStage stages[6];
+    UberTable tables[7];
 };
 
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
@@ -131,6 +145,7 @@ struct Ctx {
     constant UberCfg* u;          // Ubershader only
     constant UberLight* lights;   // Ubershader only, without function constants
     constant UberStage* stages;   // The same
+    constant UberTable* tables;   // The same
     const device float2* lut_lf;
     const device float2* lut_rg;
     const device float4* lut_rgba;

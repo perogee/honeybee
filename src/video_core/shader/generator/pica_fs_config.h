@@ -291,6 +291,9 @@ struct LightConfig {
     /// Leaves out tables that only change highlights without a color.
     void LeaveOutUnused(const Pica::LightingRegs& regs);
 
+    /// Clears what only goes into a color that no stage reads.
+    void LeaveOutUnread(bool reads_diffuse, bool reads_specular);
+
     union {
         u32 raw{};
         BitField<0, 1, u32> enable;
