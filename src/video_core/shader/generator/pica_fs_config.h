@@ -74,6 +74,7 @@ struct FramebufferConfig {
         /// Metal only: texture unit 0 is what's drawn to, and every pixel reads its own place in
         /// it. Metal's shaders can do that without a copy of it. 0 everywhere else.
         BitField<13, 1, u32> texture0_in_place;
+        BitField<14, 2, Pica::RasterizerRegs::PixelMask> pixel_mask; ///< All rather than AllToo
     };
     BlendConfig requested_rgb_blend{};
     BlendConfig requested_alpha_blend{};
@@ -162,7 +163,7 @@ struct TextureConfig {
     explicit TextureConfig(const Pica::TexturingRegs& regs);
 
     /// Notes the units that needn't work out how large their texture appears.
-    void FindOneSizeUnits(const Pica::TexturingRegs& regs);
+    void FindOneSizeUnits(const Pica::RegsInternal& regs);
 
     union {
         u32 raw{};

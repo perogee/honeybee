@@ -256,7 +256,7 @@ void RasterizerVulkan::SyncDrawState() {
     const bool has_stencil_buffer =
         regs.framebuffer.framebuffer.depth_format == Pica::FramebufferRegs::DepthFormat::D24S8;
     const bool changes_stencil =
-        regs.framebuffer.framebuffer.allow_depth_stencil_write != 0 && stencil_test.write_mask != 0 &&
+        regs.framebuffer.framebuffer.allow_stencil_write != 0 && stencil_test.write_mask != 0 &&
         (stencil_test.action_stencil_fail != StencilAction::Keep ||
          stencil_test.action_depth_fail != StencilAction::Keep ||
          stencil_test.action_depth_pass != StencilAction::Keep);
@@ -272,7 +272,7 @@ void RasterizerVulkan::SyncDrawState() {
     pipeline_info.dynamic_info.stencil_compare_mask = stencil_test.input_mask;
     // SyncStencilWriteMask();
     pipeline_info.dynamic_info.stencil_write_mask =
-        (regs.framebuffer.framebuffer.allow_depth_stencil_write != 0)
+        (regs.framebuffer.framebuffer.allow_stencil_write != 0)
             ? static_cast<u32>(regs.framebuffer.output_merger.stencil_test.write_mask)
             : 0;
     // SyncDepthTest();
@@ -285,7 +285,7 @@ void RasterizerVulkan::SyncDrawState() {
     pipeline_info.state.depth_stencil.depth_test_enable.Assign(test_enabled);
     pipeline_info.state.depth_stencil.depth_compare_op.Assign(compare_op);
     // SyncDepthWriteMask();
-    const bool write_enable = (regs.framebuffer.framebuffer.allow_depth_stencil_write != 0 &&
+    const bool write_enable = (regs.framebuffer.framebuffer.allow_depth_write != 0 &&
                                regs.framebuffer.output_merger.depth_write_enable);
     pipeline_info.state.depth_stencil.depth_write_enable.Assign(write_enable);
 }
@@ -486,6 +486,9 @@ bool RasterizerVulkan::SetupGeometryShader() {
 }
 
 bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
+    if (regs.rasterizer.flat_shading != 0) {
+        return false; // Whole triangles are needed for that.
+    }
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
             return false;
@@ -857,8 +860,10 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     // Update scissor uniforms
     const auto [scissor_x1, scissor_y2, scissor_x2, scissor_y1] = fb_helper.Scissor();
     if (fs_data.scissor_x1 != scissor_x1 || fs_data.scissor_x2 != scissor_x2 ||
-        fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2) {
+        fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2 ||
+        fs_data.framebuffer_scale != static_cast<int>(framebuffer->Scale())) {
 
+        fs_data.framebuffer_scale = static_cast<int>(framebuffer->Scale());
         fs_data.scissor_x1 = scissor_x1;
         fs_data.scissor_x2 = scissor_x2;
         fs_data.scissor_y1 = scissor_y1;
@@ -1250,9 +1255,7 @@ void RasterizerVulkan::SyncAndUploadLUTsLF() {
     // Sync the fog lut
     if (pica.fog.lut_dirty) {
         Common::Vec2f* new_data = reinterpret_cast<Common::Vec2f*>(buffer + bytes_used);
-        for (u32 i = 0; i < pica.fog.lut.size(); i++) {
-            new_data[i] = {pica.fog.lut[i].ToFloat(), pica.fog.lut[i].DiffToFloat()};
-        }
+        FillFogTable(new_data);
         fs_data.fog_lut_offset = static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
         fs_data_dirty = true;
         bytes_used += pica.fog.lut.size() * sizeof(Common::Vec2f);

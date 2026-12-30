@@ -420,7 +420,7 @@ void RasterizerMetal::SyncDrawState() {
     using StencilAction = Pica::FramebufferRegs::StencilAction;
     const bool has_stencil_buffer =
         framebuffer.depth_format == Pica::FramebufferRegs::DepthFormat::D24S8;
-    const bool changes_stencil = framebuffer.allow_depth_stencil_write != 0 &&
+    const bool changes_stencil = framebuffer.allow_stencil_write != 0 &&
                                  stencil_test.write_mask != 0 &&
                                  (stencil_test.action_stencil_fail != StencilAction::Keep ||
                                   stencil_test.action_depth_fail != StencilAction::Keep ||
@@ -434,14 +434,14 @@ void RasterizerMetal::SyncDrawState() {
                                           : Pica::FramebufferRegs::CompareFunc::Always;
     ds.read_mask = stencil_test.input_mask;
     ds.write_mask =
-        framebuffer.allow_depth_stencil_write != 0 ? static_cast<u8>(stencil_test.write_mask) : 0;
+        framebuffer.allow_stencil_write != 0 ? static_cast<u8>(stencil_test.write_mask) : 0;
     state.stencil_reference = stencil_test.reference_value;
 
     ds.depth_test = output_merger.depth_test_enable == 1 || output_merger.depth_write_enable == 1;
     ds.depth_func = output_merger.depth_test_enable == 1
                         ? output_merger.depth_test_func.Value()
                         : Pica::FramebufferRegs::CompareFunc::Always;
-    ds.depth_write = framebuffer.allow_depth_stencil_write != 0 && output_merger.depth_write_enable;
+    ds.depth_write = framebuffer.allow_depth_write != 0 && output_merger.depth_write_enable;
 }
 
 void RasterizerMetal::DrawTriangles() {
@@ -459,6 +459,9 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     // Without a geometry shader, the shader topology draws lists (as on Vulkan).
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         return false;
+    }
+    if (regs.rasterizer.flat_shading != 0) {
+        return false; // Whole triangles are needed for that.
     }
     const VertexArrayInfo info = AnalyzeVertexArray(is_indexed, 4);
     if (info.Invalid()) {
@@ -956,6 +959,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         scissor_rect = both;
     }
 
+    fs_data.framebuffer_scale = static_cast<int>(framebuffer->Scale());
     const auto [scissor_x1, scissor_y2, scissor_x2, scissor_y1] = fb_helper.Scissor();
     if (fs_data.scissor_x1 != scissor_x1 || fs_data.scissor_x2 != scissor_x2 ||
         fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2) {
@@ -972,7 +976,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     fs_config.texture.always_corrects_corners.Assign(!use_corner_check &&
                                                      regs.lighting.disable == 0);
     if (use_one_size) {
-        fs_config.texture.FindOneSizeUnits(regs.texturing);
+        fs_config.texture.FindOneSizeUnits(regs);
     }
     // Without a depth test or write, nothing uses the depth the shader works out.
     const bool uses_depth =
@@ -1554,9 +1558,7 @@ void RasterizerMetal::SyncAndUploadLUTsLF() {
 
     if (pica.fog.lut_dirty) {
         Common::Vec2f* new_data = reinterpret_cast<Common::Vec2f*>(buffer + bytes_used);
-        for (u32 i = 0; i < pica.fog.lut.size(); i++) {
-            new_data[i] = {pica.fog.lut[i].ToFloat(), pica.fog.lut[i].DiffToFloat()};
-        }
+        FillFogTable(new_data);
         fs_data.fog_lut_offset = static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
         bytes_used += pica.fog.lut.size() * sizeof(Common::Vec2f);
         pica.fog.lut_dirty = false;

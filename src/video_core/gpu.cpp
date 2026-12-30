@@ -629,8 +629,8 @@ RightEyeFlow::Targets DrawTargets(const Pica::RegsInternal& regs, Pica::ColorCov
         depth.bytes = static_cast<u32>(fb.depth_format.Value()) == 1
                           ? 4
                           : FramebufferRegs::BytesPerDepthPixel(fb.depth_format);
-        depth.writes = fb.allow_depth_stencil_write != 0 &&
-                       (merger.depth_write_enable != 0 || merger.stencil_test.enable != 0);
+        depth.writes = (fb.allow_depth_write != 0 && merger.depth_write_enable != 0) ||
+                       (fb.allow_stencil_write != 0 && merger.stencil_test.enable != 0);
     }
     return targets;
 }

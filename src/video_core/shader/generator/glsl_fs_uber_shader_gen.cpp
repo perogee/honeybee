@@ -130,7 +130,8 @@ void PackUberFSConfig(const FSConfig& original, const Profile& profile, UberFSCo
 
     const auto& fb = config.framebuffer;
     out.fb = {static_cast<s32>(fb.alpha_test_func.Value()),
-              static_cast<s32>(fb.scissor_test_mode.Value()),
+              static_cast<s32>(fb.scissor_test_mode.Value()) |
+                  static_cast<s32>(fb.pixel_mask.Value()) << 2,
               fb.depthmap_enable == RasterizerRegs::DepthBuffering::WBuffering,
               static_cast<s32>(fb.logic_op.Value())};
 
@@ -1097,11 +1098,18 @@ void ShadeFragment() {
         discard;
     }
 
-    int scissor_mode = u_fb.y;
+    int scissor_mode = u_fb.y & 3;
     if (scissor_mode != 0) {
         bool inside = gl_FragCoord.x >= float(scissor_x1) && gl_FragCoord.y >= float(scissor_y1) &&
                       gl_FragCoord.x < float(scissor_x2) && gl_FragCoord.y < float(scissor_y2);
         if (scissor_mode == 3 ? !inside : inside) {
+            discard;
+        }
+    }
+    int pixel_mask = u_fb.y >> 2;
+    if (pixel_mask != 0) {
+        ivec2 pixel = ivec2(gl_FragCoord.xy) / framebuffer_scale;
+        if ((pixel.x & 1) != 0 || (pixel_mask == 2 && (pixel.y & 1) == 0)) {
             discard;
         }
     }

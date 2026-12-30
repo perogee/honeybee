@@ -10,6 +10,9 @@ FramebufferConfig::FramebufferConfig(const Pica::RegsInternal& regs) {
     const auto& output_merger = regs.framebuffer.output_merger;
     scissor_test_mode.Assign(regs.rasterizer.scissor_test.mode);
     depthmap_enable.Assign(regs.rasterizer.depthmap_enable);
+    if (regs.rasterizer.pixel_mask != Pica::RasterizerRegs::PixelMask::AllToo) {
+        pixel_mask.Assign(regs.rasterizer.pixel_mask);
+    }
     shadow_rendering.Assign(regs.framebuffer.IsShadowRendering());
     alpha_test_func.Assign(output_merger.alpha_test.enable
                                ? output_merger.alpha_test.func.Value()
@@ -49,13 +52,15 @@ void FramebufferConfig::ApplyProfile(const Profile& profile) {
     }
 }
 
-void TextureConfig::FindOneSizeUnits(const Pica::TexturingRegs& regs) {
-    const auto units = regs.GetTextures();
+void TextureConfig::FindOneSizeUnits(const Pica::RegsInternal& regs) {
+    const auto units = regs.texturing.GetTextures();
+    const bool levels = regs.rasterizer.texture_levels_enable != 0;
     u32 found = 0;
     for (u32 unit = 0; unit < units.size(); unit++) {
         const auto& config = units[unit].config;
-        if (units[unit].enabled && config.lod.min_level == 0 && config.lod.max_level == 0 &&
-            config.min_filter == config.mag_filter) {
+        if (units[unit].enabled && config.lod.min_level == 0 &&
+            (!levels ||
+             (config.lod.max_level == 0 && config.min_filter == config.mag_filter))) {
             found |= 1 << unit;
         }
     }
@@ -67,7 +72,9 @@ TextureConfig::TextureConfig(const Pica::TexturingRegs& regs) {
     texture2_use_coord1.Assign(regs.main_config.texture2_use_coord1 != 0);
     combiner_buffer_input.Assign(regs.tev_combiner_buffer_input.update_mask_rgb.Value() |
                                  regs.tev_combiner_buffer_input.update_mask_a.Value() << 4);
-    fog_mode.Assign(regs.fog_mode);
+    // Linear fog has a table too, see RasterizerAccelerated::FillFogTable.
+    using FogMode = Pica::TexturingRegs::FogMode;
+    fog_mode.Assign(regs.fog_mode == FogMode::Linear ? FogMode::Fog : regs.fog_mode.Value());
     fog_flip.Assign(regs.fog_flip != 0);
     shadow_texture_orthographic.Assign(regs.shadow.orthographic != 0);
 

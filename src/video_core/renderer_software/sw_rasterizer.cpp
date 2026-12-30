@@ -865,7 +865,7 @@ bool RasterizerSoftware::DoDepthStencilTest(u16 x, u16 y, float depth) const {
     const auto update_stencil = [&](Pica::FramebufferRegs::StencilAction action) {
         const u8 new_stencil =
             PerformStencilAction(action, old_stencil, stencil_test.reference_value);
-        if (framebuffer.allow_depth_stencil_write != 0) {
+        if (framebuffer.allow_stencil_write != 0) {
             const u8 stencil =
                 (new_stencil & stencil_test.write_mask) | (old_stencil & ~stencil_test.write_mask);
             fb.SetStencil(x >> 4, y >> 4, stencil);
@@ -955,7 +955,7 @@ bool RasterizerSoftware::DoDepthStencilTest(u16 x, u16 y, float depth) const {
             return false;
         }
     }
-    if (framebuffer.allow_depth_stencil_write != 0 && output_merger.depth_write_enable) {
+    if (framebuffer.allow_depth_write != 0 && output_merger.depth_write_enable) {
         fb.SetDepth(x >> 4, y >> 4, z);
     }
     // The stencil depth_pass action is executed even if depth testing is disabled

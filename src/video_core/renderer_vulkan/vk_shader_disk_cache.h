@@ -37,6 +37,14 @@ public:
         const Pica::RegsInternal& regs, Pica::ShaderSetup& setup, const VertexLayout& layout);
     std::optional<std::pair<u64, Shader* const>> UseFragmentShader(
         const Pica::RegsInternal& regs, const Pica::Shader::UserConfig& user);
+
+    /**
+     * Waits until the last fragment shader used is known, for draws that nothing else can stand in
+     * for, and points the pipeline cache to it.
+     * @returns whether it wasn't known before
+     */
+    bool FindFragmentShader();
+
     std::optional<std::pair<u64, Shader* const>> UseFixedGeometryShader(
         const Pica::RegsInternal& regs);
 
@@ -392,8 +400,10 @@ private:
 
     SharedCode fragment_code;
     std::unordered_map<u64, SharedShader> fragment_shaders;
+    SharedShader* last_fragment_shader{};
 
-    /// Stands for the shader of a configuration whose code isn't known yet. It's never done.
+    /// Stands for the shader of a configuration whose code isn't known yet. It's never done, so
+    /// no pipeline with it may be built.
     Shader unknown_shader;
 
     std::unordered_map<size_t, Shader> fixed_geometry_shaders;

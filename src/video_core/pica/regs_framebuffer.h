@@ -214,7 +214,8 @@ struct FramebufferRegs {
         INSERT_PADDING_WORDS(0x1);
 
         union {
-            BitField<0, 2, u32> allow_depth_stencil_write; // 0 = disable, else enable
+            BitField<0, 1, u32> allow_stencil_write;
+            BitField<1, 1, u32> allow_depth_write;
         };
 
         BitField<0, 2, DepthFormat> depth_format;
@@ -300,8 +301,7 @@ struct FramebufferRegs {
         const auto& stencil = output_merger.stencil_test;
         return !IsShadowRendering() &&
                (output_merger.depth_test_enable != 0 ||
-                (framebuffer.allow_depth_stencil_write != 0 &&
-                 output_merger.depth_write_enable != 0) ||
+                (framebuffer.allow_depth_write != 0 && output_merger.depth_write_enable != 0) ||
                 (HasStencil() &&
                  (stencil.enable != 0 || stencil.action_stencil_fail != StencilAction::Keep ||
                   stencil.action_depth_fail != StencilAction::Keep ||

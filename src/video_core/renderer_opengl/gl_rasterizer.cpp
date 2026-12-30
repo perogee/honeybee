@@ -354,11 +354,11 @@ void RasterizerOpenGL::SyncDrawState() {
             : GL_ALWAYS;
     // SyncStencilWriteMask();
     state.stencil.write_mask =
-        (regs.framebuffer.framebuffer.allow_depth_stencil_write != 0)
+        (regs.framebuffer.framebuffer.allow_stencil_write != 0)
             ? static_cast<GLuint>(regs.framebuffer.output_merger.stencil_test.write_mask)
             : 0;
     // SyncDepthWriteMask();
-    state.depth.write_mask = (regs.framebuffer.framebuffer.allow_depth_stencil_write != 0 &&
+    state.depth.write_mask = (regs.framebuffer.framebuffer.allow_depth_write != 0 &&
                               regs.framebuffer.output_merger.depth_write_enable)
                                  ? GL_TRUE
                                  : GL_FALSE;
@@ -467,6 +467,9 @@ bool RasterizerOpenGL::SetupGeometryShader() {
 }
 
 bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
+    if (regs.rasterizer.flat_shading != 0) {
+        return false; // Whole triangles are needed for that.
+    }
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
             return false;
@@ -612,8 +615,10 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
     // Update scissor uniforms
     const auto [scissor_x1, scissor_y2, scissor_x2, scissor_y1] = fb_helper.Scissor();
     if (fs_data.scissor_x1 != scissor_x1 || fs_data.scissor_x2 != scissor_x2 ||
-        fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2) {
+        fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2 ||
+        fs_data.framebuffer_scale != static_cast<int>(framebuffer->Scale())) {
 
+        fs_data.framebuffer_scale = static_cast<int>(framebuffer->Scale());
         fs_data.scissor_x1 = scissor_x1;
         fs_data.scissor_x2 = scissor_x2;
         fs_data.scissor_y1 = scissor_y1;
@@ -939,9 +944,7 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
     // Sync the fog lut
     if (pica.fog.lut_dirty) {
         Common::Vec2f* new_data = reinterpret_cast<Common::Vec2f*>(buffer + bytes_used);
-        for (u32 i = 0; i < pica.fog.lut.size(); i++) {
-            new_data[i] = {pica.fog.lut[i].ToFloat(), pica.fog.lut[i].DiffToFloat()};
-        }
+        FillFogTable(new_data);
         fs_data.fog_lut_offset = static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
         fs_data_dirty = true;
         bytes_used += pica.fog.lut.size() * sizeof(Common::Vec2f);

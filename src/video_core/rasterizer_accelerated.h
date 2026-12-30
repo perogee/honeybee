@@ -4,6 +4,9 @@
 
 #pragma once
 
+#include <array>
+#include <optional>
+#include <vector>
 #include "common/vector_math.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/shader/generator/pica_fs_config.h"
@@ -61,6 +64,9 @@ protected:
     VertexArrayInfo AnalyzeVertexArray(bool is_indexed, u32 stride_alignment = 1);
 
 protected:
+    /// Writes the 128 parts of the fog's table: what each starts with, and how it changes.
+    void FillFogTable(Common::Vec2f* table) const;
+
     Memory::MemorySystem& memory;
     Pica::PicaCore& pica;
     Pica::RegsInternal& regs;
@@ -71,6 +77,7 @@ protected:
     bool vs_data_dirty = true;
     bool vertex_depth_range = false; ///< See Profile::has_vertex_depth_range
     bool fs_data_dirty = true;
+    std::optional<std::array<s32, 2>> linear_fog; ///< What the fog's table was last made for
 };
 
 } // namespace VideoCore

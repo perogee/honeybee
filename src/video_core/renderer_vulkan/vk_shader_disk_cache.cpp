@@ -163,6 +163,7 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseFragmentShader(
     const auto fs_config_hash = fs_config.Hash();
     const auto [it, new_config] = fragment_shaders.try_emplace(fs_config_hash);
     SharedShader& entry = it->second;
+    last_fragment_shader = &entry;
 
     if (new_config) {
         LOG_NEW_OBJECT(Render_Vulkan, "New FS config {:016X}", fs_config_hash);
@@ -199,6 +200,16 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseFragmentShader(
         return std::make_pair(~fs_config_hash, &unknown_shader);
     }
     return std::make_pair(entry.id, entry.shader);
+}
+
+bool ShaderDiskCache::FindFragmentShader() {
+    if (parent.current_shaders[ProgramType::FS] != &unknown_shader) {
+        return false;
+    }
+    last_fragment_shader->WaitDone();
+    parent.current_shaders[ProgramType::FS] = last_fragment_shader->shader;
+    parent.shader_hashes[ProgramType::FS] = last_fragment_shader->id;
+    return true;
 }
 
 std::tuple<Shader*, u64, bool> ShaderDiskCache::SharedCode::Get(u64 code_hash, u64 config_hash,

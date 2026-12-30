@@ -413,16 +413,18 @@ typename T::Sampler& RasterizerCache<T>::GetSampler(
         }
     };
 
+    // Without levels, textures have their lowest one and the magnification filter.
+    const bool levels = regs.rasterizer.texture_levels_enable != 0;
     const SamplerParams params = {
         .mag_filter = get_filter(config.mag_filter),
-        .min_filter = get_filter(config.min_filter),
+        .min_filter = get_filter(levels ? config.min_filter.Value() : config.mag_filter.Value()),
         .mip_filter = get_filter(config.mip_filter),
         .wrap_s = config.wrap_s,
         .wrap_t = config.wrap_t,
         .border_color = config.border_color.raw,
         .lod_min = config.lod.min_level,
-        .lod_max = config.lod.max_level,
-        .lod_bias = config.lod.bias,
+        .lod_max = levels ? config.lod.max_level : config.lod.min_level,
+        .lod_bias = levels ? config.lod.bias.Value() : 0,
     };
 
     auto [it, is_new] = samplers.try_emplace(params);

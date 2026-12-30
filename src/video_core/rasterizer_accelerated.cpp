@@ -87,6 +87,26 @@ void RasterizerAccelerated::AddTriangle(const Pica::OutputVertex& v0, const Pica
     vertex_batch.emplace_back(v0, false);
     vertex_batch.emplace_back(v1, AreQuaternionsOpposite(v0.quat, v1.quat));
     vertex_batch.emplace_back(v2, AreQuaternionsOpposite(v0.quat, v2.quat));
+    if (regs.rasterizer.flat_shading != 0) {
+        const std::size_t last = vertex_batch.size() - 1;
+        vertex_batch[last - 2].color = vertex_batch[last - 1].color = vertex_batch[last].color;
+    }
+}
+
+void RasterizerAccelerated::FillFogTable(Common::Vec2f* table) const {
+    constexpr u32 Parts = 128;
+    if (!linear_fog) {
+        for (u32 i = 0; i < Parts; ++i) {
+            table[i] = {pica.fog.lut[i].ToFloat(), pica.fog.lut[i].DiffToFloat()};
+        }
+        return;
+    }
+    // One straight line, which the shader limits to 0 and 1 after adding a part's change.
+    const float slope = static_cast<float>((*linear_fog)[0]) / 2048.0f;
+    const float offset = static_cast<float>((*linear_fog)[1]) / 2048.0f;
+    for (u32 i = 0; i < Parts; ++i) {
+        table[i] = {slope * (static_cast<float>(i) / Parts) + offset, slope / Parts};
+    }
 }
 
 RasterizerAccelerated::VertexArrayInfo RasterizerAccelerated::AnalyzeVertexArray(
@@ -161,8 +181,12 @@ void RasterizerAccelerated::SyncDrawUniforms() {
 
     // Sync depth testing uniforms
     if (dirty.CheckDepth()) {
-        fs_data.depth_scale = f24::FromRaw(regs.rasterizer.viewport_depth_range).ToFloat32();
-        fs_data.depth_offset = f24::FromRaw(regs.rasterizer.viewport_depth_near_plane).ToFloat32();
+        const auto& rasterizer = regs.rasterizer;
+        const bool transform = rasterizer.depth_transform_enable != 0;
+        fs_data.depth_scale =
+            transform ? f24::FromRaw(rasterizer.viewport_depth_range).ToFloat32() : -1.0f;
+        fs_data.depth_offset =
+            transform ? f24::FromRaw(rasterizer.viewport_depth_near_plane).ToFloat32() : 0.0f;
         fs_data_dirty = true;
     }
     const bool apply_range =
@@ -188,7 +212,8 @@ void RasterizerAccelerated::SyncDrawUniforms() {
         const auto pica_textures = regs.texturing.GetTextures();
         for (u32 tex_index = 0; tex_index < 3; tex_index++) {
             const auto& config = pica_textures[tex_index].config;
-            fs_data.tex_lod_bias[tex_index] = config.lod.bias / 256.0f;
+            fs_data.tex_lod_bias[tex_index] =
+                regs.rasterizer.texture_levels_enable != 0 ? config.lod.bias / 256.0f : 0.0f;
             fs_data.tex_border_color[tex_index] = ColorRGBA8(config.border_color.raw);
         }
         fs_data_dirty = true;
@@ -244,6 +269,16 @@ void RasterizerAccelerated::SyncDrawUniforms() {
             regs.texturing.fog_color.b.Value() / 255.0f,
         };
         fs_data_dirty = true;
+    }
+
+    // Linear fog is drawn as fog with a table too.
+    std::optional<std::array<s32, 2>> line;
+    if (regs.texturing.fog_mode == Pica::TexturingRegs::FogMode::Linear) {
+        line = {regs.texturing.fog_linear_slope, regs.texturing.fog_linear_offset};
+    }
+    if (line != linear_fog) {
+        linear_fog = line;
+        pica.fog.lut_dirty = true;
     }
 
     // Sync proctex uniforms

@@ -1402,11 +1402,18 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         discard_fragment();
     }
 
-    int scissor_mode = u_fb.y;
+    int scissor_mode = u_fb.y & 3;
     if (scissor_mode != 0) {
         bool inside = gl_FragCoord.x >= float(scissor_x1) && gl_FragCoord.y >= float(scissor_y1) &&
                       gl_FragCoord.x < float(scissor_x2) && gl_FragCoord.y < float(scissor_y2);
         if (scissor_mode == 3 ? !inside : inside) {
+            discard_fragment();
+        }
+    }
+    int pixel_mask = u_fb.y >> 2;
+    if (pixel_mask != 0) {
+        ivec2 pixel = ivec2(gl_FragCoord.xy) / framebuffer_scale;
+        if ((pixel.x & 1) != 0 || (pixel_mask == 2 && (pixel.y & 1) == 0)) {
             discard_fragment();
         }
     }
@@ -1726,7 +1733,7 @@ bool ClearSceneSettings(GLSL::UberFSConfigData& config) {
 
 void ClearDrawSettings(GLSL::UberFSConfigData& config) {
     config.fb[0] = static_cast<s32>(FramebufferRegs::CompareFunc::Always);
-    config.fb[1] = 0; // Scissor
+    config.fb[1] = 0; // Scissor and pixel mask
     config.fb[3] = static_cast<s32>(FramebufferRegs::LogicOp::Copy);
     config.tex[0] = static_cast<s32>(TexturingRegs::TextureConfig::Texture2D);
     config.tex[1] = 0;  // Which coordinates texture 2 has
