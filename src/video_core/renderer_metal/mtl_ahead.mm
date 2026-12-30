@@ -51,7 +51,7 @@ void Prepare() {
            std::chrono::steady_clock::now() - start < Longest) {
         std::this_thread::sleep_for(2ms);
         @autoreleasepool {
-            g_cache->CollectFinished();
+            g_cache->CollectWhileWaiting();
         }
     }
     if (!g_stop && g_cache->IsPrepared()) {
