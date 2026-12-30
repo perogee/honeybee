@@ -18,7 +18,7 @@ template <typename T> T spvFAdd(T l, T r) { return fma(T(1), l, r); }
 #define BINDING_LUT_RG 2
 #define BINDING_LUT_RGBA 3
 #define BINDING_UBER_CONFIG 4
-#define BINDING_UBER_LIGHTS 5
+#define BINDING_UBER_DRAW 5
 #define BINDING_TEXTURE_CUBE 3
 #define BINDING_SHADOW_TEXTURE 10
 #define BINDING_SHADOW_CUBE_FACES 4
@@ -103,11 +103,27 @@ struct UberLight {
                   // w: flags (PrepareUberDraw)
 };
 
+/// A color stage worked out once per draw (Metal::UberStage, RunReadyStage).
+struct UberStage {
+    float4 start;
+    float4 x;
+    float4 y;
+    float4 xy;
+    float4 scale;
+    uint4 how; // x and y: each source and which of its parts; x: flags (PrepareUberDraw)
+};
+
+struct UberDraw {
+    UberLight lights[8];
+    UberStage stages[6];
+};
+
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
 struct Ctx {
     constant FSData* fs;
     constant UberCfg* u;          // Ubershader only
     constant UberLight* lights;   // Ubershader only, without function constants
+    constant UberStage* stages;   // The same
     const device float2* lut_lf;
     const device float2* lut_rg;
     const device float4* lut_rgba;
@@ -1149,162 +1165,44 @@ uint Multiplier(uint scale) {
 }
 
 #ifndef USE_CONSTANTS
-// What a stage's settings choose is the same for the whole draw. As factors instead of choices,
-// the GPU works most of it out once per draw, and each pixel only adds and multiplies.
-
-// Whether a source is the same for the whole draw: the stage's color, or nothing.
-bool IsFixedSource(uint source) {
-#ifdef UNLIT
-    const bool light = false;
-#else
-    const bool light = source == 1u || source == 2u;
-#endif
-#ifdef LEAN
-    const bool generated = false;
-#else
-    const bool generated = source == 6u;
-#endif
-    return !(light || generated || source == 0u || (source >= 3u && source <= 5u) ||
-             source == 13u || source == 15u);
+// One of a source's parts for all of the color, or its own three, and one for the alpha
+vec4 TakeParts(vec4 v, uint how) {
+    const uint color = extract_bits(how, 4, 3);
+    const uint alpha = extract_bits(how, 7, 2);
+    vec3 rgb = v.rgb;
+    rgb = color == 1u ? v.aaa : rgb;
+    rgb = color == 2u ? v.rrr : rgb;
+    rgb = color == 3u ? v.ggg : rgb;
+    rgb = color == 4u ? v.bbb : rgb;
+    float a = v.a;
+    a = alpha == 1u ? v.r : a;
+    a = alpha == 2u ? v.g : a;
+    a = alpha == 3u ? v.b : a;
+    return vec4(rgb, a);
 }
 
-vec4 PixelSource(thread const St& s, uint source) {
-    vec4 v = source == 3u ? s.texel0 : s.combiner_output;
-    v = source == 0u ? s.primary_steps : v;
-    if (source != 0u && source != 3u && source < 14u) { // The rarer ones
-        v = source == 4u ? s.texel1 : v;
-        v = source == 5u ? s.texel2 : v;
-#ifndef LEAN
-        v = source == 6u ? s.texel3 : v;
-#endif
-#ifndef UNLIT
-        v = source == 1u ? s.primary_fragment_color : v;
-        v = source == 2u ? s.secondary_fragment_color : v;
-#endif
-        v = source == 13u ? s.combiner_buffer : v;
+// A stage that PrepareUberDraw could write as start + x * X + y * Y + xy * X * Y, with X and Y two
+// of its sources and all the rest worked out once per draw.
+void RunReadyStage(thread const Ctx& c, thread St& s, constant UberStage& stage) {
+    const uint how = stage.how.x;
+    vec4 x = GetSource(c, s, how & 0xFu, 0);
+    if ((how & 0x200u) != 0u) {
+        x = TakeParts(x, how);
     }
-    return v;
-}
-
-vec4 FixedSource(thread const Ctx& c, uint source, int stage) {
-    return source == 14u ? whole_steps(const_color[stage]) : vec4(0.0);
-}
-
-vec3 StageColor(thread const Ctx& c, thread const St& s, uint source, uint modifier, int stage) {
-    // One component of the source for all three, or its own three
-    const uint part = modifier >> 1;
-    const vec4 one = vec4(part == 2u ? 1.0 : 0.0, part == 4u ? 1.0 : 0.0, part == 6u ? 1.0 : 0.0,
-                          part == 1u ? 1.0 : 0.0);
-    const bool known = part <= 2u || part == 4u || part == 6u;
-    const bool inverted = (modifier & 1u) != 0u;
-    const float sign = !known ? 0.0 : inverted ? -1.0 : 1.0;
-    const bool fixed_source = IsFixedSource(source);
-    const vec4 fixed_color = FixedSource(c, source, stage);
-    const vec3 start = vec3(known && inverted ? 255.0 : 0.0) +
-                       sign * (part == 0u ? fixed_color.rgb : vec3(dot(fixed_color, one)));
-    const float own = !fixed_source && part == 0u ? sign : 0.0;
-    const vec4 all = fixed_source ? vec4(0.0) : one * sign;
-    const vec4 v = PixelSource(s, source);
-    return fma(v.rgb, vec3(own), start) + vec3(dot(v, all));
-}
-
-float StageAlpha(thread const Ctx& c, thread const St& s, uint source, uint modifier, int stage) {
-    const uint part = modifier >> 1;
-    const vec4 one = vec4(part == 1u ? 1.0 : 0.0, part == 2u ? 1.0 : 0.0, part == 3u ? 1.0 : 0.0,
-                          part == 0u ? 1.0 : 0.0);
-    const bool inverted = (modifier & 1u) != 0u;
-    const float sign = inverted ? -1.0 : 1.0;
-    const float start =
-        (inverted ? 255.0 : 0.0) + sign * dot(FixedSource(c, source, stage), one);
-    const vec4 all = IsFixedSource(source) ? vec4(0.0) : one * sign;
-    return start + dot(PixelSource(s, source), all);
-}
-
-// An operation as r1 * (by.x + by.y * r2) + by.z * r2 + by.w, and for those with a third source
-// that, limited, * (more.x + more.y * r3) + more.z * r3 + more.w * r2.
-vec4 OperationFactors(uint op) {
-    const bool multiplies = op == 1u || op == 8u;
-    const bool adds = op == 2u || op == 3u || op == 9u;
-    const bool subtracts = op == 4u || op == 5u;
-    return vec4(op == 0u || adds || subtracts ? 1.0 : 0.0, multiplies ? 1.0 / 255.0 : 0.0,
-                adds ? 1.0 : subtracts ? -1.0 : 0.0, op == 3u ? -127.5 : 0.0);
-}
-vec4 ThirdFactors(uint op) {
-    return vec4(op == 8u ? 1.0 : 0.0, op == 4u || op == 9u ? 1.0 / 255.0 : 0.0,
-                op == 8u ? 1.0 : 0.0, op == 4u ? 1.0 : 0.0);
-}
-bool HasThird(uint op) {
-    return op == 4u || op >= 8u;
-}
-
-void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
-    const uint color_op = extract_bits(stage.z, 0, 4);
-    const uint alpha_op = extract_bits(stage.z, 16, 4);
-    // On the first stage, "previous" means the third source (see AppendColorModifier).
-    const uint cs3 = extract_bits(stage.x, 8, 4);
-    const uint as3 = extract_bits(stage.x, 24, 4);
-    uint cs1 = extract_bits(stage.x, 0, 4);
-    uint cs2 = extract_bits(stage.x, 4, 4);
-    uint as1 = extract_bits(stage.x, 16, 4);
-    uint as2 = extract_bits(stage.x, 20, 4);
-    const float color_mul = float(Multiplier(extract_bits(stage.w, 0, 2)));
-    const float alpha_mul = float(Multiplier(extract_bits(stage.w, 16, 2)));
-    if (color_op == 0u && alpha_op == 0u && cs1 == 15u && as1 == 15u &&
-        (stage.y & 0x700Fu) == 0u && color_mul == 1.0 && alpha_mul == 1.0) {
-        return; // It passes on what it gets.
-    }
-    if (index == 0) {
-        cs1 = cs1 == 15u ? cs3 : cs1;
-        cs2 = cs2 == 15u ? cs3 : cs2;
-        as1 = as1 == 15u ? as3 : as1;
-        as2 = as2 == 15u ? as3 : as2;
-    }
-
-    const vec3 c1 = StageColor(c, s, cs1, extract_bits(stage.y, 0, 4), index);
-    vec3 c2 = vec3(0.0);
-    if (color_op != 0u) {
-        c2 = StageColor(c, s, cs2, extract_bits(stage.y, 4, 4), index);
-    }
-    const vec4 color_by = OperationFactors(color_op);
-    vec3 color = fma(c1, fma(c2, vec3(color_by.y), vec3(color_by.x)),
-                     fma(c2, vec3(color_by.z), vec3(color_by.w)));
-#ifndef SIMPLE_COMBINERS
-    if (HasThird(color_op)) {
-        const vec3 c3 = StageColor(c, s, cs3, extract_bits(stage.y, 8, 4), index);
-        const vec4 more = ThirdFactors(color_op);
-        color = fma(min(color, vec3(255.0)), fma(c3, vec3(more.y), vec3(more.x)),
-                    fma(c3, vec3(more.z), c2 * more.w));
-    }
-#endif
-#ifndef NO_DOT3
-    if (color_op == 6u || color_op == 7u) {
-        color = vec3(dot(c1 * (1.0 / 255.0) - vec3(0.5), c2 * (1.0 / 255.0) - vec3(0.5)) * 4.0 *
-                     255.0);
-    }
-#endif
-    color = whole_step(clamp(color, vec3(0.0), vec3(255.0)));
-
-    float alpha = color.r; // The dot product can give the alpha too.
-    if (color_op != 7u) {
-        const float a1 = StageAlpha(c, s, as1, extract_bits(stage.y, 12, 3), index);
-        float a2 = 0.0;
-        if (alpha_op != 0u) {
-            a2 = StageAlpha(c, s, as2, extract_bits(stage.y, 16, 3), index);
+    vec4 color = fma(x, stage.x, stage.start);
+    if ((how & 0x400u) != 0u) {
+        const uint how_y = stage.how.y;
+        vec4 y = GetSource(c, s, how_y & 0xFu, 0);
+        if ((how_y & 0x200u) != 0u) {
+            y = TakeParts(y, how_y);
         }
-        const vec4 alpha_by = OperationFactors(alpha_op);
-        alpha = fma(a1, fma(a2, alpha_by.y, alpha_by.x), fma(a2, alpha_by.z, alpha_by.w));
-#ifndef SIMPLE_COMBINERS
-        if (HasThird(alpha_op)) {
-            const float a3 = StageAlpha(c, s, as3, extract_bits(stage.y, 20, 3), index);
-            const vec4 more = ThirdFactors(alpha_op);
-            alpha = fma(min(alpha, 255.0), fma(a3, more.y, more.x), fma(a3, more.z, a2 * more.w));
-        }
-#endif
-        alpha = whole_step(clamp(alpha, 0.0, 255.0));
+        color = fma(y, fma(x, stage.xy, stage.y), color);
     }
-    s.combiner_output = vec4(min(color * color_mul, vec3(255.0)), min(alpha * alpha_mul, 255.0));
+    color = floor(clamp(color, vec4(0.0), vec4(255.0)) + 0.5);
+    s.combiner_output = min(color * stage.scale, vec4(255.0));
 }
-#else
+#endif
+
 void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
     uint cs1 = extract_bits(stage.x, 0, 4);
     uint cs2 = extract_bits(stage.x, 4, 4);
@@ -1368,23 +1266,36 @@ void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
                 0.0, 255.0));
         }
 
+#ifdef USE_CONSTANTS
         if (color_mul == 1u) {
             s.combiner_output.rgb = color_output;
-        } else {
+        } else
+#endif
+        {
             s.combiner_output.rgb = min(color_output * float(color_mul), vec3(255.0));
         }
+#ifdef USE_CONSTANTS
         if (alpha_mul == 1u) {
             s.combiner_output.a = alpha_output;
-        } else {
+        } else
+#endif
+        {
             s.combiner_output.a = min(alpha_output * float(alpha_mul), 255.0);
         }
     }
 }
 
-#endif
-
 void RunTevStage(thread const Ctx& c, thread St& s, int index) {
+#ifdef USE_CONSTANTS
     RunAnyStage(c, s, u_tev[index], index);
+#else
+    const uint how = c.stages[index].how.x;
+    if ((how & 0x800u) != 0u) {
+        RunReadyStage(c, s, c.stages[index]);
+    } else if ((how & 0x1000u) != 0u) {
+        RunAnyStage(c, s, u_tev[index], index);
+    }
+#endif
 
     s.combiner_buffer = s.next_combiner_buffer;
     if (index < 4) {
@@ -1531,7 +1442,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
 #if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
-    , constant UberLight* uber_lights [[buffer(BINDING_UBER_LIGHTS)]]
+    , constant UberDraw& uber_draw [[buffer(BINDING_UBER_DRAW)]]
 #endif
     , texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]]
     , texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]]
@@ -1558,7 +1469,8 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     c.fs = &fs_data;
 #if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     c.u = &uber_cfg;
-    c.lights = uber_lights;
+    c.lights = uber_draw.lights;
+    c.stages = uber_draw.stages;
 #endif
     c.lut_lf = lut_lf;
     c.lut_rg = lut_rg;
@@ -1666,7 +1578,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         RunTevStage(c, s, i);
     }
 #else
-    // Known by number, so what their settings choose is worked out once per draw.
+    // Each known by number: more of what its settings choose is worked out once per draw.
 #define RUN_STAGE(i) if (num_stages > (i)) { RunTevStage(c, s, i); }
     RUN_STAGE(0)
     RUN_STAGE(1)
