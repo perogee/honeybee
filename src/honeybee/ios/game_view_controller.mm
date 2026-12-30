@@ -253,6 +253,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     UILabel* _stageLabel;
     UIProgressView* _progress;
     NSTimer* _statsTimer;
+    int _statsRate; ///< For tests
     int _statsCount;
 }
 
@@ -626,7 +627,10 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     _controls.hidden = NO;
     _controls.playing = YES;
     __weak GameViewController* weak_self = self;
-    _statsTimer = [NSTimer scheduledTimerWithTimeInterval:1
+    // For tests: HONEYBEE_STATS_RATE=<updates of the statistics a second>, 0 for none on the screen
+    const char* const rate = std::getenv("HONEYBEE_STATS_RATE");
+    _statsRate = rate ? std::atoi(rate) : -1;
+    _statsTimer = [NSTimer scheduledTimerWithTimeInterval:_statsRate > 0 ? 1.0 / _statsRate : 1.0
                                                   repeats:YES
                                                     block:^(NSTimer*) {
                                                       [weak_self updateStats];
@@ -2191,9 +2195,14 @@ NSString* const LandscapeKey = @"landscape layouts";
         return;
     }
     const auto stats = Honeybee::GetStats();
-    _controls.statsLabel.text =
-        [NSString stringWithFormat:@"%.0f fps  %.0f%%\n%u MB  %@", stats.fps, stats.speed * 100,
-                                   MemoryUsed(), HeatName()];
+    if (_statsRate != 0) {
+        NSString* const text =
+            [NSString stringWithFormat:@"%.0f fps  %.0f%%\n%u MB  %@", stats.fps,
+                                       stats.speed * 100, MemoryUsed(), HeatName()];
+        // A test needs a different one each time.
+        _controls.statsLabel.text =
+            _statsRate > 0 ? [text stringByAppendingFormat:@" %d", _statsCount] : text;
+    }
     if (++_statsCount % 10 == 0) {
         NSString* line =
             [NSString stringWithFormat:@"%.1f fps, speed %.0f%%, %u MB, temperature %@", stats.fps,
