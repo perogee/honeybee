@@ -197,6 +197,8 @@ private:
     void CountWork();     ///< A draw was encoded.
     void HandOverPiece(); ///< After a draw: hands over what there is and waits, if it's worth it.
     void LearnPieces();   ///< Learns the ubershaders' speed from the pieces the GPU finished.
+    /// Learns how much longer the ubershaders make a frame, for the checkerboard.
+    void MeasureFrames();
     double TimeAhead() const; ///< Of the ubershader work the GPU still has (milliseconds)
 
     /// Whether this ubershader draw leaves out every other block of pixels (see BlitHelper): when
@@ -230,14 +232,24 @@ private:
     double learned_pixels = 0.0;
     std::chrono::steady_clock::time_point front_since{}; ///< When the GPU could begin the first one
     bool use_pieces = true;
-    bool use_short_stages = true;
     bool use_one_size = true;
     bool use_in_place = true;
     bool use_leave_out = true;
+    bool use_clean_up = true;
     bool use_corner_check = true;
     double frame_uber_pixels = 0.0;       ///< Of this frame, with what was left out
     u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
     u32 light_frames = 0;                 ///< In a row, with little for the ubershaders
+    struct FrameTime {
+        u64 begin; ///< Its first tick
+        u64 end;
+        bool ubershaders; ///< Or materials' shaders
+    };
+    std::deque<FrameTime> frame_times; ///< Frames with draws the GPU isn't known to have finished
+    u64 frame_tick = 0;                ///< This frame's first
+    bool frame_draws = false;
+    bool frame_ubershaders = false;
+    double plain_time = 0.0; ///< Of the last frame with only its own shaders, in milliseconds
     bool checkerboard = false;            ///< On until the ubershaders have little to do
     bool leaves_out_blocks = false;       ///< The last draw did.
     std::optional<bool> checkerboard_set; ///< For tests: always, or never

@@ -113,10 +113,10 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
         const char* value = std::getenv(name);
         return value && *value == '0';
     };
-    use_short_stages = !is_off("HONEYBEE_SHORT_STAGES");
     use_one_size = !is_off("HONEYBEE_ONE_SIZE");
     use_in_place = !is_off("HONEYBEE_IN_PLACE");
     use_leave_out = !is_off("HONEYBEE_LEAVE_OUT");
+    use_clean_up = !is_off("HONEYBEE_CLEAN_UP");
     use_corner_check = !is_off("HONEYBEE_CORNER_CHECK");
 }
 
@@ -131,6 +131,8 @@ void RasterizerMetal::FlushSwarm() {
 
 void RasterizerMetal::CountWork() {
     // The same draw covers less than its rectangle, but the measured speed goes by that too.
+    frame_draws = true;
+    frame_ubershaders |= pipeline_cache.UsingUberConfig();
     const double pixels = static_cast<double>(bound.scissor.width) *
                           static_cast<double>(bound.scissor.height) / 1e6;
     if (pipeline_cache.UsingUbershader()) {
@@ -160,6 +162,7 @@ bool RasterizerMetal::LeavesOutBlocks(const Framebuffer& framebuffer) {
     if (checkerboard_set) {
         return *checkerboard_set;
     }
+    // A first guess, before the GPU's times say it (MeasureFrames)
     constexpr double TooLong = 12.0; // Milliseconds
     checkerboard |= frame_uber_pixels * uber_time > TooLong;
     return checkerboard;
@@ -179,6 +182,35 @@ void RasterizerMetal::LearnPieces() {
         }
         pieces.pop_front();
         front_since = std::chrono::steady_clock::now();
+    }
+}
+
+void RasterizerMetal::MeasureFrames() {
+    constexpr double TooLong = 10.0; // Milliseconds
+    constexpr double Little = 4.0;
+    // The next pictures are left alone once there's been little to do for a while.
+    constexpr u32 Enough = 30;
+    if (frame_draws) {
+        frame_times.push_back({frame_tick, scheduler.CurrentTick(), frame_ubershaders});
+    }
+    frame_draws = frame_ubershaders = false;
+    frame_tick = scheduler.CurrentTick();
+    while (!frame_times.empty() && scheduler.IsFree(frame_times.front().end - 1)) {
+        const FrameTime& frame = frame_times.front();
+        double time = 0.0;
+        for (u64 tick = frame.begin; tick < frame.end; ++tick) {
+            time += scheduler.GpuTime(tick);
+        }
+        if (!frame.ubershaders) {
+            plain_time = time;
+        }
+        // What a picture takes longer than the last one with only its own shaders. How much a draw
+        // covers isn't known, so this says more than any guess.
+        const double longer = time - plain_time;
+        checkerboard |= longer > TooLong;
+        light_frames = longer < Little ? light_frames + 1 : 0;
+        checkerboard &= light_frames < Enough;
+        frame_times.pop_front();
     }
 }
 
@@ -222,11 +254,7 @@ void RasterizerMetal::HandOverPiece() {
 void RasterizerMetal::TickFrame() {
     repeat.valid = false;
     LearnPieces();
-    // The next pictures are left alone once there's been little to do for a while.
-    constexpr double Little = 5.0; // Milliseconds
-    constexpr u32 Enough = 30;
-    light_frames = frame_uber_pixels * uber_time < Little ? light_frames + 1 : 0;
-    checkerboard &= light_frames < Enough;
+    MeasureFrames();
     VideoCore::Bump(VideoCore::g_perf_counters.uber_kpixels,
                     static_cast<u64>(frame_uber_pixels * 1000.0));
     VideoCore::Bump(VideoCore::g_perf_counters.uber_expected_us,
@@ -845,6 +873,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
         (!uses_depth && !shadow_rendering && pipeline_cache.LeanDepth())) {
         fs_config.framebuffer.no_depth_output.Assign(1);
     }
+    if (use_clean_up) {
+        fs_config.LeaveOutUnused(pipeline_cache.GetProfile());
+    }
 
     PipelineKey pipeline_key = key;
     pipeline_key.color = framebuffer->Format(SurfaceType::Color);
@@ -1100,11 +1131,6 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (uses_uber && (!bound.uber || !same_bytes(uber, bound.uber_data))) {
         auto prepared = uber;
         const auto lights = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data);
-        if (!use_short_stages) {
-            for (auto& stage : prepared.tev) {
-                stage[3] &= 0x00030003;
-            }
-        }
         [encoder setFragmentBytes:&prepared length:sizeof(prepared) atIndex:Binding::UberConfig];
         [encoder setFragmentBytes:lights.data() length:sizeof(lights) atIndex:Binding::UberLights];
         bound.uber_data = uber;

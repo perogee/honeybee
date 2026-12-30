@@ -425,6 +425,10 @@ struct FSConfig {
         texture.ApplyProfile(profile);
     }
 
+    /// Clears what can't change the shader's result, so that configurations that draw the same
+    /// are the same: they share a shader, and unused lights and textures cost nothing.
+    void LeaveOutUnused(const Profile& profile);
+
     bool operator==(const FSConfig& other) const noexcept {
         return std::memcmp(this, &other, sizeof(FSConfig)) == 0;
     }
