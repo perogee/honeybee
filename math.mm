@@ -55,7 +55,7 @@ int main() { @autoreleasepool {
     int away = 0;
     const auto draw = [&](int way, int i, id<MTLSamplerState> s, int layers, std::vector<uint8_t>* out) { @autoreleasepool {
         const bool now = way != OldWide && way != OldSmall && way != OldOwn, small = way == OldSmall || way == NewSmall, own = way == OldOwn || way == NewOwn; const MTLMathMode mode = MTLMathModeSafe; const char* change = way == LoopWide ? "loop" : way == AnyWide ? "any" : way == ChoiceWide ? "choice" : "";
-        const int* kind = now ? new_kind[i] : old_kind[i]; if ((small && kind[0] == 0) || (*change && kind[2] < 2)) return -1.0;
+        const int* kind = now ? new_kind[i] : old_kind[i]; if ((small && kind[0] == 0) || *change) return -1.0;
         std::string name = std::string(now ? "new_" : "old_") + (own ? "own_" : ""); const int tier = kind[own ? 3 : 2]; const std::string lit = tier == 100 ? "ready" : tier ? "lit" + std::to_string(tier - 1) : "unlit"; const bool shape = small && kind[0] == 2;
         name += !small ? lit : shape ? "shape" + std::to_string(kind[1]) : "plain"; name += change;
         id<MTLRenderPipelineState> p = state(name, mode, own ? configs[i] : nullptr, i, !out);
@@ -69,11 +69,11 @@ int main() { @autoreleasepool {
         [b commit]; [b waitUntilCompleted]; if (b.status == MTLCommandBufferStatusError) printf("failed: %s\n", b.error.localizedDescription.UTF8String);
         if (out) out->assign((uint8_t*)back.contents, (uint8_t*)back.contents + back.length); return (b.GPUEndTime - b.GPUStartTime) * 1e3; } };
     printf("%s, ms for %d layers of %dx%d, middle of %d\n", device.name.UTF8String, Layers, Width, Height, Rounds);
-    const char* what[Timed] = {"texture x color", "and x constant", "3 textures", "effect, 6 steps", "blend by color", "6 mixed steps", "diffuse, 3 steps", "3 tables, 3 steps", "shadow, 5 steps", "7 spots, 5 steps"};
+    const char* what[Timed] = {"texture x color", "and x constant", "3 textures", "brightness effect", "texture x number", "vertex color", "diffuse, 3 steps", "3 tables, 3 steps", "shadow, 5 steps", "7 spots, 5 steps"};
     for (int i = 0; i < Timed; ++i) { std::vector<double> t[Ways]; for (int r = -1; r < Rounds; ++r) for (int w = 0; w < Ways; ++w) { const double v = draw(w, i, smooth, Layers, nullptr); if (r >= 0 && v > 0) t[w].push_back(v); }
         printf("%-20s", what[i]); for (int w = 0; w < Ways; ++w) if (!t[w].empty()) { std::sort(t[w].begin(), t[w].end()); printf(" %s %.1f", names[w], t[w][Rounds / 2]); } printf("\n"); fflush(stdout); }
     const auto compare = [&](const char* title, int x, int y) { long total[2] = {}, off[2] = {}, more[2] = {}; int most[2] = {}, shown = 0; for (int i = 0; i < Cases; ++i) for (int f = 0; f < 2; ++f) { std::vector<uint8_t> a, b; if (draw(x, i, f ? smooth : sharp, 1, &a) < 0 || draw(y, i, f ? smooth : sharp, 1, &b) < 0) continue;
         long n = 0, big = 0; int m = 0; for (size_t k = 0; k < a.size(); ++k) { const int v = abs(a[k] - b[k]); n += v != 0; big += v > 2; m = std::max(m, v); } const int lit = new_kind[i][2] != 0; total[lit] += long(a.size()); off[lit] += n; more[lit] += big; most[lit] = std::max(most[lit], m); if (big > 5000 && shown++ < 6) printf("  setting %d %s: %ld of %zu differ, %ld by more than 2, max %d\n", i, f ? "smooth" : "sharp", n, a.size(), big, m); }
         for (int l = 0; l < 2; ++l) printf("%s, %s: %ld of %ld values differ (%.4f%%), %ld by more than 2, max %d\n", title, l ? "lit" : "unlit", off[l], total[l], total[l] ? 100.0 * off[l] / total[l] : 0.0, more[l], most[l]); fflush(stdout); };
-    compare("ubershader, before and now", OldWide, NewWide); compare("own, before and now", OldOwn, NewOwn); compare("now, ubershader and own", NewWide, NewOwn); compare("now, ubershader and small", NewWide, NewSmall); compare("now, first light by number or not", NewWide, LoopWide);
+    compare("ubershader, before and now", OldWide, NewWide); compare("own, before and now", OldOwn, NewOwn); compare("now, ubershader and own", NewWide, NewOwn); compare("now, ubershader and small", NewWide, NewSmall); compare("small, before and now", OldSmall, NewSmall);
 }}

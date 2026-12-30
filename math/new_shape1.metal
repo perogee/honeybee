@@ -25,7 +25,7 @@ template <typename T> T spvFAdd(T l, T r) { return fma(T(1), l, r); }
 #define VERTEX_DEPTH_RANGE
 #define LEAN
 #define UNLIT
-#define LAYER_SHAPE { vec4 s0 = vertex_color; vec4 s1 = texel0; vec4 color = WithX(s0, uber_draw.stages[0]); color = WithY(color, s0, s1, uber_draw.stages[0]); previous = Finished(color, uber_draw.stages[0]); } { vec4 s0 = previous; vec4 color = WithX(s0, uber_draw.stages[1]); previous = Finished(color, uber_draw.stages[1]); }
+#define LAYER_SHAPE { vec4 s0 = vertex_color; vec4 color = WithX(s0, uber_draw.stages[0]); previous = Finished(color, uber_draw.stages[0]); }
 #define OPAQUE
 
 struct LightSrc {
@@ -126,8 +126,7 @@ struct UberTable {
     float offset; // The entry for 0
     float sided;  // -1: negative inputs have entries of their own. 0: they count as 0 or, for
                   // two-sided lights, as positive ones.
-    packed_float3 usual_input; // How much of n_h, n_v and l_n it takes (USUAL_INPUTS)
-    int flip;                  // The negative half comes second.
+    float4 usual_input; // How much of n_h, v_h, n_v and l_n it takes (USUAL_INPUTS)
 };
 
 struct UberDraw {
@@ -842,7 +841,7 @@ float TableValue(thread const Ctx& c, int place, float pos, constant UberTable& 
     pos = max(pos, -pos * sides);
     const int index = int(min(uint(fma(pos, table.steps, table.offset)), 255u));
     const float delta = fma(pos, table.steps, table.offset - float(index));
-    return table.scale * LookupLightingLUT(c, place, index ^ table.flip, delta);
+    return table.scale * LookupLightingLUT(c, place, index ^ int(table.offset), delta);
 }
 
 float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
@@ -853,7 +852,7 @@ float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
     if (lut == LUT_RR) {
         return l.n_h;
     }
-    return dot(vec3(l.n_h, l.n_v, l.l_n), vec3(c.tables[lut].usual_input));
+    return dot(vec4(l.n_h, l.v_h, l.n_v, l.l_n), c.tables[lut].usual_input);
 #else
     return LightingLutInput(c, l, u_lut[lut].z);
 #endif
@@ -1145,9 +1144,9 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
     int src_num = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
     int first = 0;
-#if defined(USUAL_INPUTS) && !defined(ONE_LIGHT_LOOP)
-    // The first one known by number: what its settings choose is worked out once per draw. Most
-    // draws have no other.
+#ifdef LIGHT_DIFFUSE_ONLY
+    // The first one known by number: what its settings choose is worked out once per draw. Only
+    // light this simple gains from it.
     if (src_num > 0) {
         ApplyLight(c, l, 0, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
                    geo_factor);
@@ -1329,6 +1328,21 @@ vec4 WithZ(vec4 color, vec4 x, vec4 y, vec4 z, constant UberStage& stage) {
 
 vec4 Finished(vec4 color, constant UberStage& stage) {
     return saturate(fma(vec4(steps_of(saturate(color))), stage.scale, stage.shift));
+}
+
+// Two curves of a color added up, each two steps of numbers. The first only adds or takes away whole
+// steps, so rounding the color once will do. (Recipe::curves)
+vec3 Curve(vec3 whole, constant UberStage& first, constant UberStage& then) {
+    const vec3 x = saturate(fma(saturate(fma(whole, first.x.rgb, first.start.rgb)), first.y.rgb,
+                                first.w.rgb));
+    return saturate(fma(vec3(steps_of(saturate(fma(x, then.x.rgb, then.start.rgb)))),
+                        then.scale.rgb, then.shift.rgb));
+}
+
+vec4 TwoCurves(vec3 color, constant UberStage* stages) {
+    const vec3 whole = byteround(color);
+    const vec3 sum = Curve(whole, stages[0], stages[1]) + Curve(whole, stages[2], stages[3]);
+    return vec4(saturate(fma(sum, stages[4].x.rgb, stages[4].start.rgb)), stages[4].start.a);
 }
 
 #ifndef LAYER_SHAPE
@@ -1767,7 +1781,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     const vec4 texel0 = s.texel0;
     const vec4 vertex_color = s.primary;
     vec4 previous = vec4(0.0);
-    vec4 buffer_color = byteround(tev_combiner_buffer_color);
+    vec4 buffer_color = vec4(0.0); // (Its first color is a number to the stages.)
     LAYER_SHAPE
     s.combiner_output = previous;
 #else
