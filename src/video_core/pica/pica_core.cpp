@@ -1083,25 +1083,26 @@ void PicaCore::SubmitImmediate(u32 value) {
 }
 
 namespace {
-/// Whether every pixel of a draw surely has an alpha of 1
 constexpr u32 MaxVertices = 24;
 
-bool HasFullAlpha(const TexturingRegs& regs, bool vertices_have) {
+/// Whether every pixel of a draw surely has an alpha of 1, or of 0 if it's not meant to be full
+bool HasAlpha(const TexturingRegs& regs, bool full, bool vertices_have) {
     using Stage = TexturingRegs::TevStageConfig;
     bool previous = false;
     for (const Stage& stage : regs.GetTevStages()) {
-        const auto is_full = [&](Stage::Source source, Stage::AlphaModifier modifier) {
+        const auto has = [&](Stage::Source source, Stage::AlphaModifier modifier) {
             return modifier == Stage::AlphaModifier::SourceAlpha &&
                    ((source == Stage::Source::PrimaryColor && vertices_have) ||
-                    (source == Stage::Source::Constant && stage.const_a == 255) ||
+                    (source == Stage::Source::Constant && stage.const_a == (full ? 255 : 0)) ||
                     (source == Stage::Source::Previous && previous));
         };
-        const bool first = is_full(stage.alpha_source1, stage.alpha_modifier1);
-        const bool second = is_full(stage.alpha_source2, stage.alpha_modifier2);
+        const bool first = has(stage.alpha_source1, stage.alpha_modifier1);
+        const bool second = has(stage.alpha_source2, stage.alpha_modifier2);
         const auto operation = stage.alpha_op.Value();
-        previous = operation == Stage::Operation::Replace    ? first
-                   : operation == Stage::Operation::Modulate ? first && second
-                                                             : false;
+        previous = operation == Stage::Operation::Replace ? first
+                   : operation != Stage::Operation::Modulate ? false
+                   : full                                    ? first && second
+                                                             : first || second;
     }
     return previous;
 }
@@ -1320,6 +1321,7 @@ bool PicaCore::ReadsInPlace(bool is_indexed) {
 
 ColorCover PicaCore::GetColorCover(bool is_indexed) {
     cover_boxes.clear();
+    cover_keeps_alpha = false;
     const auto& pipeline = regs.internal.pipeline;
     const auto topology = pipeline.triangle_topology.Value();
     const bool is_list = topology == PipelineRegs::TriangleTopology::List ||
@@ -1340,29 +1342,43 @@ ColorCover PicaCore::GetColorCover(bool is_indexed) {
         (merger.alpha_test.enable != 0 && merger.alpha_test.func != always) ||
         merger.stencil_test.enable != 0 ||
         (merger.depth_test_enable != 0 && merger.depth_test_func != always) ||
-        merger.red_enable == 0 || merger.green_enable == 0 || merger.blue_enable == 0 ||
-        merger.alpha_enable == 0) {
+        merger.red_enable == 0 || merger.green_enable == 0 || merger.blue_enable == 0) {
         return ColorCover::None;
     }
-    bool needs_alpha = false;
+    bool keeps_alpha = merger.alpha_enable == 0;
+    // What the draw's own alpha has to be for that, if that matters
+    std::optional<bool> needs_full;
     if (merger.alphablend_enable == 0) {
         if (merger.logic_op != FramebufferRegs::LogicOp::Copy) {
             return ColorCover::None;
         }
     } else {
-        const auto copies = [&needs_alpha](Equation equation, Factor source, Factor dest) {
-            needs_alpha |= source != Factor::One || dest != Factor::Zero;
-            return equation == Equation::Add &&
-                   (source == Factor::One || source == Factor::SourceAlpha) &&
-                   (dest == Factor::Zero || dest == Factor::OneMinusSourceAlpha);
+        const auto ignores_dest = [](Factor source) {
+            return source == Factor::Zero || source == Factor::One ||
+                   source == Factor::SourceAlpha || source == Factor::OneMinusSourceAlpha;
         };
-        if (!copies(blending.blend_equation_rgb, blending.factor_source_rgb,
-                    blending.factor_dest_rgb) ||
-            !copies(blending.blend_equation_a, blending.factor_source_a,
-                    blending.factor_dest_a) ||
-            (needs_alpha && !HasFullAlpha(regs.internal.texturing, true))) {
+        const Factor dest = blending.factor_dest_rgb;
+        if (dest == Factor::OneMinusSourceAlpha || dest == Factor::SourceAlpha) {
+            needs_full = dest == Factor::OneMinusSourceAlpha;
+        } else if (dest != Factor::Zero) {
             return ColorCover::None;
         }
+        if (blending.blend_equation_rgb != Equation::Add ||
+            !ignores_dest(blending.factor_source_rgb) ||
+            (needs_full && !HasAlpha(regs.internal.texturing, *needs_full, true))) {
+            return ColorCover::None;
+        }
+        const Factor dest_a = blending.factor_dest_a;
+        if (!needs_full && dest_a == Factor::OneMinusSourceAlpha &&
+            HasAlpha(regs.internal.texturing, true, true)) {
+            needs_full = true;
+        }
+        const bool replaces_alpha =
+            blending.blend_equation_a == Equation::Add && ignores_dest(blending.factor_source_a) &&
+            (dest_a == Factor::Zero ||
+             (needs_full && dest_a == (*needs_full ? Factor::OneMinusSourceAlpha
+                                                   : Factor::SourceAlpha)));
+        keeps_alpha |= !replaces_alpha;
     }
 
     // And it has to reach them all.
@@ -1384,14 +1400,17 @@ ColorCover PicaCore::GetColorCover(bool is_indexed) {
     if (!ShadeCorners(is_indexed)) {
         return ColorCover::None;
     }
+    const auto has_alpha = [&needs_full](float alpha) {
+        return *needs_full ? alpha >= 0.9999f : alpha == 0.0f;
+    };
     std::array<Common::Vec2<float>, MaxVertices> positions;
     for (u32 i = 0; i < count; ++i) {
         const OutputVertex& vertex = shaded[i];
         const float z = vertex.pos.z.ToFloat32();
         const float w = vertex.pos.w.ToFloat32();
         if (!(w > 0.0f) || !(z <= 0.0f) || !(z >= -w) ||
-            (needs_alpha && vertex.color.w.ToFloat32() < 0.9999f &&
-             !HasFullAlpha(regs.internal.texturing, false))) {
+            (needs_full && !has_alpha(vertex.color.w.ToFloat32()) &&
+             !HasAlpha(regs.internal.texturing, *needs_full, false))) {
             return ColorCover::None;
         }
         positions[i] = {vertex.pos.x.ToFloat32() / w, vertex.pos.y.ToFloat32() / w};
@@ -1438,6 +1457,10 @@ ColorCover PicaCore::GetColorCover(bool is_indexed) {
         boxes.push_back(box);
     }
     cover_boxes = boxes;
+    cover_keeps_alpha = keeps_alpha;
+    if (keeps_alpha) {
+        return ColorCover::None;
+    }
     using VideoCore::CoverAll;
     if (CoverAll(boxes, VideoCore::CoverEdge, VideoCore::CoverEdge)) {
         return ColorCover::Whole;
@@ -1499,6 +1522,7 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
     auto fate = DrawFate::Draw;
     if (plan_draw) {
         cover_boxes.clear();
+        cover_keeps_alpha = false;
         const auto cover = arrays ? GetColorCover(is_indexed) : ColorCover::None;
         fate = draw_plans->emplace_back(plan_draw(cover, arrays, is_indexed)).fate;
     }

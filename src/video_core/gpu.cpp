@@ -585,8 +585,15 @@ void GPU::ApplyPerProgramSettings(u64 program_ID) {
 }
 
 namespace {
+bool UsesDestAlpha(Pica::FramebufferRegs::BlendFactor factor) {
+    using Factor = Pica::FramebufferRegs::BlendFactor;
+    return factor == Factor::DestAlpha || factor == Factor::OneMinusDestAlpha ||
+           factor == Factor::SourceAlphaSaturate;
+}
+
 /// Where a draw goes, for following what the pictures are made from
-RightEyeFlow::Targets DrawTargets(const Pica::RegsInternal& regs, Pica::ColorCover cover) {
+RightEyeFlow::Targets DrawTargets(const Pica::RegsInternal& regs, Pica::ColorCover cover,
+                                  bool keeps_alpha) {
     using Pica::FramebufferRegs;
     const auto& framebuffer = regs.framebuffer;
     const auto& fb = framebuffer.framebuffer;
@@ -611,6 +618,10 @@ RightEyeFlow::Targets DrawTargets(const Pica::RegsInternal& regs, Pica::ColorCov
                           : 4;
         color.replaces = cover != Pica::ColorCover::None;
         color.to_edge = cover == Pica::ColorCover::Whole;
+        color.keeps_alpha = keeps_alpha;
+        color.uses_alpha = merger.alphablend_enable != 0 &&
+                           (UsesDestAlpha(merger.alpha_blending.factor_source_rgb) ||
+                            UsesDestAlpha(merger.alpha_blending.factor_dest_rgb));
     }
     if (framebuffer.UsesDepthStencil()) {
         auto& depth = targets[1].emplace(base);
@@ -719,8 +730,9 @@ void GPU::SubmitCmdList(u32 index) {
                     FindTextureRows(textures, impl->front.GetTextureRows(is_indexed));
                 }
                 using Fate = RightEyeFlow::Fate;
-                const auto plan = flow.OnDraw(DrawTargets(regs, cover), textures,
-                                              impl->front.cover_boxes);
+                const auto plan =
+                    flow.OnDraw(DrawTargets(regs, cover, impl->front.cover_keeps_alpha), textures,
+                                impl->front.cover_boxes);
                 Pica::DrawPlan draw;
                 if (plan.fate == Fate::LeaveOut) {
                     draw.fate = Pica::DrawFate::LeaveOut;
@@ -928,8 +940,10 @@ void GPU::MemoryTransfer() {
                 // It reads as many lines as it writes.
                 const u32 read_size = config.input_width * config.output_height *
                                       BytesPerPixel(config.input_format);
+                const auto to = config.output_format.Value();
+                const bool alpha = to != Pica::PixelFormat::RGB8 && to != Pica::PixelFormat::RGB565;
                 run = !flow.OnCopy({src, src + read_size},
-                                   {lines.range.start, lines.range.end}, false);
+                                   {lines.range.start, lines.range.end}, false, alpha);
                 Hold(src, src_size, Pica::RegionUse::CopySource);
                 Hold(dst, dst_size, Pica::RegionUse::Output);
                 if (impl->swarm_hold) {

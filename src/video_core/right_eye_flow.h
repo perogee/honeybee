@@ -48,6 +48,8 @@ public:
         bool writes = true;    ///< Not just read, like by a depth test alone
         bool replaces = false; ///< Nothing of what was there stays.
         bool to_edge = true;   ///< Then, also at higher resolutions
+        bool keeps_alpha = false; ///< What the boxes replace is the color: the alpha stays.
+        bool uses_alpha = false;  ///< The alpha that was there matters for the color.
         bool operator==(const Target&) const = default;
     };
     using Targets = std::array<std::optional<Target>, 2>; ///< Color and depth
@@ -104,7 +106,7 @@ public:
     /// Whether this is a picture that's followed, or a copy of one
     bool Knows(Range range) const;
     /// Returns whether to leave it out. With gaps, the destination's earlier contents stay too.
-    bool OnCopy(Range source, Range dest, bool gaps);
+    bool OnCopy(Range source, Range dest, bool gaps, bool alpha = true);
     void OnFill(Range range);
     /// The CPU, or vertices, read it.
     void OnRead(Range range);
@@ -129,6 +131,7 @@ private:
         double scale = 0;
         double offset = 0;
         bool under = false; ///< It was there before, and was drawn over.
+        bool alpha = true;  ///< Its alpha is read too. (What's under it: if this one's is needed)
     };
     /// Its parts are ranges of whole rows. Where it takes several, one that has them all is used.
     struct Content {
@@ -144,10 +147,14 @@ private:
         Range missing;   ///< Left out, or made from something that was
         Range stretched; ///< The rows of it that others stand in for
         std::vector<Source> sources;
+        std::vector<Source> alpha_from; ///< What it was drawn over, with only the alpha left of it
+        bool uses_alpha = false;        ///< Its color depends on the alpha that was there.
+        bool alpha_needed = false;
         Range own_missing; ///< Without what's only missing in something it was drawn over
         /// What was replaced so far of these rows, while something under it may still show
         boost::container::static_vector<Box, MaxBoxes> replaced;
         Range replaced_rows;
+        bool replaced_color_only = false;
         bool was_read = false; ///< Something else was made from it already.
         bool was_copied = false;
 
@@ -209,12 +216,14 @@ private:
     void AddSource(const ContentPtr& content, Source source);
     void AddMissing(const ContentPtr& content, Range part, bool under = false);
     /// A draw replaces these parts of the rows. Once all of them are, what was under it is gone.
-    void Replace(const ContentPtr& content, Range rows, std::span<const Box> boxes);
+    void Replace(const ContentPtr& content, Range rows, std::span<const Box> boxes,
+                 bool keeps_alpha);
     void AddStretches(Plan& plan, const Texture& texture, u32 first_row, u32 last_row);
-    void Need(const ContentPtr& content, Range part);
+    /// Returns whether an alpha it needs was left out, which nothing knew was missing.
+    bool Need(const ContentPtr& content, Range part, bool alpha);
     void ForRight(const ContentPtr& content, Range part);
     /// Whether something there was left out by a wrong guess. All of it is needed.
-    bool NeedRange(Range range);
+    bool NeedRange(Range range, bool alpha);
     bool OnScreen(Range range) const;
     void EndFrame();
 

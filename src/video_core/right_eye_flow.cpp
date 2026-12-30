@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <utility>
 #include "video_core/cover_all.h"
 #include "video_core/right_eye_flow.h"
 
@@ -293,7 +295,7 @@ RightEyeFlow::ContentPtr RightEyeFlow::ContentOf(const Target& target,
         AddSource(content, std::move(source));
     }
     for (const Range& picture : shown) {
-        Need(content, content->Blocks(Both(may, picture)));
+        Need(content, content->Blocks(Both(may, picture)), false);
     }
     return content;
 }
@@ -309,7 +311,8 @@ void RightEyeFlow::AddMissing(const ContentPtr& content, Range part, bool under)
     }
 }
 
-void RightEyeFlow::Replace(const ContentPtr& content, Range rows, std::span<const Box> boxes) {
+void RightEyeFlow::Replace(const ContentPtr& content, Range rows, std::span<const Box> boxes,
+                           bool keeps_alpha) {
     const auto is_gone = [&](const Source& source) {
         return source.under && Contains(rows, source.dest);
     };
@@ -320,8 +323,10 @@ void RightEyeFlow::Replace(const ContentPtr& content, Range rows, std::span<cons
     }
     if (content->replaced_rows != rows) {
         content->replaced_rows = rows;
+        content->replaced_color_only = false;
         replaced.clear();
     }
+    content->replaced_color_only |= keeps_alpha;
     for (const Box& box : boxes) {
         if (replaced.size() < replaced.capacity()) {
             replaced.push_back(box);
@@ -332,6 +337,10 @@ void RightEyeFlow::Replace(const ContentPtr& content, Range rows, std::span<cons
     }
     Changed();
     replaced.clear();
+    if (std::exchange(content->replaced_color_only, false)) {
+        std::copy_if(content->sources.begin(), content->sources.end(),
+                     std::back_inserter(content->alpha_from), is_gone);
+    }
     std::erase_if(content->sources, is_gone);
     content->missing = content->own_missing;
     for (const Source& source : content->sources) {
@@ -374,19 +383,36 @@ void RightEyeFlow::AddSource(const ContentPtr& content, Source source) {
         });
     }
     content->sources.push_back(source);
-    Need(source.content, Through(source, content->needed));
+    Need(source.content, Through(source, content->needed),
+         source.under ? content->alpha_needed : source.alpha);
     ForRight(source.content, Through(source, content->right));
 }
 
-void RightEyeFlow::Need(const ContentPtr& content, Range part) {
-    std::vector<std::pair<ContentPtr, Range>> next{{content, part}};
+bool RightEyeFlow::Need(const ContentPtr& content, Range part, bool alpha) {
+    struct Needed {
+        ContentPtr content;
+        Range part;
+        bool alpha;
+    };
+    bool alpha_missing = false;
+    std::vector<Needed> next{{content, part, alpha}};
     while (!next.empty()) {
-        const auto [current, more] = std::move(next.back());
+        const auto [current, more, with_alpha] = std::move(next.back());
         next.pop_back();
-        if (IsEmpty(more) || Contains(current->needed, more)) {
+        const bool more_alpha = (with_alpha || current->uses_alpha) && !current->alpha_needed;
+        if (IsEmpty(more) || (Contains(current->needed, more) && !more_alpha)) {
             continue;
         }
         const bool was_missing = Overlap(current->missing, current->needed);
+        if (more_alpha) {
+            current->alpha_needed = true;
+            for (const Source& source : std::exchange(current->alpha_from, {})) {
+                const Range missing = Reach(*current, source, source.content->missing);
+                alpha_missing |= Overlap(missing, Joined(current->needed, more));
+                AddMissing(current, missing, true);
+                current->sources.push_back(source);
+            }
+        }
         current->needed = Joined(current->needed, more);
         Changed();
         const bool is_missing = !was_missing && Overlap(current->missing, current->needed);
@@ -410,9 +436,11 @@ void RightEyeFlow::Need(const ContentPtr& content, Range part) {
             }
         }
         for (const Source& source : current->sources) {
-            next.emplace_back(source.content, Through(source, current->needed));
+            next.push_back({source.content, Through(source, current->needed),
+                            source.under ? current->alpha_needed : source.alpha});
         }
     }
+    return alpha_missing;
 }
 
 void RightEyeFlow::ForRight(const ContentPtr& content, Range part) {
@@ -430,13 +458,13 @@ void RightEyeFlow::ForRight(const ContentPtr& content, Range part) {
     }
 }
 
-bool RightEyeFlow::NeedRange(Range range) {
+bool RightEyeFlow::NeedRange(Range range, bool alpha) {
     bool missing = false;
     for (const Place& place : places) {
         const Range part = place.content->Blocks(Both(place.range, range));
         if (!IsEmpty(part)) {
             missing |= Overlap(place.content->missing, part);
-            Need(place.content, part);
+            missing |= Need(place.content, part, alpha);
         }
     }
     // What stays from long ago isn't worth holding a picture for.
@@ -557,6 +585,10 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
         }
         const u32 row = content->Row();
         content->stretched = {};
+        if (targets[i]->uses_alpha && !content->uses_alpha) {
+            content->uses_alpha = true;
+            Need(content, content->needed, true);
+        }
         if (plan.fate == Fate::LeaveOut) {
             AddMissing(content, within[i]);
         } else if (plan.fate == Fate::Narrow) {
@@ -577,7 +609,7 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
                   {depth, within[0], within[1], scale, depth->start - scale * color->start});
     }
     if (made[0] && plan.fate == Fate::Draw) {
-        Replace(made[0], within[0], boxes);
+        Replace(made[0], within[0], boxes, targets[0]->keeps_alpha);
     }
     if (const auto& target = targets[0] ? targets[0] : targets[1];
         target && plan.fate != Fate::LeaveOut) {
@@ -634,7 +666,7 @@ void RightEyeFlow::AddStretches(Plan& plan, const Texture& texture, u32 first_ro
     }
 }
 
-bool RightEyeFlow::OnCopy(Range source, Range dest, bool gaps) {
+bool RightEyeFlow::OnCopy(Range source, Range dest, bool gaps, bool alpha) {
     if (!Following() || IsEmpty(dest)) {
         return false;
     }
@@ -645,7 +677,7 @@ bool RightEyeFlow::OnCopy(Range source, Range dest, bool gaps) {
     for (const Place& place : places) {
         const Range part = place.content->Blocks(Both(place.range, source));
         if (!IsEmpty(part)) {
-            read.push_back({place.content, dest, part});
+            read.push_back({.content = place.content, .dest = dest, .read = part, .alpha = alpha});
             lineage += place.content->key;
             place.content->was_copied = true;
             skip &= Overlap(place.content->Skip(), part) && Overlap(place.content->missing, part);
@@ -671,7 +703,7 @@ bool RightEyeFlow::OnCopy(Range source, Range dest, bool gaps) {
         AddSource(content, std::move(from));
     }
     if (OnScreen(dest)) {
-        Need(content, dest);
+        Need(content, dest, false);
     }
     return skip;
 }
@@ -685,7 +717,7 @@ void RightEyeFlow::OnFill(Range range) {
 
 void RightEyeFlow::OnRead(Range range) {
     if (Following()) {
-        NeedRange(range);
+        NeedRange(range, true);
     }
 }
 
@@ -713,7 +745,7 @@ bool RightEyeFlow::OnTopScreen(Range left, Range right) {
         }
         return false;
     }
-    const bool missing = NeedRange(left);
+    const bool missing = NeedRange(left, false);
     if (right.start != 0 && right != left) {
         for (const Place& place : places) {
             ForRight(place.content, place.content->Blocks(Both(place.range, right)));
@@ -729,7 +761,7 @@ bool RightEyeFlow::OnLowerScreen(Range picture) {
         return false;
     }
     shown[2 + next_lower++ % 2] = picture;
-    return NeedRange(picture);
+    return NeedRange(picture, false);
 }
 
 void RightEyeFlow::EndFrame() {
@@ -752,6 +784,7 @@ void RightEyeFlow::EndFrame() {
     }
     while (!settled.empty() && settled.front()->frame + KnownFrames <= frame) {
         settled.front()->sources.clear(); // Or they'd keep all earlier ones.
+        settled.front()->alpha_from.clear();
         settled.pop_front();
     }
     ++frame;
