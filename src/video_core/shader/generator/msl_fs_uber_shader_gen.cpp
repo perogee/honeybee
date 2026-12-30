@@ -537,7 +537,7 @@ float TableValue(thread const Ctx& c, int place, float pos, constant UberTable& 
     pos = max(pos, -pos * sides);
     const int index = int(min(uint(fma(pos, table.steps, table.offset)), 255u));
     const float delta = fma(pos, table.steps, table.offset - float(index));
-    return table.scale * LookupLightingLUT(c, place, index ^ table.flip, delta);
+    return table.scale * LookupLightingLUT(c, place, index ^ int(table.offset), delta);
 }
 
 float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
@@ -548,7 +548,7 @@ float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
     if (lut == LUT_RR) {
         return l.n_h;
     }
-    return dot(vec3(l.n_h, l.n_v, l.l_n), vec3(c.tables[lut].usual_input));
+    return dot(vec4(l.n_h, l.v_h, l.n_v, l.l_n), c.tables[lut].usual_input);
 #else
     return LightingLutInput(c, l, u_lut[lut].z);
 #endif
@@ -1832,11 +1832,18 @@ struct StageForm {
                         return false;
                     }
                     by = *multipliers[k];
+                } else if (takes_z && !is_product[k]) {
+                    // Only Z and a constant: 1, multiplied with those
+                    for (u32 slots = 1; slots < 16; ++slots) {
+                        if (left.factors[slots] != 0.0f && slots != z) {
+                            return false;
+                        }
+                    }
+                    by = left;
+                    left = {};
+                    left.factors[0] = 1.0f;
                 } else if (takes_z) {
                     // A product with Z in all of it: the rest, multiplied with Z
-                    if (!is_product[k]) {
-                        return false;
-                    }
                     StageTerms rest;
                     for (u32 slots = 0; slots < 16; ++slots) {
                         if (left.factors[slots] == 0.0f) {
@@ -1901,6 +1908,10 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
         }
         // Per component of the color
         std::array<std::array<StageTerms, 3>, 3> terms;
+        // What's multiplied with each other has slots of its own, also if it's the same source.
+        std::array<u32, 3> slots{};
+        const std::array<u32, 3> apart = {0u, op == 1 || op == 8 ? 1u : 0u,
+                                          op == 4 || op == 9 ? 3u : 0u};
         for (u32 i = 0; i < 3; ++i) {
             if (!TakesSource(op, i)) {
                 continue;
@@ -1927,8 +1938,13 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
                                (!lit && (source == 1 || source == 2));
             u32 term = 0;
             if (source != Constant && !empty) {
+                const u32 taken =
+                    ((apart[i] & 1) != 0 ? slots[0] : 0) | ((apart[i] & 2) != 0 ? slots[1] : 0);
                 u32 slot = 0;
                 for (; slot < out.used.size(); ++slot) {
+                    if ((taken >> slot & 1) != 0) {
+                        continue;
+                    }
                     auto& use = out.used[slot];
                     u32& used_part = alpha ? use.alpha_part : use.color_part;
                     if (use.source == NoSource ||
@@ -1942,6 +1958,7 @@ std::optional<StageForm> FormOf(const std::array<u32, 4>& stage, bool first, boo
                     return std::nullopt;
                 }
                 term = 1u << slot;
+                slots[i] = term;
             }
             const bool inverted = (modifier & 1) != 0;
             const f32 sign = inverted ? -1.0f : 1.0f;
@@ -2387,13 +2404,13 @@ u32 UberLightingTier(const GLSL::UberFSConfigData& config) {
     }
     spot &= config.lut[2][0] != 0;
     const bool fresnel = config.lut[3][0] != 0;
-    // The usual inputs: 0 n_h, 2 n_v, 3 l_n, 4 l_s
+    // The usual inputs: 0 n_h, 1 v_h, 2 n_v, 3 l_n, 4 l_s
     const auto usual = [&config](u32 lut, std::initializer_list<s32> inputs) {
         return config.lut[lut][0] == 0 ||
                std::ranges::find(inputs, config.lut[lut][2]) != inputs.end();
     };
-    if ((specular && (!usual(0, {0, 2, 3}) || !usual(1, {0, 2, 3}) || !usual(4, {0}))) ||
-        (spot && !usual(2, {4})) || !usual(3, {0, 2, 3}) || !StagesReady(config)) {
+    if ((specular && (!usual(0, {0, 1, 2, 3}) || !usual(1, {0, 1, 2, 3}) || !usual(4, {0}))) ||
+        (spot && !usual(2, {4})) || !usual(3, {0, 1, 2, 3}) || !StagesReady(config)) {
         return 0;
     }
     if (config.light[2][1] != 0 || fresnel) {
@@ -2519,9 +2536,8 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
                          .steps = sides ? 128.0f : 256.0f,
                          .offset = sides ? 128.0f : 0.0f,
                          .sided = sides ? -1.0f : 0.0f,
-                         .usual_input = {lut[2] == 0 ? 1.0f : 0.0f, lut[2] == 2 ? 1.0f : 0.0f,
-                                         lut[2] == 3 ? 1.0f : 0.0f},
-                         .flip = sides ? 128 : 0};
+                         .usual_input = {lut[2] == 0 ? 1.0f : 0.0f, lut[2] == 1 ? 1.0f : 0.0f,
+                                         lut[2] == 2 ? 1.0f : 0.0f, lut[2] == 3 ? 1.0f : 0.0f}};
     }
     return out;
 }

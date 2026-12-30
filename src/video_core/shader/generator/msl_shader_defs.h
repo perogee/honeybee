@@ -129,8 +129,7 @@ struct UberTable {
     float offset; // The entry for 0
     float sided;  // -1: negative inputs have entries of their own. 0: they count as 0 or, for
                   // two-sided lights, as positive ones.
-    packed_float3 usual_input; // How much of n_h, n_v and l_n it takes (USUAL_INPUTS)
-    int flip;                  // The negative half comes second.
+    float4 usual_input; // How much of n_h, v_h, n_v and l_n it takes (USUAL_INPUTS)
 };
 
 struct UberDraw {

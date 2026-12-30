@@ -169,8 +169,7 @@ struct UberTable {
     f32 steps;
     f32 offset;
     f32 sided;
-    std::array<f32, 3> usual_input;
-    s32 flip;
+    std::array<f32, 4> usual_input;
 };
 static_assert(sizeof(UberTable) == 32);
 
