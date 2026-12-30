@@ -871,7 +871,10 @@ void PipelineCache::PrepareMaterial(const Pica::Shader::FSConfig& config) {
     Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
     Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, uber);
     if (!Pica::Shader::Generator::MSL::IsSimpleLayer(uber)) { // (Those have a shader already.)
-        AddMaterial(uber, BloomIndex(config, uber));
+        const u64 hash = AddMaterial(uber, BloomIndex(config, uber));
+        if (hash != 0) {
+            --materials.at(hash).shaders; // Not the game's yet
+        }
     }
 }
 
@@ -1061,6 +1064,7 @@ void PipelineCache::QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_
 }
 
 void PipelineCache::QueenDone(u32 kind, u64 hash) {
+    queen_later.erase(QueenId(kind, hash));
     if (queen_running.erase(QueenId(kind, hash))) {
         if (kind == QueenVertex && queen_vertex_running > 0) {
             --queen_vertex_running;
@@ -1069,7 +1073,15 @@ void PipelineCache::QueenDone(u32 kind, u64 hash) {
     }
 }
 
+bool PipelineCache::IsForLater(const QueenJob& job) const {
+    const auto it = materials.find(job.owner);
+    return it != materials.end() && (it->second.shaders < 2 || !queen_draws.contains(job.owner));
+}
+
 double PipelineCache::QueenScore(const QueenJob& job) const {
+    if (IsForLater(job)) {
+        return 0.5; // After everything else, however long it waits
+    }
     // Waiting raises a job slowly, so nothing waits forever.
     const double age =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - job.since).count() * 100.0;
@@ -1086,17 +1098,17 @@ double PipelineCache::QueenScore(const QueenJob& job) const {
     }
     if (const auto it = materials.find(job.owner); it != materials.end()) {
         // Several of a scene's shaders at once come before each of them; else it's for later.
-        const auto draws = queen_draws.find(job.owner);
-        if (it->second.shaders < 2 || draws == queen_draws.end()) {
-            return 1.0 + age;
-        }
-        return 1000.0 * (it->second.uber.light[0][0] != 0 ? 4.0 : 1.0) * (1.0 + draws->second) +
+        return 1000.0 * (it->second.uber.light[0][0] != 0 ? 4.0 : 1.0) *
+                   (1.0 + queen_draws.at(job.owner)) +
                age;
     }
     const auto shader = fragment_shaders.find(job.owner);
     const bool lit = shader != fragment_shaders.end() && shader->second.config.lighting.enable;
     const auto draws = queen_draws.find(job.owner);
-    return 1000.0 * (lit ? 4.0 : 1.0) * (1.0 + (draws != queen_draws.end() ? draws->second : 0)) +
+    // Until then, a simple layer has an ubershader that costs less.
+    const bool simple = shader != fragment_shaders.end() && shader->second.simple;
+    const double weight = lit ? 4.0 : simple ? 0.5 : 1.0;
+    return 1000.0 * weight * (1.0 + (draws != queen_draws.end() ? draws->second : 0)) +
            age;
 }
 
@@ -1105,8 +1117,10 @@ void PipelineCache::QueenPump() {
         std::size_t best = 0;
         double best_score = -1.0;
         const bool vertex_full = queen_vertex_running >= QueenVertexLimit;
+        const bool later_full = queen_later.size() >= QueenLaterLimit;
         for (std::size_t i = 0; i < queen_queue.size(); ++i) {
-            if (vertex_full && queen_queue[i].kind == QueenVertex) {
+            if ((vertex_full && queen_queue[i].kind == QueenVertex) ||
+                (later_full && IsForLater(queen_queue[i]))) {
                 continue;
             }
             const double score = QueenScore(queen_queue[i]);
@@ -1116,12 +1130,15 @@ void PipelineCache::QueenPump() {
             }
         }
         if (best_score < 0.0) {
-            break; // Only vertex shaders, and enough of those are building
+            break; // Only vertex shaders or some for later, and enough of those are building
         }
         QueenJob job = std::move(queen_queue[best]);
         queen_queue[best] = std::move(queen_queue.back());
         queen_queue.pop_back();
         queen_running.insert(QueenId(job.kind, job.hash));
+        if (IsForLater(job)) {
+            queen_later.insert(QueenId(job.kind, job.hash));
+        }
         if (job.kind == QueenVertex) {
             ++queen_vertex_running;
         }
@@ -1611,9 +1628,7 @@ id<MTLRenderPipelineState> PipelineCache::GetMarkedPipeline(PipelineKey key) {
 void PipelineCache::UseUberPipeline() {
     using_simple = uber_given >= Libraries::SimpleUbershaderBase;
     using_ubershader = !using_simple;
-    if (using_ubershader) {
-        CountUberDraw(); // (Of simple layers their own shader is less urgent.)
-    }
+    CountUberDraw();
     uber_config = current->uber;
     uber_config.fb2[2] = self_blend_state;
 }

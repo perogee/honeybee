@@ -102,6 +102,10 @@ public:
     bool IsReady() const {
         return startup_ready;
     }
+    /// Whether a material can be made ahead without a draw's shader waiting for it.
+    bool HasRoomForLater() const {
+        return queen_queue.empty() && queen_running.size() == queen_later.size();
+    }
     /// Makes the shader for a configuration's material ahead of any draw with it.
     void PrepareMaterial(const Pica::Shader::FSConfig& config);
 
@@ -372,11 +376,14 @@ private:
     /**
      * Queen: background compiles and pipeline builds wait in one queue and go to Metal a few at a
      * time, the one worth the most GPU time first: a lit configuration the ubershader draws often
-     * before an unlit one, before a vertex program the interpreter covers, before prewarming.
+     * before an unlit one, before a vertex program the interpreter covers, before prewarming,
+     * before materials that nothing draws with yet.
      */
     static constexpr std::size_t QueenLimit = 4; ///< As many as Metal compiles at once
     /// Vertex shaders at once, so fragment shaders and pipelines don't queue behind them in Metal.
     static constexpr u32 QueenVertexLimit = 1;
+    /// Jobs for later at once, so one for a draw never waits for all of them.
+    static constexpr std::size_t QueenLaterLimit = 2;
     enum QueenKind : u32 { QueenFragment, QueenVertex, QueenPipeline, QueenPetalBase };
     struct QueenJob {
         u32 kind;
@@ -387,6 +394,7 @@ private:
     };
     std::vector<QueenJob> queen_queue;
     std::unordered_set<u64> queen_running;
+    std::unordered_set<u64> queen_later; ///< Those running for a material nothing draws with
     u32 queen_vertex_running = 0;
     u64 arrivals = 0;
     std::unordered_map<u64, u32> queen_draws;    ///< Ubershader draws by fragment shader
@@ -400,6 +408,8 @@ private:
     void QueenDone(u32 kind, u64 hash);
     void QueenPump();
     double QueenScore(const QueenJob& job) const;
+    /// Whether it's for a material that no draw waits for.
+    bool IsForLater(const QueenJob& job) const;
 
     void CountUberDraw();
     /// The Bloom library that fits a configuration.

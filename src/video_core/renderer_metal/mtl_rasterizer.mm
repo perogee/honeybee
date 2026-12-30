@@ -307,10 +307,12 @@ void RasterizerMetal::PrepareFoundStages() {
         return;
     }
     stage_search->Continue();
-    // A few with each frame, so none of them takes noticeably longer
+    // At most one with each frame, so none of them takes noticeably longer
     if (!found_configs.empty()) {
-        pipeline_cache.PrepareMaterial(found_configs.front());
-        found_configs.pop_front();
+        if (pipeline_cache.HasRoomForLater()) {
+            pipeline_cache.PrepareMaterial(found_configs.front());
+            found_configs.pop_front();
+        }
         return;
     }
     const auto stages = stage_search->Take();
