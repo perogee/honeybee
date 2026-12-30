@@ -20,5 +20,5 @@ jobs:
         run: |
           for t in uber; do
             echo "== $t"
-            clang++ -std=c++20 -O2 -fobjc-arc -w $t.mm -framework Foundation -framework Metal -o $t && ./$t
+            clang++ -std=c++20 -O2 -fobjc-arc -w $t.mm -framework Foundation -framework Metal -o $t.out && ./$t.out
           done
