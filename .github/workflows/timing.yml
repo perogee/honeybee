@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - name: Time them
         run: |
-          for t in plain; do
+          for t in math; do
             echo "== $t"
             clang++ -std=c++20 -O2 -fobjc-arc -w $t.mm -framework Foundation -framework Metal -o $t.out && ./$t.out
           done
