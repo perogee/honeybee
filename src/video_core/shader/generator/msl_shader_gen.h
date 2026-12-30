@@ -7,6 +7,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <vector>
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/shader_uniforms.h"
@@ -188,6 +189,30 @@ struct UberDraw {
  */
 UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs,
                          std::optional<u32> shape = std::nullopt);
+
+/// A small shader for one way to use the PICA's color stages: only the sources they read are fixed,
+/// everything else is in UberStage's numbers.
+struct MiniShader {
+    std::string name;
+    /// What each step reads, up to three: 0 to 2 for a texture, V for the vertices' color, P for
+    /// what the step before hands on and B for what an earlier one saved
+    std::vector<std::string> steps;
+    enum class Join {
+        Inside, ///< The steps are in the shader
+        Block,  ///< Not a shader but a part of one, for Table and Linked
+        Table,  ///< Calls a block for every group of steps, by a table and the numbers in it
+        Linked, ///< Calls blocks that are put in its place when the pipeline is made
+    } join = Join::Inside;
+    u32 calls = 0;       ///< With Table and Linked: how many blocks
+    std::string numbers; ///< The steps' numbers as an initializer, if they are fixed too
+};
+
+/// Where Table finds its blocks, and which ones to call
+constexpr unsigned MiniTableBinding = 6;
+constexpr unsigned MiniCallsBinding = 7;
+
+/// One library with all of these shaders, each a function with its name.
+std::string GenerateMiniShaders(const Profile& profile, const std::vector<MiniShader>& shaders);
 
 /// How many shapes there are ready-made shaders for.
 constexpr u32 NumLayerShapes = 12;

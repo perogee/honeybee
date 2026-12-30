@@ -26,6 +26,7 @@ set(SOURCES
     menu_pad.mm
     mii_maker.mm
     mii_view.mm
+    mini_test.mm
     mirror_mask.mm
     online.mm
     own_keyboard.mm

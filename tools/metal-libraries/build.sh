@@ -18,6 +18,7 @@ clang++ -std=c++20 -O1 -DFMT_HEADER_ONLY -DXXH_INLINE_ALL -w -Wno-invalid-specia
     $G/glsl_shader_gen.cpp $G/glsl_fs_uber_shader_gen.cpp $G/glsl_fs_shader_gen.cpp \
     $G/glsl_shader_decompiler.cpp $G/shader_gen.cpp $G/pica_fs_config.cpp \
     src/video_core/pica/shader_setup.cpp -o "$work/tool"
+mkdir "$work/mini"
 "$work/tool" "$work"
 mkdir -p "$out"
 for source in "$work"/*.metal; do
@@ -32,3 +33,28 @@ for source in "$work"/*.metal; do
     cp "$work/$name.hash" "$out/"
 done
 ls -la "$out"
+
+# For tests: mini shaders, some of them with finished code for every GPU. The app does without what
+# fails here.
+mini() {
+    cd "$work/mini"
+    for source in *.metal; do
+        name=${source%.metal}
+        xcrun -sdk iphoneos metal -std=metal3.2 -fmetal-math-mode=safe -fpreserve-invariance \
+            -mios-version-min=27.0 -c "$source" -o "$name.air" || continue
+        [ "$name" = mini_linked ] || xcrun -sdk iphoneos metallib "$name.air" -o "$name.metallib"
+    done
+    xcrun -sdk iphoneos metal-nm mini_linked.air | tee names.txt || true
+    grep -oE '_Z[A-Za-z0-9_]*linked_block[0-9][A-Za-z0-9_]*' names.txt | sort -u >mini_names.txt || true
+    time xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 mini_short.metallib \
+        mini.mtlp-json -o mini_ready.binary.metallib ||
+        time xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 mini.mtlp-json \
+            -o mini_ready.binary.metallib || true
+    xcrun -sdk iphoneos metal-lipo mini_ready.binary.metallib -archs || true
+    ls -la
+    cp ./*.metallib mini_linked.metal mini_names.txt "$out/"
+}
+out=$(cd "$out" && pwd)
+set +e
+(mini)
+exit 0

@@ -3214,4 +3214,128 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     return out;
 }
 
+namespace {
+/// The code of a mini shader's steps, with the numbers from the array called stages.
+std::string MiniSteps(const std::vector<std::string>& steps, std::string_view stages, bool saves) {
+    const auto name = [](char source) -> std::string_view {
+        switch (source) {
+        case '0':
+            return "texel0";
+        case '1':
+            return "texel1";
+        case '2':
+            return "texel2";
+        case 'V':
+            return "vertex_color";
+        case 'B':
+            return "buffer_color";
+        default:
+            return "previous";
+        }
+    };
+    std::string out;
+    for (std::size_t at = 0; at < steps.size(); ++at) {
+        const std::string& step = steps[at];
+        const std::string stage = fmt::format("{}[{}]", stages, at);
+        out += " { ";
+        for (std::size_t k = 0; k < step.size(); ++k) {
+            out += fmt::format("const vec4 s{} = {}; ", k, name(step[k]));
+        }
+        out += step.empty() ? fmt::format("vec4 color = {}.start; ", stage)
+                            : fmt::format("vec4 color = WithX(s0, {}); ", stage);
+        if (step.size() > 1) {
+            out += fmt::format("color = WithY(color, s0, s1, {}); ", stage);
+        }
+        if (step.size() > 2) {
+            out += fmt::format("color = WithZ(color, s0, s1, s2, {}); ", stage);
+        }
+        out += fmt::format("previous = Finished(color, {}); ", stage);
+        const bool read_later =
+            std::any_of(steps.begin() + at + 1, steps.end(), [](const std::string& later) {
+                return later.find('B') != std::string::npos;
+            });
+        if (saves || read_later) {
+            out += fmt::format(
+                "if (({0}.how.x & {1}u) != 0u) {{ buffer_color.rgb = previous.rgb; }} "
+                "if (({0}.how.x & {2}u) != 0u) {{ buffer_color.a = previous.a; }} ",
+                stage, SaveColor, SaveAlpha);
+        }
+        out += "}";
+    }
+    return out;
+}
+} // Anonymous namespace
+
+std::string GenerateMiniShaders(const Profile& profile, const std::vector<MiniShader>& shaders) {
+    using Join = MiniShader::Join;
+    const std::string whole =
+        GenerateUberFragmentShader(profile, GLSL::UberVariant::OpaqueUnlit, false, false, false,
+                                   false, 0, false, false, {.kind = LayerKind::Shape});
+    // The shader itself comes after everything it uses, so only that is there several times.
+    const std::size_t body = whole.find("// Shadow rendering writes the shadow map");
+    const std::string shader = whole.substr(body);
+    constexpr std::string_view BlockArguments =
+        "vec4 previous, vec4 buffer_color, vec4 vertex_color, vec4 texel0, vec4 texel1, "
+        "vec4 texel2, constant UberStage* stages";
+    std::string out = whole.substr(0, body);
+    out += "struct MiniState {\n    vec4 previous;\n    vec4 saved;\n};\n";
+    const auto replace = [](std::string& text, std::string_view from, std::string_view to) {
+        for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size()) {
+            text.replace(at, from.size(), to);
+        }
+    };
+    for (const MiniShader& mini : shaders) {
+        if (mini.join == Join::Block) {
+            out += fmt::format("[[stitchable]] MiniState {}({}) {{\n   {}\n"
+                               "    return {{previous, buffer_color}};\n}}\n",
+                               mini.name, BlockArguments, MiniSteps(mini.steps, "stages", true));
+            continue;
+        }
+        std::string code;
+        bool textures[2] = {};
+        std::string own = shader;
+        if (mini.join == Join::Inside) {
+            const std::string numbers = mini.name + "_numbers";
+            if (!mini.numbers.empty()) {
+                out += fmt::format("constant UberStage {}[] = {};\n", numbers, mini.numbers);
+            }
+            code = MiniSteps(mini.steps, mini.numbers.empty() ? "uber_draw.stages" : numbers, false);
+            for (const std::string& step : mini.steps) {
+                textures[0] |= step.find('1') != std::string::npos;
+                textures[1] |= step.find('2') != std::string::npos;
+            }
+        } else {
+            textures[0] = textures[1] = true;
+            const bool table = mini.join == Join::Table;
+            const std::size_t each = mini.steps.size() / mini.calls;
+            for (u32 i = 0; i < mini.calls; ++i) {
+                const std::string block =
+                    table ? fmt::format("mini_blocks[mini_calls[{}]]", i)
+                          : fmt::format("{}_block{}", mini.name, i);
+                if (!table) {
+                    out += fmt::format("extern MiniState {}({});\n", block, BlockArguments);
+                }
+                code += fmt::format(" {{ const MiniState state = {}(previous, buffer_color, "
+                                    "vertex_color, texel0, texel1, texel2, uber_draw.stages + {}); "
+                                    "previous = state.previous; buffer_color = state.saved; }}",
+                                    block, i * each);
+            }
+            if (table) {
+                out += fmt::format("using MiniBlock = MiniState({});\n", BlockArguments);
+                replace(own, ") {\n    Ctx c;",
+                        fmt::format("    , visible_function_table<MiniBlock> mini_blocks "
+                                    "[[buffer({})]]\n    , constant uint* mini_calls "
+                                    "[[buffer({})]]\n    ) {{\n    Ctx c;",
+                                    MiniTableBinding, MiniCallsBinding));
+            }
+        }
+        replace(own, "fs_uber", mini.name);
+        out += "#undef LAYER_SHAPE\n#undef SHAPE_TEXTURE1\n#undef SHAPE_TEXTURE2\n";
+        out += textures[0] ? "#define SHAPE_TEXTURE1\n" : "";
+        out += textures[1] ? "#define SHAPE_TEXTURE2\n" : "";
+        out += "#define LAYER_SHAPE" + code + "\n" + own;
+    }
+    return out;
+}
+
 } // namespace Pica::Shader::Generator::MSL

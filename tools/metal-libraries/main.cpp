@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include "honeybee/ios/banner_shaders.h"
 #include "honeybee/ios/mii_shaders.h"
+#include "video_core/renderer_metal/mini_test.h"
 #include "video_core/renderer_metal/mtl_libraries.h"
 
 int main(int argc, char** argv) {
@@ -30,5 +31,12 @@ int main(int argc, char** argv) {
             std::ofstream{folder + "/" + library.name + ".plain", std::ios::binary};
         }
     }
+    // For tests: mini shaders, and which pipelines to make of them ahead of time
+    for (const auto& library : Metal::MiniTest::All(Metal::Libraries::MakeProfile())) {
+        std::ofstream{folder + "/mini/" + library.name + ".metal", std::ios::binary}
+            << library.source;
+    }
+    std::ofstream{folder + "/mini/mini.mtlp-json", std::ios::binary}
+        << Metal::MiniTest::PipelinesScript();
     return 0;
 }

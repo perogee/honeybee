@@ -44,6 +44,7 @@
 @end
 
 void StartLookDriver();
+void StartMiniTest(NSString* folder);
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @end
@@ -62,6 +63,7 @@ void StartLookDriver();
     DeleteHalfGames();
     UseMenuAudio();
     StartScouting();
+    StartMiniTest([folder stringByAppendingPathComponent:@"log"]);
 
     return YES;
 }
