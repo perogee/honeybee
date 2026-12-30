@@ -711,10 +711,6 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         return true;
     }
 
-    if (is_indexed) {
-        SetupIndexArray();
-    }
-
     // With ubershaders, never wait here: an unready pipeline falls back to the software path.
     const bool wait_built =
         (!async_shaders || regs.pipeline.num_vertices <= 6) && !pipeline_cache.UsesUbershaders();
@@ -736,12 +732,14 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         .bindings = binding_offsets,
         .is_indexed = is_indexed,
     };
-    scheduler.Record([this, params](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([this, params, index_offset = index_offset,
+                      index_type = index_type](vk::CommandBuffer cmdbuf) {
         std::array<vk::DeviceSize, 16> offsets;
         std::transform(params.bindings.begin(), params.bindings.end(), offsets.begin(),
                        [](u32 offset) { return static_cast<vk::DeviceSize>(offset); });
         cmdbuf.bindVertexBuffers(0, params.binding_count, vertex_buffers.data(), offsets.data());
         if (params.is_indexed) {
+            cmdbuf.bindIndexBuffer(stream_buffer.Handle(), index_offset, index_type);
             cmdbuf.drawIndexed(params.vertex_count, 1, 0, params.vertex_offset, 0);
         } else {
             cmdbuf.draw(params.vertex_count, 1, 0, 0);
@@ -751,17 +749,18 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     return true;
 }
 
-void RasterizerVulkan::SetupIndexArray() {
+void RasterizerVulkan::UploadIndexArray() {
     const bool index_u8 = regs.pipeline.index_array.format == 0;
     const bool native_u8 = index_u8 && instance.IsIndexTypeUint8Supported();
     const u32 index_buffer_size = regs.pipeline.num_vertices * (native_u8 ? 1 : 2);
-    const vk::IndexType index_type = native_u8 ? vk::IndexType::eUint8EXT : vk::IndexType::eUint16;
+    index_type = native_u8 ? vk::IndexType::eUint8EXT : vk::IndexType::eUint16;
 
     const u8* index_data =
         memory.GetPhysicalPointer(regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() +
                                   regs.pipeline.index_array.offset);
 
-    auto [index_ptr, index_offset, _] = stream_buffer.Map(index_buffer_size, 2);
+    const auto [index_ptr, offset, _] = stream_buffer.Map(index_buffer_size, 2);
+    index_offset = offset;
 
     if (index_u8 && !native_u8) {
         u16* index_ptr_u16 = reinterpret_cast<u16*>(index_ptr);
@@ -773,11 +772,6 @@ void RasterizerVulkan::SetupIndexArray() {
     }
 
     stream_buffer.Commit(index_buffer_size);
-
-    scheduler.Record(
-        [this, index_offset = index_offset, index_type = index_type](vk::CommandBuffer cmdbuf) {
-            cmdbuf.bindIndexBuffer(stream_buffer.Handle(), index_offset, index_type);
-        });
 }
 
 void RasterizerVulkan::DrawTriangles() {
@@ -792,6 +786,7 @@ void RasterizerVulkan::DrawTriangles() {
     pipeline_cache.UseTrivialGeometryShader();
 
     Draw(false, false);
+    vertex_batch.clear();
 }
 
 bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
@@ -851,7 +846,6 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
             std::max(draw.left, box.left), std::min(draw.top, box.top),
             std::min(draw.right, box.right), std::max(draw.bottom, box.bottom)};
         if (both.left >= both.right || both.bottom >= both.top) {
-            vertex_batch.clear();
             return true; // Nothing is inside of it.
         }
         scissor_rect = both;
@@ -870,6 +864,19 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
         fs_data.scissor_y1 = scissor_y1;
         fs_data.scissor_y2 = scissor_y2;
         fs_data_dirty = true;
+    }
+
+    // Finding room in the stream buffer may submit the commands so far, which ends the render pass
+    // and forgets the bound pipeline. So all of the draw's data goes in before either is set.
+    u32 batch_offset = 0;
+    if (!accelerate) {
+        const u32 size = static_cast<u32>(vertex_batch.size() * sizeof(HardwareVertex));
+        const auto [buffer, offset, _] = stream_buffer.Map(size, sizeof(HardwareVertex));
+        std::memcpy(buffer, vertex_batch.data(), size);
+        stream_buffer.Commit(size);
+        batch_offset = offset;
+    } else if (is_indexed && geometry_vertices == 0) {
+        UploadIndexArray();
     }
 
     // Sync and bind the texture surfaces
@@ -907,20 +914,13 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     } else {
         if (pipeline_cache.BindPipeline(pipeline_info, true)) {
             const u32 vertex_count = static_cast<u32>(vertex_batch.size());
-            const u32 vertex_size = vertex_count * sizeof(HardwareVertex);
-            const auto [buffer, offset, _] = stream_buffer.Map(vertex_size, sizeof(HardwareVertex));
-
-            std::memcpy(buffer, vertex_batch.data(), vertex_size);
-            stream_buffer.Commit(vertex_size);
-
-            scheduler.Record([this, offset = offset, vertex_count](vk::CommandBuffer cmdbuf) {
-                cmdbuf.bindVertexBuffers(0, stream_buffer.Handle(), offset);
+            scheduler.Record([this, batch_offset, vertex_count](vk::CommandBuffer cmdbuf) {
+                cmdbuf.bindVertexBuffers(0, stream_buffer.Handle(), batch_offset);
                 cmdbuf.draw(vertex_count, 1, 0, 0);
             });
         }
     }
 
-    vertex_batch.clear();
     return succeeded;
 }
 

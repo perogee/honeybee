@@ -115,8 +115,8 @@ private:
     /// Internal implementation for AccelerateDrawBatch
     bool AccelerateDrawBatchInternal(bool is_indexed);
 
-    /// Setup index array for AccelerateDrawBatch
-    void SetupIndexArray();
+    /// Puts the draw's indices into the stream buffer.
+    void UploadIndexArray();
 
     /// Setup vertex array for AccelerateDrawBatch
     void SetupVertexArray();
@@ -158,6 +158,8 @@ private:
 
     VertexLayout software_layout;
     std::array<u32, 16> binding_offsets{};
+    u32 index_offset{}; ///< Where UploadIndexArray put them, and how they're stored
+    vk::IndexType index_type{};
     u32 geometry_vertices{}; ///< While drawing for AccelerateGeometryDraw: what to draw
     std::unordered_map<u64, Pica::GeometryAnalysis> geometry_analyses;
     std::array<bool, 16> enable_attributes{};
