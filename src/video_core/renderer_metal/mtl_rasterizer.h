@@ -313,7 +313,7 @@ private:
         bool vs_pica = false;
         bool fs = false;
         bool uber = false;
-        bool uber_simple = false; ///< Its numbers are those of a simple layer.
+        std::optional<u32> uber_shape; ///< The shape of layers its numbers are for
         bool luts = false;
         bool vertex_data = false; ///< The interpreter's
         u32 vertex_buffers = 0; ///< One bit for each that is bound

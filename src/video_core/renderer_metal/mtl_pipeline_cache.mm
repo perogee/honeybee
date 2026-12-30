@@ -27,9 +27,13 @@ namespace {
 using Pica::FramebufferRegs;
 using Pica::Shader::Generator::MSL::LayerKind;
 
-/// Whether an ubershader takes its numbers as PrepareUberDraw gives them for simple layers.
-constexpr bool UsesSimpleNumbers(u32 index) {
-    return index >= Libraries::SimpleUbershaderBase && index < Libraries::PlainUbershaderBase;
+/// The shape of layers an ubershader is for: it takes its numbers as PrepareUberDraw gives them for
+/// that.
+constexpr std::optional<u32> ShapeOf(u32 index) {
+    if (index < Libraries::ShapeUbershaderBase) {
+        return std::nullopt;
+    }
+    return (index - Libraries::ShapeUbershaderBase) / 2;
 }
 
 /// fs_hash of the ubershaders' pipelines, plus the ubershader's index
@@ -193,7 +197,7 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
         lean_depth = false;
     }
     if (const char* simple = std::getenv("HONEYBEE_SIMPLE_LAYERS"); simple && *simple == '0') {
-        use_simple = false;
+        use_shapes = false;
     }
     if (const char* plain = std::getenv("HONEYBEE_PLAIN_LAYERS"); plain && *plain == '0') {
         use_plain = false;
@@ -629,6 +633,9 @@ void PipelineCache::PrewarmUber(u32 index, u64 vs_hash) {
         Prewarm(key, index);
         return;
     }
+    if (Libraries::IsOpenShape(index)) {
+        return; // With the rest
+    }
     // And RGB565 without depth, which games draw effects into right as they start.
     struct Target {
         VideoCore::PixelFormat color, depth;
@@ -856,9 +863,10 @@ void PipelineCache::AddFragmentShader(const Pica::Shader::FSConfig& config, u64 
         Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile);
     if (shader.uber_compatible) {
         Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, shader.uber);
-        shader.layer = Pica::Shader::Generator::MSL::GetLayerKind(shader.uber);
-        if (shader.layer == LayerKind::Simple ? !use_simple : !use_plain) {
-            shader.layer = LayerKind::Any;
+        shader.layer = Pica::Shader::Generator::MSL::GetLayer(shader.uber);
+        shader.layer.plain &= use_plain;
+        if (shader.layer.kind == LayerKind::Shape ? !use_shapes : !shader.layer.plain) {
+            shader.layer.kind = shader.layer.plain ? LayerKind::Plain : LayerKind::Any;
         }
         shader.compiling = true;
         const u32 bloom_index = BloomIndex(config, shader.uber);
@@ -886,8 +894,9 @@ void PipelineCache::PrepareMaterial(const Pica::Shader::FSConfig& config) {
     }
     Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
     Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, uber);
-    // (Those have a shader already.)
-    if (Pica::Shader::Generator::MSL::GetLayerKind(uber) != LayerKind::Simple) {
+    // (Layers of the first shape, a texture and a color, hardly gain from one.)
+    const auto layer = Pica::Shader::Generator::MSL::GetLayer(uber);
+    if (layer.kind != LayerKind::Shape || layer.shape != 0) {
         const u64 hash = AddMaterial(uber, BloomIndex(config, uber));
         if (hash != 0) {
             --materials.at(hash).shaders; // Not the game's yet
@@ -1430,7 +1439,8 @@ void PipelineCache::ForgetGame() {
     current = nullptr;
     current_hash = 0;
     current_reads_destination = false;
-    using_ubershader = using_material = using_simple = false;
+    using_ubershader = using_material = false;
+    using_shape.reset();
     vs_config.reset();
     UseTrivialVertexShader();
     queen_draws.clear();
@@ -1806,10 +1816,12 @@ bool PipelineCache::UberKey(const PipelineKey& key, PipelineKey& uber_key,
     if (depth_index != 0) {
         index = depth_index;
     }
-    if (lean && current->layer != LayerKind::Any) {
-        index = (current->layer == LayerKind::Simple ? Libraries::SimpleUbershaderBase
-                                                     : Libraries::PlainUbershaderBase) +
-                (self_blend ? 1 : 0);
+    if (const auto& layer = current->layer; lean) {
+        if (layer.kind == LayerKind::Shape && !self_blend) {
+            index = Libraries::ShapeUbershader(layer.shape, layer.opaque);
+        } else if (layer.plain) {
+            index = Libraries::PlainUbershaderBase + (self_blend ? 1 : 0);
+        }
     }
     if (key.shadow) {
         index = ShadowUbershader;
@@ -1939,13 +1951,13 @@ id<MTLRenderPipelineState> PipelineCache::GetMarkedPipeline(PipelineKey key) {
     key.vs_hash = current_vs;
     key.layout_hash = current_layout;
     id<MTLRenderPipelineState> state = GetUberPipeline(key, false);
-    // (Never the simple layers' one: that takes other numbers.)
-    return UsesSimpleNumbers(uber_given) ? nil : state;
+    // (Never one for a shape of layers: that takes other numbers.)
+    return ShapeOf(uber_given) ? nil : state;
 }
 
 void PipelineCache::UseUberPipeline() {
-    using_simple = UsesSimpleNumbers(uber_given);
-    using_ubershader = !using_simple;
+    using_shape = ShapeOf(uber_given);
+    using_ubershader = !using_shape;
     CountUberDraw();
     uber_config = current->uber;
     uber_config.fb2[2] = self_blend_state;
@@ -1955,7 +1967,7 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     CollectFinished();
     using_ubershader = false;
     using_material = false;
-    using_simple = false;
+    using_shape.reset();
     key.vs_hash = current_vs;
     key.layout_hash = current_layout;
     if (!current || !vertex_function) {

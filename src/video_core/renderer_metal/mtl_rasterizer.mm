@@ -1282,12 +1282,12 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
         bound.luts = true;
     }
-    const bool simple = pipeline_cache.UsingSimple();
-    if (uses_uber && (!bound.uber || bound.uber_simple != simple ||
+    const std::optional<u32> shape = pipeline_cache.UsingShape();
+    if (uses_uber && (!bound.uber || bound.uber_shape != shape ||
                       !same_bytes(uber, bound.uber_data))) {
         auto prepared = uber;
-        const auto draw = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data, simple);
-        bound.uber_simple = simple;
+        const auto draw = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data, shape);
+        bound.uber_shape = shape;
         [encoder setFragmentBytes:&prepared length:sizeof(prepared) atIndex:Binding::UberConfig];
         [encoder setFragmentBytes:&draw length:sizeof(draw) atIndex:Binding::UberDraw];
         bound.uber_data = uber;
@@ -1328,7 +1328,7 @@ void RasterizerMetal::CountUbershader(bool uses_uber) const {
         VideoCore::Bump(counters.material_draws);
         return;
     }
-    if (pipeline_cache.UsingSimple()) {
+    if (pipeline_cache.UsingShape()) {
         VideoCore::Bump(counters.simple_draws);
         return;
     }

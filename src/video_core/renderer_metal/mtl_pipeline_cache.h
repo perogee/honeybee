@@ -147,19 +147,19 @@ public:
     /// started.
     bool HasOwnPipeline(PipelineKey key);
 
-    /// Whether GetPipeline gave a pipeline that needs UberConfig(): the ubershader's, the simple
-    /// layers' or the material's.
+    /// Whether GetPipeline gave a pipeline that needs UberConfig(): the ubershader's, one's for a
+    /// shape of layers or the material's.
     bool UsingUberConfig() const {
-        return using_ubershader || using_material || using_simple;
+        return using_ubershader || using_material || using_shape;
     }
     /**
      * After GetPipeline gave an ubershader's pipeline for a draw without a depth buffer: the same
      * for a pass that has BlitHelper::MarksFor's in its place. nil until it's made.
      */
     id<MTLRenderPipelineState> GetMarkedPipeline(PipelineKey key);
-    /// The one for simple layers (MSL::GetLayerKind), quicker than the others
-    bool UsingSimple() const {
-        return using_simple;
+    /// The shape of layers (MSL::GetLayer) it's the ready-made shader for, quicker than the others
+    std::optional<u32> UsingShape() const {
+        return using_shape;
     }
     bool UsingUbershader() const {
         return using_ubershader;
@@ -197,7 +197,7 @@ private:
         bool bloom = false; ///< Specialized from the Bloom library (else its own source)
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
-        Pica::Shader::Generator::MSL::LayerKind layer{};
+        Pica::Shader::Generator::MSL::Layer layer{};
         /// Pipelines its draws asked for while it's compiled: they're started once it's there.
         std::vector<PipelineKey> wanted;
     };
@@ -262,8 +262,9 @@ private:
     /// Plus the General ubershader without a depth output (for draws that don't need one, with
     /// and without self-blending), and the one for shadow rendering.
     /// Then the lean ones: lit tiers, simple combiners, lit tiers and unlit writing the depth
-    /// (Libraries::TierUbershader), and those for simple and plain layers.
-    static constexpr u32 NumUberFunctions = NumUbershaders + 3 + 26;
+    /// (Libraries::TierUbershader), those for plain layers and for each shape of layers.
+    static constexpr u32 NumUberFunctions =
+        NumUbershaders + 3 + 24 + Pica::Shader::Generator::MSL::NumLayerShapes * 2;
     static constexpr u32 ShadowUbershader = NumUbershaders + 2;
     static_assert(NumUberFunctions == Libraries::NumUbershaders &&
                   ShadowUbershader == Libraries::ShadowUbershader);
@@ -506,8 +507,8 @@ private:
     bool force_ubershaders = false;
     bool using_ubershader = false;
     bool using_material = false;
-    bool using_simple = false;
-    bool use_simple = true;
+    std::optional<u32> using_shape;
+    bool use_shapes = true;
     bool use_plain = true;
     bool use_open_materials = true;
     /// The kind of Bloom library a material's shader comes from, for one a draw's own does.

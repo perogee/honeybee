@@ -113,8 +113,11 @@ struct UberStage {
     float4 x;
     float4 y;
     float4 xy;
-    float4 scale;
-    uint4 how; // x and y: each source and which of its parts; x: flags (PrepareUberDraw)
+    float4 z;
+    float4 xz;
+    float4 scale; // From steps_of to what the stage hands on
+    float4 shift;
+    uint4 how; // x, y and z: each source and which of its parts; x: flags (PrepareUberDraw)
 };
 
 struct UberDraw {
@@ -200,34 +203,56 @@ vec3 quaternion_rotate(vec4 q, vec3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
-// floor(x + 0.5) is several times as fast as round(x) on Apple's GPUs, and the same for colors.
-float byteround(float x) {
-    return floor(x * 255.0 + 0.5) * (1.0 / 255.0);
+// Where that puts (0, 0, 1), for a quaternion of any length
+vec3 quaternion_normal(vec4 q) {
+    vec3 n = vec3(fma(q.x, q.z, q.w * q.y), fma(q.y, q.z, -(q.x * q.w)),
+                  0.5 * (q.z * q.z + q.w * q.w - q.x * q.x - q.y * q.y));
+    return n * (2.0 / dot(q, q));
 }
 
-vec2 byteround(vec2 x) {
-    return floor(x * 255.0 + 0.5) * (1.0 / 255.0);
+// Hive: colors in whole steps from 0 to 255, as the PICA200 has them. A half has no room for parts of
+// a step once 1024 is added, so converting to one rounds, at no cost of its own; floor() takes four
+// times as long as an addition. The little that's added too makes halves go up.
+#define HALF_STEPS 1024.0
+#define ROUNDING 1024.000244140625
+
+// 1024 more than a color from 0 to 1 has steps
+half steps_of(float x) {
+    return half(fma(x, 255.0, ROUNDING));
+}
+
+half3 steps_of(vec3 x) {
+    return half3(fma(x, vec3(255.0), vec3(ROUNDING)));
+}
+
+half4 steps_of(vec4 x) {
+    return half4(fma(x, vec4(255.0), vec4(ROUNDING)));
+}
+
+// Colors from 0 to 1, rounded to whole steps
+float byteround(float x) {
+    return fma(float(steps_of(x)), 1.0 / 255.0, -HALF_STEPS * (1.0 / 255.0));
 }
 
 vec3 byteround(vec3 x) {
-    return floor(x * 255.0 + 0.5) * (1.0 / 255.0);
+    return fma(vec3(steps_of(x)), vec3(1.0 / 255.0), vec3(-HALF_STEPS * (1.0 / 255.0)));
 }
 
 vec4 byteround(vec4 x) {
-    return floor(x * 255.0 + 0.5) * (1.0 / 255.0);
+    return fma(vec4(steps_of(x)), vec4(1.0 / 255.0), vec4(-HALF_STEPS * (1.0 / 255.0)));
 }
 
-// Hive: the color stages count in whole steps from 0 to 255, as the PICA200 does.
+// The same for colors that count in steps already
 float whole_step(float x) {
-    return floor(x + 0.5);
+    return float(half(x + ROUNDING)) - HALF_STEPS;
 }
 
 vec3 whole_step(vec3 x) {
-    return floor(x + 0.5);
+    return vec3(half3(x + ROUNDING)) - HALF_STEPS;
 }
 
 vec4 whole_steps(vec4 x) {
-    return floor(x * 255.0 + 0.5);
+    return vec4(steps_of(x)) - HALF_STEPS;
 }
 
 float getLod(vec2 coord) {

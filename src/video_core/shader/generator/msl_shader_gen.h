@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string>
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
@@ -25,8 +26,15 @@ struct ExtraVSConfig;
 
 namespace Pica::Shader::Generator::MSL {
 
-/// Which layers an ubershader is for, see GetLayerKind
-enum class LayerKind { Any, Simple, Plain };
+/// Which layers an ubershader is for, see GetLayer
+enum class LayerKind { Any, Plain, Shape };
+
+struct Layer {
+    LayerKind kind = LayerKind::Any;
+    u32 shape = 0;      ///< With LayerKind::Shape
+    bool opaque = true; ///< No alpha or scissor test
+    bool plain = false; ///< Fits the ubershader for plain layers too
+};
 
 /// Where the shaders find their resources.
 namespace Binding {
@@ -94,14 +102,13 @@ bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user, cons
  * @param simple_combiners Without the combiner operations UsesSimpleCombiners rules out.
  * @param material_only With use_constants: what ClearSceneSettings and ClearDrawSettings clear
  *                      comes from the buffers.
- * @param layers Only for configurations that are such layers (GetLayerKind).
+ * @param layer Only for configurations that are such layers (GetLayer).
  */
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants = false,
                                        bool depth_output = true, bool shadow = false,
                                        u32 light_tier = 0, bool simple_combiners = false,
-                                       bool material_only = false,
-                                       LayerKind layers = LayerKind::Any);
+                                       bool material_only = false, const Layer& layer = {});
 
 /**
  * Clears what a scene sets rather than a material: the fog, how many lights there are and what each
@@ -130,20 +137,25 @@ struct UberLight {
 };
 static_assert(sizeof(UberLight) == 128);
 
-/// A color stage as start + x * X + y * Y + xy * X * Y, with X and Y two of its sources: UberStage
-/// in msl_shader_defs.h.
+/// A color stage as start + x * X + y * Y + xy * X * Y + z * Z + xz * X * Z, with X, Y and Z up to
+/// three of its sources: UberStage in msl_shader_defs.h.
 struct UberStage {
     std::array<f32, 4> start;
     std::array<f32, 4> x;
     std::array<f32, 4> y;
     std::array<f32, 4> xy;
-    std::array<f32, 4> scale;
-    /// 0 and 1: X and Y, with the source in bits 0-3, its part for the color in 4-6 and for the
-    /// alpha in 7-8, and 9 if either isn't its own. In 0 also: 10 there's a Y; 11 it's written like
-    /// this; 12 it can't be, and goes by its settings. Without 11 and 12 it hands on what it gets.
+    std::array<f32, 4> z;
+    std::array<f32, 4> xz;
+    std::array<f32, 4> scale; ///< What it's multiplied with at the end, from rounded steps
+    std::array<f32, 4> shift;
+    /// 0-2: X, Y and Z, with the source in bits 0-3, its part for the color in 4-6 and for the
+    /// alpha in 7-8, and 9 if either isn't its own. In 0 also: 10 there's a Y; 16 there's a Z; 11
+    /// it's written like this; 12 it can't be, and goes by its settings. Without 11 and 12 it hands
+    /// on what it gets. 13: a later stage reads the combiner buffer; 14 and 15: the color and the
+    /// alpha go there.
     std::array<u32, 4> how;
 };
-static_assert(sizeof(UberStage) == 96);
+static_assert(sizeof(UberStage) == 144);
 
 struct UberDraw {
     std::array<UberLight, 8> lights;
@@ -155,18 +167,21 @@ struct UberDraw {
  * configuration from buffers: puts it into config, and returns the lights that add something, each
  * with its two table places and the tables' two-sided flag (taken, as the shaders do, from the
  * slot numbered like the light), and the color stages.
- * @param simple_layer For the ubershader of simple layers: its one color stage comes first.
+ * @param shape For the ready-made shader of that shape: the stages in its order.
  */
 UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs,
-                         bool simple_layer = false);
+                         std::optional<u32> shape = std::nullopt);
+
+/// How many shapes there are ready-made shaders for.
+constexpr u32 NumLayerShapes = 7;
 
 /**
- * Whether a configuration is a plain layer: no lights, fog, alpha test or border, and only color
- * stages that UberDraw has the numbers for. A simple one has a single stage that adds and
- * multiplies no more than the vertex color, texture 0 and constants. Effects that cover whole
- * screens are mostly these, in every game, so two small shaders draw them all.
+ * Whether a configuration is a layer without lights, fog or the W-buffer that a smaller shader can
+ * draw: one of the ready-made shapes, whose stages only take certain sources, or a plain one, with
+ * no alpha test and only color stages that UberDraw has the numbers for. Effects that cover whole
+ * screens are mostly these, in every game.
  */
-LayerKind GetLayerKind(const GLSL::UberFSConfigData& config);
+Layer GetLayer(const GLSL::UberFSConfigData& config);
 
 /// Which lean lit ubershader a configuration fits: 0 none (unlit, or bump/tangent maps, green or
 /// blue reflection tables, dot3 combiners); 2 with shadow or fresnel; 1 without them.

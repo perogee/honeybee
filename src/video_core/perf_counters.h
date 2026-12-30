@@ -193,7 +193,7 @@ struct PerfCounters {
     std::atomic<u64> uber_expected_us{0};
     std::atomic<u64> checkered_draws{0}; ///< Ubershader draws that left blocks of pixels out
     std::atomic<u64> halvings{0};        ///< How often those halved the pixels, added up
-    std::atomic<u64> simple_draws{0};    ///< With the ubershader for simple layers
+    std::atomic<u64> simple_draws{0};    ///< With the ubershader for a shape of layers
     std::atomic<u64> found_stages{0};    ///< Bloom: color stages found in the game's memory
     std::atomic<u64> gap_fills{0};       ///< Pictures those were filled in for
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
