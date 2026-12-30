@@ -1122,7 +1122,9 @@ double PipelineCache::QueenScore(const QueenJob& job) const {
         return 300.0 * (1.0 + (it != queen_vs_draws.end() ? it->second : 0)) + age;
     }
     if (job.owner >= UberHashBase && job.owner < UberHashBase + 0x100) {
-        return 1500.0 + age; // An ubershader's pipeline: ends blending in the shader
+        // An ubershader's pipeline, for draws that a slower one stands in for or that blend in the
+        // shader. It's made far sooner than any new shader, which only comes after it.
+        return 1e9 + age;
     }
     if (const auto it = materials.find(job.owner); it != materials.end()) {
         // Several of a scene's shaders at once come before each of them; else it's for later.

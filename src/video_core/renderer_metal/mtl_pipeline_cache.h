@@ -161,6 +161,14 @@ public:
     std::optional<u32> UsingShape() const {
         return using_shape;
     }
+    /// The ubershader of the last pipeline given for one
+    u32 GivenUbershader() const {
+        return uber_given;
+    }
+    /// How many background compiles and pipelines wait for their turn
+    std::size_t QueenWaiting() const {
+        return queen_queue.size();
+    }
     bool UsingUbershader() const {
         return using_ubershader;
     }

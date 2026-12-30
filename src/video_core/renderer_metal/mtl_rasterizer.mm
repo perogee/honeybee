@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "common/alignment.h"
@@ -1319,6 +1320,24 @@ bool RasterizerMetal::Draw(bool accelerate) {
 }
 
 void RasterizerMetal::CountUbershader(bool uses_uber) const {
+    // For tests: HONEYBEE_DRAWN_LOG=<file> gets what each draw's pixels are worked out with:
+    // frame, kind, ubershader, scissor and halvings, compiles waiting.
+    static std::FILE* const drawn_log = [] {
+        const char* path = std::getenv("HONEYBEE_DRAWN_LOG");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    if (drawn_log) {
+        const char* const kind = !uses_uber                        ? "own"
+                                 : pipeline_cache.UsingMaterial() ? "material"
+                                 : pipeline_cache.UsingShape()    ? "shape"
+                                                                  : "uber";
+        std::fprintf(drawn_log, "%llu,%s,%u,%u,%u,%u,%zu\n",
+                     static_cast<unsigned long long>(
+                         VideoCore::g_perf_counters.frames_presented.load() + 1),
+                     kind, uses_uber ? pipeline_cache.GivenUbershader() : 0,
+                     static_cast<u32>(bound.scissor.width), static_cast<u32>(bound.scissor.height),
+                     halvings, pipeline_cache.QueenWaiting());
+    }
     if (!uses_uber) {
         return;
     }
