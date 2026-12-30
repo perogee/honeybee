@@ -19,6 +19,7 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/memory.h"
+#include "video_core/cover_all.h"
 #include "video_core/debug_utils/debug_utils.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
@@ -1104,40 +1105,6 @@ bool HasFullAlpha(const TexturingRegs& regs, bool vertices_have) {
     }
     return previous;
 }
-
-/// Whether rectangles cover everything from -x to x and from -y to y, without a gap
-bool CoverAll(std::span<const Common::Rectangle<float>> boxes, float x, float y) {
-    boost::container::static_vector<float, 16> rows{-y, y};
-    for (const auto& box : boxes) {
-        for (const float edge : {box.bottom, box.top}) {
-            if (edge > -y && edge < y) {
-                rows.push_back(edge);
-            }
-        }
-    }
-    std::sort(rows.begin(), rows.end());
-    for (std::size_t row = 0; row + 1 < rows.size(); ++row) {
-        if (rows[row] == rows[row + 1]) {
-            continue;
-        }
-        // As far as they reach without a gap, in this row
-        float reached = -x;
-        for (bool further = true; further && reached < x;) {
-            further = false;
-            for (const auto& box : boxes) {
-                if (box.bottom <= rows[row] && box.top >= rows[row + 1] && box.left <= reached &&
-                    box.right > reached) {
-                    reached = box.right;
-                    further = true;
-                }
-            }
-        }
-        if (reached < x) {
-            return false;
-        }
-    }
-    return true;
-}
 } // Anonymous namespace
 
 bool PicaCore::ShadeCorners(bool is_indexed) {
@@ -1352,6 +1319,7 @@ bool PicaCore::ReadsInPlace(bool is_indexed) {
 }
 
 ColorCover PicaCore::GetColorCover(bool is_indexed) {
+    cover_boxes.clear();
     const auto& pipeline = regs.internal.pipeline;
     const auto topology = pipeline.triangle_topology.Value();
     const bool is_list = topology == PipelineRegs::TriangleTopology::List ||
@@ -1431,7 +1399,7 @@ ColorCover PicaCore::GetColorCover(bool is_indexed) {
 
     // Two triangles, each with three corners of a rectangle, that leave out opposite ones
     using CullMode = RasterizerRegs::CullMode;
-    boost::container::static_vector<Common::Rectangle<float>, MaxVertices / 6> boxes;
+    decltype(cover_boxes) boxes;
     const std::array<u32, 6> order =
         is_list                                               ? std::array<u32, 6>{0, 1, 2, 3, 4, 5}
         : topology == PipelineRegs::TriangleTopology::Strip ? std::array<u32, 6>{0, 1, 2, 2, 1, 3}
@@ -1469,8 +1437,9 @@ ColorCover PicaCore::GetColorCover(bool is_indexed) {
         }
         boxes.push_back(box);
     }
-    constexpr float Rounding = 0.9999f; // Far less than a pixel at any scale
-    if (CoverAll(boxes, Rounding, Rounding)) {
+    cover_boxes = boxes;
+    using VideoCore::CoverAll;
+    if (CoverAll(boxes, VideoCore::CoverEdge, VideoCore::CoverEdge)) {
         return ColorCover::Whole;
     }
     // Up to the middle of the outermost pixels
@@ -1529,6 +1498,7 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
 
     auto fate = DrawFate::Draw;
     if (plan_draw) {
+        cover_boxes.clear();
         const auto cover = arrays ? GetColorCover(is_indexed) : ColorCover::None;
         fate = draw_plans->emplace_back(plan_draw(cover, arrays, is_indexed)).fate;
     }

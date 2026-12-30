@@ -480,6 +480,8 @@ public:
     }
     /// How much of the color buffer a draw surely replaces
     ColorCover GetColorCover(bool is_indexed);
+    /// The rectangles that the last draw surely replaces, from -1 to 1 across the color buffer
+    boost::container::static_vector<Common::Rectangle<float>, 4> cover_boxes;
     /// Which rows of its textures it reads, for draws of a few corners
     std::array<TextureRows, 3> GetTextureRows(bool is_indexed);
     /// Runs the vertex shader for a draw of a few corners. Returns whether it is one.

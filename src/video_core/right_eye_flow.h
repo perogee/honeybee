@@ -13,6 +13,7 @@
 #include <vector>
 #include <boost/container/static_vector.hpp>
 #include "common/common_types.h"
+#include "common/math_util.h"
 
 namespace VideoCore {
 
@@ -95,8 +96,11 @@ public:
         /// To do before it
         boost::container::static_vector<Stretch, 4> stretches;
     };
-    /// A draw to these targets that reads these textures
-    Plan OnDraw(const Targets& targets, std::span<const Texture> textures);
+    using Box = Common::Rectangle<float>;
+    /// A draw to these targets that reads these textures. The boxes are what it surely replaces of
+    /// the color, from -1 to 1.
+    Plan OnDraw(const Targets& targets, std::span<const Texture> textures,
+                std::span<const Box> boxes = {});
     /// Whether this is a picture that's followed, or a copy of one
     bool Knows(Range range) const;
     /// Returns whether to leave it out. With gaps, the destination's earlier contents stay too.
@@ -114,6 +118,7 @@ public:
 private:
     struct Content;
     using ContentPtr = std::shared_ptr<Content>;
+    static constexpr std::size_t MaxBoxes = 8;
     /// What a part of a content is made from
     struct Source {
         ContentPtr content;
@@ -123,6 +128,7 @@ private:
         /// anywhere.
         double scale = 0;
         double offset = 0;
+        bool under = false; ///< It was there before, and was drawn over.
     };
     /// Its parts are ranges of whole rows. Where it takes several, one that has them all is used.
     struct Content {
@@ -138,6 +144,12 @@ private:
         Range missing;   ///< Left out, or made from something that was
         Range stretched; ///< The rows of it that others stand in for
         std::vector<Source> sources;
+        Range own_missing; ///< Without what's only missing in something it was drawn over
+        /// What was replaced so far of these rows, while something under it may still show
+        boost::container::static_vector<Box, MaxBoxes> replaced;
+        Range replaced_rows;
+        bool was_read = false; ///< Something else was made from it already.
+        bool was_copied = false;
 
         u32 Row() const {
             return width * bytes;
@@ -186,14 +198,18 @@ private:
     static Range Reach(const Content& content, const Source& source, Range part);
 
     /// `within`: gets the rows of the content the draw reaches
-    ContentPtr ContentOf(const Target& target, std::span<const Source> read, Range& within);
+    /// `starts`: the draw may be the first of another picture in the same place.
+    ContentPtr ContentOf(const Target& target, std::span<const Source> read, bool starts,
+                         Range& within);
     /// Whether it was made from the other one, in this frame
     bool MadeFrom(const ContentPtr& content, const ContentPtr& other) const;
     bool AnyMissing(Range range) const;
     ContentPtr NewContent(PAddr start, u32 width, u32 bytes, u64 lineage);
     void Remove(Range range);
     void AddSource(const ContentPtr& content, Source source);
-    void AddMissing(const ContentPtr& content, Range part);
+    void AddMissing(const ContentPtr& content, Range part, bool under = false);
+    /// A draw replaces these parts of the rows. Once all of them are, what was under it is gone.
+    void Replace(const ContentPtr& content, Range rows, std::span<const Box> boxes);
     void AddStretches(Plan& plan, const Texture& texture, u32 first_row, u32 last_row);
     void Need(const ContentPtr& content, Range part);
     void ForRight(const ContentPtr& content, Range part);

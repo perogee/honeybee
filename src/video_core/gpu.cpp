@@ -719,7 +719,8 @@ void GPU::SubmitCmdList(u32 index) {
                     FindTextureRows(textures, impl->front.GetTextureRows(is_indexed));
                 }
                 using Fate = RightEyeFlow::Fate;
-                const auto plan = flow.OnDraw(DrawTargets(regs, cover), textures);
+                const auto plan = flow.OnDraw(DrawTargets(regs, cover), textures,
+                                              impl->front.cover_boxes);
                 Pica::DrawPlan draw;
                 if (plan.fate == Fate::LeaveOut) {
                     draw.fate = Pica::DrawFate::LeaveOut;

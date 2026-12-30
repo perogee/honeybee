@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "video_core/cover_all.h"
 #include "video_core/right_eye_flow.h"
 
 namespace VideoCore {
@@ -215,7 +216,8 @@ bool RightEyeFlow::MadeFrom(const ContentPtr& content, const ContentPtr& other) 
 }
 
 RightEyeFlow::ContentPtr RightEyeFlow::ContentOf(const Target& target,
-                                                 std::span<const Source> read, Range& within) {
+                                                 std::span<const Source> read, bool starts,
+                                                 Range& within) {
     const u32 row = target.width * target.bytes;
     const Range whole{target.start, target.start + row * target.height};
     if (whole.start == 0 || IsEmpty(whole)) {
@@ -250,16 +252,17 @@ RightEyeFlow::ContentPtr RightEyeFlow::ContentOf(const Target& target,
             }
         }
         // What was made from it doesn't change with it, so from here on it's another one.
-        if (content && std::any_of(read.begin(), read.end(), [&](const Source& source) {
-                return MadeFrom(source.content, content);
-            })) {
+        if (content && ((starts && content->was_copied) ||
+                        std::any_of(read.begin(), read.end(), [&](const Source& source) {
+                            return MadeFrom(source.content, content);
+                        }))) {
             content = nullptr;
         }
     }
     for (const Place& place : places) {
         if (place.content != content && Overlap(place.range, may)) {
             const Range part = Both(place.range, may);
-            under.push_back({place.content, part, part, 1.0});
+            under.push_back({place.content, part, part, 1.0, 0.0, true});
         }
     }
     if (!content) {
@@ -295,7 +298,10 @@ RightEyeFlow::ContentPtr RightEyeFlow::ContentOf(const Target& target,
     return content;
 }
 
-void RightEyeFlow::AddMissing(const ContentPtr& content, Range part) {
+void RightEyeFlow::AddMissing(const ContentPtr& content, Range part, bool under) {
+    if (!under) {
+        content->own_missing = Joined(content->own_missing, part);
+    }
     const Range missing = Joined(content->missing, part);
     if (missing != content->missing) {
         Changed();
@@ -303,11 +309,44 @@ void RightEyeFlow::AddMissing(const ContentPtr& content, Range part) {
     }
 }
 
+void RightEyeFlow::Replace(const ContentPtr& content, Range rows, std::span<const Box> boxes) {
+    const auto is_gone = [&](const Source& source) {
+        return source.under && Contains(rows, source.dest);
+    };
+    auto& replaced = content->replaced;
+    if (boxes.empty() || content->was_read ||
+        std::none_of(content->sources.begin(), content->sources.end(), is_gone)) {
+        return;
+    }
+    if (content->replaced_rows != rows) {
+        content->replaced_rows = rows;
+        replaced.clear();
+    }
+    for (const Box& box : boxes) {
+        if (replaced.size() < replaced.capacity()) {
+            replaced.push_back(box);
+        }
+    }
+    if (!CoverAll(replaced, CoverEdge, CoverEdge)) {
+        return;
+    }
+    Changed();
+    replaced.clear();
+    std::erase_if(content->sources, is_gone);
+    content->missing = content->own_missing;
+    for (const Source& source : content->sources) {
+        if (source.under) {
+            AddMissing(content, Reach(*content, source, source.content->missing), true);
+        }
+    }
+}
+
 void RightEyeFlow::AddSource(const ContentPtr& content, Source source) {
     if (content == source.content || IsEmpty(source.dest) || IsEmpty(source.read)) {
         return;
     }
-    AddMissing(content, Reach(*content, source, source.content->missing));
+    source.content->was_read = true;
+    AddMissing(content, Reach(*content, source, source.content->missing), source.under);
     std::size_t count = 0;
     for (const Source& known_source : content->sources) {
         if (known_source.content != source.content) {
@@ -316,7 +355,7 @@ void RightEyeFlow::AddSource(const ContentPtr& content, Source source) {
         const bool same =
             known_source.scale == source.scale && known_source.offset == source.offset;
         if ((same || known_source.scale == 0) && Contains(known_source.dest, source.dest) &&
-            Contains(known_source.read, source.read)) {
+            Contains(known_source.read, source.read) && (!known_source.under || source.under)) {
             return;
         }
         ++count;
@@ -324,6 +363,7 @@ void RightEyeFlow::AddSource(const ContentPtr& content, Source source) {
     Changed();
     if (count >= MaxPlacesRead) {
         source.scale = 0;
+        source.under = false;
         std::erase_if(content->sources, [&](const Source& other) {
             if (other.content != source.content) {
                 return false;
@@ -419,11 +459,12 @@ bool RightEyeFlow::Knows(Range range) const {
                        [&](const Place& place) { return Overlap(place.range, range); });
 }
 
-RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const Texture> textures) {
+RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const Texture> textures,
+                                        std::span<const Box> boxes) {
     if (!Following()) {
         return {};
     }
-    for (std::size_t i = 0; i < num_known; ++i) {
+    for (std::size_t i = 0; i < num_known && boxes.empty(); ++i) {
         const Known& draw = known[i];
         if (targets == draw.targets && std::equal(textures.begin(), textures.end(),
                                                   draw.textures.begin(), draw.textures.end())) {
@@ -483,7 +524,7 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
         if (!targets[i] || !targets[i]->writes) {
             continue;
         }
-        made[i] = ContentOf(*targets[i], read, within[i]);
+        made[i] = ContentOf(*targets[i], read, i == 0 && !boxes.empty(), within[i]);
         if (!made[i]) {
             continue;
         }
@@ -535,6 +576,9 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
         AddSource(color,
                   {depth, within[0], within[1], scale, depth->start - scale * color->start});
     }
+    if (made[0] && plan.fate == Fate::Draw) {
+        Replace(made[0], within[0], boxes);
+    }
     if (const auto& target = targets[0] ? targets[0] : targets[1];
         target && plan.fate != Fate::LeaveOut) {
         const bool narrow = plan.fate == Fate::Narrow;
@@ -543,7 +587,7 @@ RightEyeFlow::Plan RightEyeFlow::OnDraw(const Targets& targets, std::span<const 
                          narrow ? plan.last_row : target->last_row);
         }
     }
-    if ((!targets[0] || !targets[0]->replaces) && plan.stretches.empty()) {
+    if ((!targets[0] || !targets[0]->replaces) && boxes.empty() && plan.stretches.empty()) {
         Known& draw = known[next_known];
         next_known = (next_known + 1) % known.size();
         num_known = std::max(num_known, next_known == 0 ? known.size() : next_known);
@@ -603,6 +647,7 @@ bool RightEyeFlow::OnCopy(Range source, Range dest, bool gaps) {
         if (!IsEmpty(part)) {
             read.push_back({place.content, dest, part});
             lineage += place.content->key;
+            place.content->was_copied = true;
             skip &= Overlap(place.content->Skip(), part) && Overlap(place.content->missing, part);
         }
     }
