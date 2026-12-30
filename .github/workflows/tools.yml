@@ -1,0 +1,19 @@
+# What Apple's offline GPU compiler takes.
+name: GPU compiler help
+on:
+  push:
+    branches: [shader-timing]
+    paths: ['.github/workflows/tools.yml']
+permissions:
+  contents: read
+jobs:
+  help:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Help
+        run: |
+          xcodebuild -version; xcrun -sdk iphoneos metal --version || true
+          for t in metal-tt metal-config metal-pack metal-lipo; do echo "== $t"; xcrun -sdk iphoneos $t --help 2>&1 | head -120 || true; done
+          B=$(dirname "$(xcrun -sdk iphoneos -f metal-tt)"); echo "$B"; ls "$B" "$B/../share/man/man1" "$B/../share/man/man5" 2>/dev/null || true
+          for m in metal-pipelines-script metal-tt metal-config; do echo "== man $m"; f=$(find "$B/.." "$(xcode-select -p)" /var/run/com.apple.security.cryptexd/mnt -name "$m*" -path "*man*" 2>/dev/null | head -1); echo "$f"; [ -n "$f" ] && (mandoc "$f" 2>/dev/null || man "$f") | col -bx | head -900; done

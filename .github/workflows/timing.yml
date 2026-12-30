@@ -3,6 +3,7 @@ name: Shader timing
 on:
   push:
     branches: [shader-timing]
+    paths: ['*.mm', 'math/**']
 permissions:
   contents: read
 jobs:
