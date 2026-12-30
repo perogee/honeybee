@@ -1417,6 +1417,9 @@ void PipelineCache::FinishStartupWork(
         }
     }
     loading.reset(); // What isn't there yet is made while the game runs.
+    if (rest_done && uber_time == 0.0 && !stop) {
+        MeasureUbershaders();
+    }
     LOG_INFO(
         Render, "Metal: loading waited {:.0f} ms for {} listed shaders and the ubershaders ({})",
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),

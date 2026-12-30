@@ -252,6 +252,8 @@ private:
     double uber_pixels = 0.0; ///< Not handed over yet
     double other_pixels = 0.0;
     double uber_time = 0.0; ///< Milliseconds per million pixels, as measured (0: not yet)
+    /// The same before any picture showed it, from the test when the app or the game starts
+    double FirstUberTime() const;
     double learned_time = 0.0;
     double learned_pixels = 0.0;
     std::chrono::steady_clock::time_point front_since{}; ///< When the GPU could begin the first one

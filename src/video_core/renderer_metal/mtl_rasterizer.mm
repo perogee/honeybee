@@ -96,7 +96,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
       vertex_buffer{device_, scheduler_, VertexBufferSize, "Vertices"},
       texture_buffer{device_, scheduler_, TextureBufferSize, "Proctex tables"},
       texture_lf_buffer{device_, scheduler_, TextureBufferSize, "Lighting tables"} {
-    uber_time = pipeline_cache.UbershaderTime();
+    uber_time = FirstUberTime();
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
     scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) {
         bound_pass = ~0ULL;
@@ -1352,6 +1352,15 @@ void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading,
                 callback(VideoCore::LoadCallbackStage::Build, value, total, {});
             }
         });
+    if (uber_time == 0.0) {
+        uber_time = FirstUberTime();
+    }
+}
+
+double RasterizerMetal::FirstUberTime() const {
+    // That test fills everything, while draws cover little of the rectangles that are counted.
+    constexpr double Covered = 0.1;
+    return pipeline_cache.UbershaderTime() * Covered;
 }
 
 void RasterizerMetal::StartShaderList() {
