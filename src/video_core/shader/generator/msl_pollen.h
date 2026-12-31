@@ -154,18 +154,22 @@ struct ReadyMini {
 /// The finishes those have, the ones that ask for the least first
 const std::vector<Finish>& ReadyFinishes();
 /**
- * Mini shaders to have from the start. Between them they can do what draws need. Without lights,
- * most have a first step from up to three sources and more from up to two of those and the step
- * before. With lights, every step can read both of those and the vertex color. For each finish
- * there are also some whose steps read everything there is.
+ * Mini shaders to have from the start. Most have only what the steps they're for need. For steps
+ * that none of those fits, each finish has some that can do more, up to everything there is.
  */
 const std::vector<ReadyMini>& ReadyMinis();
 /// One library with all of a finish's, each a function with its name
 std::string GenerateReady(const Profile& profile, u32 finish);
 /// Different whenever that library is, but much quicker to write
 std::string ReadyKey(const Profile& profile, u32 finish);
-/// The place in ReadyMinis of the first that can draw a configuration
+/// The place in ReadyMinis of the one that can draw a configuration with the least work
 std::optional<u32> FindReady(const Mini& mini, const Finish& finish, bool has_color);
+
+/// Whether that one does no more than the configuration needs
+bool Fits(u32 ready, const Mini& mini, const Finish& finish);
+
+/// What a pixel takes with one, as a share of what it takes with an ubershader
+double PixelShare(const Mini& mini, const Finish& finish);
 
 /// The finishes there are whole shaders for, that only miss their color stages and lights
 const std::vector<Finish>& Frames();

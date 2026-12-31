@@ -66,13 +66,11 @@ fragment DepthOut clear_depth(BlitOut in [[stage_in]], constant float4& value [[
     return out;
 }
 
-// Every other block; then all but each fourth; then every other one of those.
+// Every other block; then all but each fourth; then every other one of those, and so on.
 bool left_out(uint2 block, uint halvings) {
-    if (halvings == 1) {
-        return ((block.x + block.y) & 1) != 0;
-    }
-    return ((block.x | block.y) & 1) != 0 ||
-           (halvings > 2 && (((block.x + block.y) >> 1) & 1) != 0);
+    const uint apart = halvings / 2; // As a power of two
+    return ((block.x | block.y) & ((1u << apart) - 1u)) != 0 ||
+           ((halvings & 1) != 0 && (((block.x + block.y) >> apart) & 1) != 0);
 }
 
 struct StencilOut {
@@ -82,15 +80,21 @@ struct StencilOut {
 fragment StencilOut mark_blocks(BlitOut in [[stage_in]], constant uint& marks [[buffer(0)]]) {
     const uint2 block = uint2(in.position.xy) / 2;
     StencilOut out;
-    out.stencil = ((left_out(block, 1) ? 0x80 : 0) | (left_out(block, 2) ? 0x40 : 0) |
-                   (left_out(block, 3) ? 0x20 : 0)) & marks;
+    uint left = 0;
+    for (uint halvings = 1; halvings <= 6; ++halvings) {
+        left |= left_out(block, halvings) ? 0x100u >> halvings : 0u;
+    }
+    out.stencil = left & marks;
     return out;
 }
 
-// From the four blocks around it that were drawn, each with the pixel in the same corner. They're
-// two blocks apart, or for an eighth of the pixels, on a grid turned by 45 degrees.
-float4 fill_wide(uint2 at, texture2d<float> source, uint2 size, bool turned) {
-    float2 place = float2(at / 2) / 2.0;
+// From the four blocks around it that were drawn, each as the average of its pixels. They're on a
+// grid, which is turned by 45 degrees after an odd number of halvings.
+float4 fill_wide(uint2 at, texture2d<float> source, uint2 size, uint halvings) {
+    constexpr sampler average(coord::pixel, filter::linear, address::clamp_to_edge);
+    const float apart = float(1u << (halvings / 2));
+    const bool turned = (halvings & 1) != 0;
+    float2 place = ((float2(at) + 0.5) / 2.0 - 0.5) / apart;
     if (turned) {
         place = float2(place.x + place.y, place.x - place.y) / 2.0;
     }
@@ -104,13 +108,13 @@ float4 fill_wide(uint2 at, texture2d<float> source, uint2 size, bool turned) {
         if (turned) {
             found = float2(found.x + found.y, found.x - found.y);
         }
-        const float2 pixel = found * 4.0 + float2(at & 1);
+        const float2 middle = found * apart * 2.0 + 1.0;
         const float2 share = mix(1.0 - part, part, step);
         // (The smallest share keeps corners of the picture from having none.)
-        const float weight = all(pixel >= 0.0) && all(pixel < float2(size))
+        const float weight = all(middle > 0.0) && all(middle < float2(size))
                                  ? max(share.x * share.y, 1.0 / 4096.0)
                                  : 0.0;
-        sum += weight > 0.0 ? source.read(uint2(max(pixel, 0.0))) * weight : float4(0.0);
+        sum += weight > 0.0 ? source.sample(average, middle) * weight : float4(0.0);
         total += weight;
     }
     return total > 0.0 ? sum / total : source.read(at);
@@ -122,11 +126,12 @@ fragment float4 fill_gaps(BlitOut in [[stage_in]], texture2d<float> source [[tex
                           constant uint4& settings [[buffer(0)]]) {
     const uint2 at = uint2(in.position.xy);
     const uint2 size = settings.xy;
-    if (!left_out(at / 2, settings.z)) {
+    // Where few were drawn, those are smoothed too, or they'd stand out as dots.
+    if (settings.z < 4 && !left_out(at / 2, settings.z)) {
         discard_fragment();
     }
     if (settings.z > 1) {
-        return fill_wide(at, source, size, settings.z > 2);
+        return fill_wide(at, source, size, settings.z);
     }
     const uint2 block = at & ~1u;
     const bool2 has_before = block > 0;

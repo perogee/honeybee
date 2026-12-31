@@ -246,12 +246,16 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
         };
         finished_pipelines = FinishedPipelines(device.Get());
         petal_compiler = make();
+        finish_compiler = make();
+        finish_queue = dispatch_queue_create(
+            "finished pipelines", dispatch_queue_attr_make_with_qos_class(
+                                      DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
         for (std::size_t i = 0; i < queen_limit && petal_compiler; ++i) {
             if (id<MTL4Compiler> compiler = make()) {
                 petal_compilers.push_back(compiler);
             }
         }
-        petal = petal_compiler != nil && !petal_compilers.empty();
+        petal = petal_compiler != nil && finish_compiler != nil && !petal_compilers.empty();
         if (!petal) {
             LOG_ERROR(Render, "Metal: no Metal 4 compiler for Petal: {}",
                       error ? error.localizedDescription.UTF8String : "");
@@ -371,7 +375,7 @@ bool PipelineCache::HasReadyPollen() const {
     if (!use_pollen) {
         return true;
     }
-    return ready_found && std::ranges::all_of(ready_pollen, [this](u64 hash) {
+    return ready_found && ready_finished && std::ranges::all_of(ready_pollen, [this](u64 hash) {
         const auto shader = pollen_shaders.find(hash);
         return shader == pollen_shaders.end() ||
                std::ranges::all_of(shader->second.ready_pipelines, [this](u64 pipeline) {
@@ -425,6 +429,10 @@ void PipelineCache::StartReadyPollen() {
         shader.hash = hash;
         shader.mini = ready.mini;
         shader.ready = true;
+        const Pollen::Finish& finish = finishes[ready.finish];
+        shader.self_blend = finish.self_blend;
+        shader.tests_first = finish.opaque && !finish.depth_output && !finish.everything;
+        shader.share = Pollen::PixelShare(ready.mini, finish);
         shader.whole = whole;
         Register(whole, library, function);
         for (const u64 vs_hash : {u64{0}, InterpreterHash}) {
@@ -452,7 +460,11 @@ void PipelineCache::StartReadyPollen() {
     }
     id<MTL4Archive> archive = finished_pipelines;
     if (!archive || wanted->empty()) {
-        ready_found = true;
+        ready_found = ready_finished = true;
+        {
+            std::scoped_lock lock{finished->mutex};
+            finished->ready_finished = true;
+        }
         CompileReadyPollen();
         return;
     }
@@ -518,77 +530,183 @@ void PipelineCache::CompileReadyPollen() {
     }
 }
 
-bool PipelineCache::SuitsPollen() const {
-    // Logic ops need the shader to read what's there.
-    return use_pollen && current->uber_compatible && !current->reads_destination && !uber_logic_op;
+void PipelineCache::FinishReadyPollen() {
+    using VideoCore::PixelFormat;
+    using Factor = FramebufferRegs::BlendFactor;
+    const auto output = [](PixelFormat color, u8 write_mask, Factor source = Factor::One,
+                           Factor dest = Factor::Zero) {
+        PipelineKey key{};
+        key.color = color;
+        key.write_mask = write_mask;
+        if (source != Factor::One || dest != Factor::Zero) {
+            key.blend_enable = 1;
+            key.src_color = key.src_alpha = source;
+            key.dst_color = key.dst_alpha = dest;
+        }
+        return key;
+    };
+    constexpr u8 Colors = 7;
+    constexpr u8 All = 0xF;
+    PipelineKey keeps_alpha =
+        output(PixelFormat::RGBA8, All, Factor::SourceAlpha, Factor::OneMinusSourceAlpha);
+    keeps_alpha.src_alpha = Factor::One;
+    keeps_alpha.dst_alpha = Factor::Zero;
+    // What most draws do with their colors, the most frequent first
+    const std::vector<PipelineKey> outputs{
+        output(PixelFormat::RGBA8, All),
+        output(PixelFormat::RGBA8, All, Factor::SourceAlpha, Factor::OneMinusSourceAlpha),
+        keeps_alpha,
+        output(PixelFormat::RGBA8, Colors),
+        output(PixelFormat::RGBA8, Colors, Factor::SourceAlpha, Factor::OneMinusSourceAlpha),
+        output(PixelFormat::RGBA8, All, Factor::SourceAlpha, Factor::One),
+        output(PixelFormat::RGB565, All),
+        output(PixelFormat::RGB565, All, Factor::SourceAlpha, Factor::OneMinusSourceAlpha),
+    };
+    constexpr std::size_t MostFrequent = 2;
+    // Those that blend by themselves only need the format. With them, a draw can have any output.
+    const std::vector<PipelineKey> formats{
+        output(PixelFormat::RGBA8, All), output(PixelFormat::RGB8, All),
+        output(PixelFormat::RGB5A1, All), output(PixelFormat::RGB565, All),
+        output(PixelFormat::RGBA4, All)};
+    const auto& minis = Pollen::ReadyMinis();
+    std::vector<PetalWaiter> waiters;
+    const auto add = [&](std::size_t place, std::span<const PipelineKey> keys) {
+        const auto it = pollen_shaders.find(ready_pollen[place]);
+        if (it == pollen_shaders.end() || !minis[place].color) {
+            return;
+        }
+        for (const u64 vs_hash : {u64{0}, InterpreterHash}) {
+            for (PipelineKey key : keys) {
+                key.fs_hash = it->first;
+                key.vs_hash = vs_hash;
+                const auto base = petal_bases.find(it->second.ready_bases[*ReadyBase(key)]);
+                const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+                if (base != petal_bases.end() && base->second.state &&
+                    pipelines.try_emplace(hash, Pipeline{nil, true}).second) {
+                    waiters.push_back({hash, key, it->second.whole});
+                }
+            }
+        }
+    };
+    const auto& finishes = Pollen::ReadyFinishes();
+    for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
+        if (finishes[minis[i].finish].self_blend) {
+            add(i, formats);
+        }
+    }
+    for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
+        const Pollen::Finish& finish = finishes[minis[i].finish];
+        if (!finish.self_blend) {
+            add(i, finish.simple ? std::span{outputs} : std::span{outputs}.first(MostFrequent));
+        }
+    }
+    FinishInBackground(std::move(waiters), true);
 }
 
-PipelineCache::PollenShader* PipelineCache::FindReadyPollen(const PipelineKey& key) {
+void PipelineCache::FinishInBackground(std::vector<PetalWaiter> waiters, bool are_first) {
+    struct Job {
+        u64 hash;
+        MTL4RenderPipelineDescriptor* desc;
+        id<MTLRenderPipelineState> open;
+    };
+    auto jobs = std::make_shared<std::vector<Job>>();
+    jobs->reserve(waiters.size());
+    for (const PetalWaiter& waiter : waiters) {
+        const PollenShader& shader = pollen_shaders.at(waiter.key.fs_hash);
+        const PetalBase& base = petal_bases.at(shader.ready_bases[*ReadyBase(waiter.key)]);
+        MTL4RenderPipelineDescriptor* desc = [base.desc copy];
+        SetPetalOutput(desc, waiter.key);
+        jobs->push_back({waiter.hash, desc, base.state});
+    }
+    std::shared_ptr<Finished> shared = finished;
+    id<MTL4Compiler> compiler = finish_compiler;
+    dispatch_async(finish_queue, ^{
+      const auto start = std::chrono::steady_clock::now();
+      std::vector<std::pair<u64, id<MTLRenderPipelineState>>> states;
+      states.reserve(jobs->size());
+      for (const Job& job : *jobs) {
+          @autoreleasepool {
+              NSError* error = nil;
+              id<MTLRenderPipelineState> state =
+                  [compiler newRenderPipelineStateBySpecializationWithDescriptor:job.desc
+                                                                        pipeline:job.open
+                                                                           error:&error];
+              if (!state) {
+                  LOG_ERROR(Render, "Metal: Pollen couldn't finish a pipeline: {}",
+                            error ? error.localizedDescription.UTF8String : "");
+              }
+              states.emplace_back(job.hash, state);
+          }
+      }
+      const std::chrono::duration<double, std::milli> time =
+          std::chrono::steady_clock::now() - start;
+      if (are_first) {
+          LOG_INFO(Render, "Metal: {} outputs finished for Pollen in {:.0f} ms", states.size(),
+                   time.count());
+      } else if (time.count() > 8.0) {
+          LOG_INFO(Render, "Metal: finishing {} for a draw took {:.1f} ms", states.size(),
+                   time.count());
+      }
+      std::scoped_lock lock{shared->mutex};
+      shared->pipelines.insert(shared->pipelines.end(), states.begin(), states.end());
+      shared->ready_finished |= are_first;
+    });
+}
+
+PipelineCache::PollenShader* PipelineCache::FindReadyPollen(const PipelineKey& key,
+                                                            bool self_blend, bool* fits) {
     const auto place = ReadyBase(key);
     if (!place || !SuitsPollen()) {
         return nullptr;
     }
     const bool has_depth = key.depth != VideoCore::PixelFormat::Invalid;
     PollenOf(has_depth);
-    const u64 hash = current->pollen_ready[has_depth ? 1 : 0][*place / 2];
-    const auto it = hash != 0 ? pollen_shaders.find(hash) : pollen_shaders.end();
+    const u32 color = *place / 2; // Without one there's nothing to blend with.
+    const auto& ready = current->pollen_ready[has_depth ? 1 : 0][color + (self_blend ? color : 0)];
+    const auto it = ready.hash != 0 ? pollen_shaders.find(ready.hash) : pollen_shaders.end();
     if (it == pollen_shaders.end()) {
         return nullptr;
+    }
+    if (fits) {
+        *fits = ready.fits;
     }
     const auto base = petal_bases.find(it->second.ready_bases[*place]);
     return base != petal_bases.end() && base->second.state ? &it->second : nullptr;
 }
 
-id<MTLRenderPipelineState> PipelineCache::GetReadyPollen(PipelineKey key, PollenShader& shader) {
-    using namespace std::chrono;
-    // Making a draw's pipeline from the open one is quick, but Metal can be busy. Draws wait for
-    // this much in this time, then the rest is made in the background.
-    constexpr auto LongestWait = milliseconds{2};
-    constexpr auto During = milliseconds{16};
-    key.fs_hash = shader.hash;
-    const u64 hash = Common::ComputeHash64(&key, sizeof(key));
-    if (const auto it = pipelines.find(hash); it != pipelines.end()) {
-        if (it->second.state) {
-            using_pollen = &shader;
-        }
-        return it->second.state;
+id<MTLRenderPipelineState> PipelineCache::UsePollen(const PollenShader& shader, bool fits,
+                                                    id<MTLRenderPipelineState> state) {
+    if (state) {
+        using_pollen = &shader;
+        pollen_fits = fits;
+        pollen_state = state;
     }
+    return state;
+}
+
+id<MTLRenderPipelineState> PipelineCache::GetReadyPollen(PipelineKey key, PollenShader& shader) {
+    key.fs_hash = shader.hash;
     const PetalBase& base = petal_bases.at(shader.ready_bases[*ReadyBase(key)]);
     if (*ReadyBase(key) < 2) { // No color output: the open pipeline is the draw's own.
-        pipelines.emplace(hash, Pipeline{base.state, false});
-        using_pollen = &shader;
         return base.state;
     }
-    const auto start = steady_clock::now();
-    if (start - finishing_since > During) {
-        finishing_since = start;
-        finishing_time = {};
+    key.depth = VideoCore::PixelFormat::Invalid; // The same with every depth format
+    key.layout_hash = 0;
+    if (shader.self_blend) {
+        const auto color = key.color;
+        const u64 vs_hash = key.vs_hash;
+        key = PipelineKey{};
+        key.fs_hash = shader.hash;
+        key.color = color;
+        key.write_mask = 0xF;
+        key.vs_hash = vs_hash;
     }
-    @autoreleasepool {
-        if (finishing_time < LongestWait) {
-            MTL4RenderPipelineDescriptor* desc = [base.desc copy];
-            SetPetalOutput(desc, key);
-            id<MTLRenderPipelineState> state =
-                [petal_compiler newRenderPipelineStateBySpecializationWithDescriptor:desc
-                                                                            pipeline:base.state
-                                                                               error:nil];
-            const auto end = steady_clock::now();
-            finishing_time += end - start;
-            if (end - start > LongestWait) {
-                LOG_WARNING(Render, "Metal: a draw waited {:.1f} ms for Pollen",
-                            duration<double, std::milli>(end - start).count());
-                finishing_since = end + seconds{1}; // Metal is busy: not again for a while
-            }
-            if (state) {
-                pipelines.emplace(hash, Pipeline{state, false});
-                using_pollen = &shader;
-                return state;
-            }
-        }
-        pipelines.emplace(hash, Pipeline{nil, true});
-        PetalSpecialize(base, {hash, key, shader.whole});
+    const u64 hash = Common::ComputeHash64(&key, sizeof(key));
+    const auto [it, is_new] = pipelines.try_emplace(hash, Pipeline{nil, true});
+    if (is_new) {
+        FinishInBackground({{hash, key, shader.whole}}, false);
     }
-    return nil;
+    return it->second.state;
 }
 
 u64 PipelineCache::PollenOf(bool has_depth) {
@@ -599,10 +717,18 @@ u64 PipelineCache::PollenOf(bool has_depth) {
     known = 0;
     const Pollen::Finish finish = Pollen::FindFinish(current->uber, profile, false, has_depth);
     const Pollen::Mini mini = Pollen::Find(current->uber);
-    for (const bool has_color : {false, true}) {
-        if (const auto ready = Pollen::FindReady(mini, finish, has_color);
+    const Pollen::Finish blends =
+        Pollen::FindFinish(current->uber, profile, !finish.shadow, has_depth);
+    for (u32 place = 0; place < 3; ++place) {
+        const Pollen::Finish& wanted = place == 2 ? blends : finish;
+        if (const auto ready = Pollen::FindReady(mini, wanted, place != 0);
             ready && *ready < ready_pollen.size()) {
-            current->pollen_ready[has_depth ? 1 : 0][has_color ? 1 : 0] = ready_pollen[*ready];
+            const bool fits = Pollen::Fits(*ready, mini, wanted);
+            current->pollen_ready[has_depth ? 1 : 0][place] = {ready_pollen[*ready], fits};
+            if (place == 1 && !fits) {
+                LOG_INFO(Render, "Metal: Pollen makes {} {}, until then draws have {}",
+                         finish.Name(), mini.Name(), Pollen::ReadyMinis()[*ready].mini.Name());
+            }
         }
     }
     const auto frame = Pollen::FindFrame(finish);
@@ -630,6 +756,8 @@ u64 PipelineCache::PollenOf(bool has_depth) {
         it->second.hash = hash;
         it->second.mini = mini;
         it->second.frame = *frame;
+        it->second.tests_first = finish.opaque && !finish.depth_output && !finish.everything;
+        it->second.share = Pollen::PixelShare(mini, finish);
         if (!lights.empty()) {
             it->second.linked.push_back({nil, @(lights.c_str())}); // Until it's joined
         }
@@ -724,11 +852,32 @@ id<MTLRenderPipelineState> PipelineCache::GetPollenPipeline(PipelineKey key) {
     if (!SuitsPollen()) {
         return nil;
     }
-    // One that's there already, rather than joining one that fits better: that would only keep
-    // the configuration's own shader waiting.
-    if (PollenShader* const ready = FindReadyPollen(key)) {
-        return GetReadyPollen(key, *ready);
+    const bool has_color = !key.shadow && key.color != VideoCore::PixelFormat::Invalid;
+    const bool self_blend = has_color && (current->reads_destination || reads_color);
+    if (!self_blend) {
+        bool fits = false;
+        PollenShader* const ready = FindReadyPollen(key, false, &fits);
+        // A bigger one only draws until the one that fits is joined.
+        if (!ready || !fits) {
+            if (id<MTLRenderPipelineState> state = GetJoinedPollen(key)) {
+                return state;
+            }
+        }
+        if (ready) {
+            if (id<MTLRenderPipelineState> state =
+                    UsePollen(*ready, fits, GetReadyPollen(key, *ready))) {
+                return state;
+            }
+        }
     }
+    // One that blends by itself: for what pipelines can't do, and until the draw's is finished
+    if (PollenShader* const blends = has_color ? FindReadyPollen(key, true) : nullptr) {
+        return UsePollen(*blends, self_blend, GetReadyPollen(key, *blends));
+    }
+    return nil;
+}
+
+id<MTLRenderPipelineState> PipelineCache::GetJoinedPollen(PipelineKey key) {
     key.fs_hash = PollenOf(key.depth != VideoCore::PixelFormat::Invalid);
     if (key.fs_hash == 0) {
         return nil;
@@ -740,10 +889,7 @@ id<MTLRenderPipelineState> PipelineCache::GetPollenPipeline(PipelineKey key) {
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     const auto it = pipelines.find(hash);
     if (it != pipelines.end()) {
-        if (it->second.state) {
-            using_pollen = &shader;
-        }
-        return it->second.state;
+        return UsePollen(shader, true, it->second.state);
     }
     if (!shader.linked.empty() && shader.linked[0].first) {
         pipelines.emplace(hash, Pipeline{nil, true});
@@ -851,7 +997,8 @@ void PipelineCache::CollectFinished() {
             finished->ubershaders.empty() && finished->vertex_shaders.empty() &&
             finished->bloom_libraries.empty() && finished->petal_bases.empty() &&
             finished->petal_retries.empty() && finished->pollen_libraries.empty() &&
-            finished->pollen_joined.empty() && (ready_found || !finished->ready_found)) {
+            finished->pollen_joined.empty() && (ready_found || !finished->ready_found) &&
+            (ready_finished || !finished->ready_finished)) {
             return;
         }
         ++arrivals;
@@ -867,6 +1014,7 @@ void PipelineCache::CollectFinished() {
         retries.swap(finished->petal_retries);
         found.swap(finished->ready_bases);
         new_found = finished->ready_found && !ready_found;
+        ready_finished = finished->ready_finished;
     }
     for (const FunctionSource& source : new_sources) {
         Register(source.function, source.library, source.name, source.constants);
@@ -977,6 +1125,7 @@ void PipelineCache::CollectFinished() {
         for (auto& [base_hash, state] : found) {
             petal_bases.at(base_hash).state = state;
         }
+        FinishReadyPollen();
         CompileReadyPollen();
     }
     for (auto& [hash, function] : shaders) {
@@ -1556,6 +1705,10 @@ void PipelineCache::SetBlendState(const PipelineKey& key, FramebufferRegs::Logic
     const auto logic = blend ? copy : logic_op; // Only without blending
     uber_self_blend = blend || logic != copy || key.write_mask != 0xF;
     uber_logic_op = logic != copy;
+    using LogicOp = FramebufferRegs::LogicOp;
+    constexpr std::array WithoutIt{LogicOp::Clear, LogicOp::Set, LogicOp::Copy,
+                                   LogicOp::CopyInverted, LogicOp::NoOp};
+    reads_color = std::ranges::find(WithoutIt, logic) == WithoutIt.end();
     const u32 factors =
         blend ? (static_cast<u32>(key.src_color) | static_cast<u32>(key.dst_color) << 4 |
                  static_cast<u32>(key.color_eq) << 8 | static_cast<u32>(key.src_alpha) << 11 |
@@ -2000,7 +2153,7 @@ void PipelineCache::FinishStartupWork(
     CollectFinished(); // Also starts the next ones
     bool in_list = ContinueLoading();
     std::size_t told = 0;
-    while ((!rest_done || in_list) && !stop &&
+    while ((!rest_done || in_list || (use_pollen && !ready_finished)) && !stop &&
            std::chrono::steady_clock::now() - start < StartupWait) {
         std::this_thread::sleep_for(std::chrono::milliseconds{2});
         CollectFinished();
@@ -2029,6 +2182,7 @@ void PipelineCache::ForgetGame() {
     current_reads_destination = false;
     using_ubershader = using_material = false;
     using_pollen = nullptr;
+    pollen_state = nil;
     using_shape.reset();
     vs_config.reset();
     UseTrivialVertexShader();
@@ -2521,7 +2675,7 @@ id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
             return nil;
         }
     }
-    key.fs_hash = current_hash;
+    key = OwnKey(key);
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     @autoreleasepool {
         id<MTLRenderPipelineState> state = BuildNowFor(shader.function, key);
@@ -2538,6 +2692,9 @@ id<MTLRenderPipelineState> PipelineCache::WaitForShader(PipelineKey key) {
 }
 
 id<MTLRenderPipelineState> PipelineCache::GetMarkedPipeline(PipelineKey key) {
+    if (using_pollen) {
+        return pollen_state; // Metal 4's pipelines are the same with any depth buffer.
+    }
     key.depth = VideoCore::PixelFormat::D24S8;
     key.vs_hash = current_vs;
     key.layout_hash = current_layout;
@@ -2558,6 +2715,27 @@ void PipelineCache::UseUberPipeline() {
     uber_config.fb2[2] = self_blend_state;
 }
 
+PipelineKey PipelineCache::OwnKey(PipelineKey key) const {
+    key.fs_hash = current_hash;
+    if (!current->reads_destination) {
+        return key;
+    }
+    // Pipelines leave out the factors of the smaller or larger color, so the shader does all of it.
+    using Equation = FramebufferRegs::BlendEquation;
+    using Factor = FramebufferRegs::BlendFactor;
+    const auto is_done = [&key](Equation& equation, Factor& source, Factor& dest) {
+        const bool picks = equation == Equation::Min || equation == Equation::Max;
+        if (key.blend_enable && picks && (source != Factor::One || dest != Factor::One)) {
+            equation = Equation::Add;
+            source = Factor::One;
+            dest = Factor::Zero;
+        }
+    };
+    is_done(key.color_eq, key.src_color, key.dst_color);
+    is_done(key.alpha_eq, key.src_alpha, key.dst_alpha);
+    return key;
+}
+
 id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     CollectFinished();
     using_ubershader = false;
@@ -2573,8 +2751,7 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     // A draw with its vertex program on the GPU never waits for a pipeline: until its pipeline
     // is made, its vertices go through the CPU, with pipelines that are there already.
     const bool wait = key.vs_hash == 0 || !use_ubershaders;
-    PipelineKey own = key;
-    own.fs_hash = current_hash;
+    const PipelineKey own = OwnKey(key);
     if (noted) {
         Note(own);
     }
@@ -2583,6 +2760,9 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
         if (state) {
             CountUberDraw();
             uber_config = shader.uber;
+            if (using_pollen->self_blend) {
+                uber_config.fb2[2] = self_blend_state;
+            }
         }
         return state;
     };
@@ -2591,7 +2771,8 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
     const auto interpret = [&] {
         PipelineKey interpreted = key;
         interpreted.vs_hash = InterpreterHash;
-        return key.vs_hash != 0 && key.vs_hash != InterpreterHash && FindReadyPollen(interpreted);
+        return key.vs_hash != 0 && key.vs_hash != InterpreterHash &&
+               FindReadyPollen(interpreted, current->reads_destination || reads_color);
     };
     if (force_pollen) {
         if (interpret()) {
@@ -2661,7 +2842,7 @@ bool PipelineCache::HasOwnPipeline(PipelineKey key) {
     }
     key.vs_hash = current_vs;
     key.layout_hash = current_layout;
-    key.fs_hash = current_hash;
+    key = OwnKey(key);
     if (!current->function) {
         if (current->compiling &&
             std::ranges::find(current->wanted, key) == current->wanted.end()) {

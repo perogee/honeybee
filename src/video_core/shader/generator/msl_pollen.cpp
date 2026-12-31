@@ -672,38 +672,80 @@ std::string GeneratePieces(const Profile& profile) {
 }
 
 namespace {
-/// Without lights, and with no step that has to read a source more than once
-const std::vector<Mini>& UsualMinis() {
+/// A mini shader by its name without the "pollen_" (Mini::Name)
+Mini FromName(std::string_view name) {
+    Mini out{.count = 1};
+    for (const char letter : name) {
+        Step& step = out.steps[out.count - 1];
+        if (letter == '_') {
+            ++out.count;
+        } else if (letter == 'x') {
+            step.wide = true;
+        } else {
+            const u32 source = static_cast<u32>(Letters.find(letter));
+            step.sources |= 1u << source;
+            step.slots[source] += step.wide ? 1 : 0;
+        }
+    }
+    return out;
+}
+
+std::vector<Mini> FromNames(std::string_view names) {
+    std::vector<Mini> out;
+    while (!names.empty()) {
+        const std::size_t end = std::min(names.find(' '), names.size());
+        out.push_back(FromName(names.substr(0, end)));
+        names.remove_prefix(std::min(end + 1, names.size()));
+    }
+    return out;
+}
+
+/// Steps that go well with each other: a layer, and something done with it
+const std::vector<Mini>& LayerMinis() {
     static const std::vector<Mini> minis = [] {
-        constexpr std::array Sources{Texture0, VertexColor, Texture1, Texture2, Buffer};
         std::vector<Mini> out;
-        for (u32 count = 1; count <= 6; ++count) {
-            for (u32 set = 0; set < 1u << Sources.size(); ++set) {
-                if (std::popcount(set) != 3) {
-                    continue;
-                }
-                for (u32 left_out = 0; left_out < Sources.size(); ++left_out) {
-                    if ((set >> left_out & 1) == 0) {
-                        continue;
-                    }
-                    u32 first = 0;
-                    for (u32 i = 0; i < Sources.size(); ++i) {
-                        first |= (set >> i & 1) << Sources[i];
-                    }
-                    Mini mini{.count = count};
-                    mini.steps[0].sources = first;
-                    for (u32 i = 1; i < count; ++i) {
-                        mini.steps[i].sources =
-                            (first & ~(1u << Sources[left_out])) | 1u << Previous;
-                    }
-                    if (std::ranges::find(out, mini) == out.end()) {
-                        out.push_back(mini);
-                    }
-                }
+        for (const Mini& first : FromNames("0 1 2 V V0 V1 V2 01 V01 x0 xV0")) {
+            out.push_back(first);
+            for (const Mini& then : FromNames("P 0P 1P 2P VP BP xP xVP")) {
+                Mini both = first;
+                both.count = 2;
+                both.steps[1] = then.steps[0];
+                out.push_back(both);
             }
         }
         return out;
     }();
+    return minis;
+}
+
+/// What more elaborate color stages mostly come to. Each has just what it needs.
+const std::vector<Mini>& UnlitMinis() {
+    static const std::vector<Mini> minis = [] {
+        std::vector<Mini> out = FromNames(
+            "0 V 01 V0 x0 xV0 0_P V0_P 0_VP V0_VP V0_0P V01_VP V0_xPP x00_xVP xV01_1P "
+            "01_2P 01_2P_P 01_P_VP_P 0_0P_VP 0_1P_2P 0_1P_P_VP 0_P_0P_P_BP 0_P_VP 0_P_xP_P "
+            "0_VP_P 0_x00P_VP_P 0_x0P_xVBP_VP 0_xP_BP_BP_BP 0_xP_xVP 2_1P_0P 2_1P_0P_P "
+            "V0_0P_P V0_P_BP V0_P_P V0_P_P_P_P_P V0_xVP_P_xP_BP_P x00_xP_xPP_x0PP_xVP_P "
+            "x01_01P_VP_VP x01_x01_BP_P_xV0PP_xVBPP x0_x0P_x0P x0_x0P_x0_BP_xBP_0P xV0_P_BP "
+            "xV0_xV0P_xVP");
+        out.insert(out.begin(), Mini{.count = 1}); // Only numbers
+        return out;
+    }();
+    return minis;
+}
+
+/// The same with lights
+const std::vector<Mini>& LitMinis() {
+    static const std::vector<Mini> minis = FromNames(
+        "VD0 VD0_0P VD0_12P VD0_D1P V0_0P_DP V0_xDP_P 0_xDP_P xV01_DP xVD01_2P xVD01_1P_2BP_0P "
+        "V2_xV01PP_VP_DP_x0P xV00_x11P_VP_BP_DP xV2_12P_xVBP_BP_DP_x0P xV_01P_xVBP_BP_DP_x1P "
+        "xV_xV1P_1P_DP_x0P xV_xV1P_x12P_1P_DP_x0P "
+        "VD0_SP VD0_S0P VD0_x01P_SP VD1_SP_x0P V01_xV2P_SP_P V1_xSP_DP_BP V1_xSP_DP_BP_P "
+        "V1_xSP_DP_BP_xDP V1_xSP_DP_BP_xDP_P V1_xSP_DP_xDP_BP V1_2P_xSP_DP_BP "
+        "V1_2P_xSP_DP_xDP_BP V1_xVSP_xDBP_SP_xBP 1_x22P_xSP_xDP_xVBP 1_xVDP_0P_P_xSP_xBP "
+        "1_xVP_xDBP_SP_xBP 1_xVSP_xDBP_SP_xBP D1_xS2P_xSP_BP VS_x02P_1P_x12P_P xS_DP_VP "
+        "xS_DP_xDP_VP xS_xDP_VP_1P_xS2P xV01_DP_SP xV1_SP_x0P xVDS0_V0P_P xVS1_2P_xDBP_xSP_BP "
+        "xVS1_2P_xDBP_xSP_xDP_BP xVS1_xDPP_xSP_BP xVS1_xDPP_xSP_xDP_BP xVS2_x02P_1P_P");
     return minis;
 }
 
@@ -724,45 +766,37 @@ Mini EvenMini(u32 count, bool delayed, const std::array<u8, NumSources>& slots) 
     return out;
 }
 
-/// What a finish has besides UsualMinis, the ones that read the least first
+/// For steps that no other mini shader fits: these can do more than a draw needs.
 std::vector<Mini> EvenMinis(const Finish& finish) {
     std::vector<Mini> out;
-    const bool some = !finish.everything;
-    constexpr std::array Textures{Texture0, Texture1, Texture2};
-    constexpr std::array Unlit{Texture0, VertexColor, Texture1, Texture2, Buffer};
-    for (u32 set = 0; some && finish.lit && set < 1u << 4; ++set) {
+    using Set = std::vector<Source>;
+    const std::vector<Set> sets =
+        finish.everything
+            ? std::vector<Set>{}
+        : finish.lit ? std::vector<Set>{{Texture0},
+                                        {Texture0, Buffer},
+                                        {Texture1, Buffer},
+                                        {Texture0, Texture1},
+                                        {Texture0, Texture1, Buffer},
+                                        {Texture0, Texture1, Texture2, Buffer}}
+                     : std::vector<Set>{{Texture0, VertexColor},
+                                        {Texture0, VertexColor, Buffer},
+                                        {Texture0, Texture1, VertexColor},
+                                        {Texture0, Texture1, Texture2},
+                                        {Texture0, Texture1, Texture2, VertexColor, Buffer}};
+    for (const Set& set : sets) {
         std::array<u8, NumSources> slots{};
-        slots[VertexColor] = slots[Previous] = 2;
-        slots[DiffuseLight] = slots[SpecularLight] = 1;
-        slots[Buffer] = set >> 3 & 1;
-        for (u32 i = 0; i < Textures.size(); ++i) {
-            slots[Textures[i]] = set >> i & 1;
+        slots[Previous] = 2;
+        for (const Source source : set) {
+            slots[source] = finish.lit ? 1 : 2;
         }
-        if (!finish.depth_output) {
-            out.push_back(EvenMini(3, false, slots));
+        if (finish.lit) {
+            slots[VertexColor] = 2;
+            slots[DiffuseLight] = slots[SpecularLight] = 1;
         }
+        out.push_back(EvenMini(3, false, slots));
         out.push_back(EvenMini(6, false, slots));
     }
-    for (u32 set = 0; some && !finish.lit && set < 1u << Unlit.size(); ++set) {
-        if (std::popcount(set) == 3) {
-            std::array<u8, NumSources> slots{};
-            slots[Previous] = 2;
-            for (u32 i = 0; i < Unlit.size(); ++i) {
-                slots[Unlit[i]] = (set >> i & 1) * 2;
-            }
-            out.push_back(EvenMini(3, false, slots));
-            out.push_back(EvenMini(6, false, slots));
-        }
-    }
-    std::ranges::stable_sort(out, {}, [](const Mini& mini) {
-        u32 reads = 0;
-        for (const Step& step : mini.steps) {
-            for (u32 source = 0; source < NumSources; ++source) {
-                reads += step.slots[source] * (source >= Texture0 && source <= Texture2 ? 2 : 1);
-            }
-        }
-        return reads;
-    });
     std::array<u8, NumSources> all{};
     all.fill(3); // Also what's turned off or not there: steps can read it anyway.
     for (const bool delayed : {false, true}) {
@@ -770,18 +804,90 @@ std::vector<Mini> EvenMinis(const Finish& finish) {
     }
     return out;
 }
+
+/// The mini shaders that come with a finish and fit just what they're for
+std::vector<Mini> FittingMinis(const Finish& finish) {
+    std::vector<Mini> out;
+    const auto add = [&out](const std::vector<Mini>& minis, const auto& wanted) {
+        for (const Mini& mini : minis) {
+            if (wanted(mini) && std::ranges::find(out, mini) == out.end()) {
+                out.push_back(mini);
+            }
+        }
+    };
+    const auto all = [](const Mini&) { return true; };
+    if (finish.self_blend && (finish.lit || finish.depth_output)) {
+        return out; // Rare, and else only until a draw's pipeline is finished
+    }
+    if (finish.shadow) {
+        // What a shadow map gets is one number, and what's cut out of it.
+        add(UnlitMinis(), [](const Mini& mini) {
+            constexpr u32 Few = 1u << Texture0 | 1u << VertexColor | 1u << Previous;
+            return mini.count <= 2 && (mini.Sources() & ~Few) == 0;
+        });
+    } else if (finish.lit && finish.light_tier != 0) {
+        if (finish.depth_output && !finish.opaque && finish.light_tier != 2) {
+            return out; // Hardly ever drawn
+        }
+        add(LitMinis(), [&finish](const Mini& mini) {
+            // The first tier has no highlights, the second is only for what has.
+            const bool highlights = (mini.Sources() >> SpecularLight & 1) != 0;
+            return finish.light_tier == 3 || highlights == (finish.light_tier == 2);
+        });
+    } else if (!finish.lit) {
+        add(UnlitMinis(), all);
+        if (finish.simple || finish.self_blend) {
+            add(LayerMinis(), all);
+        }
+    }
+    return out;
+}
+
+/// How much a mini shader has to do for a pixel, roughly: a texture is 4, a read 1 and a step 2.
+u32 WorkOf(const Mini& mini) {
+    u32 work = mini.count * 2;
+    for (u32 i = 0; i < mini.count; ++i) {
+        for (u32 source = 0; source < NumSources; ++source) {
+            work += mini.steps[i].Slots(source);
+        }
+    }
+    constexpr u32 Textures =
+        1u << Texture0 | 1u << Texture1 | 1u << Texture2 | 1u << ProceduralTexture;
+    return work + static_cast<u32>(std::popcount(mini.Sources() & Textures)) * 4;
+}
+
+/// The same for what comes before and after its steps
+u32 WorkOf(const Finish& finish) {
+    constexpr std::array<u32, 4> Lights{24, 8, 12, 16}; // By LightsTier
+    return (finish.opaque ? 0 : 1) + (finish.simple || finish.lit ? 0 : 1) +
+           (finish.lit ? Lights[finish.light_tier] : 0) + (finish.everything ? 10 : 0) +
+           (finish.self_blend ? 6 : 0);
+}
 } // Anonymous namespace
+
+bool Fits(u32 ready, const Mini& mini, const Finish& finish) {
+    const ReadyMini& has = ReadyMinis()[ready];
+    if (finish.everything) {
+        return has.mini == mini;
+    }
+    return WorkOf(has.mini) + WorkOf(ReadyFinishes()[has.finish]) <= WorkOf(mini) + WorkOf(finish);
+}
+
+double PixelShare(const Mini& mini, const Finish& finish) {
+    constexpr double PerWork = 0.022; // From how long some of them take
+    return (WorkOf(mini) + WorkOf(finish)) * PerWork;
+}
 
 const std::vector<Finish>& ReadyFinishes() {
     static const std::vector<Finish> finishes = [] {
         std::vector<Finish> out;
-        out.push_back({.simple = true, .opaque = true});
-        out.push_back({});
-        out.push_back({.opaque = true, .depth_output = true});
-        out.push_back({.depth_output = true});
+        for (const bool opaque : {true, false}) {
+            out.push_back({.simple = true, .opaque = opaque});
+        }
         for (const bool depth : {false, true}) {
             for (const bool opaque : {true, false}) {
-                for (const u32 tier : {2, 3, 0}) {
+                out.push_back({.opaque = opaque, .depth_output = depth});
+                for (const u32 tier : {1, 2, 3, 0}) {
                     out.push_back({.opaque = opaque,
                                    .lit = true,
                                    .light_tier = tier,
@@ -792,6 +898,12 @@ const std::vector<Finish>& ReadyFinishes() {
         out.push_back({.lit = true, .everything = true});
         out.push_back({.lit = true, .everything = true, .depth_output = true});
         out.push_back({.lit = true, .everything = true, .shadow = true});
+        for (const bool depth : {false, true}) {
+            out.push_back({.depth_output = depth, .self_blend = true});
+            out.push_back({.lit = true, .depth_output = depth, .self_blend = true});
+            out.push_back(
+                {.lit = true, .everything = true, .depth_output = depth, .self_blend = true});
+        }
         return out;
     }();
     return finishes;
@@ -803,21 +915,21 @@ const std::vector<ReadyMini>& ReadyMinis() {
         const auto& finishes = ReadyFinishes();
         for (u32 i = 0; i < finishes.size(); ++i) {
             const Finish& finish = finishes[i];
-            if (finish.shadow) {
-                out.push_back({.mini = {}, .finish = i, .color = false, .no_color = true});
-            }
-            if (!finish.lit && !finish.depth_output) {
-                for (const Mini& mini : UsualMinis()) {
-                    out.push_back({.mini = mini, .finish = i});
-                }
-            }
             // Draws without a color target only have their tests and depth.
-            const bool only_depth = !finish.lit && !finish.opaque;
+            const bool only_depth = !finish.lit && !finish.opaque && !finish.self_blend;
+            for (const Mini& mini : FittingMinis(finish)) {
+                out.push_back({.mini = mini,
+                               .finish = i,
+                               .color = !finish.shadow,
+                               .no_color = finish.shadow || (only_depth && mini.count <= 2 &&
+                                                             !finish.simple)});
+            }
             for (const Mini& mini : EvenMinis(finish)) {
                 out.push_back({.mini = mini,
                                .finish = i,
                                .color = !finish.shadow,
-                               .no_color = finish.shadow || only_depth});
+                               .no_color = finish.shadow || only_depth ||
+                                           (finish.everything && !finish.self_blend)});
             }
         }
         return out;
@@ -843,9 +955,11 @@ bool CanFinish(const Finish& finish, const Finish& other) {
         (finish.opaque && !other.opaque) || (finish.simple && !other.simple)) {
         return false;
     }
-    const u32 tier = other.light_tier == 1 ? 2 : other.light_tier; // As in FindFrame
+    // The second tier can do all of the first.
     return finish.everything ||
-           (finish.lit == other.lit && (finish.light_tier == 0 || finish.light_tier == tier));
+           (finish.lit == other.lit &&
+            (finish.light_tier == 0 || finish.light_tier == other.light_tier ||
+             (finish.light_tier == 2 && other.light_tier == 1)));
 }
 } // Anonymous namespace
 
@@ -864,11 +978,21 @@ std::string ReadyKey(const Profile& profile, u32 finish) {
 
 std::optional<u32> FindReady(const Mini& mini, const Finish& finish, bool has_color) {
     const auto& minis = ReadyMinis();
-    const auto it = std::ranges::find_if(minis, [&](const ReadyMini& ready) {
-        return (has_color ? ready.color : ready.no_color) &&
-               CanFinish(ReadyFinishes()[ready.finish], finish) && ready.mini.Covers(mini);
-    });
-    return it == minis.end() ? std::nullopt : std::optional{static_cast<u32>(it - minis.begin())};
+    std::optional<u32> best;
+    u32 least = ~0u;
+    for (u32 i = 0; i < minis.size(); ++i) {
+        const ReadyMini& ready = minis[i];
+        const Finish& has = ReadyFinishes()[ready.finish];
+        if (!(has_color ? ready.color : ready.no_color) || !CanFinish(has, finish) ||
+            !ready.mini.Covers(mini)) {
+            continue;
+        }
+        if (const u32 work = WorkOf(ready.mini) + WorkOf(has); work < least) {
+            least = work;
+            best = i;
+        }
+    }
+    return best;
 }
 
 const std::vector<Finish>& Frames() {

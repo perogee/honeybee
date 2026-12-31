@@ -193,16 +193,16 @@ public:
                const VideoCore::ClearValue& value, bool is_depth, bool has_stencil);
 
     /**
-     * While the ubershaders have too much to draw, their draws leave out blocks of 2x2 pixels:
-     * every other one (a checkerboard), or three or seven of eight. The stencil buffer's top bits
+     * While the ubershaders and Pollen have too much to draw, their draws leave out blocks of 2x2
+     * pixels: every other one (a checkerboard), or up to 63 of 64. The stencil buffer's top bits
      * mark those, so the GPU drops them before it shades anything (dropped by the shader, they
      * would cost as much as drawn). Whatever else is drawn may be wrong there too (what was left
      * out has no depth either), so all of them are filled in from the blocks around them, right
      * before anything reads the picture.
      */
-    static constexpr u32 LeftOutBits = 0xE0;
-    static constexpr u32 MostHalvings = 3;
-    /// The mark of the blocks left out when the pixels are halved this many times (1 to 3)
+    static constexpr u32 LeftOutBits = 0xFC;
+    static constexpr u32 MostHalvings = 6;
+    /// The mark of the blocks left out when the pixels are halved this many times (1 to 6)
     static constexpr u32 LeftOutBit(u32 halvings) {
         return 0x100 >> halvings;
     }

@@ -126,6 +126,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
         most_halvings = 1; // Only the checkerboard, and only with the game's depth buffer
     }
     use_shape_detail = !is_off("HONEYBEE_SHAPE_DETAIL");
+    use_pollen_detail = !is_off("HONEYBEE_POLLEN_DETAIL");
     use_one_size = !is_off("HONEYBEE_ONE_SIZE");
     use_in_place = !is_off("HONEYBEE_IN_PLACE");
     use_leave_out = !is_off("HONEYBEE_LEAVE_OUT");
@@ -154,9 +155,7 @@ void RasterizerMetal::CountWork() {
     frame_ubershaders |= pipeline_cache.UsingUberConfig();
     const double pixels = Pixels(static_cast<double>(bound.scissor.width),
                                  static_cast<double>(bound.scissor.height));
-    const double share = use_shape_detail || pipeline_cache.UsingUbershader()
-                             ? pipeline_cache.UbershaderShare()
-                             : 0.0;
+    const double share = CanLeaveOut() ? pipeline_cache.UbershaderShare() : 0.0;
     if (share > 0.0) {
         const double work = pixels * share;
         const double drawn = work / static_cast<double>(1u << halvings);
@@ -169,6 +168,13 @@ void RasterizerMetal::CountWork() {
     } else {
         other_pixels += pixels;
     }
+}
+
+bool RasterizerMetal::CanLeaveOut() const {
+    u64 pollen_id = 0;
+    return pipeline_cache.UsingPollen(pollen_id) ? use_pollen_detail
+           : pipeline_cache.UsingShape()         ? use_shape_detail
+                                                 : pipeline_cache.UsingUbershader();
 }
 
 u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) const {
@@ -184,6 +190,9 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) 
     if (halvings_set) {
         return *halvings_set;
     }
+    // As many pixels as the console has are always left.
+    const u32 scale = framebuffer.Scale();
+    const u32 most = std::min(most_halvings, static_cast<u32>(std::bit_width(scale * scale)) - 1);
     // Before the GPU's times say it (MeasureFrames): by the ubershaders' measured speed, and by
     // the last picture for what's still to come
     const double rest = std::max(last_uber_pixels - frame_uber_pixels, pixels) * uber_time;
@@ -191,11 +200,11 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) 
         std::max(TimeForFrame() - plain_time - frame_uber_drawn * uber_time, 0.0);
     u32 wanted = std::max(least_halvings, frame_halvings);
     if (frame_uber_pixels * uber_time + rest > LittleTime) {
-        while (wanted < most_halvings && rest / static_cast<double>(1u << wanted) > left) {
+        while (wanted < most && rest / static_cast<double>(1u << wanted) > left) {
             ++wanted;
         }
     }
-    return wanted;
+    return std::min(wanted, most);
 }
 
 void RasterizerMetal::LearnPieces() {
@@ -1051,6 +1060,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         pipeline_key.dst_color = {};
         pipeline_key.src_alpha = {};
         pipeline_key.dst_alpha = {};
+        pipeline_cache.SetBlendState(pipeline_key, Pica::FramebufferRegs::LogicOp::Copy);
     }
     // If an ubershader draws this one. The marks need bits that the game doesn't use.
     constexpr u64 StencilUnused = 300;
@@ -1095,9 +1105,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (ds_key.stencil_test) {
         stencil_frame = frame_number;
     }
-    const bool can_leave_out =
-        pipeline_cache.UsingUbershader() || (use_shape_detail && pipeline_cache.UsingShape());
-    halvings = can_leave_out && pipeline_cache.UbershaderTestsFirst() ? wanted_halvings : 0;
+    halvings = CanLeaveOut() && pipeline_cache.UbershaderTestsFirst() ? wanted_halvings : 0;
     target_work = &target_works[(__bridge const void*)color_target];
     if (target_work->frame != frame_number) {
         *target_work = {.frame = frame_number, .before = target_work->now};
@@ -1391,7 +1399,7 @@ void RasterizerMetal::CountUbershader(bool uses_uber) const {
         const char* const kind = !uses_uber                        ? "own"
                                  : pipeline_cache.UsingMaterial() ? "material"
                                  : pipeline_cache.UsingShape()    ? "shape"
-                                 : bound.uber_pollen != 0         ? "pollen"
+                                 : bound.uber_pollen != 0         ? pipeline_cache.PollenKind()
                                                                   : "uber";
         std::fprintf(drawn_log, "%llu,%s,%u,%u,%u,%u,%zu\n",
                      static_cast<unsigned long long>(

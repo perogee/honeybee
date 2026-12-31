@@ -224,6 +224,9 @@ private:
      * @param pixels Millions of pixels the draw may cover
      */
     u32 HalvingsFor(const Framebuffer& framebuffer, double pixels) const;
+    /// Whether the last pipeline is one whose draws may be drawn with fewer pixels: never one with
+    /// the game's own shader.
+    bool CanLeaveOut() const;
     /// Millions of pixels a rectangle has
     static double Pixels(double width, double height) {
         return width * height / 1e6;
@@ -275,6 +278,7 @@ private:
     std::unordered_map<const void*, TargetWork> target_works;
     TargetWork* target_work = nullptr;    ///< The last draw's
     bool use_shape_detail = true;
+    bool use_pollen_detail = true;
     u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
     u32 light_frames = 0;                 ///< In a row, with little for the ubershaders
     struct FrameTime {
@@ -293,7 +297,7 @@ private:
     double plain_time = 0.0; ///< Of the last frame with only its own shaders, in milliseconds
     u32 least_halvings = 0; ///< The least they need, until the ubershaders have little to do
     u32 frame_halvings = 0; ///< The most so far: the blocks left out later are left out before too.
-    u32 most_halvings = 3;
+    u32 most_halvings = BlitHelper::MostHalvings;
     u32 halvings = 0;                ///< The last draw's
     std::optional<u32> halvings_set; ///< For tests: always this often
 

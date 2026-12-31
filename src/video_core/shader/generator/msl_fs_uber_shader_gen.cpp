@@ -1369,84 +1369,71 @@ bool AlphaTestFails(thread const Ctx& c, thread const St& s, int func) {
 }
 
 #ifdef SELF_BLEND
-vec4 GetBlendFactor(thread const Ctx& c, uint factor, vec4 src, vec4 dst) {
-    switch (factor) {
-    case 0u: return vec4(0.0);
-    case 1u: return vec4(1.0);
-    case 2u: return src;
-    case 3u: return vec4(1.0) - src;
-    case 4u: return dst;
-    case 5u: return vec4(1.0) - dst;
-    case 6u: return src.aaaa;
-    case 7u: return vec4(1.0) - src.aaaa;
-    case 8u: return dst.aaaa;
-    case 9u: return vec4(1.0) - dst.aaaa;
-    case 10u: return blend_color;
-    case 11u: return vec4(1.0) - blend_color;
-    case 12u: return blend_color.aaaa;
-    case 13u: return vec4(1.0) - blend_color.aaaa;
-    case 14u: return vec4(vec3(min(src.a, 1.0 - dst.a)), 1.0);
-    default: return vec4(1.0);
-    }
+// A factor is a number plus so much of the colors there are. Those shares only depend on the draw,
+// so no pixel has to ask which factor it is.
+struct BlendFactors {
+    vec4 number;
+    vec4 src;
+    vec4 src_alpha;
+    vec4 dst;
+    vec4 dst_alpha;
+    vec4 saturated;
+};
+
+BlendFactors GetBlendFactors(thread const Ctx& c, uint rgb, uint alpha) {
+    const uvec4 factor = uvec4(uvec3(rgb), alpha);
+    const uvec4 kind = factor >> 1u; // Of a color, or one minus that
+    const vec4 one = vec4(factor & 1u);
+    const vec4 share = select(vec4(0.0), 1.0 - 2.0 * one, kind >= 1u && kind <= 6u);
+    BlendFactors out;
+    out.src = select(vec4(0.0), share, kind == 1u);
+    out.dst = select(vec4(0.0), share, kind == 2u);
+    out.src_alpha = select(vec4(0.0), share, kind == 3u);
+    out.dst_alpha = select(vec4(0.0), share, kind == 4u);
+    out.saturated = vec4(vec3(rgb == 14u ? 1.0 : 0.0), 0.0);
+    out.number = one + select(vec4(0.0), share, kind == 5u) * blend_color +
+                 select(vec4(0.0), share, kind == 6u) * blend_color.a;
+    out.number.a += alpha == 14u ? 1.0 : 0.0;
+    return out;
 }
 
-// Like the fixed-function blending of the specialized pipelines, min and max ignore the factors.
-vec4 BlendEquation(uint equation, vec4 src, vec4 src_factor, vec4 dst, vec4 dst_factor) {
-    switch (equation) {
-    case 1u: return src * src_factor - dst * dst_factor;
-    case 2u: return dst * dst_factor - src * src_factor;
-    case 3u: return min(src, dst);
-    case 4u: return max(src, dst);
-    default: return src * src_factor + dst * dst_factor;
-    }
-}
-
-uvec4 ApplyLogicOp(uint op, uvec4 s, uvec4 d) {
-    switch (op) {
-    case 0u: return uvec4(0u);
-    case 1u: return s & d;
-    case 2u: return s & ~d;
-    case 3u: return s;
-    case 4u: return uvec4(0xFFu);
-    case 5u: return ~s;
-    case 6u: return d;
-    case 7u: return ~d;
-    case 8u: return ~(s & d);
-    case 9u: return s | d;
-    case 10u: return ~(s | d);
-    case 11u: return s ^ d;
-    case 12u: return ~(s ^ d);
-    case 13u: return ~s & d;
-    case 14u: return s | ~d;
-    default: return ~s | d;
-    }
+vec4 Weigh(BlendFactors f, vec4 color, vec4 src, vec4 dst) {
+    return color * (f.number + src * f.src + src.a * f.src_alpha + dst * f.dst +
+                    dst.a * f.dst_alpha + min(src.a, 1.0 - dst.a) * f.saturated);
 }
 
 // Does the output merger's work on the color. See GLSL::PackSelfBlendState for the layout.
 vec4 ApplyBlendState(thread const Ctx& c, vec4 color, vec4 dst) {
-    uint state = uint(u_fb2.z);
-    uint write_mask = (state >> 26) & 0xFu;
-    uint logic_op = (state >> 22) & 0xFu;
-    bool blend_enable = (state & (1u << 30)) != 0u;
-    if (!blend_enable && logic_op == 3u && write_mask == 0xFu) {
-        return color;
-    }
-    vec4 src = color;
-    vec4 result = src;
-    if (blend_enable) {
-        vec4 src_rgb = GetBlendFactor(c, state & 0xFu, src, dst);
-        vec4 dst_rgb = GetBlendFactor(c, (state >> 4) & 0xFu, src, dst);
-        vec4 src_a = GetBlendFactor(c, (state >> 11) & 0xFu, src, dst);
-        vec4 dst_a = GetBlendFactor(c, (state >> 15) & 0xFu, src, dst);
-        result.rgb = BlendEquation((state >> 8) & 7u, src, src_rgb, dst, dst_rgb).rgb;
-        result.a = BlendEquation((state >> 19) & 7u, src, src_a, dst, dst_a).a;
+    const uint state = uint(u_fb2.z);
+    const uint logic_op = (state >> 22) & 0xFu;
+    vec4 result = color;
+    if ((state & (1u << 30)) != 0u) {
+        const uvec4 equation = uvec4(uvec3((state >> 8) & 7u), (state >> 19) & 7u);
+        // Added, subtracted either way, or the larger one. The smaller is minus the larger of
+        // both negated.
+        const vec4 src_sign = select(vec4(1.0), vec4(-1.0), equation == 2u || equation == 3u);
+        const vec4 dst_sign = select(vec4(1.0), vec4(-1.0), equation == 1u || equation == 3u);
+        const vec4 src_part =
+            Weigh(GetBlendFactors(c, state & 0xFu, (state >> 11) & 0xFu), color, color, dst) *
+            src_sign;
+        const vec4 dst_part = Weigh(GetBlendFactors(c, (state >> 4) & 0xFu, (state >> 15) & 0xFu),
+                                    dst, color, dst) *
+                              dst_sign;
+        result = select(src_part + dst_part, max(src_part, dst_part) * src_sign,
+                        equation == 3u || equation == 4u);
     } else if (logic_op != 3u) {
-        uvec4 s = uvec4(src * 255.0 + 0.5);
-        uvec4 d = uvec4(dst * 255.0 + 0.5);
-        result = vec4(ApplyLogicOp(logic_op, s, d) & 0xFFu) / 255.0;
+        // Four bits for each: whether it takes what's set in both, only in the new color, only in
+        // the old one, or in neither
+        const uint table = (logic_op < 8u ? 0xA5CF3210u : 0xDB49687Eu) >> ((logic_op & 7u) * 4u);
+        const uvec4 takes = select(uvec4(0u), uvec4(0xFFu),
+                                   (uvec4(table) & uvec4(1u, 2u, 4u, 8u)) != 0u);
+        const uvec4 s = uvec4(color * 255.0 + 0.5);
+        const uvec4 d = uvec4(dst * 255.0 + 0.5);
+        result = vec4((s & d & takes.x) | (s & ~d & takes.y) | (~s & d & takes.z) |
+                      (~s & ~d & takes.w)) /
+                 255.0;
     }
-    bool4 mask = bool4((write_mask & 1u) != 0u, (write_mask & 2u) != 0u,
-                       (write_mask & 4u) != 0u, (write_mask & 8u) != 0u);
+    const bool4 mask = (uvec4(state >> 26) & uvec4(1u, 2u, 4u, 8u)) != 0u;
     return select(dst, clamp(result, vec4(0.0), vec4(1.0)), mask);
 }
 #endif
@@ -1744,6 +1731,8 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         color = vec4(0);
     } else if (logic_op == 4) {
         color = vec4(1);
+    } else if (logic_op == 5) {
+        color = 1.0 - color;
     }
 #endif
     frag_out.color = color;

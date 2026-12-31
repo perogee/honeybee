@@ -104,7 +104,8 @@ public:
     /// Whether the last ubershader's stencil test comes before its work, so what fails that costs
     /// nothing: not if it can discard pixels or writes the depth.
     bool UbershaderTestsFirst() const {
-        return Libraries::UbershaderTestsFirst(uber_given);
+        return using_pollen ? using_pollen->tests_first
+                            : Libraries::UbershaderTestsFirst(uber_given);
     }
 
     /**
@@ -175,7 +176,17 @@ public:
     /// What a pixel costs with the last pipeline's ubershader, as a share of the wide ones'. 0 if
     /// it's the game's own shader or the material's.
     double UbershaderShare() const {
-        return using_shape ? Libraries::ShapeShare(*using_shape) : using_ubershader ? 1.0 : 0.0;
+        return using_pollen       ? using_pollen->share
+               : using_shape      ? Libraries::ShapeShare(*using_shape)
+               : using_ubershader ? 1.0
+                                  : 0.0;
+    }
+    /// How the last pipeline's mini shader came to the draw, for tests
+    const char* PollenKind() const {
+        return !using_pollen             ? ""
+               : using_pollen->self_blend ? "pollen blends"
+               : pollen_fits             ? "pollen"
+                                         : "pollen bigger";
     }
     /// The ubershader of the last pipeline given for one
     u32 GivenUbershader() const {
@@ -222,8 +233,13 @@ private:
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
         std::array<std::optional<u64>, 2> pollen; ///< Its PollenShader, without and with depth
-        /// The ready ones for the same, each without and with a color target; 0 if there's none
-        std::array<std::array<u64, 2>, 2> pollen_ready{};
+        /// The ready ones for the same, each without and with a color target, then the one that
+        /// blends by itself
+        struct Ready {
+            u64 hash = 0;      ///< 0 if there's none
+            bool fits = false; ///< It does no more than the draws need.
+        };
+        std::array<std::array<Ready, 3>, 2> pollen_ready{};
         Pica::Shader::Generator::MSL::Layer layer{};
         u32 light_tier = 0;        ///< MSL::UberLightingTier
         bool stages_ready = false; ///< MSL::StagesReady
@@ -258,6 +274,9 @@ private:
         bool joining = false;
         bool failed = false;
         bool ready = false; ///< Made at the start (Pollen::ReadyMinis), before any draw
+        bool self_blend = false;  ///< It blends and masks its color, whatever a draw wants.
+        bool tests_first = false; ///< See UbershaderTestsFirst
+        double share = 0.0;       ///< See UbershaderShare
         id<MTLFunction> whole; ///< If it isn't joined, but came whole with the app
         /// If it's ready, its PetalBases (ReadyBase); 0 if there's none
         std::array<u64, 4> ready_bases{};
@@ -304,6 +323,7 @@ private:
         /// looked for
         std::vector<std::pair<u64, id<MTLRenderPipelineState>>> ready_bases;
         bool ready_found = false;
+        bool ready_finished = false;
     };
 
     struct VertexShader {
@@ -490,16 +510,27 @@ private:
     static std::optional<u32> ReadyBase(const PipelineKey& key);
     /// The ready shader that can draw the current configuration, if its open pipeline for these
     /// vertices is there
-    PollenShader* FindReadyPollen(const PipelineKey& key);
-    /// The pipeline with that: mostly made now, in no time. nil if it's made in the background.
+    /// @param fits Whether it does no more than the draw needs
+    PollenShader* FindReadyPollen(const PipelineKey& key, bool self_blend, bool* fits = nullptr);
+    /// The pipeline with that, nil if its output isn't finished yet (which this starts).
     id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key, PollenShader& shader);
-    /// Whether the current shader and its blending are something Pollen draws
-    bool SuitsPollen() const;
+    /// The same with one joined for the current shader, nil while it's made (which this starts).
+    id<MTLRenderPipelineState> GetJoinedPollen(PipelineKey key);
+    /// Notes that a draw gets a pipeline with that one.
+    id<MTLRenderPipelineState> UsePollen(const PollenShader& shader, bool fits,
+                                         id<MTLRenderPipelineState> state);
+    bool SuitsPollen() const {
+        return use_pollen && current->uber_compatible;
+    }
+    /// Finishes ready shaders' open pipelines for the outputs most draws have.
+    void FinishReadyPollen();
+    /// Open pipelines are finished one after another, apart from all other compiling.
+    void FinishInBackground(std::vector<PetalWaiter> waiters, bool are_first);
+    id<MTL4Compiler> finish_compiler;
+    dispatch_queue_t finish_queue;
+    bool ready_finished = false; ///< FinishReadyPollen's are here.
     std::vector<u64> ready_pollen; ///< In the order of Pollen::ReadyMinis
     bool ready_found = false;      ///< What came with the app is here.
-    /// How long draws have waited lately for pipelines made from open ones, and since when
-    std::chrono::steady_clock::time_point finishing_since{};
-    std::chrono::steady_clock::duration finishing_time{};
     bool pollen_frames_from_source = false;
     bool pollen_link_classic = false;
     bool pollen_glue = true;
@@ -519,6 +550,8 @@ private:
     /// The ubershader's pipeline; if it isn't made yet, made now, or with wait false started in
     /// the background (nil until it's done).
     id<MTLRenderPipelineState> GetUberPipeline(const PipelineKey& key, bool wait);
+    /// The key of the selected shader's own pipeline
+    PipelineKey OwnKey(PipelineKey key) const;
     /// Compiles the selected shader and its pipeline now, while the game waits.
     id<MTLRenderPipelineState> WaitForShader(PipelineKey key);
 
@@ -600,6 +633,8 @@ private:
     std::array<id<MTLLibrary>, 64> pollen_libraries;
     std::array<id<MTLFunction>, 64> pollen_frames;
     const PollenShader* using_pollen = nullptr;
+    id<MTLRenderPipelineState> pollen_state = nil; ///< The last pipeline with one
+    bool pollen_fits = false;
     bool use_pollen = true;
     bool force_pollen = false;
     FragmentShader* current = nullptr;
@@ -624,6 +659,7 @@ private:
     void UseUberPipeline();
     bool uber_self_blend = false;
     bool uber_logic_op = false; ///< A logic op only the shader can do
+    bool reads_color = false;   ///< The logic op takes the color that's there.
     s32 self_blend_state = 0;
     Pica::Shader::Generator::GLSL::UberFSConfigData uber_config{};
 };
