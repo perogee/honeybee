@@ -87,8 +87,7 @@ inline std::array<UberStage, 6> Numbers(const Chain& chain, bool any) {
 /// How a chain is made as Pollen's mini shaders
 enum class PollenKind {
     Sums,       ///< Steps that add up their sources and products
-    Inputs,     ///< Steps with three inputs that have settings
-    Everything, ///< Those, and each could read everything
+    Fixed,      ///< Fixed ones: the sum of two inputs, limited and multiplied with the third
 };
 
 inline u32 PollenSource(char c) {
@@ -102,12 +101,19 @@ inline Pollen::Mini PollenOf(const Chain& chain, PollenKind kind) {
     Pollen::Mini out{.count = static_cast<u32>(chain.steps.size())};
     for (std::size_t i = 0; i < chain.steps.size(); ++i) {
         Pollen::Step& step = out.steps[i];
-        step.any = kind != PollenKind::Sums;
         for (const char c : chain.steps[i]) {
             step.sources |= 1u << PollenSource(c);
         }
-        if (kind == PollenKind::Everything) {
-            step.sources = (1u << Pollen::NumSources) - 1;
+        if (kind == PollenKind::Fixed) {
+            step.fixed = true;
+            step.ops = {9, 9};
+            for (std::size_t k = 0; k < chain.steps[i].size(); ++k) {
+                const u8 source = static_cast<u8>(PollenSource(chain.steps[i][k]));
+                // The first one's alpha for the color, and its red for the alpha
+                const u8 part = k == 0 ? 1 : 0;
+                step.inputs[0][k] = {source, part};
+                step.inputs[1][k] = {source, part};
+            }
         }
     }
     return out;
@@ -146,15 +152,13 @@ inline std::array<UberStage, 6> PollenNumbers(const Chain& chain, PollenKind kin
             }
             continue;
         }
-        // The first input times the second, plus the third
-        to.how[0] = saves | 8 | 8 << 4;
+        to.how[0] = saves;
         const std::array factors = {&UberStage::x, &UberStage::z, &UberStage::xy};
         const std::array numbers = {&UberStage::start, &UberStage::y, &UberStage::w};
         for (std::size_t k = 0; k < 3; ++k) {
             const bool is_source = k < step.size();
             (to.*factors[k]).fill(is_source ? 1.0f : 0.0f);
             (to.*numbers[k]).fill(is_source ? 0.0f : k == 1 ? 0.9f : 0.05f);
-            to.how[k + 1] = is_source ? place[k] | place[k] << 10 : 0;
         }
     }
     return out;
@@ -163,7 +167,7 @@ inline std::array<UberStage, 6> PollenNumbers(const Chain& chain, PollenKind kin
 inline std::vector<Pollen::Mini> PollenMinis() {
     std::set<Pollen::Mini> out;
     for (const Chain& chain : Chains()) {
-        for (const auto kind : {PollenKind::Sums, PollenKind::Inputs, PollenKind::Everything}) {
+        for (const auto kind : {PollenKind::Sums, PollenKind::Fixed}) {
             out.insert(PollenOf(chain, kind));
         }
     }

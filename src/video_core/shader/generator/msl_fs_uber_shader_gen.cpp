@@ -434,6 +434,61 @@ vec4 ProcTex(thread const Ctx& c) {
 // ---------------------------------------------------------------------------------------------
 
 #ifndef UNLIT
+// What a draw's lights use. Pollen's blocks for each kind of lights know it (LIGHT_BLOCKS,
+// Pollen::LightPart), and shaders that have only one kind (LIGHT_ONLY). Others ask.
+#define LIGHT_GREEN (u_lut[LUT_RG].x != 0)
+#define LIGHT_BLUE (u_lut[LUT_RB].x != 0)
+#define LIGHT_TANGENT (u_light[1].z == LIGHTING_CONFIG7)
+#define LIGHT_GEO(flags) (((flags) & 12) != 0)
+#define FOR_KINDS
+#define OF_KIND
+#define OF_ONLY_KIND
+#ifdef LIGHT_BLOCKS
+#undef LIGHT_GREEN
+#undef LIGHT_BLUE
+#undef LIGHT_TANGENT
+#undef LIGHT_GEO
+#undef FOR_KINDS
+#undef OF_KIND
+#define FOR_KINDS template <uint Kind>
+#define OF_KIND <Kind>
+#define LIGHT_ASKS ((Kind & 0x100u) != 0u)
+#define LIGHT_PART(part, asked) (LIGHT_ASKS ? (asked) : (Kind & (part)) != 0u)
+// (Lights without them have numbers that make these 1.)
+#define LIGHT_DISTANCE(flags) LIGHT_PART(1u, ((flags) & 1) != 0)
+#define LIGHT_SPOT(flags) LIGHT_PART(2u, ((flags) & 2) != 0 && u_lut[LUT_SP].x != 0)
+#define LIGHT_FRESNEL LIGHT_PART(4u, u_lut[LUT_FR].x != 0)
+#define LIGHT_SPECULAR(flags) LIGHT_PART(8u, ((flags) & 0x100) != 0)
+#define LIGHT_D0 LIGHT_PART(0x10u, u_lut[LUT_D0].x != 0)
+#define LIGHT_D1 LIGHT_PART(0x20u, u_lut[LUT_D1].x != 0)
+#define LIGHT_COLORS LIGHT_PART(0x80u, true)
+#define LIGHT_RED (LIGHT_COLORS ? u_lut[LUT_RR].x != 0 : (Kind & 0x40u) != 0u)
+#define LIGHT_GREEN (LIGHT_COLORS && u_lut[LUT_RG].x != 0)
+#define LIGHT_BLUE (LIGHT_COLORS && u_lut[LUT_RB].x != 0)
+#define LIGHT_TANGENT (LIGHT_ASKS && u_light[1].z == LIGHTING_CONFIG7)
+#define LIGHT_CLAMP (u_light[1].y != 0)
+#define LIGHT_GEO(flags) LIGHT_PART(0x200u, ((flags) & 12) != 0)
+#define LIGHT_GEO0(flags) (LIGHT_PART(0x200u, true) && ((flags) & 4) != 0)
+#define LIGHT_GEO1(flags) (LIGHT_PART(0x200u, true) && ((flags) & 8) != 0)
+#define LIGHT_DIFFUSE(flags) (!LIGHT_ASKS || ((flags) & 0x80) != 0) // (Without, it adds 0.)
+#ifdef LIGHT_ONLY
+#undef OF_ONLY_KIND
+#define OF_ONLY_KIND <LIGHT_ONLY>
+#endif
+#else
+#define LIGHT_D0 (u_lut[LUT_D0].x != 0)
+#define LIGHT_D1 (u_lut[LUT_D1].x != 0)
+#define LIGHT_RED (u_lut[LUT_RR].x != 0)
+#define LIGHT_FRESNEL (u_lut[LUT_FR].x != 0)
+#define LIGHT_CLAMP (u_light[1].y != 0)
+#define LIGHT_DISTANCE(flags) (((flags) & 1) != 0)
+#define LIGHT_SPOT(flags) (((flags) & 2) != 0 && u_lut[LUT_SP].x != 0)
+#define LIGHT_GEO0(flags) (((flags) & 4) != 0)
+#define LIGHT_GEO1(flags) (((flags) & 8) != 0)
+#define LIGHT_DIFFUSE(flags) (((flags) & 0x80) != 0)
+#define LIGHT_SPECULAR(flags) (((flags) & 0x100) != 0)
+#endif
+
 /// Where a lighting table starts in the table buffer.
 int LutPlace(thread const Ctx& c, int sampler) {
     // Read as one array: picking a vector's component by a changing index costs far more.
@@ -469,10 +524,15 @@ int LightingInputMask(thread const Ctx& c) {
     }
     return mask;
 }
+#ifdef LIGHT_BLOCKS
+#define NEEDS_INPUT(n) LIGHT_PART(2u, (l.input_mask & (1 << (n))) != 0)
+#else
 #define NEEDS_INPUT(n) ((l.input_mask & (1 << (n))) != 0)
+#endif
 
 // The inputs that only need the light's own direction. The one between the viewer and the normal is
 // the same for every light (ComputeLighting).
+FOR_KINDS
 void LightInputs(thread const Ctx& c, thread Lv& l) {
     l.l_n = dot(l.light_vector, l.normal);
     l.l_s = 0.0;
@@ -483,6 +543,7 @@ void LightInputs(thread const Ctx& c, thread Lv& l) {
 
 // The inputs from the direction halfway between the light and the viewer. Both have length 1, so the
 // viewer's part of their sum is half of its square.
+FOR_KINDS
 void HalfwayInputs(thread const Ctx& c, thread Lv& l) {
     const vec3 sum = l.view_direction + l.light_vector;
     l.half_square = dot(sum, sum);
@@ -491,7 +552,7 @@ void HalfwayInputs(thread const Ctx& c, thread Lv& l) {
     l.v_h = 0.5 * l.half_square * to_unit;
     l.t_h = 0.0;
 #ifndef LIGHT_NO_BUMP // (No tangent frame there)
-    if (u_light[1].z == LIGHTING_CONFIG7) {
+    if (LIGHT_TANGENT) {
         // Of its projection on the surface
         l.t_h = fma(dot(sum, l.tangent), to_unit, -l.n_h * l.n_t);
     }
@@ -543,6 +604,7 @@ float TableValue(thread const Ctx& c, int place, float pos, constant UberTable& 
     return table.scale * LookupLightingLUT(c, place, index ^ int(table.offset), delta);
 }
 
+FOR_KINDS
 float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
 #ifdef USUAL_INPUTS
     if (lut == LUT_SP) {
@@ -552,6 +614,14 @@ float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
         return l.n_h;
     }
     return dot(vec4(l.n_h, l.v_h, l.n_v, l.l_n), c.tables[lut].usual_input);
+#elif defined(LIGHT_BLOCKS)
+    if (LIGHT_ASKS) {
+        return LightingLutInput(c, l, u_lut[lut].z);
+    }
+    if (lut == LUT_SP) {
+        return l.l_s;
+    }
+    return dot(vec4(l.n_h, l.v_h, l.n_v, l.l_n), c.tables[lut].usual_input);
 #else
     return LightingLutInput(c, l, u_lut[lut].z);
 #endif
@@ -559,6 +629,7 @@ float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
 #endif
 
 // One light's share of the lighting, for the light in slot light_index.
+FOR_KINDS
 void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num, vec4 shadow,
                 thread vec4& diffuse_sum, thread vec4& specular_sum,
                 thread float& clamp_highlights, thread float& geo_factor) {
@@ -596,7 +667,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     (LutScale(c, lut) * LightingLutValue(c, l, lut, place, LIGHT_TWO_SIDED))
 #else
 #define TABLE_AT(lut, place) \
-    TableValue(c, place, TableInput(c, l, lut), c.tables[lut], slot.diffuse.w)
+    TableValue(c, place, TableInput OF_KIND(c, l, lut), c.tables[lut], slot.diffuse.w)
 #endif
 #define TABLE(lut, sampler) TABLE_AT(lut, LutPlace(c, sampler))
 
@@ -617,13 +688,13 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 #else
 #ifndef LIGHT_DIFFUSE_ONLY
-    bool has_specular = (flags & 0x100) != 0;
+    bool has_specular = LIGHT_SPECULAR(flags);
 #else
     bool has_specular = false;
 #endif
-    const bool has_diffuse = (flags & 0x80) != 0;
+    const bool has_diffuse = LIGHT_DIFFUSE(flags);
 #ifndef LIGHT_NO_FRESNEL
-    const bool has_fresnel = (flags & 0x200) != 0 && u_lut[LUT_FR].x != 0;
+    const bool has_fresnel = (flags & 0x200) != 0 && LIGHT_FRESNEL;
 #else
     const bool has_fresnel = false;
 #endif
@@ -644,9 +715,12 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     // Everything below is multiplied by both attenuations: a pixel the light doesn't reach is done
     // as soon as one of them is 0, before the other tables are read.
     float dist_atten = 1.0;
-    if ((flags & 1) != 0) {
+    if (LIGHT_DISTANCE(flags)) {
         float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
         dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
+#ifdef LIGHT_BLOCKS
+        dist_atten = fma(dist_atten, slot.atten.z, slot.atten.w);
+#endif
         if (dist_atten == 0.0 && !has_fresnel) {
             return;
         }
@@ -654,20 +728,28 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 
     l.light_vector = light_vector * to_unit;
     l.spot_dir = vec3(LIGHT_VEC(spot_direction));
-    LightInputs(c, l);
+    LightInputs OF_KIND(c, l);
 
 #ifndef LIGHT_DIFFUSE_ONLY
-    const bool has_spot = (flags & 2) != 0 && u_lut[LUT_SP].x != 0;
+    const bool has_spot = LIGHT_SPOT(flags);
 #else
     const bool has_spot = false;
 #endif
-#ifndef USUAL_INPUTS
+#ifdef LIGHT_BLOCKS
+    const bool spot_first =
+        has_spot && (!LIGHT_ASKS || (u_lut[LUT_SP].z >= 2 && u_lut[LUT_SP].z <= 4));
+#elif !defined(USUAL_INPUTS)
     // Its table can also be read by one of the halfway inputs, which come later.
     const bool spot_first = has_spot && u_lut[LUT_SP].z >= 2 && u_lut[LUT_SP].z <= 4;
 #else
     const bool spot_first = has_spot;
 #endif
+#ifdef LIGHT_BLOCKS
+#define SPOT_ATTEN \
+    fma(TABLE_AT(LUT_SP, LIGHT_SP_PLACE), slot.specular_0.w, slot.specular_1.w)
+#else
 #define SPOT_ATTEN TABLE_AT(LUT_SP, LIGHT_SP_PLACE)
+#endif
     float spot_atten = 1.0;
     if (spot_first) {
         spot_atten = SPOT_ATTEN;
@@ -676,7 +758,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         }
     }
 
-    HalfwayInputs(c, l);
+    HalfwayInputs OF_KIND(c, l);
     if (has_spot && !spot_first) {
         spot_atten = SPOT_ATTEN;
     }
@@ -692,7 +774,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
 #endif
 
-    if (u_light[1].y != 0) {
+    if (LIGHT_CLAMP) {
         clamp_highlights = sign(dot_product);
     }
 
@@ -713,7 +795,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
     has_specular = has_specular && clamp_highlights != 0.0; // Facing away from the light
 
-    if ((flags & 12) != 0) {
+    if (LIGHT_GEO(flags)) {
         geo_factor = l.half_square == 0.0 ? 0.0 : min(dot_product / l.half_square, 1.0);
     }
 
@@ -733,36 +815,36 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 
     if (has_specular) {
         float d0_lut_value = 1.0;
-        if (u_lut[LUT_D0].x != 0) {
+        if (LIGHT_D0) {
             d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
         }
         vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
-        if ((flags & 4) != 0) {
+        if (LIGHT_GEO0(flags)) {
             specular_0 *= geo_factor;
         }
 
         // Branches, not selects: a select may do both sides' table reads.
         refl_value.r = 1.0;
-        if (u_lut[LUT_RR].x != 0) {
+        if (LIGHT_RED) {
             refl_value.r = TABLE(LUT_RR, SAMPLER_RR);
         }
         refl_value.g = refl_value.r;
         refl_value.b = refl_value.r;
 #ifndef LIGHT_NO_RGB // (Only the red table there, which stands for all three)
-        if (u_lut[LUT_RG].x != 0) {
+        if (LIGHT_GREEN) {
             refl_value.g = TABLE(LUT_RG, SAMPLER_RG);
         }
-        if (u_lut[LUT_RB].x != 0) {
+        if (LIGHT_BLUE) {
             refl_value.b = TABLE(LUT_RB, SAMPLER_RB);
         }
 #endif
 
         float d1_lut_value = 1.0;
-        if (u_lut[LUT_D1].x != 0) {
+        if (LIGHT_D1) {
             d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
         }
         vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
-        if ((flags & 8) != 0) {
+        if (LIGHT_GEO1(flags)) {
             specular_1 *= geo_factor;
         }
         specular_sum.rgb += (specular_0 + specular_1) * clamp_highlights * dist_atten *
@@ -779,7 +861,57 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #undef TABLE_AT
 }
 
-void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
+#ifdef LIGHT_BLOCKS
+struct LightSums {
+    vec4 diffuse;
+    vec4 specular;
+};
+
+// A draw's lights as a function of its own, called from any shader. All of them in one: a call
+// costs about as much as a simple light. It's given only what isn't quicker to work out again.
+#define LIGHT_ARGUMENTS \
+    vec3 normal, vec3 tangent, vec3 to_view, vec3 shadow, constant UberDraw* draw, \
+        constant UberCfg* settings, constant FSData* uniforms, const device float2* table_entries
+using LightBlock = LightSums(LIGHT_ARGUMENTS);
+
+template <uint Kind>
+LightSums AllLights(LIGHT_ARGUMENTS) {
+    Ctx c;
+    c.fs = uniforms;
+    c.u = settings;
+    c.lights = draw->lights;
+    c.tables = draw->tables;
+    c.lut_lf = table_entries;
+    c.m_view = to_view;
+    Lv l;
+    l.input_mask = u_light_count >> 8;
+    l.normal = normal;
+    l.tangent = tangent;
+    l.view_direction = vec3(normalize(to_view));
+    l.n_v = dot(normal, l.view_direction);
+    l.n_t = dot(normal, tangent);
+    LightSums sums = {vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0)};
+    float clamp_highlights = 1.0;
+    float geo_factor = 1.0;
+    const int count = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
+    for (int i = 0; i < count; ++i) {
+        ApplyLight<Kind>(c, l, i, count, vec4(shadow, 1.0), sums.diffuse, sums.specular,
+                         clamp_highlights, geo_factor);
+    }
+    return sums;
+}
+#endif
+
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY)
+#define LIGHT_TABLE , visible_function_table<LightBlock> light_blocks
+#define PASS_LIGHT_TABLE , light_blocks
+#else
+#define LIGHT_TABLE
+#define PASS_LIGHT_TABLE
+#endif
+
+void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel
+                     LIGHT_TABLE) {
     vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
     vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
     float clamp_highlights = 1.0;
@@ -843,7 +975,14 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
     int src_num = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
     int first = 0;
-#ifdef LIGHT_DIFFUSE_ONLY
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) // In a block for their kind
+    // (Its lights start the draw's numbers.)
+    const LightSums sums = light_blocks[u_light[3].w](
+        l.normal, l.tangent, view, shadow.rgb, (constant UberDraw*)c.lights, c.u, c.fs, c.lut_lf);
+    diffuse_sum = sums.diffuse;
+    specular_sum = sums.specular;
+#else
+#if defined(LIGHT_DIFFUSE_ONLY) && !defined(LIGHT_ONLY)
     // The first one known by number: what its settings choose is worked out once per draw. Only
     // light this simple gains from it.
     if (src_num > 0) {
@@ -853,9 +992,10 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     first = 1;
 #endif
     for (int light_index = first; light_index < src_num; ++light_index) {
-        ApplyLight(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
-                   geo_factor);
+        ApplyLight OF_ONLY_KIND(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum,
+                                clamp_highlights, geo_factor);
     }
+#endif
 
 #ifndef LIGHT_NO_SHADOW
     if (u_light[3].y != 0) {
@@ -1341,6 +1481,9 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
     , constant UberDraw& uber_draw [[buffer(BINDING_UBER_DRAW)]]
 #endif
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY)
+    , visible_function_table<LightBlock> light_blocks [[buffer(BINDING_LIGHT_BLOCKS)]]
+#endif
     , texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]]
     , texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]]
     , texture2d<float> tex2 [[texture(2)]], sampler tex2_s [[sampler(2)]]
@@ -1464,7 +1607,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
             shadow_texel = SAMPLE_UNIT(unit);
         }
 #endif
-        ComputeLighting(c, s, bump_texel, shadow_texel);
+        ComputeLighting(c, s, bump_texel, shadow_texel PASS_LIGHT_TABLE);
     }
 #endif
 
@@ -2259,13 +2402,18 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
         const s32 flags = (light[3] & 0x1F) | (light[1] != 0 ? 0x20 : 0) |
                           (light[2] != 0 ? 0x40 : 0) | (diffuse ? 0x80 : 0) |
                           (specular ? 0x100 : 0) | (last ? 0x200 : 0);
+        // What a table gives times the first, plus the second: 1 for a light that doesn't use it
+        const bool distance = (flags & 1) != 0;
+        const bool spot = (flags & 2) != 0;
         out.lights[count++] = {vec(src.position, light[1] == 0),
                                vec(src.spot_direction, light[2] != 0),
-                               vec(src.specular_0),
-                               vec(src.specular_1),
+                               vec(src.specular_0, spot),
+                               vec(src.specular_1, !spot),
                                vec(src.diffuse, config.lights[num][2] != 0),
                                vec(src.ambient),
-                               {src.dist_atten_bias, src.dist_atten_scale, 0.0f, 0.0f},
+                               {distance ? src.dist_atten_bias : 0.0f,
+                                distance ? src.dist_atten_scale : 0.0f, distance ? 1.0f : 0.0f,
+                                distance ? 0.0f : 1.0f},
                                {place(8 + num), place(16 + num), config.lights[num][2], flags}};
     }
     s32 inputs = 0;

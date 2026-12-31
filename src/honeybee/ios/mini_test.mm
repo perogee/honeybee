@@ -269,8 +269,7 @@ private:
                     2 + static_cast<int>(kind));
             };
             add_pollen(MiniTest::PollenKind::Sums, "Pollen");
-            add_pollen(MiniTest::PollenKind::Inputs, "Pollen, three inputs");
-            add_pollen(MiniTest::PollenKind::Everything, "Pollen, reads everything");
+            add_pollen(MiniTest::PollenKind::Fixed, "Pollen, fixed steps");
         }
     }
 
@@ -454,8 +453,7 @@ private:
             for (const auto& numbers : {MiniTest::Numbers(chain, false),
                                         MiniTest::Numbers(chain, true),
                                         PollenNumbers(chain, PollenKind::Sums),
-                                        PollenNumbers(chain, PollenKind::Inputs),
-                                        PollenNumbers(chain, PollenKind::Everything)}) {
+                                        PollenNumbers(chain, PollenKind::Fixed)}) {
                 id<MTLBuffer> buffer = [device newBufferWithLength:sizeof(UberDraw)
                                                            options:MTLResourceStorageModeShared];
                 static_cast<UberDraw*>(buffer.contents)->stages = numbers;
