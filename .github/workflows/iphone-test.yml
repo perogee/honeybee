@@ -91,6 +91,8 @@ jobs:
           restore-keys: finished-
       - name: Metal libraries
         continue-on-error: true
+        env:
+          MINI_TEST: 1
         run: bash tools/metal-libraries/build.sh "$RUNNER_TEMP/metal" "$GITHUB_WORKSPACE/.finished"
       - uses: actions/cache/save@v5
         if: always()

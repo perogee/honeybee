@@ -158,6 +158,7 @@ struct PerfCounters {
     std::atomic<u64> nectar_idle_builds{0}; ///< Traces built in the frame limiter's idle time
     std::atomic<u64> lists_ahead{0};    ///< Command lists read ahead for their work
     std::atomic<u64> lists_ahead_us{0}; ///< Time for those
+    std::atomic<u64> lists_waiting{0};  ///< Later ones of the same picture that were read with them
     /// Time (us) spent blocked waiting for the Vulkan worker thread or the GPU.
     std::atomic<u64> vk_wait_us{0};
     /**
@@ -285,6 +286,7 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(nectar_idle_builds);
     HONEYBEE_PERF_COUNTER(lists_ahead);
     HONEYBEE_PERF_COUNTER(lists_ahead_us);
+    HONEYBEE_PERF_COUNTER(lists_waiting);
     HONEYBEE_PERF_COUNTER(vk_wait_us);
     HONEYBEE_PERF_COUNTER(gpu_us);
     HONEYBEE_PERF_COUNTER(worker_wait_us);

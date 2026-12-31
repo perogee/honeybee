@@ -2,19 +2,23 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
-// Test only: with HONEYBEE_MINI_TEST=1, how long mini shaders take to load and to draw. Writes
-// mini_test.txt into the log folder.
+// Test only: with HONEYBEE_MINI_TEST=1, how long every way to have a shader for a draw takes, to
+// make it and to draw with it. Writes mini_test.txt into the log folder.
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <UIKit/UIKit.h>
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
-#include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <fmt/format.h>
+#include <os/proc.h>
 #include "video_core/renderer_metal/mini_test.h"
 
 namespace {
@@ -23,14 +27,16 @@ using namespace Metal;
 using Pica::Shader::Generator::FSUniformData;
 using Pica::Shader::Generator::GLSL::UberFSConfigData;
 using Pica::Shader::Generator::MSL::UberDraw;
+using Pica::Shader::Generator::MSL::UberStage;
 namespace Binding = Pica::Shader::Generator::MSL::Binding;
+namespace Pollen = MiniTest::Pollen;
 
 constexpr int Width = 2400;
 constexpr int Height = 4000;
 constexpr int Layers = 4;
 constexpr int Rounds = 9;
-constexpr int Rows = 512;     ///< Compared
-constexpr int NumNumbers = 4; ///< A chain's kinds of numbers
+constexpr int Rows = 512; ///< Compared
+constexpr MTLRenderStages FragmentStage = MTLRenderStageFragment;
 
 using Clock = std::chrono::steady_clock;
 double Ms(Clock::time_point start) {
@@ -74,37 +80,50 @@ public:
     void Run() {
         device = MTLCreateSystemDefaultDevice();
         queue = [device newCommandQueue];
-        Out(fmt::format("{}, function pointers from render {}, Metal 4 {}",
-                        device.name.UTF8String, device.supportsFunctionPointersFromRender,
-                        [device supportsFamily:MTLGPUFamilyMetal4]));
+        Out(fmt::format("{}, Metal 4 {}, free memory {} MB", device.name.UTF8String,
+                        [device supportsFamily:MTLGPUFamilyMetal4], FreeMemory()));
         vertex_library = Load("mini_vertex");
-        vertex = [vertex_library newFunctionWithName:@"vs_mini"];
-        if (!vertex) {
-            Out("no vertex shader");
+        NSError* error = nil;
+        compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&error];
+        if (!vertex_library || !compiler) {
+            Out("no compiler: " + Text(error));
             return;
         }
-        ShowStage("loading finished shaders");
         MakeResources();
-        TestLoading();
-        TestOpen();
-        ShowStage("making shaders");
-        MakeStates();
-        Compare();
-        ShowStage("timing color steps");
-        Time();
-        ShowStage("timing lights");
-        TestLights();
+        ShowStage("making single shaders");
+        PrepareCases();
+        MakeSingles();
+        ShowStage("making 9865 blocks");
+        MakeBlocks();
+        ShowStage("linking the blocks");
+        LinkBlocks();
+        ShowStage("saving the blocks");
+        SaveBlocks();
+        ShowStage("drawing");
+        Draw();
         ShowStage("done");
         Out("done");
     }
 
 private:
+    /// A way to draw a case
     struct Way {
         std::string name;
         id<MTLRenderPipelineState> state;
-        id<MTLVisibleFunctionTable> table;
-        std::array<u32, 6> calls{};
-        int numbers = 0; ///< Which of the chain's draws it takes: 1 is for the ubershaders
+        id<MTLVisibleFunctionTable> table = nil;
+        std::vector<u32> places = {}; ///< Where its table has the case's blocks, if not all
+        bool small_only = false;      ///< Only single steps
+    };
+    struct CaseData {
+        MiniTest::Case draw;
+        Pollen::Mini mini;
+        Pollen::Finish finish;
+        Pollen::StepNumbers numbers;
+        UberFSConfigData config;
+        UberDraw uber_draw;  ///< For the ubershader and the draw's own
+        UberDraw mini_draw;  ///< With the mini shader's numbers
+        std::string lights;
+        std::vector<Way> ways;
     };
 
     void Out(const std::string& line) {
@@ -113,6 +132,10 @@ private:
                           atomically:YES
                             encoding:NSUTF8StringEncoding
                                error:nil];
+    }
+
+    static std::size_t FreeMemory() {
+        return os_proc_available_memory() / (1024 * 1024);
     }
 
     static std::string Text(NSError* error) {
@@ -134,321 +157,6 @@ private:
         return library;
     }
 
-    MTLRenderPipelineDescriptor* Describe(id<MTLFunction> fragment, bool blend = false) {
-        MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
-        desc.vertexFunction = vertex;
-        desc.fragmentFunction = fragment;
-        MTLRenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
-        color.pixelFormat = MTLPixelFormatRGBA8Unorm;
-        if (blend) {
-            color.blendingEnabled = YES;
-            color.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-            color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-        }
-        return desc;
-    }
-
-    void Summary(const std::string& what, std::vector<double> times, int failed) {
-        if (times.empty()) {
-            Out(fmt::format("{}: none, {} failed", what, failed));
-            return;
-        }
-        const double first = times[0];
-        double sum = 0.0;
-        for (const double t : times) {
-            sum += t;
-        }
-        std::sort(times.begin(), times.end());
-        Out(fmt::format("{}: {} made, {} failed, first {:.2f} ms, middle {:.2f}, longest {:.2f}, "
-                        "all {:.1f}",
-                        what, times.size(), failed, first, times[times.size() / 2], times.back(),
-                        sum));
-    }
-
-    /// Pipelines with finished code against ones the device compiles
-    void TestLoading() {
-        id<MTLLibrary> library = Load("mini_short");
-        if (!library) {
-            return;
-        }
-        NSError* error = nil;
-        MTLBinaryArchiveDescriptor* where = [MTLBinaryArchiveDescriptor new];
-        where.url = [NSURL fileURLWithPath:PathOf("mini_ready.binary.metallib")];
-        auto start = Clock::now();
-        id<MTLBinaryArchive> archive = [device newBinaryArchiveWithDescriptor:where error:&error];
-        Out(archive ? fmt::format("archive opened in {:.2f} ms", Ms(start))
-                    : "archive didn't open: " + Text(error));
-        const auto minis = MiniTest::ShortOnes();
-        const auto make = [&](std::size_t from, MTLPipelineOption option, bool blend,
-                              const std::string& what) {
-            std::vector<double> times;
-            int failed = 0;
-            for (std::size_t i = from; i < minis.size(); i += 2) {
-                @autoreleasepool {
-                    id<MTLFunction> function =
-                        [library newFunctionWithName:@(minis[i].name.c_str())];
-                    MTLRenderPipelineDescriptor* desc = Describe(function, blend);
-                    if (option != MTLPipelineOptionNone) {
-                        desc.binaryArchives = @[ archive ];
-                    }
-                    NSError* problem = nil;
-                    const auto begin = Clock::now();
-                    id<MTLRenderPipelineState> state =
-                        [device newRenderPipelineStateWithDescriptor:desc
-                                                             options:option
-                                                          reflection:nil
-                                                               error:&problem];
-                    const double ms = Ms(begin);
-                    if (state) {
-                        times.push_back(ms);
-                    } else if (failed++ == 0) {
-                        Out("  " + minis[i].name + ": " + Text(problem));
-                    }
-                }
-            }
-            Summary(what, times, failed);
-        };
-        if (archive) {
-            make(0, MTLPipelineOptionFailOnBinaryArchiveMiss, false, "with finished code");
-            make(0, MTLPipelineOptionFailOnBinaryArchiveMiss, true,
-                 "with finished code, but blended");
-        }
-        make(1, MTLPipelineOptionNone, false, "compiled here");
-        make(1, MTLPipelineOptionNone, true, "compiled here before, now blended");
-
-        start = Clock::now();
-        id<MTL4Archive> newer =
-            [device newArchiveWithURL:[NSURL fileURLWithPath:PathOf("mini_ready.binary.metallib")]
-                                error:&error];
-        Out(newer ? fmt::format("Metal 4 opened the archive in {:.2f} ms", Ms(start))
-                  : "Metal 4 didn't open the archive: " + Text(error));
-        if (newer) {
-            std::vector<double> times;
-            int failed = 0;
-            for (std::size_t i = 0; i < minis.size(); i += 2) {
-                MTL4RenderPipelineDescriptor* desc = [MTL4RenderPipelineDescriptor new];
-                desc.vertexFunctionDescriptor = Named(vertex_library, @"vs_mini");
-                desc.fragmentFunctionDescriptor = Named(library, @(minis[i].name.c_str()));
-                desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
-                NSError* problem = nil;
-                const auto begin = Clock::now();
-                id<MTLRenderPipelineState> state =
-                    [newer newRenderPipelineStateWithDescriptor:desc error:&problem];
-                if (state) {
-                    times.push_back(Ms(begin));
-                } else if (failed++ == 0) {
-                    Out("  Metal 4 " + minis[i].name + ": " + Text(problem));
-                }
-            }
-            Summary("Metal 4 with finished code", times, failed);
-        }
-    }
-
-    /// Pipelines with their format and blending left open, which each draw's are made from
-    void TestOpen() {
-        id<MTLLibrary> library = Load("mini_short");
-        NSError* error = nil;
-        MTL4PipelineDataSetSerializerDescriptor* what =
-            [MTL4PipelineDataSetSerializerDescriptor new];
-        what.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors;
-        id<MTL4PipelineDataSetSerializer> script =
-            [device newPipelineDataSetSerializerWithDescriptor:what];
-        MTL4CompilerDescriptor* compiling = [MTL4CompilerDescriptor new];
-        compiling.pipelineDataSetSerializer = script;
-        id<MTL4Compiler> compiler = [device newCompilerWithDescriptor:compiling error:&error];
-        if (!library || !compiler) {
-            Out("no open pipelines: " + Text(error));
-            return;
-        }
-        id<MTL4Archive> archive =
-            [device newArchiveWithURL:[NSURL fileURLWithPath:PathOf("mini_open.binary.metallib")]
-                                error:&error];
-        if (!archive) {
-            Out("no finished code for open pipelines: " + Text(error));
-        }
-        const auto minis = MiniTest::ShortOnes();
-        for (const bool finished : {true, false}) {
-            if (finished && !archive) {
-                continue;
-            }
-            std::vector<double> made, blended, again;
-            int failed = 0, failed_later = 0;
-            // (Those with finished code are the even ones.)
-            for (std::size_t i = finished ? 0 : 1; i < minis.size(); i += 2) {
-                MTL4RenderPipelineDescriptor* desc = [MTL4RenderPipelineDescriptor new];
-                desc.vertexFunctionDescriptor = Named(vertex_library, @"vs_mini");
-                desc.fragmentFunctionDescriptor = Named(library, @(minis[i].name.c_str()));
-                MTL4RenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
-                color.pixelFormat = MTLPixelFormatUnspecialized;
-                color.writeMask = MTLColorWriteMaskUnspecialized;
-                color.blendingState = MTL4BlendStateUnspecialized;
-                NSError* problem = nil;
-                auto start = Clock::now();
-                id<MTLRenderPipelineState> open =
-                    finished ? [archive newRenderPipelineStateWithDescriptor:desc error:&problem]
-                             : [compiler newRenderPipelineStateWithDescriptor:desc
-                                                          compilerTaskOptions:nil
-                                                                        error:&problem];
-                if (!open) {
-                    if (failed++ == 0) {
-                        Out("  open " + minis[i].name + ": " + Text(problem));
-                    }
-                    continue;
-                }
-                made.push_back(Ms(start));
-                color.pixelFormat = MTLPixelFormatRGBA8Unorm;
-                color.writeMask = MTLColorWriteMaskAll;
-                color.blendingState = MTL4BlendStateEnabled;
-                color.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-                color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-                for (const bool other : {false, true}) {
-                    if (other) {
-                        color.pixelFormat = MTLPixelFormatB5G6R5Unorm;
-                        color.blendingState = MTL4BlendStateDisabled;
-                    }
-                    start = Clock::now();
-                    if ([compiler newRenderPipelineStateBySpecializationWithDescriptor:desc
-                                                                              pipeline:open
-                                                                                 error:&problem]) {
-                        (other ? again : blended).push_back(Ms(start));
-                    } else if (failed_later++ == 0) {
-                        Out("  from the open " + minis[i].name + ": " + Text(problem));
-                    }
-                }
-            }
-            const std::string kind = finished ? "with finished code" : "compiled here";
-            Summary("open pipelines " + kind, made, failed);
-            Summary("  from those, blended", blended, failed_later);
-            Summary("  from those, another format", again, failed_later);
-        }
-        NSData* text = [script serializeAsPipelinesScriptWithError:&error];
-        if (!text) {
-            Out("no script: " + Text(error));
-            return;
-        }
-        [text writeToFile:[path.stringByDeletingLastPathComponent
-                              stringByAppendingPathComponent:@"mini_open.mtl4-json"]
-               atomically:YES];
-        Out(fmt::format("a script of {} bytes", static_cast<std::size_t>(text.length)));
-    }
-
-    /// Lights in a mini shader against ones it calls
-    void TestLights() {
-        const auto cases = MiniTest::LightCases();
-        uniforms = MiniTest::LightUniforms();
-        // (Zeros would end each light early.)
-        auto* const entries = static_cast<float*>(unused.contents);
-        for (int i = 0; i < 24 * 256; ++i) {
-            entries[i * 2] = 0.3f + 0.5f * static_cast<float>(i % 256) / 256.0f;
-            entries[i * 2 + 1] = 0.5f / 256.0f;
-        }
-        id<MTLLibrary> library = Load("mini_light_blocks");
-        NSMutableArray<id<MTLFunction>>* functions = [NSMutableArray array];
-        std::vector<double> times;
-        int failed = 0;
-        for (const u32 kind : MiniTest::Pollen::LightKinds()) {
-            MTLFunctionDescriptor* desc = [MTLFunctionDescriptor functionDescriptor];
-            desc.name = @(MiniTest::Pollen::LightName(kind).c_str());
-            desc.options = MTLFunctionOptionCompileToBinary;
-            NSError* error = nil;
-            const auto start = Clock::now();
-            id<MTLFunction> function = [library newFunctionWithDescriptor:desc error:&error];
-            if (!function) {
-                Out(MiniTest::Pollen::LightName(kind) + ": " + Text(error));
-                return;
-            }
-            times.push_back(Ms(start));
-            [functions addObject:function];
-        }
-        Summary("blocks for lights", times, failed);
-        MTLLinkedFunctions* linked = [MTLLinkedFunctions new];
-        linked.binaryFunctions = functions;
-        for (std::size_t i = 0; i < cases.size(); ++i) {
-            UberFSConfigData config = cases[i].config;
-            UberDraw draw = Pica::Shader::Generator::MSL::PrepareUberDraw(config, uniforms);
-            config.light[3][3] =
-                static_cast<s32>(MiniTest::Pollen::FindLights(config, draw));
-            const auto mini = MiniTest::Pollen::Find(cases[i].config);
-            const auto numbers = MiniTest::Pollen::Numbers(mini, cases[i].config, uniforms);
-            if (!numbers) {
-                Out(cases[i].name + ": no numbers");
-                continue;
-            }
-            draw.stages = numbers->stages;
-            std::vector<u8> first;
-            for (const char* kind : {"asks", "built_in", "called", "none"}) {
-                const std::string name = fmt::format("mini_light_{}_{}", i, kind);
-                id<MTLLibrary> shaders = Load(name);
-                MTLRenderPipelineDescriptor* desc =
-                    Describe([shaders newFunctionWithName:@(mini.Name().c_str())], true);
-                const bool called = std::string{kind} == "called";
-                if (called) {
-                    desc.fragmentLinkedFunctions = linked;
-                }
-                Way way{name, Build(desc, name)};
-                if (!way.state) {
-                    continue;
-                }
-                if (called) {
-                    MTLVisibleFunctionTableDescriptor* size =
-                        [MTLVisibleFunctionTableDescriptor new];
-                    size.functionCount = functions.count;
-                    constexpr MTLRenderStages Stage = MTLRenderStageFragment;
-                    way.table = [way.state newVisibleFunctionTableWithDescriptor:size stage:Stage];
-                    for (NSUInteger k = 0; k < functions.count; ++k) {
-                        id<MTLFunctionHandle> handle =
-                            [way.state functionHandleWithFunction:functions[k] stage:Stage];
-                        [way.table setFunction:handle atIndex:k];
-                    }
-                }
-                const auto bind = [&](id<MTLRenderCommandEncoder> encoder) {
-                    [encoder setFragmentBytes:&config
-                                       length:sizeof(config)
-                                      atIndex:Binding::UberConfig];
-                    [encoder setFragmentBytes:&draw length:sizeof(draw) atIndex:Binding::UberDraw];
-                    if (!numbers->slots.empty()) {
-                        [encoder setFragmentBytes:numbers->slots.data()
-                                           length:numbers->slots.size() *
-                                                  sizeof(MiniTest::Pollen::WideSlot)
-                                          atIndex:Binding::WideSlots];
-                    }
-                    if (way.table) {
-                        [encoder setFragmentVisibleFunctionTable:way.table
-                                                   atBufferIndex:Binding::LightBlocks];
-                    }
-                };
-                std::vector<u8> picture;
-                if (DrawWith(way, bind, &picture) < 0.0) {
-                    continue;
-                }
-                std::size_t differ = 0;
-                if (first.empty()) {
-                    first = picture;
-                }
-                for (std::size_t k = 0; k < first.size(); ++k) {
-                    differ += first[k] != picture[k];
-                }
-                std::vector<double> drawn;
-                for (int round = -1; round < Rounds; ++round) {
-                    const double ms = DrawWith(way, bind, nullptr);
-                    if (round >= 0 && ms >= 0.0) {
-                        drawn.push_back(ms);
-                    }
-                }
-                if (drawn.empty()) {
-                    continue;
-                }
-                std::sort(drawn.begin(), drawn.end());
-                const std::size_t middle = (Rows / 2 * Width + Width / 2) * 4;
-                Out(fmt::format("{:<18} {:<9} {:6.2f}  ({:.2f} to {:.2f}), {} values differ, a "
-                                "pixel is {} {} {}",
-                                cases[i].name, kind, drawn[drawn.size() / 2], drawn.front(),
-                                drawn.back(), differ, picture[middle], picture[middle + 1],
-                                picture[middle + 2]));
-            }
-        }
-    }
-
     static MTL4LibraryFunctionDescriptor* Named(id<MTLLibrary> library, NSString* name) {
         MTL4LibraryFunctionDescriptor* desc = [MTL4LibraryFunctionDescriptor new];
         desc.library = library;
@@ -456,206 +164,617 @@ private:
         return desc;
     }
 
-    id<MTLRenderPipelineState> Build(MTLRenderPipelineDescriptor* desc, const std::string& what) {
+    /// A pipeline's description, with what the draws' blending decides left open
+    MTL4RenderPipelineDescriptor* Describe(MTL4FunctionDescriptor* fragment) {
+        MTL4RenderPipelineDescriptor* desc = [MTL4RenderPipelineDescriptor new];
+        desc.vertexFunctionDescriptor = Named(vertex_library, @"vs_mini");
+        desc.fragmentFunctionDescriptor = fragment;
+        MTL4RenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
+        color.pixelFormat = MTLPixelFormatUnspecialized;
+        color.writeMask = MTLColorWriteMaskUnspecialized;
+        color.blendingState = MTL4BlendStateUnspecialized;
+        return desc;
+    }
+
+    static void SetOutput(MTL4RenderPipelineDescriptor* desc) {
+        MTL4RenderPipelineColorAttachmentDescriptor* color = desc.colorAttachments[0];
+        color.pixelFormat = MTLPixelFormatRGBA8Unorm;
+        color.writeMask = MTLColorWriteMaskAll;
+        color.blendingState = MTL4BlendStateEnabled;
+        color.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+        color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    }
+
+    /// Finishes an open pipeline for the draws' output.
+    id<MTLRenderPipelineState> Specialize(MTL4RenderPipelineDescriptor* desc,
+                                          id<MTLRenderPipelineState> open, const std::string& what,
+                                          double& ms) {
+        if (!open) {
+            return nil;
+        }
+        SetOutput(desc);
         NSError* error = nil;
         const auto start = Clock::now();
-        id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:desc
-                                                                                  error:&error];
-        Out(state ? fmt::format("{} made in {:.1f} ms", what, Ms(start))
-                  : what + ": " + Text(error));
+        id<MTLRenderPipelineState> state =
+            [compiler newRenderPipelineStateBySpecializationWithDescriptor:desc
+                                                                  pipeline:open
+                                                                     error:&error];
+        ms = Ms(start);
+        if (!state) {
+            Out(what + ", finished: " + Text(error));
+        }
         return state;
     }
 
-    void MakeStates() {
-        const auto& chains = MiniTest::Chains();
-        id<MTLLibrary> whole = Load("mini_whole");
-        id<MTLLibrary> blocks = Load("mini_blocks");
-        id<MTLLibrary> pollen = Load("mini_pollen");
-        id<MTLLibrary> ready =
-            Load(fmt::format("uber_{}", Libraries::CombinerUbershader(true, false)));
-        id<MTLLibrary> any = Load(fmt::format(
-            "uber_{}",
-            2 * static_cast<u32>(Pica::Shader::Generator::GLSL::UberVariant::OpaqueUnlit)));
-        id<MTLRenderPipelineState> ready_state =
-            Build(Describe([ready newFunctionWithName:@"fs_uber"], true), "ubershader, ready steps");
-        id<MTLRenderPipelineState> any_state =
-            Build(Describe([any newFunctionWithName:@"fs_uber"], true), "ubershader, any steps");
-        MakeTables(blocks);
-        CompileLinked();
-        ways.resize(chains.size());
-        for (std::size_t i = 0; i < chains.size(); ++i) {
-            const auto& chain = chains[i];
-            const auto add = [&](const std::string& name, id<MTLRenderPipelineState> state,
-                                 int numbers = 0) {
-                if (state) {
-                    ways[i].push_back({name, state, nil, {}, numbers});
-                }
-            };
-            for (const char* kind : {"whole", "fixed"}) {
-                const std::string name = std::string{kind} + "_" + chain.name;
-                add(std::string{kind} == "whole" ? "one shader" : "numbers fixed too",
-                    Build(Describe([whole newFunctionWithName:@(name.c_str())], true), name));
-            }
-            add("merged", Link(blocks, chain));
-            const std::size_t steps = chain.steps.size();
-            AddCalled(i, chain, steps / 2, 2, "called, 2 steps each");
-            if (steps == 6) {
-                AddCalled(i, chain, 6, 1, "called, 1 step each");
-            }
-            add("ubershader, ready steps", ready_state, 1);
-            add("ubershader, any steps", any_state, 1);
-            const auto add_pollen = [&](MiniTest::PollenKind kind, const std::string& name) {
-                const std::string function = MiniTest::PollenOf(chain, kind).Name();
-                add(name,
-                    Build(Describe([pollen newFunctionWithName:@(function.c_str())], true),
-                          function),
-                    2 + static_cast<int>(kind));
-            };
-            add_pollen(MiniTest::PollenKind::Sums, "Pollen");
-            add_pollen(MiniTest::PollenKind::Wide, "Pollen, wide steps");
-        }
-    }
-
-    /// The pipelines that call blocks, each with a table of all of them
-    void MakeTables(id<MTLLibrary> blocks) {
-        const auto all = MiniTest::Blocks();
-        NSMutableArray<id<MTLFunction>>* functions = [NSMutableArray array];
-        for (const auto& block : all) {
-            MTLFunctionDescriptor* desc = [MTLFunctionDescriptor functionDescriptor];
-            desc.name = @(block.name.c_str());
-            desc.options = MTLFunctionOptionCompileToBinary;
-            NSError* error = nil;
-            const auto start = Clock::now();
-            id<MTLFunction> function = [blocks newFunctionWithDescriptor:desc error:&error];
-            if (!function) {
-                Out(block.name + ": " + Text(error));
-                return;
-            }
-            block_index[block.name] = static_cast<u32>(functions.count);
-            Out(fmt::format("  {} compiled in {:.1f} ms", block.name, Ms(start)));
-            [functions addObject:function];
-        }
-        MTLLinkedFunctions* linked = [MTLLinkedFunctions new];
-        linked.binaryFunctions = functions;
-        for (const int calls : {1, 3, 6}) {
-            const std::string name = fmt::format("called_{}", calls);
-            MTLRenderPipelineDescriptor* desc =
-                Describe([blocks newFunctionWithName:@(name.c_str())], true);
-            desc.fragmentLinkedFunctions = linked;
-            id<MTLRenderPipelineState> state = Build(desc, name);
-            if (!state) {
-                continue;
-            }
-            MTLVisibleFunctionTableDescriptor* size = [MTLVisibleFunctionTableDescriptor new];
-            size.functionCount = functions.count;
-            id<MTLVisibleFunctionTable> table =
-                [state newVisibleFunctionTableWithDescriptor:size stage:MTLRenderStageFragment];
-            for (NSUInteger i = 0; i < functions.count; ++i) {
-                [table setFunction:[state functionHandleWithFunction:functions[i]
-                                                               stage:MTLRenderStageFragment]
-                           atIndex:i];
-            }
-            tables[calls] = {state, table};
-        }
-    }
-
-    void AddCalled(std::size_t index, const MiniTest::Chain& chain, std::size_t calls,
-                   std::size_t each, const std::string& name) {
-        const auto it = tables.find(static_cast<int>(calls));
-        if (it == tables.end()) {
-            return;
-        }
-        Way way{name, it->second.first, it->second.second};
-        for (std::size_t i = 0; i < calls; ++i) {
-            way.calls[i] = block_index.at(MiniTest::BlockName(chain.steps, i * each, each));
-        }
-        ways[index].push_back(way);
-    }
-
-    /// The shader whose blocks are put in on the device
-    void CompileLinked() {
+    /// Makes an open pipeline, then the draws' from it.
+    id<MTLRenderPipelineState> Make(MTL4RenderPipelineDescriptor* desc, const std::string& what,
+                                    double before = 0.0) {
         NSError* error = nil;
-        NSString* source = [NSString stringWithContentsOfFile:PathOf("mini_linked.metal")
-                                                     encoding:NSUTF8StringEncoding
-                                                        error:&error];
-        if (!source) {
-            Out("no shader to link");
-            return;
-        }
-        MTLCompileOptions* options = [MTLCompileOptions new];
-        options.mathMode = MTLMathModeSafe;
-        options.preserveInvariance = YES;
-        options.allowReferencingUndefinedSymbols = YES;
-        id<MTLLibrary> library = [device newLibraryWithSource:source options:options error:&error];
-        linked_shader = [library newFunctionWithName:@"linked"];
-        if (!linked_shader) {
-            Out("the shader to link didn't compile: " + Text(error));
-        }
-        NSString* names = [NSString stringWithContentsOfFile:PathOf("mini_names.txt")
-                                                    encoding:NSUTF8StringEncoding
-                                                       error:nil];
-        for (NSString* name in [names componentsSeparatedByString:@"\n"]) {
-            if (name.length != 0) {
-                linked_names.push_back(name.UTF8String);
-            }
-        }
-        if (linked_names.size() != 3) {
-            // How C++ writes them, if the build couldn't look.
-            linked_names.clear();
-            for (int i = 0; i < 3; ++i) {
-                linked_names.push_back(fmt::format(
-                    "_Z13linked_block{}Dv4_fS_S_S_S_S_PU11MTLconstantK9UberStage", i));
-            }
-        }
-        Out("linked by the name " + linked_names[0]);
-    }
-
-    id<MTLRenderPipelineState> Link(id<MTLLibrary> blocks, const MiniTest::Chain& chain) {
-        if (!linked_shader || chain.steps.size() != 6) {
+        const auto start = Clock::now();
+        id<MTLRenderPipelineState> open = [compiler newRenderPipelineStateWithDescriptor:desc
+                                                                     compilerTaskOptions:nil
+                                                                                   error:&error];
+        const double made = Ms(start);
+        if (!open) {
+            Out(what + ": " + Text(error));
             return nil;
         }
-        NSMutableArray<MTLFunctionStitchingGraph*>* graphs = [NSMutableArray array];
-        NSMutableArray<id<MTLFunction>>* functions = [NSMutableArray array];
-        for (std::size_t i = 0; i < 3; ++i) {
-            NSString* block = @(MiniTest::BlockName(chain.steps, i * 2, 2).c_str());
-            NSMutableArray<id<MTLFunctionStitchingNode>>* inputs = [NSMutableArray array];
-            for (NSUInteger k = 0; k < 7; ++k) {
-                [inputs addObject:[[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:k]];
+        double finished = 0.0;
+        id<MTLRenderPipelineState> state = Specialize(desc, open, what, finished);
+        Out(fmt::format("  {:<16} {:6.1f} ms: before the pipeline {:.1f}, pipeline {:.1f}, for the "
+                        "output {:.1f}",
+                        what, before + made + finished, before, made, finished));
+        return state;
+    }
+
+    void PrepareCases() {
+        uniforms = MiniTest::LightUniforms();
+        // (Zeros would end each light early.)
+        auto* const entries = static_cast<float*>(tables.contents);
+        for (int i = 0; i < 24 * 256; ++i) {
+            entries[i * 2] = 0.3f + 0.5f * static_cast<float>(i % 256) / 256.0f;
+            entries[i * 2 + 1] = 0.5f / 256.0f;
+        }
+        for (const MiniTest::Case& draw : MiniTest::Cases()) {
+            CaseData data{.draw = draw,
+                          .mini = Pollen::Find(draw.config),
+                          .finish = MiniTest::FinishOf(draw),
+                          .config = draw.config};
+            const auto numbers = Pollen::Numbers(data.mini, draw.config, uniforms);
+            if (!numbers) {
+                Out(draw.name + ": no numbers");
+                continue;
             }
+            data.numbers = *numbers;
+            data.uber_draw = Pica::Shader::Generator::MSL::PrepareUberDraw(data.config, uniforms);
+            data.mini_draw = data.uber_draw;
+            data.mini_draw.stages = numbers->stages;
+            if (data.finish.lit) {
+                const u32 lights = Pollen::FindLights(data.config, data.uber_draw);
+                data.lights = Pollen::LightName(Pollen::LightKinds()[lights]);
+                data.config.light[3][3] = static_cast<s32>(lights);
+            }
+            cases.push_back(std::move(data));
+        }
+    }
+
+    /// Everything that's made for one draw
+    void MakeSingles() {
+        id<MTLLibrary> pieces = Load("mini_pieces");
+        id<MTLLibrary> lights = Load("mini_lights");
+        id<MTLLibrary> fixed = Load("mini_fixed");
+        // The first pipeline also starts the compiler.
+        for (const bool first : {true, false}) {
+            for (std::size_t i = 0; i < cases.size(); ++i) {
+                CaseData& data = cases[i];
+                const auto library = [&](const char* kind) {
+                    return Load(fmt::format("mini_{}_{}", kind, i));
+                };
+                if (first) {
+                    Make(Describe(Named(library("uber"), @"fs_uber")), "(warming up)");
+                    break;
+                }
+                Out(fmt::format("{}: {} {}", data.draw.name, data.finish.Name(),
+                                data.mini.Name()));
+                const auto add = [&](const std::string& name, id<MTLRenderPipelineState> state) {
+                    if (state) {
+                        data.ways.push_back({name, state});
+                    }
+                };
+                add("ready", Make(Describe(Named(library("exact"),
+                                                 @(data.mini.Name().c_str()))),
+                                  "ready"));
+                add("ubershader", Make(Describe(Named(library("uber"), @"fs_uber")), "ubershader"));
+                MTL4RenderPipelineDescriptor* own = DescribeOwn(library("own"), data.draw.config);
+                add("own", Make(own, "own"));
+                id<MTLLibrary> frame = library("frame");
+                double ms = 0.0;
+                if (id<MTLLibrary> joined = Join(pieces, lights, nil, data, ms)) {
+                    add("joined", Make(DescribeJoined(frame, joined), "joined", ms));
+                }
+                if (id<MTLLibrary> joined = Join(pieces, lights, fixed, data, ms)) {
+                    add("joined, fixed", Make(DescribeJoined(frame, joined), "joined, fixed", ms));
+                }
+            }
+        }
+    }
+
+    /// The draw's own shader: every setting is a constant.
+    MTL4RenderPipelineDescriptor* DescribeOwn(id<MTLLibrary> library,
+                                              const UberFSConfigData& config) {
+        MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
+        [values setConstantValues:&config
+                             type:MTLDataTypeUInt
+                        withRange:NSMakeRange(0, sizeof(config) / sizeof(u32))];
+        MTL4SpecializedFunctionDescriptor* desc = [MTL4SpecializedFunctionDescriptor new];
+        desc.functionDescriptor = Named(library, @"fs_uber");
+        desc.constantValues = values;
+        return Describe(desc);
+    }
+
+    MTL4RenderPipelineDescriptor* DescribeJoined(id<MTLLibrary> frame, id<MTLLibrary> joined) {
+        MTL4RenderPipelineDescriptor* desc = Describe(Named(frame, @"fs_uber"));
+        NSMutableArray<MTL4FunctionDescriptor*>* functions = [NSMutableArray array];
+        for (NSString* name in joined.functionNames) {
+            [functions addObject:Named(joined, name)];
+        }
+        MTL4StaticLinkingDescriptor* linking = [MTL4StaticLinkingDescriptor new];
+        linking.privateFunctionDescriptors = functions;
+        desc.fragmentStaticLinkingDescriptor = linking;
+        return desc;
+    }
+
+    /// Which pieces a mini shader takes if they have their numbers in them
+    /// @param constants Each piece's vectors, nothing for those without
+    static Pollen::Wiring WireFixed(const CaseData& data,
+                                    std::vector<std::vector<std::array<f32, 4>>>& constants) {
+        using Pollen::Wiring;
+        Wiring out;
+        const auto add = [&](std::string piece, std::vector<u32> inputs,
+                             std::vector<std::array<f32, 4>> numbers = {}) {
+            out.nodes.push_back({std::move(piece), std::move(inputs)});
+            constants.push_back(std::move(numbers));
+            return static_cast<u32>(Wiring::NumInputs + out.nodes.size() - 1);
+        };
+        u32 previous = Wiring::Zero;
+        u32 buffer = Wiring::Zero;
+        u32 next_buffer = Wiring::FirstBuffer;
+        for (u32 at = 0, slot = 0; at < data.mini.count; ++at) {
+            const Pollen::Step& step = data.mini.steps[at];
+            const UberStage& stage = data.numbers.stages[at];
+            std::vector<std::array<f32, 4>> numbers = {stage.start, stage.x,  stage.y,
+                                                       stage.z,     stage.w,  stage.xy,
+                                                       stage.xz,    stage.yz, stage.scale,
+                                                       stage.shift};
+            std::vector<u32> inputs;
+            for (u32 source = 0; source < Pollen::NumSources; ++source) {
+                const u32 times = step.wide ? step.slots[source] : step.sources >> source & 1;
+                for (u32 k = 0; k < times; ++k) {
+                    inputs.push_back(source == Pollen::Buffer     ? buffer
+                                     : source == Pollen::Previous ? previous
+                                                                  : Wiring::FirstSource + source);
+                    if (step.wide) {
+                        const Pollen::WideSlot& read = data.numbers.slots[slot++];
+                        numbers.insert(numbers.end(),
+                                       {read.color_part, read.alpha_part, read.uv, read.w});
+                    }
+                }
+            }
+            const std::size_t count = inputs.size();
+            const bool wide = step.wide && count != 0;
+            previous = add(fmt::format("fixed_{}{}", wide ? "wide_" : "", count),
+                           std::move(inputs), std::move(numbers));
+            const u32 saved = data.mini.delayed ? next_buffer : buffer;
+            const bool color = (stage.how[0] & 0x4000) != 0;
+            const bool alpha = (stage.how[0] & 0x8000) != 0;
+            const u32 now = color && alpha ? previous
+                            : color        ? add("fixed_rgb", {previous, saved})
+                            : alpha        ? add("fixed_alpha", {previous, saved})
+                                           : saved;
+            buffer = data.mini.delayed ? next_buffer : now;
+            next_buffer = now;
+        }
+        std::vector<u32> all = {previous};
+        for (u32 input = 0; input < Wiring::NumInputs; ++input) {
+            all.push_back(input);
+        }
+        add("piece_result", std::move(all));
+        return out;
+    }
+
+    /// Joins a mini shader's steps (Pollen::Wire), or with a library for that, fixed ones.
+    /// @param ms How long that took
+    id<MTLLibrary> Join(id<MTLLibrary> pieces, id<MTLLibrary> light_pieces, id<MTLLibrary> fixed,
+                        const CaseData& data, double& ms) {
+        const auto start = Clock::now();
+        const auto inputs = [](NSUInteger count) {
+            NSMutableArray<id<MTLFunctionStitchingNode>>* nodes = [NSMutableArray array];
+            for (NSUInteger i = 0; i < count; ++i) {
+                [nodes addObject:[[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:i]];
+            }
+            return nodes;
+        };
+        std::vector<std::vector<std::array<f32, 4>>> constants;
+        const Pollen::Wiring wiring =
+            fixed ? WireFixed(data, constants) : Pollen::Wire(data.mini);
+        constants.resize(wiring.nodes.size());
+        // The pieces, those with numbers each on its own thread
+        std::vector<id<MTLFunction>> made(wiring.nodes.size());
+        std::vector<NSError*> errors(wiring.nodes.size());
+        auto* const all_made = &made;
+        auto* const all_errors = &errors;
+        const auto* const all_constants = &constants;
+        const auto* const nodes = &wiring.nodes;
+        dispatch_apply(made.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                       ^(std::size_t i) {
+                         NSString* name = @((*nodes)[i].piece.c_str());
+                         const auto& numbers = (*all_constants)[i];
+                         if (numbers.empty()) {
+                             (*all_made)[i] = [(fixed ? fixed : pieces) newFunctionWithName:name];
+                             return;
+                         }
+                         MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
+                         [values setConstantValues:numbers.data()
+                                              type:MTLDataTypeFloat4
+                                         withRange:NSMakeRange(0, numbers.size())];
+                         MTLFunctionDescriptor* desc = [MTLFunctionDescriptor functionDescriptor];
+                         desc.name = name;
+                         desc.specializedName = [name stringByAppendingFormat:@"_at_%zu", i];
+                         desc.constantValues = values;
+                         NSError* error = nil;
+                         (*all_made)[i] = [fixed newFunctionWithDescriptor:desc error:&error];
+                         (*all_errors)[i] = error;
+                       });
+        const double pieces_ms = Ms(start);
+        NSMutableArray<id<MTLFunctionStitchingNode>>* all = inputs(Pollen::Wiring::NumInputs);
+        NSMutableArray<MTLFunctionStitchingFunctionNode*>* steps = [NSMutableArray array];
+        NSMutableDictionary<NSString*, id<MTLFunction>>* functions =
+            [NSMutableDictionary dictionary];
+        for (std::size_t i = 0; i < wiring.nodes.size(); ++i) {
+            if (!made[i]) {
+                Out(wiring.nodes[i].piece + ": " + Text(errors[i]));
+                return nil;
+            }
+            NSMutableArray<id<MTLFunctionStitchingNode>>* arguments = [NSMutableArray array];
+            for (const u32 input : wiring.nodes[i].inputs) {
+                [arguments addObject:all[input]];
+            }
+            NSString* name = made[i].name;
             MTLFunctionStitchingFunctionNode* node =
-                [[MTLFunctionStitchingFunctionNode alloc] initWithName:block
-                                                             arguments:inputs
+                [[MTLFunctionStitchingFunctionNode alloc] initWithName:name
+                                                             arguments:arguments
+                                                   controlDependencies:@[]];
+            [all addObject:node];
+            [steps addObject:node];
+            functions[name] = made[i];
+        }
+        NSMutableArray<MTLFunctionStitchingGraph*>* graphs = [NSMutableArray array];
+        MTLFunctionStitchingFunctionNode* last = steps.lastObject;
+        [steps removeLastObject];
+        [graphs addObject:[[MTLFunctionStitchingGraph alloc]
+                              initWithFunctionName:@(Pollen::LinkedSteps)
+                                             nodes:steps
+                                        outputNode:last
+                                        attributes:@[]]];
+        if (!data.lights.empty()) {
+            NSString* name = @(data.lights.c_str());
+            functions[name] = [light_pieces newFunctionWithName:name];
+            constexpr NSUInteger NumLightInputs = 8;
+            MTLFunctionStitchingFunctionNode* node =
+                [[MTLFunctionStitchingFunctionNode alloc] initWithName:name
+                                                             arguments:inputs(NumLightInputs)
                                                    controlDependencies:@[]];
             [graphs addObject:[[MTLFunctionStitchingGraph alloc]
-                                  initWithFunctionName:@(linked_names[i].c_str())
+                                  initWithFunctionName:@(Pollen::LinkedLights)
                                                  nodes:@[]
                                             outputNode:node
                                             attributes:@[]]];
-            [functions addObject:[blocks newFunctionWithName:block]];
         }
         MTLStitchedLibraryDescriptor* desc = [MTLStitchedLibraryDescriptor new];
         desc.functionGraphs = graphs;
-        desc.functions = functions;
+        desc.functions = functions.allValues;
         NSError* error = nil;
-        const auto start = Clock::now();
         id<MTLLibrary> library = [device newLibraryWithStitchedDescriptor:desc error:&error];
+        ms = Ms(start);
         if (!library) {
-            Out("stitching: " + Text(error));
+            Out("joining: " + Text(error));
             return nil;
         }
-        Out(fmt::format("stitched in {:.2f} ms", Ms(start)));
-        NSMutableArray<id<MTLFunction>>* made = [NSMutableArray array];
-        for (const std::string& name : linked_names) {
-            id<MTLFunction> function = [library newFunctionWithName:@(name.c_str())];
-            if (function) {
-                [made addObject:function];
+        if (fixed) {
+            Out(fmt::format("  (numbers put into {} pieces in {:.1f} ms, joined in {:.1f})",
+                            made.size(), pieces_ms, ms - pieces_ms));
+        }
+        return library;
+    }
+
+    MTL4BinaryFunctionDescriptor* DescribeBlock(std::size_t i) {
+        MTL4BinaryFunctionDescriptor* desc = [MTL4BinaryFunctionDescriptor new];
+        desc.name = @(Pollen::BlockName(Pollen::Blocks()[i]).c_str());
+        desc.functionDescriptor =
+            Named(block_libraries[i / MiniTest::BlocksPerLibrary()], desc.name);
+        return desc;
+    }
+
+    /// Every block, on all threads
+    void MakeBlocks() {
+        const auto start = Clock::now();
+        for (u32 i = 0; i < MiniTest::NumBlockLibraries; ++i) {
+            id<MTLLibrary> library = Load(fmt::format("mini_blocks_{}", i));
+            if (!library) {
+                return;
+            }
+            block_libraries.push_back(library);
+        }
+        Out(fmt::format("the blocks' libraries loaded in {:.1f} ms", Ms(start)));
+        // What Metal writes about them, for the build to finish them with the next time
+        MTL4PipelineDataSetSerializerDescriptor* what =
+            [MTL4PipelineDataSetSerializerDescriptor new];
+        what.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors;
+        few_script = [device newPipelineDataSetSerializerWithDescriptor:what];
+        what.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+        all_binaries = [device newPipelineDataSetSerializerWithDescriptor:what];
+        NSError* error = nil;
+        MTL4CompilerDescriptor* compiling = [MTL4CompilerDescriptor new];
+        compiling.pipelineDataSetSerializer = few_script;
+        few_compiler = [device newCompilerWithDescriptor:compiling error:&error];
+        compiling = [MTL4CompilerDescriptor new];
+        compiling.pipelineDataSetSerializer = all_binaries;
+        id<MTL4Compiler> all_compiler = [device newCompilerWithDescriptor:compiling error:&error];
+        if (!few_compiler || !all_compiler) {
+            Out("no compiler that writes them down: " + Text(error));
+            return;
+        }
+        blocks.resize(Pollen::Blocks().size());
+        std::vector<double> times;
+        for (std::size_t i = 0; i < 12; ++i) {
+            const std::size_t at = i * 797;
+            const auto begin = Clock::now();
+            id<MTL4BinaryFunction> block =
+                [compiler newBinaryFunctionWithDescriptor:DescribeBlock(at)
+                                      compilerTaskOptions:nil
+                                                    error:&error];
+            if (!block) {
+                Out("a block: " + Text(error));
+                blocks.clear();
+                return;
+            }
+            times.push_back(Ms(begin));
+        }
+        std::sort(times.begin(), times.end());
+        Out(fmt::format("one block: {:.2f} ms ({:.2f} to {:.2f})", times[times.size() / 2],
+                        times.front(), times.back()));
+        const auto begin = Clock::now();
+        auto* const made = &blocks;
+        auto failed = std::make_shared<std::atomic<u32>>(0);
+        constexpr std::size_t PerJob = 32;
+        dispatch_apply((blocks.size() + PerJob - 1) / PerJob,
+                       dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                       ^(std::size_t job) {
+                         @autoreleasepool {
+                             const std::size_t end =
+                                 std::min((job + 1) * PerJob, made->size());
+                             for (std::size_t i = job * PerJob; i < end; ++i) {
+                                 NSError* problem = nil;
+                                 (*made)[i] =
+                                     [all_compiler newBinaryFunctionWithDescriptor:DescribeBlock(i)
+                                                               compilerTaskOptions:nil
+                                                                             error:&problem];
+                                 if (!(*made)[i]) {
+                                     ++*failed;
+                                 }
+                             }
+                         }
+                       });
+        Out(fmt::format("{} blocks made in {:.0f} ms on all threads, {} failed, free memory {} MB",
+                        blocks.size(), Ms(begin), failed->load(), FreeMemory()));
+        if (failed->load() != 0) {
+            blocks.clear();
+        }
+    }
+
+    /// A pipeline that calls blocks
+    /// @param which The blocks linked to it
+    /// @param later They're only added to one that was made without them.
+    std::optional<Way> LinkWay(const std::string& name, id<MTLLibrary> library,
+                               const std::vector<u32>& which, bool later,
+                               id<MTL4Compiler> with) {
+        NSMutableArray<id<MTL4BinaryFunction>>* functions = [NSMutableArray array];
+        for (const u32 i : which) {
+            [functions addObject:blocks[i]];
+        }
+        MTL4RenderPipelineDescriptor* desc = Describe(Named(library, @"fs_uber"));
+        desc.supportFragmentBinaryLinking = YES;
+        MTL4RenderPipelineDynamicLinkingDescriptor* linking =
+            [MTL4RenderPipelineDynamicLinkingDescriptor new];
+        linking.fragmentLinkingDescriptor.maxCallStackDepth = 1;
+        if (!later) {
+            linking.fragmentLinkingDescriptor.binaryLinkedFunctions = functions;
+        }
+        NSError* error = nil;
+        auto start = Clock::now();
+        id<MTLRenderPipelineState> open = [with newRenderPipelineStateWithDescriptor:desc
+                                                           dynamicLinkingDescriptor:linking
+                                                                compilerTaskOptions:nil
+                                                                              error:&error];
+        const double made = Ms(start);
+        if (!open) {
+            Out(name + ": " + Text(error));
+            return std::nullopt;
+        }
+        double finished = 0.0;
+        id<MTLRenderPipelineState> state = Specialize(desc, open, name, finished);
+        double added = 0.0;
+        if (later && state) {
+            MTL4RenderPipelineBinaryFunctionsDescriptor* more =
+                [MTL4RenderPipelineBinaryFunctionsDescriptor new];
+            more.fragmentAdditionalBinaryFunctions = functions;
+            start = Clock::now();
+            state = [state newRenderPipelineStateWithBinaryFunctions:more error:&error];
+            added = Ms(start);
+            if (!state) {
+                Out(name + ", adding blocks: " + Text(error));
             }
         }
-        MTLLinkedFunctions* linked = [MTLLinkedFunctions new];
-        linked.privateFunctions = made;
-        MTLRenderPipelineDescriptor* pipeline = Describe(linked_shader, true);
-        pipeline.fragmentLinkedFunctions = linked;
-        return Build(pipeline, "merged " + chain.name);
+        if (!state) {
+            return std::nullopt;
+        }
+        start = Clock::now();
+        MTLVisibleFunctionTableDescriptor* size = [MTLVisibleFunctionTableDescriptor new];
+        size.functionCount = which.size();
+        id<MTLVisibleFunctionTable> table =
+            [state newVisibleFunctionTableWithDescriptor:size stage:FragmentStage];
+        std::size_t missing = 0;
+        for (std::size_t i = 0; i < which.size(); ++i) {
+            id<MTLFunctionHandle> handle =
+                [state functionHandleWithBinaryFunction:blocks[which[i]] stage:FragmentStage];
+            missing += handle == nil;
+            [table setFunction:handle atIndex:i];
+        }
+        Out(fmt::format("{:<24} {:5} blocks: pipeline {:.1f} ms, for the output {:.1f}, blocks "
+                        "added {:.1f}, table {:.2f}, {} missing",
+                        name, which.size(), made, finished, added, Ms(start), missing));
+        if (missing != 0) {
+            return std::nullopt;
+        }
+        return Way{name, state, table};
+    }
+
+    static Pollen::BlockCalls CallsOf(const CaseData& data, bool small_only) {
+        if (!small_only) {
+            return Pollen::Split(data.mini);
+        }
+        Pollen::BlockCalls out{.delayed = data.mini.delayed ? 1u : 0u};
+        for (u32 at = 0, slot = 0; at < data.mini.count; ++at) {
+            Pollen::Mini one{.count = 1};
+            one.steps[0] = data.mini.steps[at];
+            const auto part = Pollen::Split(one);
+            out.calls[out.count++] = {part.calls[0].block, at, slot};
+            for (u32 source = 0; source < Pollen::NumSources && one.steps[0].wide; ++source) {
+                slot += one.steps[0].slots[source];
+            }
+        }
+        return out;
+    }
+
+    void LinkBlocks() {
+        if (blocks.empty()) {
+            return;
+        }
+        std::vector<u32> all(blocks.size());
+        for (u32 i = 0; i < all.size(); ++i) {
+            all[i] = i;
+        }
+        const std::vector<u32> small{all.begin(), all.begin() + Pollen::NumSmallBlocks};
+        for (std::size_t i = 0; i < cases.size(); ++i) {
+            CaseData& data = cases[i];
+            id<MTLLibrary> library = Load(fmt::format("mini_caller_{}", i));
+            if (i == 0 || data.finish.lit) {
+                if (i == 0) {
+                    LinkWay("warming up", library, small, false, compiler);
+                }
+                LinkWay("small ones", library, small, false, compiler);
+                shared[data.finish.lit] = LinkWay("all", library, all, false, compiler);
+                LinkWay("all, added later", library, all, true, compiler);
+                Out(fmt::format("free memory {} MB", FreeMemory()));
+            }
+            for (const bool small_only : {false, true}) {
+                const auto calls = CallsOf(data, small_only);
+                std::vector<u32> needed;
+                for (u32 k = 0; k < calls.count; ++k) {
+                    needed.push_back(calls.calls[k].block);
+                }
+                if (shared[data.finish.lit]) {
+                    Way way = *shared[data.finish.lit];
+                    way.name = fmt::format("{} {} calls", small_only ? "small," : "blocks,",
+                                           calls.count);
+                    way.small_only = small_only;
+                    data.ways.push_back(way);
+                }
+                std::vector<u32> once = needed;
+                std::sort(once.begin(), once.end());
+                once.erase(std::unique(once.begin(), once.end()), once.end());
+                // (The compiler that writes a script takes part here.)
+                for (const bool later : {false, true}) {
+                    auto way = LinkWay(later ? "those needed, later" : "those needed", library,
+                                       once, later, i == 0 ? few_compiler : compiler);
+                    if (way && !later) {
+                        way->name = fmt::format("{} {} calls, alone",
+                                                small_only ? "small," : "blocks,", calls.count);
+                        way->places = once;
+                        way->small_only = small_only;
+                        data.ways.push_back(*way);
+                    }
+                }
+            }
+        }
+        // A few of them for the script
+        for (const u32 i : {0u, 5000u}) {
+            NSError* error = nil;
+            if (![few_compiler newBinaryFunctionWithDescriptor:DescribeBlock(i)
+                                           compilerTaskOptions:nil
+                                                         error:&error]) {
+                Out("a block for the script: " + Text(error));
+            }
+        }
+    }
+
+    /// Whether finished blocks can be kept, and how quickly they come back. Also those the build
+    /// finished, if it could.
+    void SaveBlocks() {
+        if (blocks.empty()) {
+            return;
+        }
+        NSString* folder = path.stringByDeletingLastPathComponent;
+        NSError* error = nil;
+        if (NSData* script = [few_script serializeAsPipelinesScriptWithError:&error]) {
+            [script writeToFile:[folder stringByAppendingPathComponent:@"mini_blocks.mtl4-json"]
+                     atomically:YES];
+        } else {
+            Out("no script: " + Text(error));
+        }
+        std::vector<std::pair<std::string, NSURL*>> files;
+        NSURL* saved = [NSURL
+            fileURLWithPath:[NSTemporaryDirectory()
+                                stringByAppendingPathComponent:@"mini_blocks.metallib"]];
+        const auto start = Clock::now();
+        if ([all_binaries serializeAsArchiveAndFlushToURL:saved error:&error]) {
+            NSNumber* bytes = nil;
+            [saved getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
+            Out(fmt::format("saved in {:.0f} ms, {:.1f} MB", Ms(start),
+                            bytes.doubleValue / 1e6));
+            files.emplace_back("saved here", saved);
+        } else {
+            Out("not saved: " + Text(error));
+        }
+        for (const char* name : {"blocks", "guess1", "guess2", "guess3", "guess4", "guess5"}) {
+            NSString* file = PathOf(fmt::format("mini_finished_{}.metallib", name));
+            if ([NSFileManager.defaultManager fileExistsAtPath:file]) {
+                files.emplace_back(name, [NSURL fileURLWithPath:file]);
+            }
+        }
+        for (const auto& [name, url] : files) {
+            const auto opening = Clock::now();
+            id<MTL4Archive> archive = [device newArchiveWithURL:url error:&error];
+            if (!archive) {
+                Out(name + " didn't open: " + Text(error));
+                continue;
+            }
+            const double opened = Ms(opening);
+            const auto taking = Clock::now();
+            std::size_t found = 0;
+            for (std::size_t i = 0; i < blocks.size(); ++i) {
+                @autoreleasepool {
+                    found += [archive newBinaryFunctionWithDescriptor:DescribeBlock(i)
+                                                                error:&error] != nil;
+                }
+                if (i == 20 && found == 0) {
+                    break;
+                }
+            }
+            Out(fmt::format("{}: opened in {:.1f} ms, {} blocks taken in {:.0f} ms{}", name, opened,
+                            found, Ms(taking), found == 0 ? ", " + Text(error) : ""));
+        }
+        [NSFileManager.defaultManager removeItemAtURL:saved error:nil];
     }
 
     void MakeResources() {
@@ -687,59 +806,12 @@ private:
         smooth.minFilter = smooth.magFilter = MTLSamplerMinMagFilterLinear;
         smooth.sAddressMode = smooth.tAddressMode = MTLSamplerAddressModeRepeat;
         sampler = [device newSamplerStateWithDescriptor:smooth];
-        unused = [device newBufferWithLength:65536 options:MTLResourceStorageModeShared];
+        tables = [device newBufferWithLength:65536 options:MTLResourceStorageModeShared];
         back = [device newBufferWithLength:Width * Rows * 4 options:MTLResourceStorageModeShared];
-        const auto& chains = MiniTest::Chains();
-        for (const auto& chain : chains) {
-            using MiniTest::PollenKind;
-            using MiniTest::PollenNumbers;
-            for (const auto& numbers : {MiniTest::Numbers(chain, false),
-                                        MiniTest::Numbers(chain, true),
-                                        PollenNumbers(chain, PollenKind::Sums),
-                                        PollenNumbers(chain, PollenKind::Wide)}) {
-                id<MTLBuffer> buffer = [device newBufferWithLength:sizeof(UberDraw)
-                                                           options:MTLResourceStorageModeShared];
-                static_cast<UberDraw*>(buffer.contents)->stages = numbers;
-                draws.push_back(buffer);
-            }
-            UberFSConfigData config{};
-            config.fb = {1, 0, 0, 3}; // No alpha or scissor test, the color as it is
-            config.fb2[3] = static_cast<s32>(chain.steps.size());
-            for (const auto& step : chain.steps) {
-                for (const char c : step) {
-                    config.tex2[3] |= c >= '0' && c <= '2' ? 1 << (c - '0') : 0;
-                }
-            }
-            configs.push_back(config);
-            slots.push_back(MiniTest::WideSlots(chain));
-        }
     }
 
-    double Draw(std::size_t index, const Way& way, std::vector<u8>* out = nullptr) {
-        const auto bind = [&](id<MTLRenderCommandEncoder> encoder) {
-            [encoder setFragmentBytes:&configs[index]
-                               length:sizeof(UberFSConfigData)
-                              atIndex:Binding::UberConfig];
-            [encoder setFragmentBuffer:draws[index * NumNumbers + way.numbers]
-                                offset:0
-                               atIndex:Binding::UberDraw];
-            [encoder setFragmentBytes:slots[index].data()
-                               length:slots[index].size() * sizeof(MiniTest::Pollen::WideSlot)
-                              atIndex:Binding::WideSlots];
-            if (way.table) {
-                [encoder setFragmentVisibleFunctionTable:way.table
-                                           atBufferIndex:Pica::Shader::Generator::MSL::
-                                                             MiniTableBinding];
-                [encoder setFragmentBytes:way.calls.data()
-                                   length:sizeof(way.calls)
-                                  atIndex:Pica::Shader::Generator::MSL::MiniCallsBinding];
-            }
-        };
-        return DrawWith(way, bind, out);
-    }
-
-    template <typename Bind>
-    double DrawWith(const Way& way, const Bind& bind, std::vector<u8>* out) {
+    /// @param out The picture's first rows, instead of the time for all layers
+    double DrawWay(const CaseData& data, const Way& way, std::vector<u8>* out) {
         @autoreleasepool {
             id<MTLCommandBuffer> commands = [queue commandBuffer];
             MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -753,9 +825,28 @@ private:
                                length:sizeof(uniforms)
                               atIndex:Binding::FSUniforms];
             for (const unsigned at : {Binding::LutLF, Binding::LutRG, Binding::LutRGBA}) {
-                [encoder setFragmentBuffer:unused offset:0 atIndex:at];
+                [encoder setFragmentBuffer:tables offset:0 atIndex:at];
             }
-            bind(encoder);
+            const bool whole = way.name == "ubershader" || way.name == "own";
+            const UberDraw& numbers = whole ? data.uber_draw : data.mini_draw;
+            [encoder setFragmentBytes:&data.config
+                               length:sizeof(data.config)
+                              atIndex:Binding::UberConfig];
+            [encoder setFragmentBytes:&numbers length:sizeof(numbers) atIndex:Binding::UberDraw];
+            std::vector<Pollen::WideSlot> slots = data.numbers.slots;
+            slots.resize(std::max<std::size_t>(slots.size(), 1));
+            [encoder setFragmentBytes:slots.data()
+                               length:slots.size() * sizeof(slots[0])
+                              atIndex:Binding::WideSlots];
+            if (way.table) {
+                Pollen::BlockCalls calls = CallsOf(data, way.small_only);
+                for (u32 i = 0; i < calls.count && !way.places.empty(); ++i) {
+                    calls.calls[i].block = static_cast<u32>(
+                        std::ranges::find(way.places, calls.calls[i].block) - way.places.begin());
+                }
+                [encoder setFragmentBytes:&calls length:sizeof(calls) atIndex:Binding::BlockCalls];
+                [encoder setFragmentVisibleFunctionTable:way.table atBufferIndex:Binding::Blocks];
+            }
             for (NSUInteger i = 0; i < images.size(); ++i) {
                 [encoder setFragmentTexture:images[i] atIndex:i];
                 [encoder setFragmentSamplerState:sampler atIndex:i];
@@ -793,25 +884,32 @@ private:
         }
     }
 
-    /// Every way has to give the same picture.
-    void Compare() {
-        for (std::size_t i = 0; i < ways.size(); ++i) {
-            std::vector<u8> first;
-            for (const Way& way : ways[i]) {
-                if (way.numbers > 2) {
-                    continue; // (These draw something else.)
+    void Draw() {
+        Out(fmt::format("GPU ms for {} layers of {}x{}, the middle of {}", Layers, Width, Height,
+                        Rounds));
+        for (const CaseData& data : cases) {
+            std::vector<std::vector<double>> times(data.ways.size());
+            for (int round = -1; round < Rounds; ++round) {
+                for (std::size_t w = 0; w < data.ways.size(); ++w) {
+                    const double ms = DrawWay(data, data.ways[w], nullptr);
+                    if (round >= 0 && ms >= 0.0) {
+                        times[w].push_back(ms);
+                    }
                 }
+            }
+            std::vector<u8> first;
+            for (std::size_t w = 0; w < data.ways.size(); ++w) {
                 std::vector<u8> picture;
-                if (Draw(i, way, &picture) < 0.0) {
+                auto& t = times[w];
+                if (DrawWay(data, data.ways[w], &picture) < 0.0 || t.empty()) {
                     continue;
                 }
+                std::sort(t.begin(), t.end());
                 if (first.empty()) {
                     first = picture;
                     const std::size_t middle = (Rows / 2 * Width + Width / 2) * 4;
-                    Out(fmt::format("{}: a pixel is {} {} {} {}", MiniTest::Chains()[i].name,
-                                    first[middle], first[middle + 1], first[middle + 2],
-                                    first[middle + 3]));
-                    continue;
+                    Out(fmt::format("{}: a pixel is {} {} {}", data.draw.name, first[middle],
+                                    first[middle + 1], first[middle + 2]));
                 }
                 std::size_t differ = 0;
                 int most = 0;
@@ -820,33 +918,10 @@ private:
                     differ += off != 0;
                     most = std::max(most, off);
                 }
-                Out(fmt::format("  {}: {} of {} values differ, by up to {}", way.name, differ,
-                                first.size(), most));
-            }
-        }
-    }
-
-    void Time() {
-        Out(fmt::format("GPU ms for {} layers of {}x{}, the middle of {}", Layers, Width, Height,
-                        Rounds));
-        for (std::size_t i = 0; i < ways.size(); ++i) {
-            std::vector<std::vector<double>> times(ways[i].size());
-            for (int round = -1; round < Rounds; ++round) {
-                for (std::size_t w = 0; w < ways[i].size(); ++w) {
-                    const double ms = Draw(i, ways[i][w]);
-                    if (round >= 0 && ms >= 0.0) {
-                        times[w].push_back(ms);
-                    }
-                }
-            }
-            for (std::size_t w = 0; w < ways[i].size(); ++w) {
-                auto& t = times[w];
-                if (!t.empty()) {
-                    std::sort(t.begin(), t.end());
-                    Out(fmt::format("{:<8} {:<26} {:6.2f}  ({:.2f} to {:.2f})",
-                                    MiniTest::Chains()[i].name, ways[i][w].name, t[t.size() / 2],
-                                    t.front(), t.back()));
-                }
+                Out(fmt::format("  {:<24} {:6.2f}  ({:.2f} to {:.2f}), {} values differ, by up to "
+                                "{}",
+                                data.ways[w].name, t[t.size() / 2], t.front(), t.back(), differ,
+                                most));
             }
         }
     }
@@ -855,21 +930,20 @@ private:
     std::string text;
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
+    id<MTL4Compiler> compiler;
+    id<MTL4Compiler> few_compiler; ///< Writes few_script
+    id<MTL4PipelineDataSetSerializer> few_script;
+    id<MTL4PipelineDataSetSerializer> all_binaries;
     id<MTLLibrary> vertex_library;
-    id<MTLFunction> vertex;
-    id<MTLFunction> linked_shader;
-    std::vector<std::string> linked_names;
-    std::map<std::string, u32> block_index;
-    std::map<int, std::pair<id<MTLRenderPipelineState>, id<MTLVisibleFunctionTable>>> tables;
-    std::vector<std::vector<Way>> ways;
+    std::vector<id<MTLLibrary>> block_libraries;
+    std::vector<id<MTL4BinaryFunction>> blocks; ///< Pollen::Blocks
+    std::array<std::optional<Way>, 2> shared;   ///< With all blocks, unlit and lit
+    std::vector<CaseData> cases;
     id<MTLTexture> target;
     std::array<id<MTLTexture>, 3> images;
     id<MTLSamplerState> sampler;
-    id<MTLBuffer> unused;
+    id<MTLBuffer> tables;
     id<MTLBuffer> back;
-    std::vector<id<MTLBuffer>> draws;
-    std::vector<UberFSConfigData> configs;
-    std::vector<std::vector<MiniTest::Pollen::WideSlot>> slots;
     FSUniformData uniforms{};
 };
 

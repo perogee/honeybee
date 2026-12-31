@@ -122,6 +122,35 @@ Finish FindFinish(const GLSL::UberFSConfigData& config, const Profile& profile, 
 std::string Generate(const Profile& profile, const Finish& finish, const std::vector<Mini>& minis,
                      bool light_blocks = false);
 
+/// Blocks are a few steps each, finished on their own. A shader that calls them one after another
+/// (GenerateCaller) can draw whatever no ready mini shader fits. First come the small ones, each a
+/// single step: all that there can be. Then the big ones, runs of steps that often go together.
+const std::vector<Mini>& Blocks();
+constexpr u32 NumSmallBlocks = 4640;
+constexpr u32 MostBlockSteps = 4;
+std::string BlockName(const Mini& block);
+
+/// Which blocks a mini shader comes to, as the shaders have it
+struct BlockCalls {
+    struct Call {
+        u32 block = 0; ///< Its place in Blocks
+        u32 stage = 0; ///< Where its numbers start
+        u32 slot = 0;  ///< The same for its wide steps
+        u32 unused = 0;
+    };
+    u32 count = 0;
+    u32 delayed = 0; ///< Mini::delayed
+    std::array<u32, 2> unused{};
+    std::array<Call, 6> calls{};
+};
+/// The biggest block that fits, as long as one does, then small ones for the rest
+BlockCalls Split(const Mini& mini);
+
+/// One library with some of the blocks, each a function with its name
+std::string GenerateBlocks(const Profile& profile, u32 first, u32 count);
+/// The shader that calls them, fs_uber in its library
+std::string GenerateCaller(const Profile& profile, const Finish& finish);
+
 /// A mini shader made of ready-made pieces: what each piece's result goes into. Metal joins them
 /// into one function, in which nothing is left of the calls.
 struct Wiring {
@@ -219,6 +248,7 @@ std::string GenerateLights(const Profile& profile, const std::vector<u32>& kinds
 std::string LightName(u32 kind);
 
 /// The code of a mini shader's steps, from previous, buffer_color and its sources by their names
-std::string StepsCode(const Mini& mini, std::string_view stages);
+/// @param keeps_buffer Whether more steps come after them, which can read the buffer.
+std::string StepsCode(const Mini& mini, std::string_view stages, bool keeps_buffer = false);
 
 } // namespace Pica::Shader::Generator::MSL::Pollen

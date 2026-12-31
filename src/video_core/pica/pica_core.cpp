@@ -1670,7 +1670,8 @@ void PicaCore::DrawImmediate() {
     }
 }
 
-void PicaCore::LookAhead(const std::function<void(const RegsInternal&, bool)>& draw) const {
+PicaCore::ReadAhead PicaCore::LookAhead(
+    const std::function<void(const RegsInternal&, bool)>& draw) const {
     // Lists can jump back to where they were.
     constexpr u32 MostCommands = 0x40000;
     constexpr u32 MostDraws = 0x1000;
@@ -1678,11 +1679,14 @@ void PicaCore::LookAhead(const std::function<void(const RegsInternal&, bool)>& d
     CommandList list = cmd_list;
     u32 draws = 0;
     bool stop = false;
-    const auto jump = [&](u32 index) {
-        const PAddr addr = next.pipeline.command_buffer.GetPhysicalAddress(index);
-        const u32 size = next.pipeline.command_buffer.GetSize(index);
-        if (list_source) {
-            for (const auto& [start, bytes] : *list_source) {
+    // The list that's being read
+    const ListCopies* copies = list_source;
+    const std::vector<DrawPlan>* plans = draw_plans_in;
+    std::size_t plan = draw_plan_next;
+    bool drawn = true;
+    const auto begin = [&](PAddr addr, u32 size) {
+        if (copies) {
+            for (const auto& [start, bytes] : *copies) {
                 if (start == addr && bytes.size() >= size) {
                     list.Reset(addr, bytes.data(), size);
                     return;
@@ -1691,6 +1695,10 @@ void PicaCore::LookAhead(const std::function<void(const RegsInternal&, bool)>& d
         }
         const u8* head = memory.GetPhysicalPointer(addr);
         list.Reset(addr, head, head ? size : 0);
+    };
+    const auto jump = [&](u32 index) {
+        const auto& buffer = next.pipeline.command_buffer;
+        begin(buffer.GetPhysicalAddress(index), buffer.GetSize(index));
     };
     const auto write = [&](u32 id, u32 value, u32 write_mask) {
         if (id >= RegsInternal::NUM_REGS) {
@@ -1707,9 +1715,9 @@ void PicaCore::LookAhead(const std::function<void(const RegsInternal&, bool)>& d
             break;
         case PICA_REG_INDEX(pipeline.trigger_draw):
         case PICA_REG_INDEX(pipeline.trigger_draw_indexed): {
-            const std::size_t plan = draw_plan_next + draws;
-            draw(next, !draw_plans_in || plan >= draw_plans_in->size() ||
-                           (*draw_plans_in)[plan].fate != DrawFate::LeaveOut);
+            draw(next, drawn && (!plans || plan >= plans->size() ||
+                                 (*plans)[plan].fate != DrawFate::LeaveOut));
+            ++plan;
             stop = ++draws == MostDraws;
             break;
         }
@@ -1717,23 +1725,45 @@ void PicaCore::LookAhead(const std::function<void(const RegsInternal&, bool)>& d
             break;
         }
     };
-    for (u32 commands = 0; commands < MostCommands && !stop; ++commands) {
-        list.current_index += list.current_index % 2;
-        if (list.current_index + 1 >= list.length) {
+    const auto read = [&] {
+        for (u32 commands = 0; commands < MostCommands && !stop; ++commands) {
+            list.current_index += list.current_index % 2;
+            if (list.current_index + 1 >= list.length) {
+                break;
+            }
+            const u32 value = list.head[list.current_index++];
+            const CommandHeader header{list.head[list.current_index++]};
+            const u32 write_mask = ExpandBitsToBytes[header.parameter_mask];
+            const u32 count =
+                std::min<u32>(header.extra_data_length, list.length - list.current_index);
+            const u32* extra = &list.head[list.current_index];
+            list.current_index += count;
+            write(header.cmd_id, value, write_mask);
+            for (u32 i = 0; i < count && !stop; ++i) {
+                write(header.cmd_id + (header.group_commands ? i + 1 : 0), extra[i], write_mask);
+            }
+        }
+    };
+    read();
+
+    ReadAhead out;
+    WaitingLists waiting;
+    out.complete = waiting_lists && waiting_lists(waiting);
+    for (const auto& later : waiting) {
+        if (draws == MostDraws) {
+            out.complete = false;
             break;
         }
-        const u32 value = list.head[list.current_index++];
-        const CommandHeader header{list.head[list.current_index++]};
-        const u32 write_mask = ExpandBitsToBytes[header.parameter_mask];
-        const u32 count =
-            std::min<u32>(header.extra_data_length, list.length - list.current_index);
-        const u32* extra = &list.head[list.current_index];
-        list.current_index += count;
-        write(header.cmd_id, value, write_mask);
-        for (u32 i = 0; i < count && !stop; ++i) {
-            write(header.cmd_id + (header.group_commands ? i + 1 : 0), extra[i], write_mask);
-        }
+        copies = later->copies;
+        plans = later->plans;
+        plan = 0;
+        drawn = later->allowed && !(later->dropped && *later->dropped);
+        stop = false;
+        begin(later->addr, later->size);
+        read();
+        ++out.waiting;
     }
+    return out;
 }
 
 void PicaCore::DrawArrays(bool is_indexed) {

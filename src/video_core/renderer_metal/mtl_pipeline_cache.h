@@ -202,6 +202,8 @@ public:
     /// UbershaderShare when a configuration was last drawn with, nothing if that never happened
     /// and its own shader isn't there
     std::optional<Known> LastShare(const Pica::Shader::FSConfig& config, u64 frame) const;
+    /// UbershaderShare as it will be for one that was never drawn, if a ready mini shader draws it
+    std::optional<double> ExpectedShare(const Pica::Shader::FSConfig& config, bool has_depth);
 
     /// How the last pipeline's mini shader came to the draw, for tests
     const char* PollenKind() const {
@@ -698,6 +700,7 @@ private:
     static u32 MaterialLibrary(
         u32 bloom_index, const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
     double uber_time = 0.0; ///< UbershaderTime
+    std::unordered_map<u64, std::optional<double>> expected_shares; ///< ExpectedShare
     u32 uber_given = 0; ///< The ubershader of GetUberPipeline's last pipeline
     /// Notes that a draw gets the pipeline GetUberPipeline gave.
     void UseUberPipeline();

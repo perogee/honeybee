@@ -106,6 +106,9 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
     if (impl->pica_thread->IsOn()) {
         impl->memory.SetGpuThread(impl->pica_thread->Id());
         impl->renderer->SetFrameEndElsewhere(true);
+        impl->pica.waiting_lists = [this](Pica::WaitingLists& lists) {
+            return impl->pica_thread->GetWaitingLists(lists);
+        };
         impl->swarm_hold = std::make_unique<SwarmHold>();
         impl->data_keeper = std::make_unique<Pica::DrawDataKeeper>();
     }
@@ -119,8 +122,9 @@ GPU::~GPU() {
     impl->memory.SetGpuThread({});
 }
 
-void GPU::PushWork(std::function<void()> work, JobKind kind) {
-    impl->pica_thread->Push(std::move(work), kind);
+void GPU::PushWork(std::function<void()> work, JobKind kind,
+                   std::shared_ptr<const Pica::WaitingList> list) {
+    impl->pica_thread->Push(std::move(work), kind, std::move(list));
 }
 
 namespace {
@@ -792,7 +796,16 @@ void GPU::SubmitCmdList(u32 index) {
     if (hold) {
         hold->OnListEnd(work->draws.size());
     }
-    PushWork([this, work, addr, size, allowed, index, fate] {
+    auto waiting = std::make_shared<const Pica::WaitingList>(Pica::WaitingList{
+        .owner = work,
+        .copies = &work->lists,
+        .plans = &work->draw_plans,
+        .addr = addr,
+        .size = size,
+        .allowed = allowed,
+        .dropped = fate ? std::shared_ptr<const bool>{fate, &fate->drop} : nullptr,
+    });
+    auto run = [this, work, addr, size, allowed, index, fate] {
         MICROPROFILE_SCOPE(GPU_CmdlistProcessing);
         const bool draw = allowed && !(fate && fate->drop);
         if (allowed && !draw && VideoCore::PerfLogEnabled() && !work->lists.empty()) {
@@ -812,7 +825,8 @@ void GPU::SubmitCmdList(u32 index) {
         pica.draw_copies_in = nullptr;
         pica.draw_plans_in = nullptr;
         pica.regs.internal.pipeline.command_buffer.trigger[index] = 0;
-    });
+    };
+    PushWork(std::move(run), JobKind::Normal, std::move(waiting));
     config.trigger[index] = 0;
 }
 

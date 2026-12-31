@@ -1769,6 +1769,26 @@ std::optional<PipelineCache::Known> PipelineCache::LastShare(const Pica::Shader:
                  frame - shader.first_frame.value_or(frame) < NewFrames};
 }
 
+std::optional<double> PipelineCache::ExpectedShare(const Pica::Shader::FSConfig& config,
+                                                   bool has_depth) {
+    if (!use_pollen || !ready_found) {
+        return std::nullopt;
+    }
+    const auto [it, is_new] =
+        expected_shares.try_emplace(Common::HashCombine(config.Hash(), has_depth ? 1 : 0));
+    if (is_new) {
+        Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
+        Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, uber);
+        uber = Pollen::Needed(uber, true);
+        const auto finish = Pollen::FindFinish(uber, profile, false, has_depth);
+        if (const auto ready = Pollen::FindReady(Pollen::Find(uber), finish, true)) {
+            const Pollen::ReadyMini& mini = Pollen::ReadyMinis()[*ready];
+            it->second = Pollen::PixelShare(mini.mini, Pollen::ReadyFinishes()[mini.finish]);
+        }
+    }
+    return it->second;
+}
+
 void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
     CollectFinished();
     const u64 hash = config.Hash();

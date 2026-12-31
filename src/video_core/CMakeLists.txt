@@ -61,6 +61,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     pica/parallel_workers.h
     pica/vertex_loader.cpp
     pica/vertex_loader.h
+    pica/waiting_list.h
     rasterizer_cache/framebuffer_base.h
     rasterizer_cache/pixel_format.cpp
     rasterizer_cache/pixel_format.h

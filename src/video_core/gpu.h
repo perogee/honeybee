@@ -131,7 +131,9 @@ private:
     void VBlankCallback(uintptr_t user_data, s64 cycles_late);
 
     /// Runs GPU work in order: on the PICA thread, or right away when it's off.
-    void PushWork(std::function<void()> work, JobKind kind = JobKind::Normal);
+    /// @param list The command list it runs, if it does
+    void PushWork(std::function<void()> work, JobKind kind = JobKind::Normal,
+                  std::shared_ptr<const Pica::WaitingList> list = {});
 
     /// Memory that work about to be pushed reads or writes. Until the work has run, the game's
     /// accesses to it go through CpuAccess.

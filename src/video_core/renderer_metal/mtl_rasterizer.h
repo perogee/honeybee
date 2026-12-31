@@ -227,23 +227,28 @@ private:
     /// The shaders' configuration for registers, without what the depth buffer decides
     Pica::Shader::FSConfig MakeConfig(const Pica::RegsInternal& from, bool no_depth_output) const;
 
-    /// What stand-ins have to draw in the rest of a command list, read before it's drawn
+    /// What stand-ins have to draw in the rest of a picture's command lists, as far as they're
+    /// there, read before it's drawn
     struct Ahead {
         /// Milliseconds with all pixels
         struct Work {
             double divisible = 0.0; ///< By leaving out blocks
             double fixed = 0.0;
         };
-        u64 list = 0;      ///< PicaCore::ListNumber
-        u64 first = 0;     ///< PicaCore::DrawNumber of the first one
+        u64 list = 0;          ///< PicaCore::ListNumber where it was read,
+        u64 last = 0;          ///< and of the last one that was.
+        bool complete = false; ///< No others follow in the same picture.
+        u64 first = 0;         ///< PicaCore::DrawNumber of the first one
         std::vector<Work> rest;                 ///< From each draw to the last
         std::unordered_map<PAddr, double> into; ///< Millions of wide pixels for each color target
         bool use = true;                        ///< For tests
     };
     Ahead ahead;
     double usual_share = 0.3; ///< PipelineCache::UbershaderShare, of the last stand-ins
-    /// Reads the current list to its end, if that hasn't happened yet.
+    /// Reads the current list to its end, and those after it, if that hasn't happened yet.
     void LookAhead(u32 scale);
+    /// Whether the current draw is one of those that were read.
+    bool KnowsAhead() const;
     /// From the current draw on
     Ahead::Work WorkAhead() const;
 

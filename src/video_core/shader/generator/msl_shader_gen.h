@@ -61,6 +61,8 @@ constexpr unsigned UberConfig = 4; ///< The ubershader's GLSL::UberFSConfigData
 constexpr unsigned UberDraw = 5; ///< What the ubershader has worked out per draw (UberDraw)
 constexpr unsigned LightBlocks = 6; ///< The functions for lights (Pollen::LightKinds)
 constexpr unsigned WideSlots = 7;   ///< Pollen::StepNumbers' slots
+constexpr unsigned BlockCalls = 8;  ///< Pollen::BlockCalls
+constexpr unsigned Blocks = 9;      ///< The functions for steps (Pollen::Blocks)
 // Fragment textures; samplers 0-2 go with textures 0-2, and the cube map uses sampler 0.
 constexpr unsigned TextureCube = 3;
 constexpr unsigned ShadowCubeFaces = 4; ///< 4 to 9

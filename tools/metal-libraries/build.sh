@@ -22,7 +22,7 @@ clang++ -std=c++20 -O1 -DFMT_HEADER_ONLY -DXXH_INLINE_ALL -w -Wno-invalid-specia
     $G/glsl_shader_gen.cpp $G/glsl_fs_uber_shader_gen.cpp $G/glsl_fs_shader_gen.cpp \
     $G/glsl_shader_decompiler.cpp $G/shader_gen.cpp $G/pica_fs_config.cpp \
     src/video_core/pica/shader_setup.cpp -o "$work/tool"
-mkdir "$work/mini" "$work/finishes"
+mkdir "$work/mini"
 "$work/tool" "$work"
 mkdir -p "$out"
 library() {
@@ -188,47 +188,37 @@ EOF
 }
 together || rm -f "$out"/libraries.*
 
-# For tests: mini shaders, some of them with finished code for every GPU. The app does without what
-# fails here.
+# For tests: every way to have a shader for a draw. The app does without what fails here.
 mini() {
     cd "$work/mini"
     time find . -name '*.metal' -print0 | xargs -0 -P 3 -I {} xcrun -sdk iphoneos metal \
-        -std=metal3.2 -fmetal-math-mode=safe -fpreserve-invariance -mios-version-min=27.0 \
+        -std=metal3.2 -w -fmetal-math-mode=safe -fpreserve-invariance -mios-version-min=27.0 \
         -c {} -o {}.air
     for source in *.metal; do
         name=${source%.metal}
         mv "$source.air" "$name.air" || continue
-        [ "$name" = mini_linked ] || xcrun -sdk iphoneos metallib "$name.air" -o "$name.metallib"
+        xcrun -sdk iphoneos metallib "$name.air" -o "$name.metallib"
     done
-    xcrun -sdk iphoneos metal-nm mini_linked.air | tee names.txt || true
-    grep -oE '_Z[A-Za-z0-9_]*linked_block[0-9][A-Za-z0-9_]*' names.txt | sort -u >mini_names.txt || true
-    time xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 mini_short.metallib \
-        mini.mtlp-json -o mini_ready.binary.metallib ||
-        time xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 mini.mtlp-json \
-            -o mini_ready.binary.metallib || true
-    # Whether it also makes pipelines with their format and blending left open
-    xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 mini_open.mtl4-json \
-        -o mini_open.binary.metallib || true
+    # What the compiler that finishes shaders knows about functions that are called
+    man metal-pipelines-script 2>/dev/null | col -b | head -400 || true
     tool=$(xcrun -sdk iphoneos -f metal-tt)
-    ls "$(dirname "$tool")" || true
-    find "$(dirname "$tool")/.." -type f -print0 | xargs -0 grep -laiE "unspecialized" || true
-    strings -a "$tool" | grep -iE "unspecial|mtl4" | head -60 || true
-    xcrun -sdk iphoneos metal-lipo mini_ready.binary.metallib -archs || true
+    "$tool" --help 2>&1 | head -60 || true
+    find "$(dirname "$tool")/.." -type f -size +100k -print0 | xargs -0 grep -laE \
+        "library_function_descriptors" 2>/dev/null | head -5 | while read -r file; do
+        echo "words in $file:"
+        words="descriptor|function|linking|linked|binary|visible|stitch"
+        strings -a "$file" | grep -E "^[a-z0-9_]*($words)[a-z0-9_]*$" | sort -u | head -150 || true
+    done
+    for script in blocks.mtlp-json guess*.mtl4-json; do
+        echo "== $script"
+        # (At most ten minutes each)
+        time perl -e 'alarm 600; exec @ARGV' xcrun -sdk iphoneos metal-tt \
+            -target air64-apple-ios27.0 -arch applegpu_g14g "$script" \
+            -o "mini_finished_${script%%.*}.metallib" 2>&1 | cut -c1-400 | head -12
+    done
     ls -la
-    cp ./*.metallib mini_linked.metal mini_names.txt "$out/"
-}
-# Every finish of the mini shaders, only to see whether they compile and how long they take
-finishes() {
-    cd "$work/finishes"
-    time find . -name '*.metal' -print0 | xargs -0 -P 3 -I {} xcrun -sdk iphoneos metal \
-        -std=metal3.2 -fmetal-math-mode=safe -fpreserve-invariance -mios-version-min=27.0 \
-        -c {} -o {}.air
-    echo "finishes: $(ls ./*.metal | wc -l), compiled: $(ls ./*.air | wc -l)"
-    ls -la ./*.air
+    cp ./*.metallib "$out/"
 }
 set +e
-if [ -n "${MINI_TEST:-}" ]; then
-    (mini)
-    (finishes)
-fi
+[ -z "${MINI_TEST:-}" ] || (mini)
 exit 0

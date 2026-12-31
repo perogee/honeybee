@@ -28,6 +28,7 @@
 #include "video_core/pica/regs_lcd.h"
 #include "video_core/pica/shader_setup.h"
 #include "video_core/pica/shader_unit.h"
+#include "video_core/pica/waiting_list.h"
 
 namespace Memory {
 class MemorySystem;
@@ -200,12 +201,20 @@ public:
     u64 DrawNumber() const {
         return draw_number;
     }
+    /// The lists that wait after this one for the same picture. Returns whether there won't be more
+    /// of them.
+    std::function<bool(WaitingLists&)> waiting_lists;
+
+    struct ReadAhead {
+        u32 waiting = 0;       ///< How many lists it has read after the current one
+        bool complete = false; ///< They were the rest of the picture.
+    };
     /**
-     * Reads the rest of the current command list without running it, for how much is still to be
-     * drawn. Takes the registers of each draw of vertex arrays, in order, and whether it will be
-     * drawn at all.
+     * Reads the rest of the current command list and those that wait after it, without running
+     * them, for how much is still to be drawn. Takes the registers of each draw of vertex arrays,
+     * in order, and whether it will be drawn at all.
      */
-    void LookAhead(const std::function<void(const RegsInternal&, bool)>& draw) const;
+    ReadAhead LookAhead(const std::function<void(const RegsInternal&, bool)>& draw) const;
 
     /// The registers and the rest of the GPU state, to bring another copy up to the same state
     std::string SaveState();
@@ -510,8 +519,7 @@ public:
     boost::container::static_vector<OutputVertex, 24> shaded;
     /// Told which textures draws read, to know which pictures are used
     VideoCore::RightEyeDisabler* eye_watch{};
-    /// Lists as they were when they ran, to run them again later (the game rewrites them)
-    using ListCopies = std::vector<std::pair<PAddr, std::vector<u8>>>;
+    using ListCopies = Pica::ListCopies;
     ListCopies* list_capture{};
     const ListCopies* list_source{};
     /// Each draw's vertex and index data, copied by the front copy (draw_copies) and read by the

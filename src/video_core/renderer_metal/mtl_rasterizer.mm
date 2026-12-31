@@ -35,7 +35,7 @@ constexpr u32 TextureBufferSize = 16_MiB;
 /// Milliseconds of ubershader work in a frame that aren't worth leaving pixels out for
 constexpr double LittleTime = 4.0;
 // Pixels of the smallest picture that detail is lowered in
-constexpr double SmallestPicture = 5e5;
+constexpr double SmallestPicture = 1e6;
 /// What filling in a pixel costs, as a share of the wide ubershaders' time for one
 constexpr double FillShare = 0.4;
 
@@ -208,11 +208,12 @@ Pica::Shader::FSConfig RasterizerMetal::MakeConfig(const Pica::RegsInternal& fro
 }
 
 void RasterizerMetal::LookAhead(u32 scale) {
-    if (!ahead.use || ahead.list == pica.ListNumber()) {
+    const u64 list = pica.ListNumber();
+    if (!ahead.use || ahead.list == list || (ahead.complete && KnowsAhead())) {
         return;
     }
     const VideoCore::ScopedPerfTimer timer{VideoCore::g_perf_counters.lists_ahead_us};
-    ahead.list = pica.ListNumber();
+    ahead.list = list;
     ahead.first = pica.DrawNumber();
     ahead.rest.clear();
     ahead.into.clear();
@@ -263,7 +264,9 @@ void RasterizerMetal::LookAhead(u32 scale) {
             }
         }
         // One that was never drawn has a stand-in for sure.
-        const double share = known ? known->share : usual_share;
+        const double share =
+            known ? known->share
+                  : pipeline_cache.ExpectedShare(config, uses_depth).value_or(usual_share);
         const double work = Pixels(static_cast<double>(right - left) * scale,
                                    static_cast<double>(top - bottom) * scale) *
                             share;
@@ -285,18 +288,25 @@ void RasterizerMetal::LookAhead(u32 scale) {
         }
     };
     add(regs, true);
-    pica.LookAhead(add);
+    const auto read = pica.LookAhead(add);
+    ahead.last = list + read.waiting;
+    ahead.complete = read.complete;
     for (std::size_t i = ahead.rest.size() - 1; i-- > 0;) {
         ahead.rest[i].divisible += ahead.rest[i + 1].divisible;
         ahead.rest[i].fixed += ahead.rest[i + 1].fixed;
     }
     VideoCore::Bump(VideoCore::g_perf_counters.lists_ahead);
+    VideoCore::Bump(VideoCore::g_perf_counters.lists_waiting, read.waiting);
+}
+
+bool RasterizerMetal::KnowsAhead() const {
+    const u64 list = pica.ListNumber();
+    return ahead.list <= list && list <= ahead.last &&
+           pica.DrawNumber() - ahead.first < ahead.rest.size();
 }
 
 RasterizerMetal::Ahead::Work RasterizerMetal::WorkAhead() const {
-    const u64 draw = pica.DrawNumber() - ahead.first;
-    return ahead.list == pica.ListNumber() && draw < ahead.rest.size() ? ahead.rest[draw]
-                                                                       : Ahead::Work{};
+    return KnowsAhead() ? ahead.rest[pica.DrawNumber() - ahead.first] : Ahead::Work{};
 }
 
 u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) const {
@@ -315,13 +325,15 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) 
     const u32 scale = framebuffer.Scale();
     const u32 most = std::min(most_halvings, static_cast<u32>(std::bit_width(scale * scale)) - 1);
     // Before the GPU's times say it (MeasureFrames): by the ubershaders' measured speed, and by
-    // the command list for what's still to come. Other lists may follow, as in the last picture.
-    // If the list isn't known, a new scene has as much to come as there was so far.
+    // the command lists for what's still to come. Until the picture's last one is known, others may
+    // follow, as in the last picture, or as much of a new scene as there was so far.
     const Ahead::Work work = WorkAhead();
-    const bool knows = work.divisible + work.fixed > 0.0;
-    const double rest =
-        std::max({(last_uber_pixels - frame_uber_pixels) * uber_time - work.fixed,
-                  pixels * draw_time, knows ? work.divisible : frame_new_time});
+    const bool knows_all = ahead.complete && KnowsAhead();
+    const double others =
+        knows_all ? 0.0
+                  : std::max((last_uber_pixels - frame_uber_pixels) * uber_time - work.fixed,
+                             frame_new_time);
+    const double rest = std::max({others, pixels * draw_time, work.divisible});
     const double left =
         std::max(TimeForFrame() - plain_time - frame_uber_time - work.fixed, 0.0);
     u32 wanted = std::max(least_halvings, frame_halvings);
@@ -1237,7 +1249,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         ahead.into[regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress()] +=
             target_work->now;
     }
-    if (ahead.list == pica.ListNumber()) {
+    if (KnowsAhead()) {
         const auto into =
             ahead.into.find(regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress());
         target_work->ahead = into != ahead.into.end() ? into->second : 0.0;
@@ -1606,10 +1618,9 @@ double RasterizerMetal::FirstUberTime() const {
 }
 
 double RasterizerMetal::NewUberTime() const {
-    // The last scene's speed says little about a new one, which can cover far more. Expecting too
-    // much only takes detail from its first pictures.
-    constexpr double Covered = 0.5;
-    return pipeline_cache.UbershaderTime() * Covered;
+    // The last scene's speed says little about a new one, which can cover far more, even all of its
+    // rectangles more than once. Expecting too much only takes detail from its first pictures.
+    return pipeline_cache.UbershaderTime();
 }
 
 void RasterizerMetal::StartShaderList() {

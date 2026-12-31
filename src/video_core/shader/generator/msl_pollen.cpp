@@ -4,10 +4,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <map>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
+#include "common/assert.h"
 #include "video_core/shader/generator/msl_color_recipe.h"
 #include "video_core/shader/generator/msl_pollen.h"
 
@@ -841,6 +844,106 @@ const std::vector<Mini>& RareLitMinis() {
     return minis;
 }
 
+/// More that fit just what they're for, by the finishes that draws need them with
+struct FinishMinis {
+    std::string_view finish; ///< Finish::Name
+    std::string_view minis;
+    std::string_view testing; ///< For draws without a color target
+};
+constexpr std::array MoreMinis{
+    FinishMinis{"layer_opaque",
+        "0_0P_P 0_xVVP V01_P_BP V01_P_BP_P_xVP V0_x0P V1_P_xP V_1P_1P_P V_1P_P "
+        "all_0_xP_xBP_xBP_xBP_xPP all_x0_0P_0BP_BP_0BP_BP x011_x01P_BP x012_P "
+        "x01_x02_xBP_x0PP_P_xPP x0_0P_P_P xV xV00_VP_BP_1P_2P_P xV01_P_BP 0_xPP",
+        ""},
+    FinishMinis{"layer",
+        "",
+        "01_VP 02_VP 0_P 1_V0P_VBP V0_1P V0_V2P V_P x012_P"},
+    FinishMinis{"unlit_opaque",
+        "01_x2P_P_x2P_P V01_P V0_V0P_xVBP V0_VP_xVBP V0_x0P V0_xP V_P x02_x12P_VP_P x0_P x0_V0P "
+        "x0_xV0P_x0P_xVP x0_xVP xV xV01_P_P xV0_0P xV0_0P_VP xV0_P xV0_P_P xV0_V0_BP_P_P "
+        "xV0_x1P_P_xVP_BP_x2P",
+        ""},
+    FinishMinis{"unlit",
+        "01_VP 1_V0_xV0BP_xVBP x0_P",
+        "x1_P x2_P x0_P"},
+    FinishMinis{"unlit_opaque_depth",
+        "01_x2P_P_x2P_P V0_VP_xVBP V0_x0P x02_x12P_VP_P x0_V0P x0_xV0P_x0P_xVP xV0_0P_VP "
+        "xV0_P_P xV0_V0_BP_P_P xV0_x1P_P_xVP_BP_x2P",
+        ""},
+    FinishMinis{"unlit_depth",
+        "",
+        "x1_P x2_P"},
+    FinishMinis{"lit1_opaque",
+        "0_DP D1_02P_1P_VP_P D1_VP_02P_P V01_VDP_0P_xVBP V0_D1P V1_12P_DP_x0P V1_DP_x0P "
+        "VD0_0P_1P_P VD0_P VD0_x1P_0P VD1_02P_1P_P VD_x1P_2P_x02P VD_x1P_2P_x0P_x2BP "
+        "xV012_DP_VP xV02_VDP_x1P_BP xV1_xVDP_BP_xBP_BP_x0P xV2_xV2P_1BP_xDBP_BP_x0P "
+        "xV2_xV2P_1BP_xDP_BP_x0P xVD01_02P_VP_P xVD01_0P_P xVD01_P xVD02_1P_P xVD0_P xVD2_01P_P",
+        ""},
+    FinishMinis{"lit1",
+        "D0_P V1_DP_x0P VD1_02P_1P_P xD01_P xD12_VP_x02P_P",
+        "1_DP_P 1_VP_P_DP 1_VP_P_DP_1P 1_VP_P_DP_P V1_P_DP"},
+    FinishMinis{"lit2_opaque",
+        "0_DP 1_VP_DP_DSP_01P V01_S0P_2BP_P V0_SP_x1P_0P V1_DP_x0P V1_VP_DP_DSP_01P "
+        "VD0_01P_xS0P VD0_01P_xS0P_DP VD0_SP_x2P_x1P_0P VD0_VP_SP VD0_x01P_S0P VD0_xS0P "
+        "VD1_02P_P VD_SP_x2P_x1P_0P xD12_VP_0P_x2P_SBP xV012_DP_VP_SP xV01_DP_x12P_SP "
+        "xV02_VP_SP_x1P_BP xV1_xVDP_BP_xBP_BP_x0P xV2_12P_xVBP_BP_DP_x0P "
+        "xV2_xV2P_1BP_xDBP_BP_x0P xV2_xV2P_1BP_xDP_BP_x0P xVD01_S0P xVDS02_VP_02P_1P_BP_P "
+        "xV_xV1P_1P_DP_x0P xV_xV1P_x12P_1P_DP_x0P",
+        ""},
+    FinishMinis{"lit2",
+        "01_VP_P_DP_P 1_VP_DP_DSP_01P 1_VP_DP_DSP_0P V1_DP_x0P V1_P_DP_SP_0P V1_VP_DP_DSP_01P "
+        "V1_VP_DP_DSP_0P x012_VDP_SP_BP_xP_P x12_V1P_P_DP_SBP_0P xV12_1P_DP_DP_SBP_0P "
+        "xV_xV1P_1P_DP_x0P xV_xV1P_x12P_1P_DP_x0P",
+        ""},
+    FinishMinis{"lit3_opaque",
+        "12_xVSP_xD1P_1P_SP_xBP 12_xVSP_xD1P_SP_xBP 12_xVSP_xD1P_xBP_SP_xBP "
+        "1_xVDP_0P_xS1P_P_xBP 1_xVDP_0P_xS2P_P_xBP 1_xVP_xDBP_2P_SP_xBP "
+        "1_xVSP_xD1BP_2P_xSBP_xBP 1_xVSP_xD1BP_xBP_SP_xBP 1_xVSP_xDBP_1P_SP_xBP "
+        "1_xVSP_xDBP_1P_xS2P_xBP 1_xVSP_xDBP_2P_SP_xBP 1_xVSP_xDBP_x2BP_SP_xBP "
+        "1_xVSP_xDBP_xBP_SP_xBP S S_P all_xDS012_xVD0P_xD1BP_xBPP_xPP_x1P "
+        "xDS012_xV01P_xD1P_x1BP_x1P_xPP xDS0_V0P_P_xVBP_x0PP_P",
+        ""},
+    FinishMinis{"lit3",
+        "1_xVSP_xDBP_2P_SP_xBP S12_D1P_DBP_P_xSP_BP S12_D1P_DBP_xSP_BP V1_xVP_xDBP_2P_xS2P_xBP "
+        "V1_xVP_xDBP_SP_xBP",
+        ""},
+    FinishMinis{"lit0_opaque",
+        "12_xVSP_xD1BP_xBP_SP_xBP 1_2P_xD1BP_xBP_SP_xBP 1_2P_xD1BP_xSP_xSBP_xBP "
+        "1_xVDP_01_xS1P_xBP_xBP 1_xVP_xDBP_xBP_SP_xBP VD0_VP_SP VD1_1P_S2P VD1_S2P VS0_x0P_P "
+        "xV001_DP_VP_SP xV011_DP_VP_SP xV0_SP xVS02_VP_0P",
+        ""},
+    FinishMinis{"lit0",
+        "12_xVSP_xVD1BP_xBP_SP_xBP VD1_1P_S2P VD1_S2P xDS12_S2P xVD01_x2P_D1P",
+        "xS2_P"},
+    FinishMinis{"lit1_opaque_depth",
+        "D1_02P_1P_VP_P VD0_0P_1P_P xV012_DP_VP xVD01_0P_P xVD2_01P_P",
+        ""},
+    FinishMinis{"lit1_depth",
+        "xD01_P xD12_VP_x02P_P",
+        ""},
+    FinishMinis{"lit2_opaque_depth",
+        "V01_S0P_2BP_P VD0_VP_SP xV012_DP_VP_SP",
+        ""},
+    FinishMinis{"lit3_opaque_depth",
+        "all_xDS012_xVD0P_xD1BP_xBPP_xPP_x1P xDS012_xV01P_xD1P_x1BP_x1P_xPP "
+        "xDS0_V0P_P_xVBP_x0PP_P",
+        ""},
+    FinishMinis{"lit3_depth",
+        "V0_xDP_P",
+        ""},
+    FinishMinis{"lit0_opaque_depth",
+        "VD0_VP_SP xV001_DP_VP_SP xV011_DP_VP_SP xVS02_VP_0P",
+        ""},
+};
+
+std::vector<Mini> MoreMinisOf(const Finish& finish, bool testing) {
+    const std::string name = finish.Name();
+    const auto it = std::ranges::find(MoreMinis, std::string_view{name}, &FinishMinis::finish);
+    return it == MoreMinis.end() ? std::vector<Mini>{}
+                                 : FromNames(testing ? it->testing : it->minis);
+}
+
 /// Every step is wide and reads the same.
 Mini EvenMini(u32 count, bool delayed, const std::array<u8, NumSources>& slots) {
     Mini out{.count = count, .delayed = delayed};
@@ -908,6 +1011,7 @@ std::vector<Mini> FittingMinis(const Finish& finish) {
         }
     };
     const auto all = [](const Mini&) { return true; };
+    add(MoreMinisOf(finish, false), all);
     if (finish.self_blend && (finish.lit || finish.depth_output)) {
         return out; // Rare, and else only until a draw's pipeline is finished
     }
@@ -970,7 +1074,13 @@ bool Fits(u32 ready, const Mini& mini, const Finish& finish) {
 
 double PixelShare(const Mini& mini, const Finish& finish) {
     constexpr double PerWork = 0.022; // From how long some of them take
-    return (WorkOf(mini) + WorkOf(finish)) * PerWork;
+    u32 wide_reads = 0;               // Those take twice as long as others.
+    for (const Step& step : mini.steps) {
+        for (u32 source = 0; source < NumSources && step.wide; ++source) {
+            wide_reads += step.slots[source];
+        }
+    }
+    return (WorkOf(mini) + WorkOf(finish) + wide_reads) * PerWork;
 }
 
 const std::vector<Finish>& ReadyFinishes() {
@@ -1033,9 +1143,13 @@ const std::vector<ReadyMini>& ReadyMinis() {
                                .no_color = finish.shadow || (fits_depth && !finish.lit &&
                                                              !finish.self_blend)});
             }
+            std::vector<Mini> testing = MoreMinisOf(finish, true);
             if (only_depth && !finish.lit) {
+                testing.insert(testing.end(), TestingMinis().begin(), TestingMinis().end());
+            }
+            if (!testing.empty()) {
                 const std::size_t end = out.size();
-                for (const Mini& mini : TestingMinis()) {
+                for (const Mini& mini : testing) {
                     const auto same = std::find_if(
                         out.begin(), out.begin() + end, [&](const ReadyMini& ready) {
                             return ready.finish == i && ready.mini == mini;
@@ -1117,6 +1231,190 @@ std::optional<u32> FindReady(const Mini& mini, const Finish& finish, bool has_co
         }
     }
     return best;
+}
+
+const std::vector<Mini>& Blocks() {
+    static const std::vector<Mini> blocks = [] {
+        std::vector<Mini> out;
+        // Every step is one of these: up to three sources, or a wide one with up to six reads.
+        for (u32 sources = 0; sources < 1u << NumSources; ++sources) {
+            if (std::popcount(sources) <= 3) {
+                out.push_back({.count = 1, .steps = {Step{.sources = sources}}});
+            }
+        }
+        Step step{.wide = true};
+        const auto add = [&](const auto& self, u32 source, u32 left) -> void {
+            if (source == NumSources) {
+                out.push_back({.count = 1, .steps = {step}});
+                return;
+            }
+            const u32 before = step.sources;
+            for (u32 times = 0; times <= std::min(left, 3u); ++times) {
+                step.slots[source] = static_cast<u8>(times);
+                step.sources = before | (times != 0 ? 1u << source : 0);
+                self(self, source + 1, left - times);
+            }
+            step.slots[source] = 0;
+            step.sources = before;
+        };
+        add(add, 0, 6);
+
+        std::set<Mini> known;
+        const auto add_run = [&](const Mini& run) {
+            if (run.count > 1 && known.insert(run).second) {
+                out.push_back(run);
+            }
+        };
+        std::set<Step> steps;
+        for (const auto* minis : {&UnlitMinis(), &LitMinis(), &RareLitMinis()}) {
+            for (const Mini& mini : *minis) {
+                for (u32 first = 0; first < mini.count; ++first) {
+                    steps.insert(mini.steps[first]);
+                    Mini run{.delayed = false};
+                    for (u32 at = first; at < mini.count && run.count < MostBlockSteps; ++at) {
+                        run.steps[run.count++] = mini.steps[at];
+                        if (!mini.delayed) {
+                            add_run(run);
+                        }
+                    }
+                }
+            }
+        }
+        // Any two of them, too
+        for (const Step& first : steps) {
+            for (const Step& second : steps) {
+                if ((second.sources >> Previous & 1) != 0) {
+                    add_run({.count = 2, .steps = {first, second}});
+                }
+            }
+        }
+        return out;
+    }();
+    return blocks;
+}
+
+std::string BlockName(const Mini& block) {
+    return "block" + block.Name().substr(std::string_view{"pollen"}.size());
+}
+
+BlockCalls Split(const Mini& mini) {
+    static const std::map<Mini, u32> places = [] {
+        std::map<Mini, u32> out;
+        const auto& blocks = Blocks();
+        for (u32 i = 0; i < blocks.size(); ++i) {
+            out.emplace(blocks[i], i);
+        }
+        return out;
+    }();
+    BlockCalls out{.delayed = mini.delayed ? 1u : 0u};
+    for (u32 stage = 0, slot = 0; stage < mini.count;) {
+        // What the buffer has is different if they're delayed: the caller takes care of it.
+        for (u32 count = mini.delayed ? 1 : std::min(mini.count - stage, MostBlockSteps);;
+             --count) {
+            Mini block{.count = count};
+            std::copy_n(mini.steps.begin() + stage, count, block.steps.begin());
+            const auto it = places.find(block);
+            if (it == places.end()) {
+                ASSERT_MSG(count > 1, "No block for {}", mini.Name());
+                continue;
+            }
+            out.calls[out.count++] = {.block = it->second, .stage = stage, .slot = slot};
+            stage += count;
+            for (u32 i = 0; i < count; ++i) {
+                for (u32 source = 0; source < NumSources && block.steps[i].wide; ++source) {
+                    slot += block.steps[i].slots[source];
+                }
+            }
+            break;
+        }
+    }
+    return out;
+}
+
+namespace {
+/// What a block and its caller have in common
+std::string BlockCode() {
+    return std::string{WideCode} + R"(
+struct BlockState {
+    vec4 previous;
+    vec4 buffer_color;
+};
+#define BLOCK_ARGUMENTS \
+    vec4 previous, vec4 buffer_color, vec4 vertex_color, vec4 diffuse_light, vec4 specular_light, \
+    vec4 texel0, vec4 texel1, vec4 texel2, vec4 texel3, constant UberStage* stages, \
+    constant WideSlot* wide_slots
+)";
+}
+} // Anonymous namespace
+
+std::string GenerateBlocks(const Profile& profile, u32 first, u32 count) {
+    std::string out = WithoutSteps(profile, {.opaque = true});
+    out.resize(out.find("// Shadow rendering writes the shadow map"));
+    out += BlockCode();
+    const auto& blocks = Blocks();
+    for (u32 i = first; i < std::min<std::size_t>(first + count, blocks.size()); ++i) {
+        out += fmt::format("[[visible]] BlockState {}(BLOCK_ARGUMENTS) {{\n   {}\n"
+                           "    return {{previous, buffer_color}};\n}}\n",
+                           BlockName(blocks[i]), StepsCode(blocks[i], "stages", true));
+    }
+    return out;
+}
+
+std::string GenerateCaller(const Profile& profile, const Finish& finish) {
+    const std::string whole = WithoutSteps(profile, finish);
+    const std::size_t body = whole.find("// Shadow rendering writes the shadow map");
+    std::string out = whole.substr(0, body) + BlockCode();
+    out += fmt::format(R"(
+using BlockFunction = BlockState(BLOCK_ARGUMENTS);
+struct BlockCall {{
+    uint block;
+    uint stage;
+    uint slot;
+    uint unused;
+}};
+struct BlockCalls {{
+    uint count;
+    uint delayed;
+    uint unused[2];
+    BlockCall calls[6];
+}};
+#undef LAYER_SHAPE
+#define SHAPE_TEXTURE1
+#define SHAPE_TEXTURE2
+#define SHAPE_TEXTURE3
+#define SHAPE_LIGHT
+#define SHAPE_FIRST_BUFFER
+#define WIDE_SLOTS {}
+#define LAYER_SHAPE \
+    vec4 next_buffer = buffer_color; \
+    buffer_color = vec4(0.0); \
+    for (uint i = 0; i < block_calls.count; ++i) {{ \
+        constant BlockCall& call = block_calls.calls[i]; \
+        const BlockState state = blocks[call.block]( \
+            previous, buffer_color, vertex_color, diffuse_light, specular_light, texel0, texel1, \
+            texel2, texel3, uber_draw.stages + call.stage, wide_slots + call.slot); \
+        previous = state.previous; \
+        buffer_color = state.buffer_color; \
+        if (block_calls.delayed != 0u) {{ \
+            const uint how = uber_draw.stages[call.stage].how.x; \
+            buffer_color = next_buffer; \
+            next_buffer = vec4((how & {}u) != 0u ? previous.rgb : next_buffer.rgb, \
+                               (how & {}u) != 0u ? previous.a : next_buffer.a); \
+        }} \
+    }}
+)",
+                       Binding::WideSlots, SaveColor, SaveAlpha);
+    std::string shader = whole.substr(body);
+    constexpr std::string_view Slots =
+        "    , constant WideSlot* wide_slots [[buffer(WIDE_SLOTS)]]\n";
+    const std::size_t slots = shader.find(Slots);
+    ASSERT(slots != std::string::npos);
+    shader.insert(slots + Slots.size(),
+                  fmt::format("    , constant BlockCalls& block_calls [[buffer({})]]\n"
+                              "    , visible_function_table<BlockFunction> blocks "
+                              "[[buffer({})]]\n",
+                              Binding::BlockCalls, Binding::Blocks));
+    return out + shader;
 }
 
 const std::vector<Finish>& Frames() {
@@ -1212,7 +1510,7 @@ std::string Generate(const Profile& profile, const Finish& finish, const std::ve
     return out;
 }
 
-std::string StepsCode(const Mini& mini, std::string_view stages) {
+std::string StepsCode(const Mini& mini, std::string_view stages, bool keeps_buffer) {
     std::string out;
     if (mini.delayed) {
         out += " vec4 next_buffer = buffer_color; buffer_color = vec4(0.0);";
@@ -1247,7 +1545,7 @@ std::string StepsCode(const Mini& mini, std::string_view stages) {
             }
         }
         out += fmt::format("previous = Finished(color, {}); ", stage);
-        bool read_later = false;
+        bool read_later = keeps_buffer;
         for (u32 later = at + 1; later < mini.count; ++later) {
             read_later |= (mini.steps[later].sources >> Buffer & 1) != 0;
         }

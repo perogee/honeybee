@@ -9,10 +9,12 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
 #include "common/common_types.h"
+#include "video_core/pica/waiting_list.h"
 
 namespace VideoCore {
 
@@ -46,7 +48,13 @@ public:
     }
 
     /// Queues work, to run in order. Only the emulation thread pushes.
-    void Push(std::function<void()> work, JobKind kind = JobKind::Normal);
+    /// @param list The command list it runs, if it does
+    void Push(std::function<void()> work, JobKind kind = JobKind::Normal,
+              std::shared_ptr<const Pica::WaitingList> list = {});
+
+    /// The lists that wait to run before the end of the current frame. Returns whether that has
+    /// been pushed, too.
+    bool GetWaitingLists(Pica::WaitingLists& out);
 
     /// Keeps back everything pushed from now on, but for the swaps, until Unpark.
     void Park();
@@ -69,6 +77,7 @@ private:
     struct Work {
         std::function<void()> run;
         bool frame_end;
+        std::shared_ptr<const Pica::WaitingList> list{};
     };
 
     void Loop();
