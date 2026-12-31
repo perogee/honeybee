@@ -1318,11 +1318,28 @@ bool RasterizerMetal::Draw(bool accelerate) {
         bound.luts = true;
     }
     const std::optional<u32> shape = pipeline_cache.UsingShape();
-    if (uses_uber && (!bound.uber || bound.uber_shape != shape ||
+    u64 pollen_id = 0;
+    const auto* const mini = pipeline_cache.UsingPollen(pollen_id);
+    if (uses_uber && (!bound.uber || bound.uber_shape != shape || bound.uber_pollen != pollen_id ||
                       !same_bytes(uber, bound.uber_data))) {
         auto prepared = uber;
-        const auto draw = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data, shape);
+        auto draw = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data, shape);
+        if (mini) {
+            const auto numbers =
+                Pica::Shader::Generator::MSL::Pollen::Numbers(*mini, uber, fs_data);
+            if (numbers) {
+                draw.stages = numbers->stages;
+            } else {
+                LOG_ERROR(Render, "Metal: no numbers for {}", mini->Name());
+            }
+            if (numbers && !numbers->slots.empty()) {
+                [encoder setFragmentBytes:numbers->slots.data()
+                                   length:numbers->slots.size() * sizeof(numbers->slots[0])
+                                  atIndex:Binding::WideSlots];
+            }
+        }
         bound.uber_shape = shape;
+        bound.uber_pollen = pollen_id;
         [encoder setFragmentBytes:&prepared length:sizeof(prepared) atIndex:Binding::UberConfig];
         [encoder setFragmentBytes:&draw length:sizeof(draw) atIndex:Binding::UberDraw];
         bound.uber_data = uber;
@@ -1364,6 +1381,7 @@ void RasterizerMetal::CountUbershader(bool uses_uber) const {
         const char* const kind = !uses_uber                        ? "own"
                                  : pipeline_cache.UsingMaterial() ? "material"
                                  : pipeline_cache.UsingShape()    ? "shape"
+                                 : bound.uber_pollen != 0         ? "pollen"
                                                                   : "uber";
         std::fprintf(drawn_log, "%llu,%s,%u,%u,%u,%u,%zu\n",
                      static_cast<unsigned long long>(
@@ -1379,6 +1397,10 @@ void RasterizerMetal::CountUbershader(bool uses_uber) const {
     auto& counters = VideoCore::g_perf_counters;
     if (pipeline_cache.UsingMaterial()) {
         VideoCore::Bump(counters.material_draws);
+        return;
+    }
+    if (bound.uber_pollen != 0) {
+        VideoCore::Bump(counters.pollen_draws);
         return;
     }
     if (pipeline_cache.UsingShape()) {

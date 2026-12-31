@@ -296,10 +296,14 @@ struct WideSlot {
 };
 
 // What a wide step has, with one more of its sources
+vec4 Taken(vec4 source, constant WideSlot& slot) {
+    return vec4(fma(source.rgb, vec3(slot.w.z), vec3(dot(source, slot.color_part))),
+                dot(source, slot.alpha_part));
+}
+
 void AddSlot(vec4 source, constant WideSlot& slot, thread vec4& u, thread vec4& v,
              thread vec4& w) {
-    const vec4 taken = vec4(fma(source.rgb, vec3(slot.w.z), vec3(dot(source, slot.color_part))),
-                            dot(source, slot.alpha_part));
+    const vec4 taken = Taken(source, slot);
     u = fma(taken, slot.uv.xxxy, u);
     v = fma(taken, slot.uv.zzzw, v);
     w = fma(taken, slot.w.xxxy, w);
@@ -514,32 +518,212 @@ std::string LightName(u32 kind) {
     return out;
 }
 
-std::string GenerateLights(const Profile& profile, const std::vector<u32>& kinds) {
+std::string GenerateLights(const Profile& profile, const std::vector<u32>& kinds, bool pieces) {
     std::string out = "#define LIGHT_BLOCKS\n";
     out += GenerateUberFragmentShader(profile, GLSL::UberVariant::Opaque, false, false, false,
                                       false, 0, false, false, {});
     out.resize(out.find("// Shadow rendering writes the shadow map"));
     for (const u32 kind : kinds) {
-        out += fmt::format("[[visible]] LightSums {}(LIGHT_ARGUMENTS) {{\n"
+        out += fmt::format("[[{}]] LightSums {}(LIGHT_ARGUMENTS) {{\n"
                            "    return AllLights<{}u>(normal, tangent, to_view, shadow, draw, "
                            "settings, uniforms,\n                          table_entries);\n}}\n",
-                           LightName(kind), kind);
+                           pieces ? "stitchable" : "visible", LightName(kind), kind);
     }
     return out;
 }
 
-std::string Generate(const Profile& profile, const Finish& finish, const std::vector<Mini>& minis,
-                     bool light_blocks) {
+namespace {
+/// A shader with a finish, still without its color stages
+std::string WithoutSteps(const Profile& profile, const Finish& finish) {
     using GLSL::UberVariant;
     const UberVariant variant = finish.everything                ? UberVariant::General
                                 : finish.lit && finish.opaque    ? UberVariant::Opaque
                                 : finish.lit                     ? UberVariant::Lean
                                 : finish.opaque                  ? UberVariant::OpaqueUnlit
                                                                  : UberVariant::LeanUnlit;
-    const std::string whole = GenerateUberFragmentShader(
+    return GenerateUberFragmentShader(
         profile, variant, finish.self_blend, false, finish.depth_output, finish.shadow,
         finish.light_tier, false, false,
         {.kind = LayerKind::Pollen, .opaque = finish.opaque, .simple = finish.simple});
+}
+} // Anonymous namespace
+
+Wiring Wire(const Mini& mini) {
+    Wiring out;
+    const auto add = [&out](std::string piece, std::vector<u32> inputs) {
+        out.nodes.push_back({std::move(piece), std::move(inputs)});
+        return static_cast<u32>(Wiring::NumInputs + out.nodes.size() - 1);
+    };
+    // The last step that reads what earlier ones saved
+    u32 last_read = 0;
+    for (u32 at = 0; at < mini.count; ++at) {
+        if ((mini.steps[at].sources >> Buffer & 1) != 0) {
+            last_read = at;
+        }
+    }
+    u32 previous = Wiring::Zero;
+    u32 buffer = Wiring::Zero; // What this step reads
+    u32 next_buffer = Wiring::FirstBuffer;
+    for (u32 at = 0, slot = 0; at < mini.count; ++at) {
+        const Step& step = mini.steps[at];
+        const auto source_of = [&](u32 source) -> u32 {
+            return source == Buffer     ? buffer
+                   : source == Previous ? previous
+                                        : Wiring::FirstSource + source;
+        };
+        u32 color = 0;
+        if (step.wide) {
+            std::array<u32, 3> sums{};
+            for (u32 i = 0; i < sums.size(); ++i) {
+                sums[i] = add(fmt::format("piece_{}_{}", "uvw"[i], at), {Wiring::Stages});
+            }
+            for (u32 source = 0; source < NumSources; ++source) {
+                for (u32 times = 0; times < step.slots[source]; ++times, ++slot) {
+                    for (u32 i = 0; i < sums.size(); ++i) {
+                        sums[i] = add(fmt::format("piece_add_{}_{}", "uvw"[i], slot),
+                                      {source_of(source), sums[i], Wiring::Slots});
+                    }
+                }
+            }
+            color = add(fmt::format("piece_wide_{}", at),
+                        {sums[0], sums[1], sums[2], Wiring::Stages});
+        } else {
+            std::vector<u32> inputs;
+            for (u32 source = 0; source < NumSources; ++source) {
+                if ((step.sources >> source & 1) != 0) {
+                    inputs.push_back(source_of(source));
+                }
+            }
+            if (inputs.empty()) {
+                color = add(fmt::format("piece_u_{}", at), {Wiring::Stages});
+            } else {
+                color = add(fmt::format("piece_x_{}", at), {inputs[0], Wiring::Stages});
+            }
+            if (inputs.size() > 1) {
+                color = add(fmt::format("piece_y_{}", at),
+                            {color, inputs[0], inputs[1], Wiring::Stages});
+            }
+            if (inputs.size() > 2) {
+                color = add(fmt::format("piece_z_{}", at),
+                            {color, inputs[0], inputs[1], inputs[2], Wiring::Stages});
+            }
+        }
+        previous = add(fmt::format("piece_done_{}", at), {color, Wiring::Stages});
+        if (at < last_read) {
+            const std::string save = fmt::format("piece_save_{}", at);
+            if (mini.delayed) {
+                buffer = next_buffer;
+                next_buffer = add(save, {previous, next_buffer, Wiring::Stages});
+            } else {
+                buffer = add(save, {previous, buffer, Wiring::Stages});
+            }
+        }
+    }
+    // The last node is the result, and a save may have come after it.
+    if (out.nodes.empty() || previous != Wiring::NumInputs + out.nodes.size() - 1) {
+        add("piece_pass", {previous});
+    }
+    return out;
+}
+
+std::string GeneratePieces(const Profile& profile) {
+    std::string out = WithoutSteps(profile, {.opaque = true});
+    out.resize(out.find("// Shadow rendering writes the shadow map"));
+    out += WideCode;
+    out += "[[stitchable]] vec4 piece_pass(vec4 color) {\n    return color;\n}\n";
+    const auto add = [&out](std::string_view name, u32 at, std::string_view arguments,
+                            const std::string& result) {
+        out += fmt::format("[[stitchable]] vec4 piece_{}_{}({}) {{\n    return {};\n}}\n", name, at,
+                           arguments, result);
+    };
+    for (u32 at = 0; at < 6; ++at) {
+        const std::string stage = fmt::format("stages[{}]", at);
+        add("u", at, "constant UberStage* stages", stage + ".start");
+        add("v", at, "constant UberStage* stages", stage + ".x");
+        add("w", at, "constant UberStage* stages", stage + ".y");
+        add("x", at, "vec4 x, constant UberStage* stages", fmt::format("WithX(x, {})", stage));
+        add("y", at, "vec4 color, vec4 x, vec4 y, constant UberStage* stages",
+            fmt::format("WithY(color, x, y, {})", stage));
+        add("z", at, "vec4 color, vec4 x, vec4 y, vec4 z, constant UberStage* stages",
+            fmt::format("WithZ(color, x, y, z, {})", stage));
+        add("wide", at, "vec4 u, vec4 v, vec4 w, constant UberStage* stages",
+            fmt::format("WideColor(u, v, w, {})", stage));
+        add("done", at, "vec4 color, constant UberStage* stages",
+            fmt::format("Finished(color, {})", stage));
+        add("save", at, "vec4 color, vec4 saved, constant UberStage* stages",
+            fmt::format("vec4(({0}.how.x & {1}u) != 0u ? color.rgb : saved.rgb, "
+                        "({0}.how.x & {2}u) != 0u ? color.a : saved.a)",
+                        stage, SaveColor, SaveAlpha));
+    }
+    // A step reads up to six: three for its color, three for its alpha.
+    for (u32 at = 0; at < 6 * 6; ++at) {
+        constexpr std::string_view Arguments = "vec4 source, vec4 sum, constant WideSlot* slots";
+        const std::string taken = fmt::format("fma(Taken(source, slots[{0}]), slots[{0}]", at);
+        add("add_u", at, Arguments, taken + ".uv.xxxy, sum)");
+        add("add_v", at, Arguments, taken + ".uv.zzzw, sum)");
+        add("add_w", at, Arguments, taken + ".w.xxxy, sum)");
+    }
+    return out;
+}
+
+const std::vector<Finish>& Frames() {
+    static const std::vector<Finish> frames = [] {
+        std::vector<Finish> out;
+        for (const bool opaque : {false, true}) {
+            out.push_back({.simple = true, .opaque = opaque});
+            for (const bool depth : {false, true}) {
+                out.push_back({.opaque = opaque, .depth_output = depth});
+                for (const u32 tier : {0, 2, 3}) {
+                    out.push_back({.opaque = opaque,
+                                   .lit = true,
+                                   .light_tier = tier,
+                                   .depth_output = depth});
+                }
+            }
+        }
+        out.push_back({.lit = true, .everything = true});
+        out.push_back({.lit = true, .everything = true, .depth_output = true});
+        out.push_back({.lit = true, .everything = true, .shadow = true});
+        return out;
+    }();
+    return frames;
+}
+
+std::optional<u32> FindFrame(const Finish& finish) {
+    Finish wanted = finish;
+    wanted.lit |= wanted.everything;
+    // Only the lights' block is different then.
+    wanted.light_tier = wanted.light_tier == 1 ? 2 : wanted.light_tier;
+    const auto& frames = Frames();
+    const auto it = std::ranges::find(frames, wanted);
+    return it == frames.end() ? std::nullopt : std::optional{static_cast<u32>(it - frames.begin())};
+}
+
+std::string GenerateFrame(const Profile& profile, const Finish& finish) {
+    const std::string whole = WithoutSteps(profile, finish);
+    const std::size_t body = whole.find("// Shadow rendering writes the shadow map");
+    std::string out = "#define LIGHT_BLOCKS\n#define LIGHT_LINKED\n";
+    out += whole.substr(0, body);
+    out += WideCode;
+    out += fmt::format(
+        "extern vec4 linked_steps(vec4 zero, vec4 first_buffer, vec4 vertex_color, "
+        "vec4 diffuse_light,\n                         vec4 specular_light, vec4 texel0, "
+        "vec4 texel1, vec4 texel2, vec4 texel3,\n                         "
+        "constant UberStage* stages, constant WideSlot* slots);\n"
+        "#undef LAYER_SHAPE\n#define SHAPE_TEXTURE1\n#define SHAPE_TEXTURE2\n"
+        "#define SHAPE_TEXTURE3\n#define SHAPE_LIGHT\n#define SHAPE_FIRST_BUFFER\n"
+        "#define WIDE_SLOTS {}\n"
+        "#define LAYER_SHAPE previous = linked_steps(vec4(0.0), buffer_color, vertex_color, "
+        "diffuse_light, specular_light, texel0, texel1, texel2, texel3, uber_draw.stages, "
+        "wide_slots);\n",
+        Binding::WideSlots);
+    out += whole.substr(body);
+    return out;
+}
+
+std::string Generate(const Profile& profile, const Finish& finish, const std::vector<Mini>& minis,
+                     bool light_blocks) {
+    const std::string whole = WithoutSteps(profile, finish);
     // The shader itself comes after everything it uses, so only that is there several times.
     const std::size_t body = whole.find("// Shadow rendering writes the shadow map");
     const std::string shader = whole.substr(body);

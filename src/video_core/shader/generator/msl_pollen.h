@@ -118,6 +118,44 @@ Finish FindFinish(const GLSL::UberFSConfigData& config, const Profile& profile, 
 std::string Generate(const Profile& profile, const Finish& finish, const std::vector<Mini>& minis,
                      bool light_blocks = false);
 
+/// A mini shader made of ready-made pieces: what each piece's result goes into. Metal joins them
+/// into one function, in which nothing is left of the calls.
+struct Wiring {
+    /// What it's given, in the order of LinkedSteps' arguments. Numbers from NumInputs on are
+    /// nodes.
+    enum Input : u32 {
+        Zero,
+        FirstBuffer,
+        FirstSource, ///< VertexColor to ProceduralTexture
+        Stages = FirstSource + Buffer,
+        Slots,
+        NumInputs,
+    };
+    struct Node {
+        std::string piece; ///< Its function in GeneratePieces' library
+        std::vector<u32> inputs;
+    };
+    std::vector<Node> nodes; ///< Each after those it needs. The last one's result is the color.
+};
+
+Wiring Wire(const Mini& mini);
+
+/// One library with every piece there is
+std::string GeneratePieces(const Profile& profile);
+
+/// The finishes there are whole shaders for, that only miss their color stages and lights
+const std::vector<Finish>& Frames();
+/// The place in Frames of the one for a finish. Nothing if it blends by itself.
+std::optional<u32> FindFrame(const Finish& finish);
+/// That shader, fs_uber in its library. It calls two functions that have to be linked to it.
+std::string GenerateFrame(const Profile& profile, const Finish& finish);
+/// Their names as the compiler writes them
+constexpr const char* LinkedSteps =
+    "_Z12linked_stepsDv4_fS_S_S_S_S_S_S_S_PU11MTLconstantK9UberStagePU11MTLconstantK8WideSlot";
+constexpr const char* LinkedLights =
+    "_Z13linked_lightsDv3_fS_S_S_PU11MTLconstantK8UberDrawPU11MTLconstantK7UberCfg"
+    "PU11MTLconstantK6FSDataPU9MTLdeviceKDv2_f";
+
 /// What makes a block for lights different from the others: the tables any of its lights reads
 enum LightPart : u32 {
     LightDistance = 1 << 0,
@@ -142,7 +180,9 @@ const std::vector<u32>& LightKinds();
 u32 FindLights(const GLSL::UberFSConfigData& config, const UberDraw& draw);
 
 /// One library with a block for each of these kinds, each a function with its name
-std::string GenerateLights(const Profile& profile, const std::vector<u32>& kinds);
+/// @param pieces To be linked to a frame, instead of called through a table
+std::string GenerateLights(const Profile& profile, const std::vector<u32>& kinds,
+                           bool pieces = false);
 
 std::string LightName(u32 kind);
 

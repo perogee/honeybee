@@ -30,9 +30,20 @@ for source in "$work"/*.metal; do
     fi
     xcrun -sdk iphoneos metal -std=metal3.2 "${options[@]}" -mios-version-min=27.0 \
         -c "$source" -o "$work/$name.air"
-    xcrun -sdk iphoneos metallib "$work/$name.air" -o "$out/$name.metallib"
+    if [[ $name == frame_* ]]; then
+        # Functions are missing that the app links to it. If that can't be packed, the app compiles
+        # it.
+        xcrun -sdk iphoneos metallib "$work/$name.air" -o "$out/$name.metallib" || {
+            rm -f "$out/$name.metallib"
+            continue
+        }
+    else
+        xcrun -sdk iphoneos metallib "$work/$name.air" -o "$out/$name.metallib"
+    fi
     cp "$work/$name.hash" "$out/"
 done
+# How the compiler writes their names (Pollen::LinkedSteps, LinkedLights)
+xcrun -sdk iphoneos metal-nm "$work/frame_0.air" "$work/frame_4.air" | grep linked_ || true
 ls -la "$out"
 
 # For tests: mini shaders, some of them with finished code for every GPU. The app does without what

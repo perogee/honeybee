@@ -12,6 +12,7 @@
 #include "video_core/renderer_metal/mtl_helper_shaders.h"
 #include "video_core/renderer_metal/mtl_screen_shaders.h"
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
+#include "video_core/shader/generator/msl_pollen.h"
 #include "video_core/shader/generator/msl_shader_gen.h"
 #include "video_core/shader/generator/profile.h"
 
@@ -243,6 +244,15 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
     for (u32 v = 0; v < NumBloomLibraries; ++v) {
         out.push_back({"bloom_" + std::to_string(v), BloomLibrary(profile, v)});
     }
+    namespace Pollen = Pica::Shader::Generator::MSL::Pollen;
+    const auto& frames = Pollen::Frames();
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        out.push_back(
+            {"frame_" + std::to_string(i), Pollen::GenerateFrame(profile, frames[i])});
+    }
+    out.push_back({"pollen_pieces", Pollen::GeneratePieces(profile)});
+    out.push_back(
+        {"pollen_lights", Pollen::GenerateLights(profile, Pollen::LightKinds(), true)});
     out.push_back({"helpers", HelperShaderSource, true});
     out.push_back({"screens", ScreenShaderSource, true});
     return out;

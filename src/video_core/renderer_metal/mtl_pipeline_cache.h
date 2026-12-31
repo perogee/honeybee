@@ -24,6 +24,7 @@
 #include "video_core/renderer_metal/mtl_libraries.h"
 #include "video_core/renderer_metal/mtl_shader_list.h"
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
+#include "video_core/shader/generator/msl_pollen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/profile.h"
 #include "video_core/shader/generator/shader_gen.h"
@@ -150,7 +151,7 @@ public:
     /// Whether GetPipeline gave a pipeline that needs UberConfig(): the ubershader's, one's for a
     /// shape of layers or the material's.
     bool UsingUberConfig() const {
-        return using_ubershader || using_material || using_shape;
+        return using_ubershader || using_material || using_shape || using_pollen;
     }
     /**
      * After GetPipeline gave an ubershader's pipeline for a draw without a depth buffer: the same
@@ -160,6 +161,12 @@ public:
     /// The shape of layers (MSL::GetLayer) it's the ready-made shader for, quicker than the others
     std::optional<u32> UsingShape() const {
         return using_shape;
+    }
+    /// The mini shader of the last pipeline, which takes its own numbers for the color stages, and
+    /// 0 or something that's different for each of them.
+    const Pica::Shader::Generator::MSL::Pollen::Mini* UsingPollen(u64& id) const {
+        id = using_pollen ? using_pollen->id : 0;
+        return using_pollen ? &using_pollen->mini : nullptr;
     }
     /// What a pixel costs with the last pipeline's ubershader, as a share of the wide ones'. 0 if
     /// it's the game's own shader or the material's.
@@ -188,7 +195,7 @@ public:
     }
     /// The last draw's pipeline draws once more.
     void CountRepeat() {
-        if (using_ubershader) {
+        if (using_ubershader || using_pollen) {
             CountUberDraw();
         }
     }
@@ -210,6 +217,7 @@ private:
         bool bloom = false; ///< Specialized from the Bloom library (else its own source)
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
+        std::array<std::optional<u64>, 2> pollen; ///< Its PollenShader, without and with depth
         Pica::Shader::Generator::MSL::Layer layer{};
         u32 light_tier = 0;        ///< MSL::UberLightingTier
         bool stages_ready = false; ///< MSL::StagesReady
@@ -228,6 +236,21 @@ private:
         id<MTLFunction> function; ///< nil until it's specialized
         bool failed = false;
         u32 shaders = 0;               ///< Configurations that are this material
+        std::vector<PipelineKey> keys; ///< Pipelines its draws needed before it was there
+    };
+
+    /**
+     * Pollen: a shader joined from pieces that were compiled ahead of time, for what a
+     * configuration's color stages and lights come to (MSL::Pollen). It draws first, until the
+     * configuration's own shader is there. Many configurations are the same one.
+     */
+    struct PollenShader {
+        u64 id = 0;
+        Pica::Shader::Generator::MSL::Pollen::Mini mini{};
+        u32 frame = 0;
+        std::vector<std::pair<id<MTLLibrary>, NSString*>> linked; ///< What its frame calls
+        bool joining = false;
+        bool failed = false;
         std::vector<PipelineKey> keys; ///< Pipelines its draws needed before it was there
     };
 
@@ -260,6 +283,8 @@ private:
         std::vector<std::pair<u32, id<MTLFunction>>> ubershaders;
         std::vector<std::pair<u64, id<MTLFunction>>> vertex_shaders; ///< nil: failed
         std::vector<std::pair<u32, id<MTLLibrary>>> bloom_libraries;
+        std::vector<std::pair<u32, id<MTLLibrary>>> pollen_libraries;
+        std::vector<std::pair<u64, id<MTLLibrary>>> pollen_joined; ///< nil: failed
         std::vector<FunctionSource> sources;
         std::vector<std::pair<u64, id<MTLRenderPipelineState>>> petal_bases; ///< nil: failed
         /// Pipelines Petal couldn't specialize: made the usual way instead.
@@ -426,6 +451,13 @@ private:
                     u32 bloom_index);
     /// The pipeline with the current shader's material, nil while it's made (which this starts).
     id<MTLRenderPipelineState> GetMaterialPipeline(PipelineKey key);
+    /// Loads what Pollen's shaders are joined from.
+    void StartPollen();
+    /// The current shader's PollenShader, 0 if there's none for it.
+    u64 PollenOf(bool has_depth);
+    void JoinPollen(PollenShader& shader);
+    /// The pipeline with that, nil while it's made (which this starts).
+    id<MTLRenderPipelineState> GetPollenPipeline(PipelineKey key);
     u64 AddVertexLayout(const VertexLayout& layout);
     /// The key of the ubershader's pipeline for a draw; false if that ubershader isn't compiled.
     /// @param fixed_blend The pipeline blends and masks (fixed function), not the shader.
@@ -513,6 +545,13 @@ private:
     static MTLFunctionDescriptor* DescribeBloom(
         const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
     std::unordered_map<u64, Material> materials;
+    std::unordered_map<u64, PollenShader> pollen_shaders;
+    /// Its libraries: the frames, the pieces for color stages and those for lights
+    std::array<id<MTLLibrary>, 32> pollen_libraries;
+    std::array<id<MTLFunction>, 32> pollen_frames;
+    const PollenShader* using_pollen = nullptr;
+    bool use_pollen = true;
+    bool force_pollen = false;
     FragmentShader* current = nullptr;
     u64 current_hash = 0;
     bool current_reads_destination = false;

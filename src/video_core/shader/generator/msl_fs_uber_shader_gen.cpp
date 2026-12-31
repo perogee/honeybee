@@ -902,7 +902,10 @@ LightSums AllLights(LIGHT_ARGUMENTS) {
 }
 #endif
 
-#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY)
+#ifdef LIGHT_LINKED // The block for their kind becomes part of the shader.
+extern LightSums linked_lights(LIGHT_ARGUMENTS);
+#endif
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) && !defined(LIGHT_LINKED)
 #define LIGHT_TABLE , visible_function_table<LightBlock> light_blocks
 #define PASS_LIGHT_TABLE , light_blocks
 #else
@@ -977,7 +980,12 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     int first = 0;
 #if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) // In a block for their kind
     // (Its lights start the draw's numbers.)
-    const LightSums sums = light_blocks[u_light[3].w](
+#ifdef LIGHT_LINKED
+#define LIGHT_BLOCK linked_lights
+#else
+#define LIGHT_BLOCK light_blocks[u_light[3].w]
+#endif
+    const LightSums sums = LIGHT_BLOCK(
         l.normal, l.tangent, view, shadow.rgb, (constant UberDraw*)c.lights, c.u, c.fs, c.lut_lf);
     diffuse_sum = sums.diffuse;
     specular_sum = sums.specular;
@@ -1484,7 +1492,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , constant WideSlot* wide_slots [[buffer(WIDE_SLOTS)]]
 #endif
 #endif
-#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY)
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) && !defined(LIGHT_LINKED)
     , visible_function_table<LightBlock> light_blocks [[buffer(BINDING_LIGHT_BLOCKS)]]
 #endif
     , texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]]
