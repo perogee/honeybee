@@ -4,9 +4,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "common/common_types.h"
 #include "video_core/renderer_metal/mtl_helper_shaders.h"
@@ -230,6 +232,8 @@ struct Library {
     std::string source;
     /// Made with the default options, like MakeLibrary does it, not PipelineCache's.
     bool is_plain = false;
+    /// What the app checks instead of the source, if that takes long to write
+    std::string key = {};
 };
 
 /// All of them, with the names of their files.
@@ -253,10 +257,102 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
     out.push_back({"pollen_pieces", Pollen::GeneratePieces(profile)});
     out.push_back(
         {"pollen_lights", Pollen::GenerateLights(profile, Pollen::LightKinds(), true)});
-    out.push_back({"pollen_ready", Pollen::GenerateReady(profile)});
+    for (u32 i = 0; i < Pollen::ReadyFinishes().size(); ++i) {
+        out.push_back({"ready_" + std::to_string(i), Pollen::GenerateReady(profile, i), false,
+                       Pollen::ReadyKey(profile, i)});
+    }
     out.push_back({"helpers", HelperShaderSource, true});
     out.push_back({"screens", ScreenShaderSource, true});
     return out;
+}
+
+/// The libraries with the vertex functions that pipelines are finished with ahead of time
+constexpr std::array<std::string_view, 2> FinishedVertex{"vs_trivial", "vs_interpreter"};
+
+/**
+ * What Apple's compiler takes to finish pipelines ahead of time for a GPU: the ubershaders and
+ * Pollen's ready shaders, as PipelineCache::DescribePetal describes them. The app only finds
+ * those that are described the same way.
+ */
+inline std::string PipelinesScript() {
+    namespace Pollen = Pica::Shader::Generator::MSL::Pollen;
+    struct Fragment {
+        std::string library, function;
+        bool color, no_color;
+    };
+    std::vector<Fragment> fragments;
+    for (u32 i = 0; i < NumUbershaders; ++i) {
+        const bool shadow = i == ShadowUbershader;
+        fragments.push_back({"uber_" + std::to_string(i), "fs_uber", !shadow,
+                             shadow || !UbershaderSelfBlends(i)});
+    }
+    for (const Pollen::ReadyMini& ready : Pollen::ReadyMinis()) {
+        fragments.push_back({"ready_" + std::to_string(ready.finish), ready.mini.Name(),
+                             ready.color, ready.no_color});
+    }
+    std::vector<std::string> libraries;
+    std::string functions;
+    const auto add_function = [&](const std::string& library, const std::string& name) {
+        if (std::find(libraries.begin(), libraries.end(), library) == libraries.end()) {
+            libraries.push_back(library);
+        }
+        functions += functions.empty() ? "" : ",\n";
+        functions += "{\"label\": \"" + library + "." + name + "\", \"name\": \"" + name +
+                     "\", \"library\": \"" + library + "\"}";
+    };
+    for (const std::string_view vertex : FinishedVertex) {
+        add_function(std::string{vertex}, "vs_main");
+    }
+    // RasterizerAccelerated::HardwareVertex
+    constexpr std::array<std::pair<const char*, u32>, 8> attributes{
+        {{"Float4", 4}, {"Float4", 4}, {"Float2", 2}, {"Float2", 2},
+         {"Float2", 2}, {"Float", 1}, {"Float4", 4}, {"Float3", 3}}};
+    const u32 buffer = Pica::Shader::Generator::MSL::Binding::VertexBuffers;
+    std::string layout = "\"vertex_descriptor\": {\"attributes\": [";
+    u32 offset = 0;
+    for (const auto& [format, size] : attributes) {
+        layout += std::string{offset == 0 ? "" : ", "} + "{\"format\": \"" + format + "\"";
+        layout += offset == 0 ? "" : ", \"offset\": " + std::to_string(offset);
+        layout += ", \"buffer_index\": " + std::to_string(buffer) + "}";
+        offset += size * sizeof(float);
+    }
+    layout += "], \"layouts\": [";
+    for (u32 i = 0; i < buffer; ++i) {
+        layout += "{}, ";
+    }
+    layout += "{\"stride\": " + std::to_string(offset) + "}]}, ";
+    std::string pipelines;
+    for (const Fragment& fragment : fragments) {
+        add_function(fragment.library, fragment.function);
+        for (const std::string_view vertex : FinishedVertex) {
+            for (const bool color : {true, false}) {
+                if (!(color ? fragment.color : fragment.no_color)) {
+                    continue;
+                }
+                pipelines += pipelines.empty() ? "" : ",\n";
+                pipelines += "{\"vertex_function_descriptor\": \"fnd:";
+                pipelines += vertex;
+                pipelines += ".vs_main\", \"fragment_function_descriptor\": \"fnd:" +
+                             fragment.library + "." + fragment.function + "\", ";
+                pipelines += vertex == FinishedVertex[0] ? layout : "";
+                pipelines += "\"input_primitive_topology\": \"Triangle\"";
+                pipelines += color ? ", \"color_attachments\": [{\"pixel_format\": "
+                                     "\"Unspecialized\", \"write_mask\": \"Unspecialized\", "
+                                     "\"blending_state\": \"Unspecialized\"}]}"
+                                   : "}";
+            }
+        }
+    }
+    std::string paths;
+    for (const std::string& library : libraries) {
+        paths += paths.empty() ? "" : ",\n";
+        paths += "{\"label\": \"" + library + "\", \"path\": \"" + library + ".metallib\"}";
+    }
+    return "{\"version\": {\"major\": 0, \"minor\": 1, \"sub_minor\": 0},\n"
+           "\"generator\": \"MetalFramework\",\n\"libraries\": [\n" +
+           paths + "],\n\"function_descriptors\": {\"library_function_descriptors\": [\n" +
+           functions + "]},\n\"pipeline_descriptors\": {\"render_pipeline_descriptors\": [\n" +
+           pipelines + "]}}\n";
 }
 
 /// Names a source, so the app can tell whether a prebuilt library was made from it.

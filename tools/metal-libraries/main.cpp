@@ -26,11 +26,14 @@ int main(int argc, char** argv) {
     for (const auto& library : libraries) {
         std::ofstream{folder + "/" + library.name + ".metal", std::ios::binary} << library.source;
         std::ofstream{folder + "/" + library.name + ".hash", std::ios::binary}
-            << fmt::format("{:016x}", Metal::Libraries::SourceHash(library.source));
+            << fmt::format("{:016x}", Metal::Libraries::SourceHash(
+                                          library.key.empty() ? library.source : library.key));
         if (library.is_plain) {
             std::ofstream{folder + "/" + library.name + ".plain", std::ios::binary};
         }
     }
+    std::ofstream{folder + "/pipelines.mtl4-json", std::ios::binary}
+        << Metal::Libraries::PipelinesScript();
     // For tests: mini shaders, and which pipelines to make of them ahead of time
     for (const auto& library : Metal::MiniTest::All(Metal::Libraries::MakeProfile())) {
         std::ofstream{folder + "/mini/" + library.name + ".metal", std::ios::binary}

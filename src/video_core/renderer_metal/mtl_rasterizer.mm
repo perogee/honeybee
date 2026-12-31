@@ -1332,9 +1332,19 @@ bool RasterizerMetal::Draw(bool accelerate) {
             } else {
                 LOG_ERROR(Render, "Metal: no numbers for {}", mini->Name());
             }
-            if (numbers && !numbers->slots.empty()) {
+            constexpr std::size_t MostBytes = 4096; // What setFragmentBytes takes
+            const std::size_t size =
+                numbers ? numbers->slots.size() * sizeof(numbers->slots[0]) : 0;
+            if (size > MostBytes) {
+                const auto mapping = vertex_buffer.Map(static_cast<u32>(size), 32);
+                std::memcpy(mapping.data, numbers->slots.data(), size);
+                vertex_buffer.Commit(static_cast<u32>(size));
+                [encoder setFragmentBuffer:vertex_buffer.Handle()
+                                    offset:mapping.offset
+                                   atIndex:Binding::WideSlots];
+            } else if (size != 0) {
                 [encoder setFragmentBytes:numbers->slots.data()
-                                   length:numbers->slots.size() * sizeof(numbers->slots[0])
+                                   length:size
                                   atIndex:Binding::WideSlots];
             }
         }

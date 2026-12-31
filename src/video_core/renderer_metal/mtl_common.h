@@ -69,6 +69,10 @@ private:
     FormatTraits null_traits{};
 };
 
+/// The pipelines the build finished for this GPU (tools/metal-libraries), unpacked into the caches
+/// folder the first time. nil if there are none for it.
+id<MTL4Archive> FinishedPipelines(id<MTLDevice> device);
+
 /// One of the libraries the build made ahead of time, if it's there and made from this source.
 id<MTLLibrary> PrebuiltLibrary(id<MTLDevice> device, const std::string& name,
                                const std::string& source);

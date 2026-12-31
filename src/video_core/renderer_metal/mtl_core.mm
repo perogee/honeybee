@@ -3,12 +3,16 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstring>
 #include <thread>
+#include <vector>
 #include <fmt/format.h>
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
+#include "common/zstd_compression.h"
 #include "video_core/perf_counters.h"
 #include "video_core/renderer_metal/mtl_common.h"
 #include "video_core/renderer_metal/mtl_libraries.h"
@@ -37,6 +41,113 @@ id<MTLLibrary> PrebuiltLibrary(id<MTLDevice> device, const std::string& name,
                       error ? error.localizedDescription.UTF8String : "");
         }
         return library;
+    }
+}
+
+namespace {
+std::vector<u8> ReadAll(NSString* path) {
+    NSData* data = [NSData dataWithContentsOfFile:path];
+    const u8* const bytes = static_cast<const u8*>(data.bytes);
+    return bytes ? std::vector<u8>(bytes, bytes + data.length) : std::vector<u8>{};
+}
+
+/// A file for one GPU as it's written for several (a Mach-O header with only that one)
+std::vector<u8> AsUniversal(const std::vector<u8>& code) {
+    constexpr u32 Start = 32;
+    if (code.size() < 12) {
+        return {};
+    }
+    std::vector<u8> out(Start);
+    std::array<u32, 2> type{};
+    std::memcpy(type.data(), code.data() + 4, sizeof(type));
+    const std::array<u32, 7> header{0xCBFEBABE, 1,     type[0], type[1],
+                                    Start,      static_cast<u32>(code.size()), 4};
+    for (std::size_t i = 0; i < header.size(); ++i) {
+        const u32 value = CFSwapInt32HostToBig(header[i]);
+        std::memcpy(out.data() + i * sizeof(u32), &value, sizeof(u32));
+    }
+    out.insert(out.end(), code.begin(), code.end());
+    return out;
+}
+} // Anonymous namespace
+
+id<MTL4Archive> FinishedPipelines(id<MTLDevice> device) {
+    @autoreleasepool {
+        const auto start = std::chrono::steady_clock::now();
+        NSString* folder = [[NSBundle mainBundle].resourcePath
+            stringByAppendingPathComponent:@"metal/finished"];
+        const auto text = [folder](NSString* name) -> NSString* {
+            NSString* content =
+                [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:name]
+                                          encoding:NSUTF8StringEncoding
+                                             error:nil];
+            return [content
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        };
+        NSString* key = text(@"key");
+        NSString* first = text(@"first"); // The others are patches for it.
+        NSString* gpu = device.architecture.name;
+        if (!key.length || !first.length) {
+            return nil;
+        }
+        const auto packed = [folder](NSString* name) {
+            return ReadAll([folder
+                stringByAppendingPathComponent:[name stringByAppendingString:@".zst"]]);
+        };
+        const std::vector<u8> own = packed(gpu);
+        if (own.empty()) {
+            LOG_WARNING(Render, "Metal: no finished pipelines for {}", gpu.UTF8String);
+            return nil;
+        }
+        NSString* caches =
+            NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)
+                .firstObject;
+        NSString* name = [NSString stringWithFormat:@"pipelines-%@.metallib", key];
+        NSString* path = [caches stringByAppendingPathComponent:name];
+        NSFileManager* files = NSFileManager.defaultManager;
+        const auto open = [&](NSError** error) {
+            return [device newArchiveWithURL:[NSURL fileURLWithPath:path] error:error];
+        };
+        if ([files fileExistsAtPath:path]) {
+            if (id<MTL4Archive> archive = open(nil)) {
+                return archive;
+            }
+        }
+        for (NSString* old in [files contentsOfDirectoryAtPath:caches error:nil]) {
+            if ([old hasPrefix:@"pipelines-"]) { // Another version's
+                [files removeItemAtPath:[caches stringByAppendingPathComponent:old] error:nil];
+            }
+        }
+        using namespace Common::Compression;
+        const std::vector<u8> code =
+            [gpu isEqualToString:first]
+                ? DecompressDataZSTD(own)
+                : DecompressPatchZSTD(own, DecompressDataZSTD(packed(first)));
+        NSError* error = nil;
+        for (const bool universal : {false, true}) {
+            const std::vector<u8> file = universal ? AsUniversal(code) : std::vector<u8>{};
+            const std::vector<u8>& bytes = universal ? file : code;
+            NSData* data = [NSData dataWithBytesNoCopy:const_cast<u8*>(bytes.data())
+                                                length:bytes.size()
+                                          freeWhenDone:NO];
+            if (bytes.empty() ||
+                ![data writeToFile:path options:NSDataWritingAtomic error:&error]) {
+                break;
+            }
+            if (id<MTL4Archive> archive = open(&error)) {
+                LOG_INFO(Render, "Metal: {} MB of finished pipelines unpacked in {:.0f} ms{}",
+                         bytes.size() >> 20,
+                         std::chrono::duration<double, std::milli>(
+                             std::chrono::steady_clock::now() - start)
+                             .count(),
+                         universal ? ", as a universal file" : "");
+                return archive;
+            }
+        }
+        [files removeItemAtPath:path error:nil];
+        LOG_ERROR(Render, "Metal: the finished pipelines for {} can't be used: {}", gpu.UTF8String,
+                  error ? error.localizedDescription.UTF8String : "they're damaged");
+        return nil;
     }
 }
 

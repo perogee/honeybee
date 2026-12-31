@@ -671,7 +671,9 @@ std::string GeneratePieces(const Profile& profile) {
     return out;
 }
 
-const std::vector<Mini>& ReadyMinis() {
+namespace {
+/// Without lights, and with no step that has to read a source more than once
+const std::vector<Mini>& UsualMinis() {
     static const std::vector<Mini> minis = [] {
         constexpr std::array Sources{Texture0, VertexColor, Texture1, Texture2, Buffer};
         std::vector<Mini> out;
@@ -705,18 +707,167 @@ const std::vector<Mini>& ReadyMinis() {
     return minis;
 }
 
-std::string GenerateReady(const Profile& profile) {
-    return Generate(profile, ReadyFinish, ReadyMinis());
+/// Every step is wide and reads the same.
+Mini EvenMini(u32 count, bool delayed, const std::array<u8, NumSources>& slots) {
+    Mini out{.count = count, .delayed = delayed};
+    for (u32 i = 0; i < count; ++i) {
+        Step& step = out.steps[i];
+        step.wide = true;
+        step.slots = slots;
+        if (i == 0 && slots[Previous] < 3) {
+            step.slots[Previous] = 0; // There's no step before it.
+        }
+        for (u32 source = 0; source < NumSources; ++source) {
+            step.sources |= step.slots[source] != 0 ? 1u << source : 0;
+        }
+    }
+    return out;
 }
 
-std::optional<u32> FindReady(const Mini& mini, const Finish& finish) {
-    if (finish.lit || finish.everything || finish.depth_output || finish.self_blend ||
-        finish.shadow) {
-        return std::nullopt;
+/// What a finish has besides UsualMinis, the ones that read the least first
+std::vector<Mini> EvenMinis(const Finish& finish) {
+    std::vector<Mini> out;
+    const bool some = !finish.everything;
+    constexpr std::array Textures{Texture0, Texture1, Texture2};
+    constexpr std::array Unlit{Texture0, VertexColor, Texture1, Texture2, Buffer};
+    for (u32 set = 0; some && finish.lit && set < 1u << 4; ++set) {
+        std::array<u8, NumSources> slots{};
+        slots[VertexColor] = slots[Previous] = 2;
+        slots[DiffuseLight] = slots[SpecularLight] = 1;
+        slots[Buffer] = set >> 3 & 1;
+        for (u32 i = 0; i < Textures.size(); ++i) {
+            slots[Textures[i]] = set >> i & 1;
+        }
+        if (!finish.depth_output) {
+            out.push_back(EvenMini(3, false, slots));
+        }
+        out.push_back(EvenMini(6, false, slots));
     }
+    for (u32 set = 0; some && !finish.lit && set < 1u << Unlit.size(); ++set) {
+        if (std::popcount(set) == 3) {
+            std::array<u8, NumSources> slots{};
+            slots[Previous] = 2;
+            for (u32 i = 0; i < Unlit.size(); ++i) {
+                slots[Unlit[i]] = (set >> i & 1) * 2;
+            }
+            out.push_back(EvenMini(3, false, slots));
+            out.push_back(EvenMini(6, false, slots));
+        }
+    }
+    std::ranges::stable_sort(out, {}, [](const Mini& mini) {
+        u32 reads = 0;
+        for (const Step& step : mini.steps) {
+            for (u32 source = 0; source < NumSources; ++source) {
+                reads += step.slots[source] * (source >= Texture0 && source <= Texture2 ? 2 : 1);
+            }
+        }
+        return reads;
+    });
+    std::array<u8, NumSources> all{};
+    all.fill(3); // Also what's turned off or not there: steps can read it anyway.
+    for (const bool delayed : {false, true}) {
+        out.push_back(EvenMini(6, delayed, all));
+    }
+    return out;
+}
+} // Anonymous namespace
+
+const std::vector<Finish>& ReadyFinishes() {
+    static const std::vector<Finish> finishes = [] {
+        std::vector<Finish> out;
+        out.push_back({.simple = true, .opaque = true});
+        out.push_back({});
+        out.push_back({.opaque = true, .depth_output = true});
+        out.push_back({.depth_output = true});
+        for (const bool depth : {false, true}) {
+            for (const bool opaque : {true, false}) {
+                for (const u32 tier : {2, 3, 0}) {
+                    out.push_back({.opaque = opaque,
+                                   .lit = true,
+                                   .light_tier = tier,
+                                   .depth_output = depth});
+                }
+            }
+        }
+        out.push_back({.lit = true, .everything = true});
+        out.push_back({.lit = true, .everything = true, .depth_output = true});
+        out.push_back({.lit = true, .everything = true, .shadow = true});
+        return out;
+    }();
+    return finishes;
+}
+
+const std::vector<ReadyMini>& ReadyMinis() {
+    static const std::vector<ReadyMini> minis = [] {
+        std::vector<ReadyMini> out;
+        const auto& finishes = ReadyFinishes();
+        for (u32 i = 0; i < finishes.size(); ++i) {
+            const Finish& finish = finishes[i];
+            if (finish.shadow) {
+                out.push_back({.mini = {}, .finish = i, .color = false, .no_color = true});
+            }
+            if (!finish.lit && !finish.depth_output) {
+                for (const Mini& mini : UsualMinis()) {
+                    out.push_back({.mini = mini, .finish = i});
+                }
+            }
+            // Draws without a color target only have their tests and depth.
+            const bool only_depth = !finish.lit && !finish.opaque;
+            for (const Mini& mini : EvenMinis(finish)) {
+                out.push_back({.mini = mini,
+                               .finish = i,
+                               .color = !finish.shadow,
+                               .no_color = finish.shadow || only_depth});
+            }
+        }
+        return out;
+    }();
+    return minis;
+}
+
+namespace {
+std::vector<Mini> MinisOf(u32 finish) {
+    std::vector<Mini> out;
+    for (const ReadyMini& ready : ReadyMinis()) {
+        if (ready.finish == finish) {
+            out.push_back(ready.mini);
+        }
+    }
+    return out;
+}
+
+/// Whether a finish does all that another one does
+bool CanFinish(const Finish& finish, const Finish& other) {
+    if (finish.shadow != other.shadow || finish.everything != other.everything ||
+        finish.depth_output != other.depth_output || finish.self_blend != other.self_blend ||
+        (finish.opaque && !other.opaque) || (finish.simple && !other.simple)) {
+        return false;
+    }
+    const u32 tier = other.light_tier == 1 ? 2 : other.light_tier; // As in FindFrame
+    return finish.everything ||
+           (finish.lit == other.lit && (finish.light_tier == 0 || finish.light_tier == tier));
+}
+} // Anonymous namespace
+
+std::string GenerateReady(const Profile& profile, u32 finish) {
+    return Generate(profile, ReadyFinishes()[finish], MinisOf(finish));
+}
+
+std::string ReadyKey(const Profile& profile, u32 finish) {
+    const std::vector<Mini> minis = MinisOf(finish);
+    std::string out = Generate(profile, ReadyFinishes()[finish], {minis.back()});
+    for (const Mini& mini : minis) {
+        out += mini.Name() + StepsCode(mini, "") + "\n";
+    }
+    return out;
+}
+
+std::optional<u32> FindReady(const Mini& mini, const Finish& finish, bool has_color) {
     const auto& minis = ReadyMinis();
-    const auto it = std::ranges::find_if(
-        minis, [&mini](const Mini& ready) { return ready.Covers(mini); });
+    const auto it = std::ranges::find_if(minis, [&](const ReadyMini& ready) {
+        return (has_color ? ready.color : ready.no_color) &&
+               CanFinish(ReadyFinishes()[ready.finish], finish) && ready.mini.Covers(mini);
+    });
     return it == minis.end() ? std::nullopt : std::optional{static_cast<u32>(it - minis.begin())};
 }
 

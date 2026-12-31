@@ -18,7 +18,7 @@ concurrency:
 jobs:
   iphone:
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -84,9 +84,20 @@ jobs:
           key: app-${{ github.run_id }}
 
       # Ahead of time, so the app doesn't compile them at every start (it still can, if this fails).
+      - uses: actions/cache/restore@v5
+        with:
+          path: ${{ github.workspace }}/.finished
+          key: finished-${{ github.run_id }}
+          restore-keys: finished-
       - name: Metal libraries
         continue-on-error: true
-        run: bash tools/metal-libraries/build.sh "$RUNNER_TEMP/metal"
+        run: bash tools/metal-libraries/build.sh "$RUNNER_TEMP/metal" "$GITHUB_WORKSPACE/.finished"
+      - uses: actions/cache/save@v5
+        if: always()
+        continue-on-error: true
+        with:
+          path: ${{ github.workspace }}/.finished
+          key: finished-${{ github.run_id }}
 
       - name: Package
         run: |

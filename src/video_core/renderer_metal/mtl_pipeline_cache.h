@@ -222,7 +222,8 @@ private:
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
         std::array<std::optional<u64>, 2> pollen; ///< Its PollenShader, without and with depth
-        u64 pollen_ready = 0; ///< One of those made at the start that can stand in for it
+        /// The ready ones for the same, each without and with a color target; 0 if there's none
+        std::array<std::array<u64, 2>, 2> pollen_ready{};
         Pica::Shader::Generator::MSL::Layer layer{};
         u32 light_tier = 0;        ///< MSL::UberLightingTier
         bool stages_ready = false; ///< MSL::StagesReady
@@ -258,7 +259,9 @@ private:
         bool failed = false;
         bool ready = false; ///< Made at the start (Pollen::ReadyMinis), before any draw
         id<MTLFunction> whole; ///< If it isn't joined, but came whole with the app
-        std::vector<u64> ready_pipelines; ///< If it's ready, those made at the start
+        /// If it's ready, its PetalBases (ReadyBase); 0 if there's none
+        std::array<u64, 4> ready_bases{};
+        std::vector<u64> ready_pipelines; ///< If it's ready, those that had to be made here
         std::vector<PipelineKey> keys; ///< Pipelines its draws needed before it was there
     };
 
@@ -297,6 +300,10 @@ private:
         std::vector<std::pair<u64, id<MTLRenderPipelineState>>> petal_bases; ///< nil: failed
         /// Pipelines Petal couldn't specialize: made the usual way instead.
         std::vector<PetalWaiter> petal_retries;
+        /// The open pipelines of Pollen's ready shaders that came with the app, once all have been
+        /// looked for
+        std::vector<std::pair<u64, id<MTLRenderPipelineState>>> ready_bases;
+        bool ready_found = false;
     };
 
     struct VertexShader {
@@ -372,7 +379,13 @@ private:
      */
     bool petal = false;
     id<MTL4Compiler> petal_compiler; ///< For pipelines made now
-    MTL4CompilerTaskOptions* petal_options; ///< With the finished code that came with the app
+    /// The open pipelines the build finished for this GPU, nil if there are none
+    id<MTL4Archive> finished_pipelines;
+    u32 finished_found = 0;
+    u32 finished_missing = 0;
+    /// Takes an open pipeline from those, if it's one they should have.
+    struct PetalBase;
+    void TakeFinished(PetalBase& base, MTL4RenderPipelineDescriptor* desc, const PipelineKey& key);
     /// For tests: notes every pipeline's description (HONEYBEE_PIPELINE_SCRIPT=<file>)
     id<MTL4PipelineDataSetSerializer> petal_script;
     void SavePipelineScript();
@@ -470,15 +483,26 @@ private:
     void JoinPollen(PollenShader& shader);
     /// Starts those to have from the start, once their parts are loaded.
     void StartReadyPollen();
-    /// The pipeline with one of those, made now from its open one, in no time. nil if there's none.
-    id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key);
-    std::vector<u64> ready_pollen;
+    /// Makes what didn't come finished with the app, if draws need it often.
+    void CompileReadyPollen();
+    /// The place of a ready shader's open pipeline for a draw in its ready_bases. nullopt if it's
+    /// for another vertex program.
+    static std::optional<u32> ReadyBase(const PipelineKey& key);
+    /// The ready shader that can draw the current configuration, if its open pipeline for these
+    /// vertices is there
+    PollenShader* FindReadyPollen(const PipelineKey& key);
+    /// The pipeline with that: mostly made now, in no time. nil if it's made in the background.
+    id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key, PollenShader& shader);
+    /// Whether the current shader and its blending are something Pollen draws
+    bool SuitsPollen() const;
+    std::vector<u64> ready_pollen; ///< In the order of Pollen::ReadyMinis
+    bool ready_found = false;      ///< What came with the app is here.
+    /// How long draws have waited lately for pipelines made from open ones, and since when
+    std::chrono::steady_clock::time_point finishing_since{};
+    std::chrono::steady_clock::duration finishing_time{};
     bool pollen_frames_from_source = false;
     bool pollen_link_classic = false;
     bool pollen_glue = true;
-    id<MTLFunction> FunctionOf(const PollenShader& shader) const {
-        return shader.whole ? shader.whole : pollen_frames[shader.frame];
-    }
     /// Whether the open pipelines of those are all made, or there won't be any
     bool HasReadyPollen() const;
     /// The pipeline with that, nil while it's made (which this starts).
@@ -573,8 +597,8 @@ private:
     std::unordered_map<u64, Material> materials;
     std::unordered_map<u64, PollenShader> pollen_shaders;
     /// Its libraries: the frames, the pieces for color stages and those for lights
-    std::array<id<MTLLibrary>, 32> pollen_libraries;
-    std::array<id<MTLFunction>, 32> pollen_frames;
+    std::array<id<MTLLibrary>, 64> pollen_libraries;
+    std::array<id<MTLFunction>, 64> pollen_frames;
     const PollenShader* using_pollen = nullptr;
     bool use_pollen = true;
     bool force_pollen = false;

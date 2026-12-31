@@ -143,18 +143,29 @@ Wiring Wire(const Mini& mini);
 /// One library with every piece there is
 std::string GeneratePieces(const Profile& profile);
 
+/// A mini shader that comes finished with the app
+struct ReadyMini {
+    Mini mini;
+    u32 finish = 0;        ///< Its place in ReadyFinishes
+    bool color = true;     ///< There's one for draws with a color target,
+    bool no_color = false; ///< and for those without.
+};
+
+/// The finishes those have, the ones that ask for the least first
+const std::vector<Finish>& ReadyFinishes();
 /**
- * Mini shaders to have from the start, for what new draws mostly need: without lights, a first step
- * from up to three sources and more from up to two of those and the step before. The ones with
- * fewer steps and sources come first. All of them have ReadyFinish.
+ * Mini shaders to have from the start. Between them they can do what draws need. Without lights,
+ * most have a first step from up to three sources and more from up to two of those and the step
+ * before. With lights, every step can read both of those and the vertex color. For each finish
+ * there are also some whose steps read everything there is.
  */
-const std::vector<Mini>& ReadyMinis();
-/// One library with all of them, each a function with its name
-std::string GenerateReady(const Profile& profile);
-/// The first of those that can draw a configuration
-std::optional<u32> FindReady(const Mini& mini, const Finish& finish);
-/// It asks for tests and fog, so it can do what all finishes without lights do.
-constexpr Finish ReadyFinish{};
+const std::vector<ReadyMini>& ReadyMinis();
+/// One library with all of a finish's, each a function with its name
+std::string GenerateReady(const Profile& profile, u32 finish);
+/// Different whenever that library is, but much quicker to write
+std::string ReadyKey(const Profile& profile, u32 finish);
+/// The place in ReadyMinis of the first that can draw a configuration
+std::optional<u32> FindReady(const Mini& mini, const Finish& finish, bool has_color);
 
 /// The finishes there are whole shaders for, that only miss their color stages and lights
 const std::vector<Finish>& Frames();
