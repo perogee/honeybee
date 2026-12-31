@@ -476,12 +476,11 @@ id<MTLRenderPipelineState> PipelineCache::GetReadyPollen(PipelineKey key) {
         if (base == petal_bases.end() || !base->second.state) {
             return nil; // Making the open one would take longer.
         }
-        id<MTLRenderPipelineState> state = BuildNowFor(frame, key);
-        pipelines.emplace(hash, Pipeline{state, false});
-        if (state) {
-            using_pollen = &shader;
-        }
-        return state;
+        // An ubershader draws until it's there: with many compiles going on, even this can take a
+        // while.
+        pipelines.emplace(hash, Pipeline{nil, true});
+        Build(hash, frame, key);
+        return nil;
     }
 }
 
@@ -536,7 +535,12 @@ void PipelineCache::JoinPollen(PollenShader& shader) {
         return; // Later
     }
     shader.joining = true;
-    @autoreleasepool {
+    std::shared_ptr<Finished> shared = finished;
+    id<MTLDevice> dev = device.Get();
+    const u64 hash = shader.hash;
+    const Pollen::Mini mini = shader.mini;
+    NSString* const lights = shader.linked.empty() ? nil : shader.linked[0].second;
+    dispatch_async(BackgroundQueue(), ^{
         const auto inputs = [](NSUInteger count) {
             NSMutableArray<id<MTLFunctionStitchingNode>>* nodes = [NSMutableArray array];
             for (NSUInteger i = 0; i < count; ++i) {
@@ -556,7 +560,7 @@ void PipelineCache::JoinPollen(PollenShader& shader) {
                                                                            attributes:@[]]];
         };
 
-        const Pollen::Wiring wiring = Pollen::Wire(shader.mini);
+        const Pollen::Wiring wiring = Pollen::Wire(mini);
         NSMutableArray<id<MTLFunctionStitchingNode>>* all = inputs(Pollen::Wiring::NumInputs);
         NSMutableArray<MTLFunctionStitchingFunctionNode*>* steps = [NSMutableArray array];
         NSMutableSet<NSString*>* names = [NSMutableSet set];
@@ -580,36 +584,30 @@ void PipelineCache::JoinPollen(PollenShader& shader) {
             }
         }
         add_graph(Pollen::LinkedSteps, steps);
-        if (!shader.linked.empty()) {
-            NSString* name = shader.linked[0].second;
-            if (id<MTLFunction> function = [light_pieces newFunctionWithName:name]) {
+        if (lights) {
+            if (id<MTLFunction> function = [light_pieces newFunctionWithName:lights]) {
                 [functions addObject:function];
             }
             constexpr NSUInteger NumLightInputs = 8;
             add_graph(Pollen::LinkedLights,
                       @[ [[MTLFunctionStitchingFunctionNode alloc]
-                                 initWithName:name
+                                 initWithName:lights
                                     arguments:inputs(NumLightInputs)
                           controlDependencies:@[]] ]);
         }
         MTLStitchedLibraryDescriptor* desc = [MTLStitchedLibraryDescriptor new];
         desc.functionGraphs = graphs;
         desc.functions = functions;
-        std::shared_ptr<Finished> shared = finished;
-        id<MTLDevice> dev = device.Get();
-        const u64 hash = shader.hash;
-        dispatch_async(BackgroundQueue(), ^{
-          [dev newLibraryWithStitchedDescriptor:desc
-                              completionHandler:^(id<MTLLibrary> library, NSError* error) {
-                                if (!library) {
-                                    LOG_ERROR(Render, "Metal: Pollen couldn't join a shader: {}",
-                                              error ? error.localizedDescription.UTF8String : "");
-                                }
-                                std::scoped_lock lock{shared->mutex};
-                                shared->pollen_joined.emplace_back(hash, library);
-                              }];
-        });
-    }
+        [dev newLibraryWithStitchedDescriptor:desc
+                            completionHandler:^(id<MTLLibrary> library, NSError* error) {
+                              if (!library) {
+                                  LOG_ERROR(Render, "Metal: Pollen couldn't join a shader: {}",
+                                            error ? error.localizedDescription.UTF8String : "");
+                              }
+                              std::scoped_lock lock{shared->mutex};
+                              shared->pollen_joined.emplace_back(hash, library);
+                            }];
+    });
 }
 
 id<MTLRenderPipelineState> PipelineCache::GetPollenPipeline(PipelineKey key) {
