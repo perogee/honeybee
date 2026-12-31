@@ -666,6 +666,51 @@ std::string GeneratePieces(const Profile& profile) {
     return out;
 }
 
+const std::vector<Mini>& ReadyMinis() {
+    static const std::vector<Mini> minis = [] {
+        constexpr std::array Sources{Texture0, VertexColor, Texture1, Texture2, Buffer};
+        std::vector<Mini> out;
+        for (u32 count = 1; count <= 6; ++count) {
+            for (u32 set = 0; set < 1u << Sources.size(); ++set) {
+                if (std::popcount(set) != 3) {
+                    continue;
+                }
+                for (u32 left_out = 0; left_out < Sources.size(); ++left_out) {
+                    if ((set >> left_out & 1) == 0) {
+                        continue;
+                    }
+                    u32 first = 0;
+                    for (u32 i = 0; i < Sources.size(); ++i) {
+                        first |= (set >> i & 1) << Sources[i];
+                    }
+                    Mini mini{.count = count};
+                    mini.steps[0].sources = first;
+                    for (u32 i = 1; i < count; ++i) {
+                        mini.steps[i].sources =
+                            (first & ~(1u << Sources[left_out])) | 1u << Previous;
+                    }
+                    if (std::ranges::find(out, mini) == out.end()) {
+                        out.push_back(mini);
+                    }
+                }
+            }
+        }
+        return out;
+    }();
+    return minis;
+}
+
+std::optional<u32> FindReady(const Mini& mini, const Finish& finish) {
+    if (finish.lit || finish.everything || finish.depth_output || finish.self_blend ||
+        finish.shadow) {
+        return std::nullopt;
+    }
+    const auto& minis = ReadyMinis();
+    const auto it = std::ranges::find_if(
+        minis, [&mini](const Mini& ready) { return ready.Covers(mini); });
+    return it == minis.end() ? std::nullopt : std::optional{static_cast<u32>(it - minis.begin())};
+}
+
 const std::vector<Finish>& Frames() {
     static const std::vector<Finish> frames = [] {
         std::vector<Finish> out;

@@ -143,6 +143,17 @@ Wiring Wire(const Mini& mini);
 /// One library with every piece there is
 std::string GeneratePieces(const Profile& profile);
 
+/**
+ * Mini shaders to have from the start, for what new draws mostly need: without lights, a first step
+ * from up to three sources and more from up to two of those and the step before. The ones with
+ * fewer steps and sources come first. All of them have ReadyFinish.
+ */
+const std::vector<Mini>& ReadyMinis();
+/// The first of those that can draw a configuration
+std::optional<u32> FindReady(const Mini& mini, const Finish& finish);
+/// It asks for tests and fog, so it can do what all finishes without lights do.
+constexpr Finish ReadyFinish{};
+
 /// The finishes there are whole shaders for, that only miss their color stages and lights
 const std::vector<Finish>& Frames();
 /// The place in Frames of the one for a finish. Nothing if it blends by itself.

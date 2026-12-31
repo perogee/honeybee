@@ -218,6 +218,7 @@ private:
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
         std::array<std::optional<u64>, 2> pollen; ///< Its PollenShader, without and with depth
+        u64 pollen_ready = 0; ///< One of those made at the start that can stand in for it
         Pica::Shader::Generator::MSL::Layer layer{};
         u32 light_tier = 0;        ///< MSL::UberLightingTier
         bool stages_ready = false; ///< MSL::StagesReady
@@ -251,6 +252,7 @@ private:
         std::vector<std::pair<id<MTLLibrary>, NSString*>> linked; ///< What its frame calls
         bool joining = false;
         bool failed = false;
+        bool ready = false; ///< Made at the start (Pollen::ReadyMinis), before any draw
         std::vector<PipelineKey> keys; ///< Pipelines its draws needed before it was there
     };
 
@@ -456,6 +458,11 @@ private:
     /// The current shader's PollenShader, 0 if there's none for it.
     u64 PollenOf(bool has_depth);
     void JoinPollen(PollenShader& shader);
+    /// Starts those to have from the start, once their parts are loaded.
+    void StartReadyPollen();
+    /// The pipeline with one of those, made now from its open one, in no time. nil if there's none.
+    id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key);
+    std::vector<u64> ready_pollen;
     /// The pipeline with that, nil while it's made (which this starts).
     id<MTLRenderPipelineState> GetPollenPipeline(PipelineKey key);
     u64 AddVertexLayout(const VertexLayout& layout);
