@@ -7,14 +7,14 @@
 #undef SHAPE_FIRST_BUFFER
 #define SHAPE_TEXTURE1
 #define SHAPE_LIGHT
-#define LAYER_SHAPE { const vec4 s0 = diffuse_light; const vec4 s1 = texel1; const vec4 a = AnyInput(extract_bits(uber_draw.stages[0].how.y, 0, 4) == 1u ? s1 : (s0), extract_bits(uber_draw.stages[0].how.y, 10, 4) == 1u ? s1 : (s0), uber_draw.stages[0].how.y, uber_draw.stages[0].x, uber_draw.stages[0].start); const vec4 b = AnyInput(extract_bits(uber_draw.stages[0].how.z, 0, 4) == 1u ? s1 : (s0), extract_bits(uber_draw.stages[0].how.z, 10, 4) == 1u ? s1 : (s0), uber_draw.stages[0].how.z, uber_draw.stages[0].z, uber_draw.stages[0].y); const vec4 c = AnyInput(extract_bits(uber_draw.stages[0].how.w, 0, 4) == 1u ? s1 : (s0), extract_bits(uber_draw.stages[0].how.w, 10, 4) == 1u ? s1 : (s0), uber_draw.stages[0].how.w, uber_draw.stages[0].xy, uber_draw.stages[0].w); const vec4 color = AnyCombine(a, b, c, uber_draw.stages[0]); previous = Finished(color, uber_draw.stages[0]); }
+#define LAYER_SHAPE { const vec4 a = fma(vec4(texel1.rgb, diffuse_light.a), uber_draw.stages[0].x, uber_draw.stages[0].start); const vec4 b = fma(vec4(diffuse_light.rgb, diffuse_light.a), uber_draw.stages[0].z, uber_draw.stages[0].y); const vec4 c = fma(vec4(diffuse_light.rgb, diffuse_light.a), uber_draw.stages[0].xy, uber_draw.stages[0].w); const vec3 rgb = ColorCombine(4u, a.rgb, b.rgb, c.rgb); const vec4 color = vec4(rgb, AlphaCombine(4u, a.a, b.a, c.a)); previous = Finished(color, uber_draw.stages[0]); }
 // Shadow rendering writes the shadow map in raster order instead of a color.
 #ifdef SHADOW_RENDERING
 #define RETURN_OUT return
-fragment void pollen_D1x(FragIn in [[stage_in]]
+fragment void pollen_x41DDy4DDD(FragIn in [[stage_in]]
 #else
 #define RETURN_OUT return frag_out
-fragment FragOut pollen_D1x(FragIn in [[stage_in]]
+fragment FragOut pollen_x41DDy4DDD(FragIn in [[stage_in]]
 #endif
 #ifndef UNLIT
     , float3 bary [[barycentric_coord]]

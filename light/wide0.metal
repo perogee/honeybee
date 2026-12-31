@@ -738,6 +738,7 @@ vec4 ProcTex(thread const Ctx& c) {
 #define LIGHT_GREEN (u_lut[LUT_RG].x != 0)
 #define LIGHT_BLUE (u_lut[LUT_RB].x != 0)
 #define LIGHT_TANGENT (u_light[1].z == LIGHTING_CONFIG7)
+#define LIGHT_GEO(flags) (((flags) & 12) != 0)
 #define FOR_KINDS
 #define OF_KIND
 #define OF_ONLY_KIND
@@ -745,16 +746,20 @@ vec4 ProcTex(thread const Ctx& c) {
 #undef LIGHT_GREEN
 #undef LIGHT_BLUE
 #undef LIGHT_TANGENT
+#undef LIGHT_GEO
 #undef FOR_KINDS
 #undef OF_KIND
 #define FOR_KINDS template <uint Kind>
 #define OF_KIND <Kind>
 #define LIGHT_ASKS ((Kind & 0x100u) != 0u)
 #define LIGHT_PART(part, asked) (LIGHT_ASKS ? (asked) : (Kind & (part)) != 0u)
-#define LIGHT_DISTANCE(flags) (LIGHT_PART(1u, true) && ((flags) & 1) != 0)
-#define LIGHT_SPOT(flags) (LIGHT_PART(2u, u_lut[LUT_SP].x != 0) && ((flags) & 2) != 0)
+// (Only asked where some lights have it and others don't)
+#define LIGHT_EACH(some, asked) ((!LIGHT_ASKS && (Kind & (some)) == 0u) || (asked))
+#define LIGHT_DISTANCE(flags) (LIGHT_PART(1u, true) && LIGHT_EACH(0x200u, ((flags) & 1) != 0))
+#define LIGHT_SPOT(flags) \
+    (LIGHT_PART(2u, u_lut[LUT_SP].x != 0) && LIGHT_EACH(0x400u, ((flags) & 2) != 0))
 #define LIGHT_FRESNEL LIGHT_PART(4u, u_lut[LUT_FR].x != 0)
-#define LIGHT_SPECULAR(flags) (LIGHT_PART(8u, true) && ((flags) & 0x100) != 0)
+#define LIGHT_SPECULAR(flags) LIGHT_PART(8u, ((flags) & 0x100) != 0)
 #define LIGHT_D0 LIGHT_PART(0x10u, u_lut[LUT_D0].x != 0)
 #define LIGHT_D1 LIGHT_PART(0x20u, u_lut[LUT_D1].x != 0)
 #define LIGHT_COLORS LIGHT_PART(0x80u, true)
@@ -763,9 +768,10 @@ vec4 ProcTex(thread const Ctx& c) {
 #define LIGHT_BLUE (LIGHT_COLORS && u_lut[LUT_RB].x != 0)
 #define LIGHT_TANGENT (LIGHT_ASKS && u_light[1].z == LIGHTING_CONFIG7)
 #define LIGHT_CLAMP (u_light[1].y != 0)
-#define LIGHT_GEO0(flags) (((flags) & 4) != 0)
-#define LIGHT_GEO1(flags) (((flags) & 8) != 0)
-#define LIGHT_DIFFUSE(flags) (((flags) & 0x80) != 0)
+#define LIGHT_GEO(flags) (LIGHT_PART(0x800u, true) && ((flags) & 12) != 0)
+#define LIGHT_GEO0(flags) (LIGHT_PART(0x800u, true) && ((flags) & 4) != 0)
+#define LIGHT_GEO1(flags) (LIGHT_PART(0x800u, true) && ((flags) & 8) != 0)
+#define LIGHT_DIFFUSE(flags) (!LIGHT_ASKS || ((flags) & 0x80) != 0) // (Without, it adds 0.)
 #ifdef LIGHT_ONLY
 #undef OF_ONLY_KIND
 #define OF_ONLY_KIND <LIGHT_ONLY>
@@ -1082,7 +1088,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
     has_specular = has_specular && clamp_highlights != 0.0; // Facing away from the light
 
-    if ((flags & 12) != 0) {
+    if (LIGHT_GEO(flags)) {
         geo_factor = l.half_square == 0.0 ? 0.0 : min(dot_product / l.half_square, 1.0);
     }
 

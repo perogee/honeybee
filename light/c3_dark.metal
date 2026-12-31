@@ -8,14 +8,14 @@
 #define SHAPE_TEXTURE1
 #define SHAPE_TEXTURE2
 #define SHAPE_LIGHT
-#define LAYER_SHAPE { const vec4 s0 = vertex_color; const vec4 s1 = texel1; vec4 color = WithX(s0, uber_draw.stages[0]); color = WithY(color, s0, s1, uber_draw.stages[0]); previous = Finished(color, uber_draw.stages[0]); } { const vec4 s0 = texel2; const vec4 s1 = previous; vec4 color = WithX(s0, uber_draw.stages[1]); color = WithY(color, s0, s1, uber_draw.stages[1]); previous = Finished(color, uber_draw.stages[1]); } { const vec4 s0 = specular_light; const vec4 s1 = previous; vec4 color = WithX(s0, uber_draw.stages[2]); color = WithY(color, s0, s1, uber_draw.stages[2]); previous = Finished(color, uber_draw.stages[2]); } { const vec4 s0 = diffuse_light; const vec4 s1 = previous; vec4 color = WithX(s0, uber_draw.stages[3]); color = WithY(color, s0, s1, uber_draw.stages[3]); previous = Finished(color, uber_draw.stages[3]); } { const vec4 s0 = diffuse_light; const vec4 s1 = previous; const vec4 a = AnyInput(extract_bits(uber_draw.stages[4].how.y, 0, 4) == 1u ? s1 : (s0), extract_bits(uber_draw.stages[4].how.y, 10, 4) == 1u ? s1 : (s0), uber_draw.stages[4].how.y, uber_draw.stages[4].x, uber_draw.stages[4].start); const vec4 b = AnyInput(extract_bits(uber_draw.stages[4].how.z, 0, 4) == 1u ? s1 : (s0), extract_bits(uber_draw.stages[4].how.z, 10, 4) == 1u ? s1 : (s0), uber_draw.stages[4].how.z, uber_draw.stages[4].z, uber_draw.stages[4].y); const vec4 c = AnyInput(extract_bits(uber_draw.stages[4].how.w, 0, 4) == 1u ? s1 : (s0), extract_bits(uber_draw.stages[4].how.w, 10, 4) == 1u ? s1 : (s0), uber_draw.stages[4].how.w, uber_draw.stages[4].xy, uber_draw.stages[4].w); const vec4 color = AnyCombine(a, b, c, uber_draw.stages[4]); previous = Finished(color, uber_draw.stages[4]); }
+#define LAYER_SHAPE { const vec4 s0 = vertex_color; const vec4 s1 = texel1; vec4 color = WithX(s0, uber_draw.stages[0]); color = WithY(color, s0, s1, uber_draw.stages[0]); previous = Finished(color, uber_draw.stages[0]); } { const vec4 s0 = texel2; const vec4 s1 = previous; vec4 color = WithX(s0, uber_draw.stages[1]); color = WithY(color, s0, s1, uber_draw.stages[1]); previous = Finished(color, uber_draw.stages[1]); } { const vec4 s0 = specular_light; const vec4 s1 = previous; vec4 color = WithX(s0, uber_draw.stages[2]); color = WithY(color, s0, s1, uber_draw.stages[2]); previous = Finished(color, uber_draw.stages[2]); } { const vec4 s0 = diffuse_light; const vec4 s1 = previous; vec4 color = WithX(s0, uber_draw.stages[3]); color = WithY(color, s0, s1, uber_draw.stages[3]); previous = Finished(color, uber_draw.stages[3]); } { const vec4 a = fma(vec4(diffuse_light.rgb, diffuse_light.a), uber_draw.stages[4].x, uber_draw.stages[4].start); const vec4 b = uber_draw.stages[4].y; const vec4 c = fma(vec4(previous.rgb, previous.a), uber_draw.stages[4].xy, uber_draw.stages[4].w); const vec3 rgb = ColorCombine(9u, a.rgb, b.rgb, c.rgb); const vec4 color = vec4(rgb, AlphaCombine(9u, a.a, b.a, c.a)); previous = Finished(color, uber_draw.stages[4]); }
 // Shadow rendering writes the shadow map in raster order instead of a color.
 #ifdef SHADOW_RENDERING
 #define RETURN_OUT return
-fragment void pollen_V1_2P_SP_DP_DPx(FragIn in [[stage_in]]
+fragment void pollen_V1_2P_SP_DP_x9DNPy9DNP(FragIn in [[stage_in]]
 #else
 #define RETURN_OUT return frag_out
-fragment FragOut pollen_V1_2P_SP_DP_DPx(FragIn in [[stage_in]]
+fragment FragOut pollen_V1_2P_SP_DP_x9DNPy9DNP(FragIn in [[stage_in]]
 #endif
 #ifndef UNLIT
     , float3 bary [[barycentric_coord]]

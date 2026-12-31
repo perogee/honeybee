@@ -739,6 +739,7 @@ vec4 ProcTex(thread const Ctx& c) {
 #define LIGHT_GREEN (u_lut[LUT_RG].x != 0)
 #define LIGHT_BLUE (u_lut[LUT_RB].x != 0)
 #define LIGHT_TANGENT (u_light[1].z == LIGHTING_CONFIG7)
+#define LIGHT_GEO(flags) (((flags) & 12) != 0)
 #define FOR_KINDS
 #define OF_KIND
 #define OF_ONLY_KIND
@@ -746,16 +747,20 @@ vec4 ProcTex(thread const Ctx& c) {
 #undef LIGHT_GREEN
 #undef LIGHT_BLUE
 #undef LIGHT_TANGENT
+#undef LIGHT_GEO
 #undef FOR_KINDS
 #undef OF_KIND
 #define FOR_KINDS template <uint Kind>
 #define OF_KIND <Kind>
 #define LIGHT_ASKS ((Kind & 0x100u) != 0u)
 #define LIGHT_PART(part, asked) (LIGHT_ASKS ? (asked) : (Kind & (part)) != 0u)
-#define LIGHT_DISTANCE(flags) (LIGHT_PART(1u, true) && ((flags) & 1) != 0)
-#define LIGHT_SPOT(flags) (LIGHT_PART(2u, u_lut[LUT_SP].x != 0) && ((flags) & 2) != 0)
+// (Only asked where some lights have it and others don't)
+#define LIGHT_EACH(some, asked) ((!LIGHT_ASKS && (Kind & (some)) == 0u) || (asked))
+#define LIGHT_DISTANCE(flags) (LIGHT_PART(1u, true) && LIGHT_EACH(0x200u, ((flags) & 1) != 0))
+#define LIGHT_SPOT(flags) \
+    (LIGHT_PART(2u, u_lut[LUT_SP].x != 0) && LIGHT_EACH(0x400u, ((flags) & 2) != 0))
 #define LIGHT_FRESNEL LIGHT_PART(4u, u_lut[LUT_FR].x != 0)
-#define LIGHT_SPECULAR(flags) (LIGHT_PART(8u, true) && ((flags) & 0x100) != 0)
+#define LIGHT_SPECULAR(flags) LIGHT_PART(8u, ((flags) & 0x100) != 0)
 #define LIGHT_D0 LIGHT_PART(0x10u, u_lut[LUT_D0].x != 0)
 #define LIGHT_D1 LIGHT_PART(0x20u, u_lut[LUT_D1].x != 0)
 #define LIGHT_COLORS LIGHT_PART(0x80u, true)
@@ -764,9 +769,10 @@ vec4 ProcTex(thread const Ctx& c) {
 #define LIGHT_BLUE (LIGHT_COLORS && u_lut[LUT_RB].x != 0)
 #define LIGHT_TANGENT (LIGHT_ASKS && u_light[1].z == LIGHTING_CONFIG7)
 #define LIGHT_CLAMP (u_light[1].y != 0)
-#define LIGHT_GEO0(flags) (((flags) & 4) != 0)
-#define LIGHT_GEO1(flags) (((flags) & 8) != 0)
-#define LIGHT_DIFFUSE(flags) (((flags) & 0x80) != 0)
+#define LIGHT_GEO(flags) (LIGHT_PART(0x800u, true) && ((flags) & 12) != 0)
+#define LIGHT_GEO0(flags) (LIGHT_PART(0x800u, true) && ((flags) & 4) != 0)
+#define LIGHT_GEO1(flags) (LIGHT_PART(0x800u, true) && ((flags) & 8) != 0)
+#define LIGHT_DIFFUSE(flags) (!LIGHT_ASKS || ((flags) & 0x80) != 0) // (Without, it adds 0.)
 #ifdef LIGHT_ONLY
 #undef OF_ONLY_KIND
 #define OF_ONLY_KIND <LIGHT_ONLY>
@@ -1083,7 +1089,7 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
     has_specular = has_specular && clamp_highlights != 0.0; // Facing away from the light
 
-    if ((flags & 12) != 0) {
+    if (LIGHT_GEO(flags)) {
         geo_factor = l.half_square == 0.0 ? 0.0 : min(dot_product / l.half_square, 1.0);
     }
 
@@ -2168,5 +2174,1389 @@ struct FragOut {
 }
 [[visible]] LightSums light_asks(LIGHT_ARGUMENTS) {
     return AllLights<256u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<513u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<515u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<517u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<519u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<521u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<523u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<525u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<527u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<537u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<539u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<541u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<543u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<553u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<555u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<557u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<559u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<569u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<571u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<573u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<575u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<585u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<587u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<589u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<591u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<601u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<603u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<605u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<607u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<617u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<619u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<621u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<623u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<633u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<635u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<637u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_red_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<639u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<649u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<651u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<653u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<655u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<665u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<667u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<669u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<671u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<681u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<683u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<685u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<687u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<697u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<699u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<701u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_colors_some_distance(LIGHT_ARGUMENTS) {
+    return AllLights<703u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1026u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1027u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1030u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1031u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1034u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1035u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1038u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1039u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1050u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1051u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1054u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1055u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1066u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1067u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1070u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1071u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1082u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1083u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1086u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1087u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1098u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1099u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1102u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1103u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1114u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1115u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1118u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1119u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1130u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1131u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1134u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1135u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1146u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1147u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1150u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_red_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1151u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1162u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1163u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1166u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1167u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1178u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1179u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1182u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1183u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1194u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1195u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1198u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1199u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1210u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1211u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1214u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_colors_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1215u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1539u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1543u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1547u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1551u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1563u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1567u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1579u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1583u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1595u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1599u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_red_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1611u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_red_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1615u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_red_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1627u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_red_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1631u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_red_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1643u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_red_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1647u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_red_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1659u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_red_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1663u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_colors_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1675u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_colors_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1679u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_colors_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1691u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_colors_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1695u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_colors_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1707u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_colors_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1711u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_colors_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1723u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_colors_some_distance_some_spot(LIGHT_ARGUMENTS) {
+    return AllLights<1727u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2056u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2057u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2058u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2059u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2060u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2061u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2062u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2063u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d0_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2072u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2073u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2074u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2075u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d0_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2076u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2077u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2078u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2079u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2088u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2089u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2090u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2091u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2092u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2093u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2094u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2095u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d0_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2104u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2105u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2106u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2107u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d0_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2108u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2109u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2110u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2111u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2120u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2121u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2122u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2123u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2124u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2125u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2126u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2127u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d0_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2136u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2137u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2138u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2139u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d0_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2140u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2141u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2142u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2143u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2152u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2153u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2154u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2155u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2156u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2157u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2158u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2159u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d0_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2168u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2169u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2170u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2171u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d0_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2172u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2173u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2174u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_red_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2175u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2184u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2185u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2186u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2187u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2188u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2189u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2190u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2191u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d0_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2200u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2201u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2202u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2203u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d0_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2204u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2205u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2206u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2207u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2216u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2217u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2218u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2219u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2220u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2221u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2222u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2223u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_specular_d0_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2232u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2233u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2234u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2235u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_fresnel_specular_d0_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2236u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2237u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2238u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_colors_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2239u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2569u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2571u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2573u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2575u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2585u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2587u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2589u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2591u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2601u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2603u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2605u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2607u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2617u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2619u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2621u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2623u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2633u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2635u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2637u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2639u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2649u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2651u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2653u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2655u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2665u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2667u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2669u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2671u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2681u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2683u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2685u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_red_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2687u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2697u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2699u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2701u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2703u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2713u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2715u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2717u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2719u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d1_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2729u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2731u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d1_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2733u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2735u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_specular_d0_d1_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2745u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2747u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_fresnel_specular_d0_d1_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2749u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_colors_some_distance_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<2751u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3082u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3083u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3086u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3087u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3098u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3099u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3102u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3103u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3114u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3115u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3118u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3119u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3130u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3131u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3134u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3135u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3146u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3147u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3150u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3151u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3162u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3163u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3166u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3167u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3178u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3179u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3182u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3183u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3194u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3195u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3198u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_red_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3199u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3210u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3211u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3214u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3215u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3226u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3227u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3230u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3231u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d1_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3242u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3243u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d1_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3246u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3247u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_specular_d0_d1_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3258u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3259u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_spot_fresnel_specular_d0_d1_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3262u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_colors_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3263u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3595u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3599u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3611u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3615u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3627u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3631u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3643u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3647u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_red_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3659u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_red_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3663u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_red_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3675u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_red_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3679u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_red_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3691u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_red_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3695u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_red_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3707u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_red_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3711u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_colors_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3723u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_colors_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3727u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_colors_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3739u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_colors_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3743u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d1_colors_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3755u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d1_colors_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3759u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_specular_d0_d1_colors_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3771u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
+                          table_entries);
+}
+[[visible]] LightSums light_distance_spot_fresnel_specular_d0_d1_colors_some_distance_some_spot_geometry(LIGHT_ARGUMENTS) {
+    return AllLights<3775u>(normal, tangent, to_view, shadow, draw, settings, uniforms,
                           table_entries);
 }
