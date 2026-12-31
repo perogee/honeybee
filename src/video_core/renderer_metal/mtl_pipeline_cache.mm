@@ -152,6 +152,11 @@ MTLColorWriteMask WriteMask(u8 pica_mask) {
     return mask;
 }
 
+double MsSince(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+        .count();
+}
+
 } // Anonymous namespace
 
 PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
@@ -1144,6 +1149,11 @@ id<MTLRenderPipelineState> PipelineCache::GetJoinedPollen(PipelineKey key) {
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     const auto it = pipelines.find(hash);
     if (it != pipelines.end()) {
+        if (it->second.state && !shader.drawn) {
+            shader.drawn = true;
+            LOG_INFO(Render, "Metal: Pollen's {} joined after {:.1f} ms, there after {:.1f}",
+                     shader.mini.Name(), shader.joined_ms, MsSince(shader.wanted_since));
+        }
         return UsePollen(shader, true, it->second.state);
     }
     if (!shader.linked.empty() && shader.linked[0].first) {
@@ -1155,9 +1165,15 @@ id<MTLRenderPipelineState> PipelineCache::GetJoinedPollen(PipelineKey key) {
         shader.keys.push_back(key); // Started once it's joined
     }
     if (!shader.joining) {
+        shader.wanted_since = std::chrono::steady_clock::now();
         JoinPollen(shader);
     }
     return nil;
+}
+
+bool PipelineCache::IsJoined(u64 fs_hash) const {
+    const auto it = pollen_shaders.find(fs_hash);
+    return it != pollen_shaders.end() && !it->second.ready;
 }
 
 void PipelineCache::StartUbershaders() {
@@ -1354,6 +1370,7 @@ void PipelineCache::CollectFinished() {
     for (auto& [hash, library] : joined) {
         PollenShader& shader = pollen_shaders.at(hash);
         shader.failed = library == nil;
+        shader.joined_ms = MsSince(shader.wanted_since);
         const bool lit = !shader.linked.empty();
         shader.linked.clear();
         if (library) {
@@ -2367,7 +2384,7 @@ void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey&
                                                                                     state);
                                                  }];
                         },
-                        prewarming.contains(hash));
+                        prewarming.contains(hash) || IsJoined(key.fs_hash));
                 }
             }
             return;

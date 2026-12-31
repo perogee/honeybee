@@ -310,6 +310,10 @@ private:
         std::array<u64, 4> ready_bases{};
         std::vector<u64> ready_pipelines; ///< If it's ready, those that had to be made here
         std::vector<PipelineKey> keys; ///< Pipelines its draws needed before it was there
+        // If it's joined, how long that took
+        std::chrono::steady_clock::time_point wanted_since{};
+        double joined_ms = 0.0;
+        bool drawn = false;
     };
 
     struct Pipeline {
@@ -548,6 +552,8 @@ private:
     id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key, PollenShader& shader);
     /// The same with one joined for the current shader, nil while it's made (which this starts).
     id<MTLRenderPipelineState> GetJoinedPollen(PipelineKey key);
+    /// Whether that's what a fragment shader's hash stands for
+    bool IsJoined(u64 fs_hash) const;
     /// Notes that a draw gets a pipeline with that one.
     id<MTLRenderPipelineState> UsePollen(const PollenShader& shader, bool fits,
                                          id<MTLRenderPipelineState> state);

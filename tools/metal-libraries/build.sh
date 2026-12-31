@@ -199,24 +199,6 @@ mini() {
         mv "$source.air" "$name.air" || continue
         xcrun -sdk iphoneos metallib "$name.air" -o "$name.metallib"
     done
-    # What the compiler that finishes shaders knows about functions that are called
-    man metal-pipelines-script 2>/dev/null | col -b | head -400 || true
-    tool=$(xcrun -sdk iphoneos -f metal-tt)
-    "$tool" --help 2>&1 | head -60 || true
-    find "$(dirname "$tool")/.." -type f -size +100k -print0 | xargs -0 grep -laE \
-        "library_function_descriptors" 2>/dev/null | head -5 | while read -r file; do
-        echo "words in $file:"
-        words="descriptor|function|linking|linked|binary|visible|stitch"
-        strings -a "$file" | grep -E "^[a-z0-9_]*($words)[a-z0-9_]*$" | sort -u | head -150 || true
-    done
-    for script in blocks.mtlp-json guess*.mtl4-json; do
-        echo "== $script"
-        # (At most ten minutes each)
-        time perl -e 'alarm 600; exec @ARGV' xcrun -sdk iphoneos metal-tt \
-            -target air64-apple-ios27.0 -arch applegpu_g14g "$script" \
-            -o "mini_finished_${script%%.*}.metallib" 2>&1 | cut -c1-400 | head -12
-    done
-    ls -la
     cp ./*.metallib "$out/"
 }
 set +e

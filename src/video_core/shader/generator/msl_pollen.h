@@ -139,17 +139,18 @@ struct BlockCalls {
         u32 unused = 0;
     };
     u32 count = 0;
-    u32 delayed = 0; ///< Mini::delayed
-    std::array<u32, 2> unused{};
+    std::array<u32, 3> unused{};
     std::array<Call, 6> calls{};
 };
-/// The biggest block that fits, as long as one does, then small ones for the rest
+/// The biggest block that fits, as long as one does, then small ones for the rest. No calls if its
+/// steps can't be split.
 BlockCalls Split(const Mini& mini);
 
 /// One library with some of the blocks, each a function with its name
-std::string GenerateBlocks(const Profile& profile, u32 first, u32 count);
+/// @param packed Colors are passed in as few bits as they need.
+std::string GenerateBlocks(const Profile& profile, const std::vector<Mini>& blocks, bool packed);
 /// The shader that calls them, fs_uber in its library
-std::string GenerateCaller(const Profile& profile, const Finish& finish);
+std::string GenerateCaller(const Profile& profile, const Finish& finish, bool packed);
 
 /// A mini shader made of ready-made pieces: what each piece's result goes into. Metal joins them
 /// into one function, in which nothing is left of the calls.

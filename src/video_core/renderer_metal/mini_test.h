@@ -139,9 +139,38 @@ inline Pica::Shader::Generator::FSUniformData LightUniforms() {
     return out;
 }
 
-constexpr u32 NumBlockLibraries = 8;
-inline u32 BlocksPerLibrary() {
-    return static_cast<u32>(Pollen::Blocks().size() + NumBlockLibraries - 1) / NumBlockLibraries;
+/// A case's calls: with the biggest blocks, or only with those of a single step
+inline Pollen::BlockCalls CallsOf(const Pollen::Mini& mini, bool small_only) {
+    if (!small_only) {
+        return Pollen::Split(mini);
+    }
+    Pollen::BlockCalls out;
+    for (u32 at = 0, slot = 0; at < mini.count; ++at) {
+        Pollen::Mini one{.count = 1};
+        one.steps[0] = mini.steps[at];
+        out.calls[out.count++] = {Pollen::Split(one).calls[0].block, at, slot};
+        for (u32 source = 0; source < Pollen::NumSources && one.steps[0].wide; ++source) {
+            slot += one.steps[0].slots[source];
+        }
+    }
+    return out;
+}
+
+/// The blocks all of those call
+inline std::vector<Pollen::Mini> CalledBlocks() {
+    std::vector<Pollen::Mini> out;
+    for (const Case& draw : Cases()) {
+        for (const bool small_only : {false, true}) {
+            const auto calls = CallsOf(Pollen::Find(draw.config), small_only);
+            for (u32 i = 0; i < calls.count; ++i) {
+                const Pollen::Mini& block = Pollen::Blocks()[calls.calls[i].block];
+                if (std::ranges::find(out, block) == out.end()) {
+                    out.push_back(block);
+                }
+            }
+        }
+    }
+    return out;
 }
 
 /// Where a fixed step's numbers are among its constants: UberStage's vectors, then its slots'
@@ -216,16 +245,20 @@ vec4 FixedDone(vec4 color) {
     return out;
 }
 
+/// What a case's joined shader is linked to. (The device compiles it: the build can't pack a
+/// library that misses functions.)
+inline std::string FrameOf(const Case& draw) {
+    return Pollen::GenerateFrame(Libraries::MakeProfile(),
+                                 Pollen::Frames()[*Pollen::FindFrame(FinishOf(draw))]);
+}
+
 /// The libraries the test takes from the app
 inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile) {
     using Pica::Shader::Generator::GLSL::UberVariant;
     std::vector<Libraries::Library> out;
     out.push_back({"mini_vertex", VertexSource});
-    for (u32 i = 0; i < NumBlockLibraries; ++i) {
-        out.push_back({fmt::format("mini_blocks_{}", i),
-                       Pollen::GenerateBlocks(profile, i * BlocksPerLibrary(),
-                                              BlocksPerLibrary())});
-    }
+    out.push_back({"mini_blocks", Pollen::GenerateBlocks(profile, CalledBlocks(), false)});
+    out.push_back({"mini_packed_blocks", Pollen::GenerateBlocks(profile, CalledBlocks(), true)});
     out.push_back({"mini_pieces", Pollen::GeneratePieces(profile)});
     out.push_back({"mini_lights", Pollen::GenerateLights(profile, Pollen::LightKinds(), true)});
     out.push_back({"mini_fixed", FixedPieces(profile)});
@@ -236,8 +269,8 @@ inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile)
             out.push_back({fmt::format("mini_{}_{}", name, i), std::move(source)});
         };
         add("exact", Pollen::Generate(profile, finish, {Pollen::Find(cases[i].config)}));
-        add("caller", Pollen::GenerateCaller(profile, finish));
-        add("frame", Pollen::GenerateFrame(profile, Pollen::Frames()[*Pollen::FindFrame(finish)]));
+        add("caller", Pollen::GenerateCaller(profile, finish, false));
+        add("packed_caller", Pollen::GenerateCaller(profile, finish, true));
         add("own", Libraries::BloomLibrary(
                        profile, static_cast<u32>(finish.lit ? UberVariant::Opaque
                                                             : UberVariant::OpaqueUnlit)));
@@ -246,46 +279,6 @@ inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile)
         add("uber", Libraries::Ubershader(profile, uber));
     }
     return out;
-}
-
-/// What Apple's offline compiler may take to finish the blocks: the older kind of script, and
-/// different guesses at the newer one, whose words for them aren't known
-/// @param key Where they're listed, empty for the older kind
-inline std::string BlocksScript(std::string_view key, std::string_view inside = "") {
-    std::string paths, functions, made;
-    const auto& blocks = Pollen::Blocks();
-    for (u32 i = 0; i < NumBlockLibraries; ++i) {
-        paths += fmt::format("{}{{\"label\": \"mini_blocks_{}\", \"path\": "
-                             "\"mini_blocks_{}.metallib\"}}",
-                             i == 0 ? "" : ", ", i, i);
-    }
-    for (u32 i = 0; i < blocks.size(); ++i) {
-        const std::string name = Pollen::BlockName(blocks[i]);
-        const u32 library = i / BlocksPerLibrary();
-        const char* const comma = i == 0 ? "" : ",\n";
-        if (key.empty()) {
-            made += fmt::format("{}{{\"function\": \"alias:mini_blocks_{}#{}\"}}", comma, library,
-                                name);
-            continue;
-        }
-        functions += fmt::format(
-            "{}{{\"label\": \"{}\", \"name\": \"{}\", \"library\": \"mini_blocks_{}\"}}", comma,
-            name, name, library);
-        made += fmt::format("{}{{\"name\": \"{}\", \"function_descriptor\": \"fnd:{}\"}}", comma,
-                            name, name);
-    }
-    if (key.empty()) {
-        return fmt::format("{{\"libraries\": {{\"paths\": [{}]}},\n"
-                           " \"functions\": {{\"visible_functions\": [{}]}}}}\n",
-                           paths, made);
-    }
-    const std::string list = fmt::format("\"{}\": [{}]", key, made);
-    return fmt::format("{{\"version\": {{\"major\": 0, \"minor\": 1, \"sub_minor\": 0}},\n"
-                       " \"generator\": \"MetalFramework\",\n \"libraries\": [{}],\n"
-                       " \"function_descriptors\": {{\"library_function_descriptors\": [{}]}},\n"
-                       " {}}}\n",
-                       paths, functions,
-                       inside.empty() ? list : fmt::format("\"{}\": {{{}}}", inside, list));
 }
 
 } // namespace Metal::MiniTest

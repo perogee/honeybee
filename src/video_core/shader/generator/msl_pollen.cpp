@@ -1306,11 +1306,12 @@ BlockCalls Split(const Mini& mini) {
         }
         return out;
     }();
-    BlockCalls out{.delayed = mini.delayed ? 1u : 0u};
+    BlockCalls out;
+    if (mini.delayed) {
+        return out; // No blocks for those: what the buffer has is different.
+    }
     for (u32 stage = 0, slot = 0; stage < mini.count;) {
-        // What the buffer has is different if they're delayed: the caller takes care of it.
-        for (u32 count = mini.delayed ? 1 : std::min(mini.count - stage, MostBlockSteps);;
-             --count) {
+        for (u32 count = std::min(mini.count - stage, MostBlockSteps);; --count) {
             Mini block{.count = count};
             std::copy_n(mini.steps.begin() + stage, count, block.steps.begin());
             const auto it = places.find(block);
@@ -1332,9 +1333,13 @@ BlockCalls Split(const Mini& mini) {
 }
 
 namespace {
-/// What a block and its caller have in common
-std::string BlockCode() {
-    return std::string{WideCode} + R"(
+/// What blocks and their callers have in common. Every value that's passed costs, and so does each
+/// that the caller still needs after a call: as few and as small as they can be. Whole colors are
+/// packed into 8 bits a channel, those between them into 16.
+std::string BlockCode(bool packed) {
+    std::string out{WideCode};
+    if (!packed) {
+        return out + R"(
 struct BlockState {
     vec4 previous;
     vec4 buffer_color;
@@ -1343,27 +1348,83 @@ struct BlockState {
     vec4 previous, vec4 buffer_color, vec4 vertex_color, vec4 diffuse_light, vec4 specular_light, \
     vec4 texel0, vec4 texel1, vec4 texel2, vec4 texel3, constant UberStage* stages, \
     constant WideSlot* wide_slots
+#define BLOCK_COLORS
+#define BLOCK_RESULT {previous, buffer_color}
+#define BLOCK_INPUTS
+#define BLOCK_CALL(call) \
+    blocks[call.block](previous, buffer_color, vertex_color, diffuse_light, specular_light, \
+                       texel0, texel1, texel2, texel3, uber_draw.stages + call.stage, \
+                       wide_slots + call.slot)
+#define BLOCK_TAKE(state) previous = state.previous; buffer_color = state.buffer_color;
+#define BLOCK_DONE
+)";
+    }
+    return out + R"(
+struct BlockState {
+    uint previous;
+    uint buffer_color;
+};
+uint PackWhole(vec4 color) {
+    return pack_float_to_unorm4x8(color);
+}
+vec4 UnpackWhole(uint color) {
+    return unpack_unorm4x8_to_float(color);
+}
+uint2 PackColor(vec4 color) {
+    return uint2(pack_float_to_unorm2x16(color.xy), pack_float_to_unorm2x16(color.zw));
+}
+vec4 UnpackColor(uint2 color) {
+    return vec4(unpack_unorm2x16_to_float(color.x), unpack_unorm2x16_to_float(color.y));
+}
+#define BLOCK_ARGUMENTS \
+    BlockState state, uint packed_vertex, uint2 packed_diffuse, uint2 packed_specular, \
+    uint2 packed0, uint2 packed1, uint2 packed2, uint2 packed3, constant UberStage* stages, \
+    constant WideSlot* wide_slots
+#define BLOCK_COLORS \
+    vec4 previous = UnpackWhole(state.previous); \
+    vec4 buffer_color = UnpackWhole(state.buffer_color); \
+    const vec4 vertex_color = UnpackWhole(packed_vertex); \
+    const vec4 diffuse_light = UnpackColor(packed_diffuse); \
+    const vec4 specular_light = UnpackColor(packed_specular); \
+    const vec4 texel0 = UnpackColor(packed0); \
+    const vec4 texel1 = UnpackColor(packed1); \
+    const vec4 texel2 = UnpackColor(packed2); \
+    const vec4 texel3 = UnpackColor(packed3);
+#define BLOCK_RESULT {PackWhole(previous), PackWhole(buffer_color)}
+#define BLOCK_INPUTS \
+    BlockState now = {0u, 0u}; \
+    const uint packed_vertex = PackWhole(vertex_color); \
+    const uint2 packed_diffuse = PackColor(diffuse_light); \
+    const uint2 packed_specular = PackColor(specular_light); \
+    const uint2 packed0 = PackColor(texel0); \
+    const uint2 packed1 = PackColor(texel1); \
+    const uint2 packed2 = PackColor(texel2); \
+    const uint2 packed3 = PackColor(texel3);
+#define BLOCK_CALL(call) \
+    blocks[call.block](now, packed_vertex, packed_diffuse, packed_specular, packed0, packed1, \
+                       packed2, packed3, uber_draw.stages + call.stage, wide_slots + call.slot)
+#define BLOCK_TAKE(state) now = state;
+#define BLOCK_DONE previous = UnpackWhole(now.previous);
 )";
 }
 } // Anonymous namespace
 
-std::string GenerateBlocks(const Profile& profile, u32 first, u32 count) {
+std::string GenerateBlocks(const Profile& profile, const std::vector<Mini>& blocks, bool packed) {
     std::string out = WithoutSteps(profile, {.opaque = true});
     out.resize(out.find("// Shadow rendering writes the shadow map"));
-    out += BlockCode();
-    const auto& blocks = Blocks();
-    for (u32 i = first; i < std::min<std::size_t>(first + count, blocks.size()); ++i) {
-        out += fmt::format("[[visible]] BlockState {}(BLOCK_ARGUMENTS) {{\n   {}\n"
-                           "    return {{previous, buffer_color}};\n}}\n",
-                           BlockName(blocks[i]), StepsCode(blocks[i], "stages", true));
+    out += BlockCode(packed);
+    for (const Mini& block : blocks) {
+        out += fmt::format("[[visible]] BlockState {}(BLOCK_ARGUMENTS) {{\n    BLOCK_COLORS\n"
+                           "   {}\n    return BLOCK_RESULT;\n}}\n",
+                           BlockName(block), StepsCode(block, "stages", true));
     }
     return out;
 }
 
-std::string GenerateCaller(const Profile& profile, const Finish& finish) {
+std::string GenerateCaller(const Profile& profile, const Finish& finish, bool packed) {
     const std::string whole = WithoutSteps(profile, finish);
     const std::size_t body = whole.find("// Shadow rendering writes the shadow map");
-    std::string out = whole.substr(0, body) + BlockCode();
+    std::string out = whole.substr(0, body) + BlockCode(packed);
     out += fmt::format(R"(
 using BlockFunction = BlockState(BLOCK_ARGUMENTS);
 struct BlockCall {{
@@ -1374,36 +1435,34 @@ struct BlockCall {{
 }};
 struct BlockCalls {{
     uint count;
-    uint delayed;
-    uint unused[2];
+    uint unused[3];
     BlockCall calls[6];
 }};
+// How many calls there are, if a pipeline is only for that many
+constant uint fixed_calls [[function_constant(0)]];
+constant bool has_fixed_calls = is_function_constant_defined(fixed_calls);
 #undef LAYER_SHAPE
 #define SHAPE_TEXTURE1
 #define SHAPE_TEXTURE2
 #define SHAPE_TEXTURE3
 #define SHAPE_LIGHT
-#define SHAPE_FIRST_BUFFER
 #define WIDE_SLOTS {}
+#define CALL_BLOCK(i) \
+    const BlockState state = BLOCK_CALL(block_calls.calls[i]); \
+    BLOCK_TAKE(state)
+// One in the other: nothing has to be kept for later after the last of them.
 #define LAYER_SHAPE \
-    vec4 next_buffer = buffer_color; \
-    buffer_color = vec4(0.0); \
-    for (uint i = 0; i < block_calls.count; ++i) {{ \
-        constant BlockCall& call = block_calls.calls[i]; \
-        const BlockState state = blocks[call.block]( \
-            previous, buffer_color, vertex_color, diffuse_light, specular_light, texel0, texel1, \
-            texel2, texel3, uber_draw.stages + call.stage, wide_slots + call.slot); \
-        previous = state.previous; \
-        buffer_color = state.buffer_color; \
-        if (block_calls.delayed != 0u) {{ \
-            const uint how = uber_draw.stages[call.stage].how.x; \
-            buffer_color = next_buffer; \
-            next_buffer = vec4((how & {}u) != 0u ? previous.rgb : next_buffer.rgb, \
-                               (how & {}u) != 0u ? previous.a : next_buffer.a); \
-        }} \
-    }}
+    BLOCK_INPUTS \
+    const uint calls = has_fixed_calls ? fixed_calls : block_calls.count; \
+    if (calls > 0u) {{ CALL_BLOCK(0) \
+    if (calls > 1u) {{ CALL_BLOCK(1) \
+    if (calls > 2u) {{ CALL_BLOCK(2) \
+    if (calls > 3u) {{ CALL_BLOCK(3) \
+    if (calls > 4u) {{ CALL_BLOCK(4) \
+    if (calls > 5u) {{ CALL_BLOCK(5) }}}}}}}}}}}} \
+    BLOCK_DONE
 )",
-                       Binding::WideSlots, SaveColor, SaveAlpha);
+                       Binding::WideSlots);
     std::string shader = whole.substr(body);
     constexpr std::string_view Slots =
         "    , constant WideSlot* wide_slots [[buffer(WIDE_SLOTS)]]\n";
