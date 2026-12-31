@@ -164,8 +164,8 @@ public:
     }
     /// The mini shader of the last pipeline, which takes its own numbers for the color stages, and
     /// 0 or something that's different for each of them.
-    const Pica::Shader::Generator::MSL::Pollen::Mini* UsingPollen(u64& id) const {
-        id = using_pollen ? using_pollen->id : 0;
+    const Pica::Shader::Generator::MSL::Pollen::Mini* UsingPollen(u64& hash) const {
+        hash = using_pollen ? using_pollen->hash : 0;
         return using_pollen ? &using_pollen->mini : nullptr;
     }
     /// What a pixel costs with the last pipeline's ubershader, as a share of the wide ones'. 0 if
@@ -246,7 +246,7 @@ private:
      * configuration's own shader is there. Many configurations are the same one.
      */
     struct PollenShader {
-        u64 id = 0;
+        u64 hash = 0;
         Pica::Shader::Generator::MSL::Pollen::Mini mini{};
         u32 frame = 0;
         std::vector<std::pair<id<MTLLibrary>, NSString*>> linked; ///< What its frame calls

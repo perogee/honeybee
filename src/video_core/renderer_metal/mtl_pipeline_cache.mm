@@ -351,7 +351,7 @@ void PipelineCache::StartReadyPollen() {
         const std::string name = "ready " + mini.Name();
         const u64 hash = (Common::ComputeHash64(name.data(), name.size()) >> 24) | PollenHashBits;
         PollenShader& shader = pollen_shaders[hash];
-        shader.id = hash;
+        shader.hash = hash;
         shader.mini = mini;
         shader.frame = *frame;
         shader.ready = true;
@@ -438,7 +438,7 @@ u64 PipelineCache::PollenOf(bool has_depth) {
     known = hash;
     const auto [it, is_new] = pollen_shaders.try_emplace(hash);
     if (is_new) {
-        it->second.id = hash;
+        it->second.hash = hash;
         it->second.mini = mini;
         it->second.frame = *frame;
         if (!lights.empty()) {
@@ -517,7 +517,7 @@ void PipelineCache::JoinPollen(PollenShader& shader) {
         desc.functions = functions;
         std::shared_ptr<Finished> shared = finished;
         id<MTLDevice> dev = device.Get();
-        const u64 hash = shader.id;
+        const u64 hash = shader.hash;
         dispatch_async(BackgroundQueue(), ^{
           [dev newLibraryWithStitchedDescriptor:desc
                               completionHandler:^(id<MTLLibrary> library, NSError* error) {
