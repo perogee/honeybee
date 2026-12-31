@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include "common/alignment.h"
 #include "common/hash.h"
 #include "common/literals.h"
@@ -140,6 +141,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     use_clean_up = !is_off("HONEYBEE_CLEAN_UP");
     use_corner_check = !is_off("HONEYBEE_CORNER_CHECK");
     use_sent = !is_off("HONEYBEE_SENT");
+    learns_from_frames = !is_off("HONEYBEE_LEARN_FRAMES");
     if (!is_off("HONEYBEE_STAGE_SEARCH")) {
         const std::size_t size =
             Settings::values.is_new_3ds.GetValue() ? Memory::FCRAM_N3DS_SIZE : Memory::FCRAM_SIZE;
@@ -170,6 +172,7 @@ void RasterizerMetal::CountWork() {
         const double work = pixels * share;
         const double drawn = work / static_cast<double>(1u << halvings);
         frame_uber_pixels += work;
+        frame_drawn_pixels += drawn;
         frame_uber_time += drawn * draw_time;
         if (draw_is_new) {
             frame_new_time += work * draw_time;
@@ -354,13 +357,23 @@ void RasterizerMetal::LearnPieces() {
         // Only from pieces that are mostly ubershaders: the time is that of all of it. Older ones
         // count less, and small ones too: much of their time goes to beginning and ending.
         if (time > 0.0 && piece.uber_pixels >= piece.other_pixels) {
-            constexpr double Kept = 0.7;
-            learned_time = learned_time * Kept + time;
-            learned_pixels = learned_pixels * Kept + piece.uber_pixels;
-            uber_time = learned_time / learned_pixels;
+            Learn(time, piece.uber_pixels);
         }
         pieces.pop_front();
         front_since = std::chrono::steady_clock::now();
+    }
+}
+
+void RasterizerMetal::Learn(double time, double pixels) {
+    constexpr double Kept = 0.7;
+    learned_time = learned_time * Kept + time;
+    learned_pixels = learned_pixels * Kept + pixels;
+    uber_time = learned_time / learned_pixels;
+}
+
+void RasterizerMetal::BeginStandIns() {
+    if (std::exchange(begins_stand_ins, false) && learns_from_frames) {
+        uber_time = std::max(uber_time, FirstUberTime());
     }
 }
 
@@ -377,9 +390,11 @@ void RasterizerMetal::MeasureFrames() {
     if (frame_draws) {
         frame_times.push_back({frame_tick, scheduler.CurrentTick(), TimeForFrame(),
                                frame_ubershaders, frame_halvings,
-                               frame_uber_pixels * uber_time > LittleTime});
+                               frame_uber_pixels * uber_time > LittleTime,
+                               frame_drawn_pixels});
         last_drawn_frame = frame_number;
         last_uber_pixels = frame_uber_pixels;
+        begins_stand_ins = frame_uber_pixels == 0.0;
     }
     frame_draws = frame_ubershaders = false;
     frame_tick = scheduler.CurrentTick();
@@ -395,6 +410,15 @@ void RasterizerMetal::MeasureFrames() {
         // What a picture takes longer than the last one with only its own shaders. How much a draw
         // covers isn't known, so this says more than any guess.
         const double longer = time - plain_time;
+        constexpr double FewPixels = 5.0; // Their part in it would be lost in the rest.
+        if (learns_from_frames && plain_time > 0.0 && frame.uber_pixels > FewPixels &&
+            pipeline_cache.UbershaderTime() > 0.0) {
+            // Drawing all their rectangles whole on a hot GPU is the most it can be.
+            constexpr double Slowest = 2.5;
+            Learn(std::clamp(longer, 0.0,
+                             frame.uber_pixels * pipeline_cache.UbershaderTime() * Slowest),
+                  frame.uber_pixels);
+        }
         if (frame.could_halve && time > frame.available && longer > LittleTime) {
             least_halvings = std::clamp(frame.halvings + 1, least_halvings, most_halvings);
         }
@@ -518,7 +542,7 @@ void RasterizerMetal::TickFrame() {
                     static_cast<u64>(frame_uber_pixels * 1000.0));
     VideoCore::Bump(VideoCore::g_perf_counters.uber_expected_us,
                     static_cast<u64>(frame_uber_pixels * uber_time * 1000.0));
-    frame_uber_pixels = frame_uber_time = frame_new_time = 0.0;
+    frame_uber_pixels = frame_drawn_pixels = frame_uber_time = frame_new_time = 0.0;
     frame_halvings = 0;
     runtime.GetBlitHelper().TickFrame();
     res_cache.TickFrame();
@@ -1270,6 +1294,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
     constexpr u64 StencilUnused = 300;
     u32 wanted_halvings = 0;
     draw_is_new = pipeline_cache.IsNew(frame_number);
+    if (begins_stand_ins && !pipeline_cache.HasOwnPipeline(pipeline_key)) {
+        BeginStandIns();
+    }
     draw_time = draw_is_new ? std::max(uber_time, NewUberTime()) : uber_time;
     const bool stencil_test = ds.stencil_test && !shadow_rendering &&
                               framebuffer->Attachment(SurfaceType::DepthStencil);

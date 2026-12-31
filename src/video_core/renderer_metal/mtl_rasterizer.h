@@ -315,6 +315,13 @@ private:
     double FirstUberTime() const;
     /// The same for draws of a scene that no picture was measured with yet
     double NewUberTime() const;
+    /// Takes a measured time for some of their pixels into account. That covers how much draws
+    /// cover and how fast the GPU is now: a hot one slows down gradually, up to half its speed,
+    /// and the system's thermal state doesn't say by how much.
+    void Learn(double time, double pixels);
+    /// After pictures without any, the last ones say little about these.
+    void BeginStandIns();
+    bool learns_from_frames = true; ///< For tests
     double learned_time = 0.0;
     double learned_pixels = 0.0;
     std::chrono::steady_clock::time_point front_since{}; ///< When the GPU could begin the first one
@@ -325,11 +332,13 @@ private:
     bool use_clean_up = true;
     bool use_corner_check = true;
     double frame_uber_pixels = 0.0;       ///< Of this frame, with what was left out
+    double frame_drawn_pixels = 0.0; ///< The same without that
     double frame_uber_time = 0.0; ///< What this frame's take by draw_time, without what's left out
     double frame_new_time = 0.0;  ///< Of new configurations, with what was left out
     double draw_time = 0.0;       ///< uber_time for the current draw
     bool draw_is_new = false;     ///< See PipelineCache::IsNew
     double last_uber_pixels = 0.0;        ///< Of the last frame that drew something
+    bool begins_stand_ins = true;         ///< It had none.
     /// What the ubershaders have to draw into a texture, in millions of the wide ones' pixels
     struct TargetWork {
         u64 frame = 0;       ///< The last one that drew into it
@@ -352,6 +361,7 @@ private:
         bool ubershaders; ///< Or materials' shaders
         u32 halvings;     ///< The most a draw had
         bool could_halve; ///< Ubershaders had a good part in it.
+        double uber_pixels; ///< Of those, without what was left out
     };
     std::deque<FrameTime> frame_times; ///< Frames with draws the GPU isn't known to have finished
     u64 frame_tick = 0;                ///< This frame's first
