@@ -25,7 +25,7 @@ vertex V vs(uint id [[vertex_id]], uint layer [[instance_id]], constant int& awa
 )";
 
 enum Way { Wide, Ready, Mini, Dark, Only, Called, Own, Ways };
-static const char* names[Ways] = {"wide", "wide without light", "mini", "mini without light", "lights built in", "a call for each light", "own"};
+static const char* names[Ways] = {"wide", "wide without light", "mini", "mini without light", "lights built in", "lights called", "own"};
 static const char* files[Ways] = {"wide", "ready", "_mini", "_dark", "_only", "_called", "own"};
 int main() { @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice(); id<MTLCommandQueue> queue = [device newCommandQueue];

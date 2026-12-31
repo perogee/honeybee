@@ -735,8 +735,8 @@ vec4 ProcTex(thread const Ctx& c) {
 // ---------------------------------------------------------------------------------------------
 
 #ifndef UNLIT
-// What a draw's lights use. Pollen's blocks for one light each know it (LIGHT_BLOCKS,
-// Pollen::LightPart), and shaders whose lights are all of one kind (LIGHT_ONLY). Others ask.
+// What a draw's lights use. Pollen's blocks for each kind of lights know it (LIGHT_BLOCKS,
+// Pollen::LightPart), and shaders that have only one kind (LIGHT_ONLY). Others ask.
 #define LIGHT_GREEN (u_lut[LUT_RG].x != 0)
 #define LIGHT_BLUE (u_lut[LUT_RB].x != 0)
 #define LIGHT_TANGENT (u_light[1].z == LIGHTING_CONFIG7)
@@ -753,10 +753,10 @@ vec4 ProcTex(thread const Ctx& c) {
 #define OF_KIND <Kind>
 #define LIGHT_ASKS ((Kind & 0x100u) != 0u)
 #define LIGHT_PART(part, asked) (LIGHT_ASKS ? (asked) : (Kind & (part)) != 0u)
-#define LIGHT_DISTANCE(flags) LIGHT_PART(1u, ((flags) & 1) != 0)
-#define LIGHT_SPOT(flags) LIGHT_PART(2u, ((flags) & 2) != 0 && u_lut[LUT_SP].x != 0)
+#define LIGHT_DISTANCE(flags) (LIGHT_PART(1u, true) && ((flags) & 1) != 0)
+#define LIGHT_SPOT(flags) (LIGHT_PART(2u, u_lut[LUT_SP].x != 0) && ((flags) & 2) != 0)
 #define LIGHT_FRESNEL LIGHT_PART(4u, u_lut[LUT_FR].x != 0)
-#define LIGHT_SPECULAR(flags) LIGHT_PART(8u, ((flags) & 0x100) != 0)
+#define LIGHT_SPECULAR(flags) (LIGHT_PART(8u, true) && ((flags) & 0x100) != 0)
 #define LIGHT_D0 LIGHT_PART(0x10u, u_lut[LUT_D0].x != 0)
 #define LIGHT_D1 LIGHT_PART(0x20u, u_lut[LUT_D1].x != 0)
 #define LIGHT_COLORS LIGHT_PART(0x80u, true)
@@ -1156,21 +1156,20 @@ struct LightSums {
     vec4 specular;
 };
 
-// One light as a function of its own, called from any shader. What's the same for all lights is
-// given to it, but for what's quicker to work out again than to hand over.
+// A draw's lights as a function of its own, called from any shader. All of them in one: a call
+// costs about as much as a simple light. It's given only what isn't quicker to work out again.
 #define LIGHT_ARGUMENTS \
-    vec3 normal, vec3 tangent, vec3 to_view, vec3 shadow, LightSums sums, \
-        constant UberLight* light, constant UberTable* tables, constant UberCfg* settings, \
-        constant FSData* uniforms, const device float2* table_entries
+    vec3 normal, vec3 tangent, vec3 to_view, vec3 shadow, constant UberDraw* draw, \
+        constant UberCfg* settings, constant FSData* uniforms, const device float2* table_entries
 using LightBlock = LightSums(LIGHT_ARGUMENTS);
 
 template <uint Kind>
-LightSums OneLight(LIGHT_ARGUMENTS) {
+LightSums AllLights(LIGHT_ARGUMENTS) {
     Ctx c;
     c.fs = uniforms;
     c.u = settings;
-    c.lights = light;
-    c.tables = tables;
+    c.lights = draw->lights;
+    c.tables = draw->tables;
     c.lut_lf = table_entries;
     c.m_view = to_view;
     Lv l;
@@ -1180,10 +1179,14 @@ LightSums OneLight(LIGHT_ARGUMENTS) {
     l.view_direction = vec3(normalize(to_view));
     l.n_v = dot(normal, l.view_direction);
     l.n_t = dot(normal, tangent);
+    LightSums sums = {vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0)};
     float clamp_highlights = 1.0;
     float geo_factor = 1.0;
-    ApplyLight<Kind>(c, l, 0, 0, vec4(shadow, 1.0), sums.diffuse, sums.specular, clamp_highlights,
-                     geo_factor);
+    const int count = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
+    for (int i = 0; i < count; ++i) {
+        ApplyLight<Kind>(c, l, i, count, vec4(shadow, 1.0), sums.diffuse, sums.specular,
+                         clamp_highlights, geo_factor);
+    }
     return sums;
 }
 #endif
@@ -1261,13 +1264,10 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
     int src_num = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
     int first = 0;
-#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) // Each by its own block
-    LightSums sums = {diffuse_sum, specular_sum};
-    for (int i = 0; i < src_num; ++i) {
-        sums = light_blocks[uint(c.lights[i].info.w) >> 16](
-            l.normal, l.tangent, view, shadow.rgb, sums, c.lights + i, c.tables, c.u, c.fs,
-            c.lut_lf);
-    }
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) // In a block for their kind
+    // (Its lights start the draw's numbers.)
+    const LightSums sums = light_blocks[u_light[3].w](
+        l.normal, l.tangent, view, shadow.rgb, (constant UberDraw*)c.lights, c.u, c.fs, c.lut_lf);
     diffuse_sum = sums.diffuse;
     specular_sum = sums.specular;
 #else
