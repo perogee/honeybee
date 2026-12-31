@@ -164,6 +164,7 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
     }
     queen_limit = std::clamp<std::size_t>(slots, 2, 8);
     queen_later_limit = queen_limit / 2;
+    LOG_INFO(Render, "Metal: {} compiles at once, {} is the most", queen_limit, slots);
 
     @autoreleasepool {
         const std::string trivial = Pica::Shader::Generator::MSL::GenerateTrivialVertexShader();
@@ -221,10 +222,31 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
     }
     if ([device.Get() supportsFamily:MTLGPUFamilyMetal4]) {
         NSError* error = nil;
+        MTL4CompilerDescriptor* compiling = [MTL4CompilerDescriptor new];
+        if (const char* script = std::getenv("HONEYBEE_PIPELINE_SCRIPT"); script && *script) {
+            MTL4PipelineDataSetSerializerDescriptor* what =
+                [MTL4PipelineDataSetSerializerDescriptor new];
+            what.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors;
+            petal_script = [device.Get() newPipelineDataSetSerializerWithDescriptor:what];
+            compiling.pipelineDataSetSerializer = petal_script;
+        }
         const auto make = [&] {
-            return [device.Get() newCompilerWithDescriptor:[MTL4CompilerDescriptor new]
-                                                     error:&error];
+            return [device.Get() newCompilerWithDescriptor:compiling error:&error];
         };
+        NSURL* finished_code = [NSBundle.mainBundle URLForResource:@"pollen_ready.binary"
+                                                     withExtension:@"metallib"
+                                                      subdirectory:@"metal"];
+        if (finished_code) {
+            NSError* problem = nil;
+            if (id<MTL4Archive> archive = [device.Get() newArchiveWithURL:finished_code
+                                                                    error:&problem]) {
+                petal_options = [MTL4CompilerTaskOptions new];
+                petal_options.lookupArchives = @[ archive ];
+            } else {
+                LOG_WARNING(Render, "Metal: the finished code can't be used: {}",
+                            problem ? problem.localizedDescription.UTF8String : "");
+            }
+        }
         petal_compiler = make();
         for (std::size_t i = 0; i < queen_limit && petal_compiler; ++i) {
             if (id<MTL4Compiler> compiler = make()) {
@@ -299,7 +321,7 @@ void PipelineCache::Register(id<MTLFunction> function, id<MTLLibrary> library, N
 
 void PipelineCache::StartPollen() {
     const auto& frames = Pollen::Frames();
-    const u32 count = static_cast<u32>(frames.size()) + 2;
+    const u32 count = static_cast<u32>(frames.size()) + 3;
     static_assert(std::tuple_size_v<decltype(pollen_libraries)> == 32);
     ASSERT(count <= pollen_libraries.size());
     for (u32 i = 0; i < count; ++i) {
@@ -307,14 +329,20 @@ void PipelineCache::StartPollen() {
         const std::string source =
             is_frame               ? Pollen::GenerateFrame(profile, frames[i])
             : i == frames.size() ? Pollen::GeneratePieces(profile)
-                                 : Pollen::GenerateLights(profile, Pollen::LightKinds(), true);
+            : i == frames.size() + 1
+                ? Pollen::GenerateLights(profile, Pollen::LightKinds(), true)
+                : Pollen::GenerateReady(profile);
         const std::string name = is_frame               ? fmt::format("frame_{}", i)
                                  : i == frames.size() ? "pollen_pieces"
-                                                      : "pollen_lights";
+                                 : i == frames.size() + 1 ? "pollen_lights"
+                                                          : "pollen_ready";
         if (id<MTLLibrary> library = Prebuilt(name, source)) {
             std::scoped_lock lock{finished->mutex};
             finished->pollen_libraries.emplace_back(i, library);
             continue;
+        }
+        if (i == frames.size() + 2) {
+            continue; // Joining each takes less time than compiling all of them.
         }
         std::shared_ptr<Finished> shared = finished;
         @autoreleasepool {
@@ -338,12 +366,38 @@ void PipelineCache::StartPollen() {
     }
 }
 
+bool PipelineCache::HasReadyPollen() const {
+    if (!use_pollen) {
+        return true;
+    }
+    return !ready_pollen.empty() && std::ranges::all_of(ready_pollen, [this](u64 hash) {
+        const PollenShader& shader = pollen_shaders.at(hash);
+        return shader.failed || std::ranges::all_of(shader.ready_pipelines, [this](u64 pipeline) {
+                   const auto it = pipelines.find(pipeline);
+                   return it != pipelines.end() && !it->second.building;
+               });
+    });
+}
+
+void PipelineCache::SavePipelineScript() {
+    NSError* error = nil;
+    NSData* text = [petal_script serializeAsPipelinesScriptWithError:&error];
+    const bool written =
+        [text writeToFile:@(std::getenv("HONEYBEE_PIPELINE_SCRIPT")) atomically:YES];
+    LOG_INFO(Render, "Metal: a script of {} bytes, written: {} {}",
+             static_cast<std::size_t>(text.length), written,
+             error ? error.localizedDescription.UTF8String : "");
+    petal_script = nil;
+}
+
 void PipelineCache::StartReadyPollen() {
     const std::size_t num_frames = Pollen::Frames().size();
     const auto frame = Pollen::FindFrame(Pollen::ReadyFinish);
     const auto interpreter = vertex_shaders.find(InterpreterHash);
-    if (!use_pollen || !ready_pollen.empty() || !frame || !pollen_frames[*frame] ||
-        !pollen_libraries[num_frames] || !pollen_libraries[num_frames + 1] ||
+    id<MTLLibrary> whole = pollen_libraries[num_frames + 2];
+    const bool can_join = frame && pollen_frames[*frame] && pollen_libraries[num_frames] &&
+                          pollen_libraries[num_frames + 1];
+    if (!use_pollen || !ready_pollen.empty() || !frame || (!whole && !can_join) ||
         interpreter == vertex_shaders.end() || !interpreter->second.function) {
         return;
     }
@@ -363,9 +417,22 @@ void PipelineCache::StartReadyPollen() {
             key.depth = VideoCore::PixelFormat::D24S8;
             key.write_mask = 0xF;
             shader.keys.push_back(key);
+            shader.ready_pipelines.push_back(Common::ComputeHash64(&key, sizeof(key)));
         }
         ready_pollen.push_back(hash);
-        JoinPollen(shader);
+        NSString* function = @(mini.Name().c_str());
+        shader.whole = [whole newFunctionWithName:function];
+        if (!shader.whole) {
+            JoinPollen(shader);
+            continue;
+        }
+        Register(shader.whole, whole, function);
+        for (std::size_t i = 0; i < shader.keys.size(); ++i) {
+            if (pipelines.try_emplace(shader.ready_pipelines[i], Pipeline{nil, true}).second) {
+                Build(shader.ready_pipelines[i], shader.whole, shader.keys[i]);
+            }
+        }
+        shader.keys.clear();
     }
 }
 
@@ -382,11 +449,11 @@ id<MTLRenderPipelineState> PipelineCache::GetReadyPollen(PipelineKey key) {
         }
         return it->second.state;
     }
-    if (shader.failed || shader.linked.empty()) {
+    if (shader.failed || (shader.linked.empty() && !shader.whole)) {
         return nil;
     }
     @autoreleasepool {
-        id<MTLFunction> frame = pollen_frames[shader.frame];
+        id<MTLFunction> frame = FunctionOf(shader);
         u64 base_hash = 0;
         bool color = false;
         if (!DescribePetal(frame, key, base_hash, color)) {
@@ -852,6 +919,9 @@ void PipelineCache::CollectFinished() {
     if (!rest_queue.empty()) {
         PumpUberRest();
     }
+    if (petal_script && IsPrepared()) {
+        SavePipelineScript();
+    }
 }
 
 void PipelineCache::Prewarm(const PipelineKey& key, u32 index) {
@@ -920,8 +990,8 @@ void PipelineCache::PumpUberRest() {
     // A few at a time: a pipeline a draw needs now is made after the ones Metal already has.
     // None while the game's own shaders compile: those end ubershader draws, which cost far more
     // GPU time.
-    constexpr std::size_t InFlight = 2;
-    while (compiles_in_flight == 0 && rest_in_flight.size() < InFlight && !rest_queue.empty()) {
+    const std::size_t in_flight = alone ? queen_limit * 2 : 2;
+    while (compiles_in_flight == 0 && rest_in_flight.size() < in_flight && !rest_queue.empty()) {
         const auto [key, index] = rest_queue.front();
         rest_queue.pop_front();
         const u64 hash = Common::ComputeHash64(&key, sizeof(key));
@@ -1552,7 +1622,7 @@ MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragm
     MTL4RenderPipelineDescriptor* desc = [MTL4RenderPipelineDescriptor new];
     desc.vertexFunctionDescriptor = function_descriptor(vs->second);
     desc.fragmentFunctionDescriptor = function_descriptor(fs->second);
-    if (pollen != pollen_shaders.end()) {
+    if (pollen != pollen_shaders.end() && !pollen->second.linked.empty()) {
         NSMutableArray<MTL4FunctionDescriptor*>* functions = [NSMutableArray array];
         for (const auto& [library, name] : pollen->second.linked) {
             MTL4LibraryFunctionDescriptor* function = [MTL4LibraryFunctionDescriptor new];
@@ -1652,12 +1722,13 @@ void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey&
                     base.desc = desc;
                     std::shared_ptr<Finished> shared = finished;
                     id<MTL4Compiler> compiler = NextPetalCompiler();
+                    MTL4CompilerTaskOptions* options = petal_options;
                     QueenDispatch(
                         QueenPetalBase, base_hash, key.fs_hash,
                         ^{
                           [compiler
                               newRenderPipelineStateWithDescriptor:desc
-                                               compilerTaskOptions:nil
+                                               compilerTaskOptions:options
                                                  completionHandler:^(
                                                      id<MTLRenderPipelineState> state,
                                                      NSError* error) {
@@ -1695,7 +1766,7 @@ id<MTLRenderPipelineState> PipelineCache::BuildNowFor(id<MTLFunction> fragment,
             if (!base.state && !base.failed) {
                 NSError* error = nil;
                 base.state = [petal_compiler newRenderPipelineStateWithDescriptor:desc
-                                                              compilerTaskOptions:nil
+                                                              compilerTaskOptions:petal_options
                                                                             error:&error];
                 if (!base.desc) {
                     base.desc = desc;

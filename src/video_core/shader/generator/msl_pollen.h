@@ -149,6 +149,8 @@ std::string GeneratePieces(const Profile& profile);
  * fewer steps and sources come first. All of them have ReadyFinish.
  */
 const std::vector<Mini>& ReadyMinis();
+/// One library with all of them, each a function with its name
+std::string GenerateReady(const Profile& profile);
 /// The first of those that can draw a configuration
 std::optional<u32> FindReady(const Mini& mini, const Finish& finish);
 /// It asks for tests and fog, so it can do what all finishes without lights do.

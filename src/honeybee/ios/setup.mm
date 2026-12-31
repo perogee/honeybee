@@ -15,6 +15,7 @@
 #import "honeybee/ios/setup.h"
 #import "honeybee/ios/sounds.h"
 #include "honeybee/own_mii.h"
+#include "video_core/renderer_metal/mtl_ahead.h"
 
 namespace {
 
@@ -131,8 +132,31 @@ bool SetupDone() {
 
 namespace {
 
+/// Calls `next` once the shaders every game needs are made, with `sign` shown until then.
+void WaitForShaders(UIView* sign, CFTimeInterval until, void (^next)(void)) {
+    if (!Metal::IsPreparing() || CACurrentMediaTime() >= until) {
+        [UIView animateWithDuration:0.2
+                         animations:^{
+                           sign.alpha = 0;
+                         }];
+        next();
+        return;
+    }
+    if (sign.alpha == 0) {
+        [UIView animateWithDuration:0.3
+                         animations:^{
+                           sign.alpha = 1;
+                         }];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(),
+                   ^{
+                     WaitForShaders(sign, until, next);
+                   });
+}
+
 /**
- * The welcome, which draws itself once it's shown.
+ * The welcome, which draws itself once it's shown. It stays until the shaders are made, but not
+ * for long if that takes unusually long; the rest is made while the app is used.
  * @param rest How long it stays after that, in seconds
  * @param next Runs once, after that or when it's touched
  */
@@ -174,13 +198,31 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
             width:word.width
            height:word.height];
     }
+    UIActivityIndicatorView* const spinner = [[UIActivityIndicatorView alloc]
+        initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    spinner.color = AmberColor();
+    [spinner startAnimating];
+    UIStackView* const sign = [[UIStackView alloc] initWithArrangedSubviews:@[
+        spinner, MakeText(@"preparing hive", 14, LookRegular, AmberColor())
+    ]];
+    sign.axis = UILayoutConstraintAxisVertical;
+    sign.alignment = UIStackViewAlignmentCenter;
+    sign.spacing = 8;
+    sign.alpha = 0;
+    [page add:sign x:PageWidth / 2 y:1600 width:900 height:180];
     page.isAccessibilityElement = YES;
     page.accessibilityLabel = @"Welcome to Honeybee";
+    constexpr CFTimeInterval Longest = 20;
+    const CFTimeInterval until = CACurrentMediaTime() + Longest;
     __block bool over = false;
+    __block bool left = false;
     void (^const go_on)(void) = ^{
       if (!over) {
           over = true;
-          next();
+          WaitForShaders(sign, until, ^{
+            left = true;
+            next();
+          });
       }
     };
     page.touched = go_on;
@@ -191,7 +233,7 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
         const MenuSound sound = words[i].sound;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(at * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-                         if (!over) {
+                         if (!left) {
                              PlaySound(sound);
                              PaintIn(view, 0, takes, nil);
                          }

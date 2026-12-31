@@ -253,6 +253,7 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
     out.push_back({"pollen_pieces", Pollen::GeneratePieces(profile)});
     out.push_back(
         {"pollen_lights", Pollen::GenerateLights(profile, Pollen::LightKinds(), true)});
+    out.push_back({"pollen_ready", Pollen::GenerateReady(profile)});
     out.push_back({"helpers", HelperShaderSource, true});
     out.push_back({"screens", ScreenShaderSource, true});
     return out;

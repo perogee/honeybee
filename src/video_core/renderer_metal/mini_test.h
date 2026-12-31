@@ -471,15 +471,40 @@ inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile)
 /// What Apple's offline compiler takes: the pipelines to have finished code for
 /// @param open Try to leave the format and the blending open.
 inline std::string PipelinesScript(bool open = false) {
+    if (open) {
+        // As Metal 4 writes them
+        const std::vector<MiniShader> open_minis = ShortOnes();
+        std::string functions = "\n    {\"label\": \"vs_mini\", \"name\": \"vs_mini\", "
+                                "\"library\": \"mini_vertex\"}";
+        std::string made;
+        for (std::size_t i = 0; i < open_minis.size(); i += 2) {
+            const std::string& name = open_minis[i].name;
+            functions += fmt::format(",\n    {{\"label\": \"{0}\", \"name\": \"{0}\", "
+                                     "\"library\": \"mini_short\"}}",
+                                     name);
+            made += fmt::format(
+                "{}\n    {{\"vertex_function_descriptor\": \"fnd:vs_mini\", "
+                "\"fragment_function_descriptor\": \"fnd:{}\", \"color_attachments\": "
+                "[{{\"pixel_format\": \"Unspecialized\", \"write_mask\": \"Unspecialized\", "
+                "\"blending_state\": \"Unspecialized\"}}]}}",
+                made.empty() ? "" : ",", name);
+        }
+        return fmt::format(
+            "{{\"version\": {{\"major\": 0, \"minor\": 1, \"sub_minor\": 0}},\n"
+            " \"generator\": \"MetalFramework\",\n \"libraries\": [\n"
+            "    {{\"label\": \"mini_vertex\", \"path\": \"mini_vertex.metallib\"}},\n"
+            "    {{\"label\": \"mini_short\", \"path\": \"mini_short.metallib\"}}],\n"
+            " \"function_descriptors\": {{\"library_function_descriptors\": [{}]}},\n"
+            " \"pipeline_descriptors\": {{\"render_pipeline_descriptors\": [{}]}}}}\n",
+            functions, made);
+    }
     std::string pipelines;
     const auto add = [&](std::string_view library, const std::string& function) {
         pipelines += fmt::format(
             "{}\n  {{\"vertex_function\": \"alias:mini_vertex#vs_mini\", \"fragment_function\": "
-            "\"alias:{}#{}\", \"color_attachments\": [{{{}}}]}}",
-            pipelines.empty() ? "" : ",", library, function,
-            open ? "\"pixel_format\": \"Unspecialized\", \"write_mask\": \"Unspecialized\", "
-                   "\"blending_state\": \"Unspecialized\""
-                 : "\"pixel_format\": \"RGBA8Unorm\"");
+            "\"alias:{}#{}\", \"color_attachments\": [{{\"pixel_format\": "
+            "\"RGBA8Unorm\"}}]}}",
+            pipelines.empty() ? "" : ",", library, function);
     };
     const std::vector<MiniShader> minis = ShortOnes();
     for (std::size_t i = 0; i < minis.size(); i += 2) {

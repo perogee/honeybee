@@ -71,7 +71,11 @@ public:
     }
     /// Whether everything that every game needs is there: the ubershaders with all their pipelines
     bool IsPrepared() const {
-        return !use_ubershaders || rest_done;
+        return !use_ubershaders || (rest_done && HasReadyPollen());
+    }
+    /// No game waits for shaders, so what every game needs may use everything there is.
+    void SetAlone(bool alone_) {
+        alone = alone_;
     }
     /// Draws a little with an ubershader, unseen, to see how fast this GPU is with them.
     void MeasureUbershaders();
@@ -253,6 +257,8 @@ private:
         bool joining = false;
         bool failed = false;
         bool ready = false; ///< Made at the start (Pollen::ReadyMinis), before any draw
+        id<MTLFunction> whole; ///< If it isn't joined, but came whole with the app
+        std::vector<u64> ready_pipelines; ///< If it's ready, those made at the start
         std::vector<PipelineKey> keys; ///< Pipelines its draws needed before it was there
     };
 
@@ -366,6 +372,10 @@ private:
      */
     bool petal = false;
     id<MTL4Compiler> petal_compiler; ///< For pipelines made now
+    MTL4CompilerTaskOptions* petal_options; ///< With the finished code that came with the app
+    /// For tests: notes every pipeline's description (HONEYBEE_PIPELINE_SCRIPT=<file>)
+    id<MTL4PipelineDataSetSerializer> petal_script;
+    void SavePipelineScript();
     /// Background compiles take turns among these, one for each that Metal does at once: each works
     /// through its jobs one at a time.
     std::vector<id<MTL4Compiler>> petal_compilers;
@@ -463,6 +473,11 @@ private:
     /// The pipeline with one of those, made now from its open one, in no time. nil if there's none.
     id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key);
     std::vector<u64> ready_pollen;
+    id<MTLFunction> FunctionOf(const PollenShader& shader) const {
+        return shader.whole ? shader.whole : pollen_frames[shader.frame];
+    }
+    /// Whether the open pipelines of those are all made, or there won't be any
+    bool HasReadyPollen() const;
     /// The pipeline with that, nil while it's made (which this starts).
     id<MTLRenderPipelineState> GetPollenPipeline(PipelineKey key);
     u64 AddVertexLayout(const VertexLayout& layout);
@@ -540,6 +555,7 @@ private:
     /// self-blending). A configuration's own shader is this specialized, not compiled.
     std::array<id<MTLLibrary>, Libraries::NumBloomLibraries> bloom_libraries;
     bool startup_ready = false; ///< The startup shaders are all made
+    bool alone = false;
     bool rest_done = false;     ///< The queued ubershader pipelines (QueueUberRest) are all made
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
     /// The longest a game's loading waits for them

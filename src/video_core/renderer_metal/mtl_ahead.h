@@ -10,4 +10,7 @@ namespace Metal {
 /// they're there already. A game that starts takes them over, as far as they are.
 void PrepareAhead();
 
+/// Whether that's still going on.
+bool IsPreparing();
+
 } // namespace Metal

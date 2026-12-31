@@ -24,6 +24,7 @@ namespace {
 std::mutex g_mutex;
 Common::WorkThread g_thread; // Under g_mutex
 std::atomic_bool g_stop{};
+std::atomic_bool g_preparing{};
 /// The thread's while there is one, otherwise under g_mutex
 std::unique_ptr<PipelineCache> g_cache;
 
@@ -40,6 +41,7 @@ void Prepare() {
     const auto start = std::chrono::steady_clock::now();
     @autoreleasepool {
         g_cache = std::make_unique<PipelineCache>();
+        g_cache->SetAlone(true);
         if (!g_stop) {
             BlitPipelines::Get();
         }
@@ -60,6 +62,8 @@ void Prepare() {
     const std::chrono::duration<double> time = std::chrono::steady_clock::now() - start;
     LOG_INFO(Render, "Metal: what every game needs is {} after {:.1f} s",
              g_cache->IsPrepared() ? "ready" : "partly there", time.count());
+    g_cache->SetAlone(false);
+    g_preparing = false;
 }
 
 } // Anonymous namespace
@@ -70,7 +74,12 @@ void PrepareAhead() {
         return;
     }
     g_stop = false;
+    g_preparing = true;
     g_thread = Common::WorkThread{Prepare};
+}
+
+bool IsPreparing() {
+    return g_preparing;
 }
 
 std::unique_ptr<PipelineCache> TakePipelineCache() {

@@ -700,6 +700,10 @@ const std::vector<Mini>& ReadyMinis() {
     return minis;
 }
 
+std::string GenerateReady(const Profile& profile) {
+    return Generate(profile, ReadyFinish, ReadyMinis());
+}
+
 std::optional<u32> FindReady(const Mini& mini, const Finish& finish) {
     if (finish.lit || finish.everything || finish.depth_output || finish.self_blend ||
         finish.shadow) {

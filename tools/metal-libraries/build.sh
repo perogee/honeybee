@@ -65,8 +65,8 @@ mini() {
         time xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 mini.mtlp-json \
             -o mini_ready.binary.metallib || true
     # Whether it also makes pipelines with their format and blending left open
-    xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 mini_short.metallib \
-        mini_open.mtl4-json -o mini_open.binary.metallib || true
+    xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 mini_open.mtl4-json \
+        -o mini_open.binary.metallib || true
     tool=$(xcrun -sdk iphoneos -f metal-tt)
     ls "$(dirname "$tool")" || true
     find "$(dirname "$tool")/.." -type f -print0 | xargs -0 grep -laiE "unspecialized" || true
