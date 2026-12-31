@@ -220,6 +220,14 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
         use_pollen = *pollen != '0';
         force_pollen = std::strcmp(pollen, "only") == 0;
     }
+    // For tests: HONEYBEE_POLLEN_FRAMES=source compiles what Pollen's steps go into here,
+    // HONEYBEE_POLLEN_LINK=classic joins them without Metal 4.
+    if (const char* frames = std::getenv("HONEYBEE_POLLEN_FRAMES"); frames && *frames) {
+        pollen_frames_from_source = std::strcmp(frames, "source") == 0;
+    }
+    if (const char* link = std::getenv("HONEYBEE_POLLEN_LINK"); link && *link) {
+        pollen_link_classic = std::strcmp(link, "classic") == 0;
+    }
     if ([device.Get() supportsFamily:MTLGPUFamilyMetal4]) {
         NSError* error = nil;
         MTL4CompilerDescriptor* compiling = [MTL4CompilerDescriptor new];
@@ -336,7 +344,9 @@ void PipelineCache::StartPollen() {
                                  : i == frames.size() ? "pollen_pieces"
                                  : i == frames.size() + 1 ? "pollen_lights"
                                                           : "pollen_ready";
-        if (id<MTLLibrary> library = Prebuilt(name, source)) {
+        id<MTLLibrary> prebuilt =
+            is_frame && pollen_frames_from_source ? nil : Prebuilt(name, source);
+        if (id<MTLLibrary> library = prebuilt) {
             std::scoped_lock lock{finished->mutex};
             finished->pollen_libraries.emplace_back(i, library);
             continue;
@@ -828,6 +838,13 @@ void PipelineCache::CollectFinished() {
             shader.linked.emplace_back(library, @(Pollen::LinkedSteps));
             if (lit) {
                 shader.linked.emplace_back(library, @(Pollen::LinkedLights));
+            }
+            for (const auto& [from, name] : shader.linked) {
+                if (![from.functionNames containsObject:name]) {
+                    LOG_ERROR(Render, "Metal: {} isn't in what Pollen joined, only {}",
+                              name.UTF8String,
+                              [from.functionNames componentsJoinedByString:@", "].UTF8String);
+                }
             }
             start(pollen_frames[shader.frame], shader.keys);
         }
@@ -1604,6 +1621,12 @@ MTL4RenderPipelineDescriptor* PipelineCache::DescribePetal(id<MTLFunction> fragm
         specialized.constantValues = source.constants;
         return specialized;
     };
+    if (pollen_link_classic) {
+        const auto shader = pollen_shaders.find(key.fs_hash);
+        if (shader != pollen_shaders.end() && !shader->second.linked.empty()) {
+            return nil;
+        }
+    }
     color = !key.shadow && key.color != VideoCore::PixelFormat::Invalid;
     struct {
         const void* fragment;

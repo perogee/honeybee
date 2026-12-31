@@ -473,6 +473,8 @@ private:
     /// The pipeline with one of those, made now from its open one, in no time. nil if there's none.
     id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key);
     std::vector<u64> ready_pollen;
+    bool pollen_frames_from_source = false;
+    bool pollen_link_classic = false;
     id<MTLFunction> FunctionOf(const PollenShader& shader) const {
         return shader.whole ? shader.whole : pollen_frames[shader.frame];
     }
