@@ -212,6 +212,10 @@ public:
     /// Ends the boot wait: whatever is left compiles in the background, on fewer threads.
     virtual void EndBootCompile() {}
 
+    /// Prepares code that will likely be needed, for up to `budget`. Emulation thread, in the time
+    /// that's left of a frame.
+    virtual void WorkAhead([[maybe_unused]] std::chrono::microseconds budget) {}
+
     /**
      * Whether the backend allows to break with single instruction accuracy
      * when Run() is used. If false is returned, the user should expect

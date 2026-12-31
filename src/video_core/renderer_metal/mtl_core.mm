@@ -7,6 +7,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <string>
 #include <thread>
 #include <vector>
 #include <fmt/format.h>
@@ -21,12 +23,133 @@
 
 namespace Metal {
 
+namespace {
+std::vector<u8> ReadAll(NSString* path) {
+    NSData* data = [NSData dataWithContentsOfFile:path];
+    const u8* const bytes = static_cast<const u8*>(data.bytes);
+    return bytes ? std::vector<u8>(bytes, bytes + data.length) : std::vector<u8>{};
+}
+
+/// Text of a file without what's around it, nil if there's none
+NSString* ReadText(NSString* path) {
+    return [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+NSString* CachesFolder() {
+    return NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)
+        .firstObject;
+}
+
+/// Writes the libraries that tools/metal-libraries/build.sh put into one file to a folder.
+bool UnpackLibraries(NSString* packed, NSString* folder) {
+    const std::vector<u8> all = Common::Compression::DecompressDataZSTD(ReadAll(packed));
+    std::size_t at = 0;
+    const auto number = [&] {
+        u32 value = 0;
+        if (all.size() - at >= sizeof(value)) {
+            std::memcpy(&value, all.data() + at, sizeof(value));
+            at += sizeof(value);
+        }
+        return value;
+    };
+    struct File {
+        std::string name;
+        std::size_t size;
+    };
+    constexpr u32 Most = 10000;
+    std::vector<File> list(std::min(number(), Most));
+    for (File& file : list) {
+        const std::size_t length = number();
+        file.size = number();
+        if (length == 0 || length > all.size() - at) {
+            return false;
+        }
+        file.name.assign(reinterpret_cast<const char*>(all.data() + at), length);
+        at += length;
+    }
+    for (const File& file : list) {
+        if (file.size > all.size() - at || file.name.find('/') != std::string::npos) {
+            return false;
+        }
+        NSData* data = [NSData dataWithBytesNoCopy:const_cast<u8*>(all.data() + at)
+                                            length:file.size
+                                      freeWhenDone:NO];
+        if (![data writeToFile:[folder stringByAppendingPathComponent:@(file.name.c_str())]
+                    atomically:NO]) {
+            return false;
+        }
+        at += file.size;
+    }
+    NSString* count = [NSString stringWithFormat:@"%zu", list.size()];
+    return !list.empty() && at == all.size() &&
+           [count writeToFile:[folder stringByAppendingPathComponent:@"count"]
+                   atomically:NO
+                     encoding:NSUTF8StringEncoding
+                        error:nil];
+}
+
+/// Whether a folder has as many files as it had when it was unpacked. iOS can take some away.
+bool HasAllFiles(NSString* folder) {
+    NSString* count = ReadText([folder stringByAppendingPathComponent:@"count"]);
+    NSArray<NSString*>* names =
+        [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil];
+    return count.length && static_cast<NSUInteger>(count.integerValue) + 1 == names.count;
+}
+
+/// Where the prebuilt libraries are. They're unpacked once for each set of them.
+NSString* LibrariesFolder() {
+    static NSString* const found = [] {
+        @autoreleasepool {
+            NSString* own =
+                [[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"metal"];
+            NSString* key = ReadText([own stringByAppendingPathComponent:@"libraries.key"]);
+            if (!key.length) {
+                return own; // Not packed
+            }
+            NSFileManager* files = NSFileManager.defaultManager;
+            NSString* caches = CachesFolder();
+            NSString* name = [@"libraries-" stringByAppendingString:key];
+            NSString* folder = [caches stringByAppendingPathComponent:name];
+            if (HasAllFiles(folder)) {
+                return folder;
+            }
+            const auto start = std::chrono::steady_clock::now();
+            for (NSString* old in [files contentsOfDirectoryAtPath:caches error:nil]) {
+                if ([old hasPrefix:@"libraries-"]) {
+                    // Another version's, or one that wasn't finished
+                    [files removeItemAtPath:[caches stringByAppendingPathComponent:old] error:nil];
+                }
+            }
+            // It only gets its name once everything is there.
+            NSString* part = [folder stringByAppendingString:@".part"];
+            NSError* error = nil;
+            if (![files createDirectoryAtPath:part
+                    withIntermediateDirectories:YES
+                                     attributes:nil
+                                          error:&error] ||
+                !UnpackLibraries([own stringByAppendingPathComponent:@"libraries.zst"], part) ||
+                ![files moveItemAtPath:part toPath:folder error:&error]) {
+                LOG_ERROR(Render, "Metal: the prebuilt libraries can't be unpacked: {}",
+                          error ? error.localizedDescription.UTF8String : "");
+                [files removeItemAtPath:part error:nil];
+                return own;
+            }
+            LOG_INFO(Render, "Metal: prebuilt libraries unpacked in {:.0f} ms",
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                               start)
+                         .count());
+            return folder;
+        }
+    }();
+    return found;
+}
+} // Anonymous namespace
+
 id<MTLLibrary> PrebuiltLibrary(id<MTLDevice> device, const std::string& name,
                                const std::string& source) {
     @autoreleasepool {
-        NSString* base =
-            [[[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"metal"]
-                stringByAppendingPathComponent:@(name.c_str())];
+        NSString* base = [LibrariesFolder() stringByAppendingPathComponent:@(name.c_str())];
         NSString* hash = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".hash"]
                                                    encoding:NSUTF8StringEncoding
                                                       error:nil];
@@ -46,12 +169,6 @@ id<MTLLibrary> PrebuiltLibrary(id<MTLDevice> device, const std::string& name,
 }
 
 namespace {
-std::vector<u8> ReadAll(NSString* path) {
-    NSData* data = [NSData dataWithContentsOfFile:path];
-    const u8* const bytes = static_cast<const u8*>(data.bytes);
-    return bytes ? std::vector<u8>(bytes, bytes + data.length) : std::vector<u8>{};
-}
-
 /// A file for one GPU as it's written for several (a Mach-O header with only that one)
 std::vector<u8> AsUniversal(const std::vector<u8>& code) {
     constexpr u32 Start = 32;
@@ -78,12 +195,7 @@ NSString* FinishedFolder() {
 }
 
 NSString* FinishedText(NSString* name) {
-    NSString* content =
-        [NSString stringWithContentsOfFile:[FinishedFolder() stringByAppendingPathComponent:name]
-                                  encoding:NSUTF8StringEncoding
-                                     error:nil];
-    return [content
-        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return ReadText([FinishedFolder() stringByAppendingPathComponent:name]);
 }
 
 /// In the order of Libraries::FinishedGroups, each with what changes when its shaders do
@@ -115,7 +227,7 @@ bool HasFinishedPipelines(id<MTLDevice> device) {
     }
     @autoreleasepool {
         NSArray<NSString*>* groups = FinishedGroups();
-        if (groups.count != Libraries::FinishedGroups.size() || !FinishedText(@"first").length) {
+        if (groups.count != Libraries::FinishedGroups.size() || !FinishedText(@"bases").length) {
             return false;
         }
         NSString* name = [NSString
@@ -140,8 +252,44 @@ NSString* OwnPipelinesPath() {
 }
 
 namespace {
+/// For each GPU, the one that its files are patches for (build.sh)
+using Bases = std::map<std::string, std::string>;
+
+Bases FinishedBases() {
+    Bases out;
+    for (NSString* line in [FinishedText(@"bases") componentsSeparatedByString:@"\n"]) {
+        NSArray<NSString*>* names = [line componentsSeparatedByString:@" "];
+        if (names.count == 2) {
+            out.emplace(names[0].UTF8String, names[1].UTF8String);
+        }
+    }
+    return out;
+}
+
+/// Unpacks a group's file for a GPU, after those that it's a patch for.
+std::vector<u8> UnpackFinished(NSString* group, const std::string& gpu, const Bases& bases) {
+    using namespace Common::Compression;
+    constexpr std::size_t Most = 8;
+    std::vector<std::string> chain{gpu};
+    for (auto base = bases.find(gpu); base != bases.end() && chain.size() < Most;
+         base = bases.find(chain.back())) {
+        chain.push_back(base->second);
+    }
+    std::vector<u8> out;
+    for (auto name = chain.rbegin(); name != chain.rend(); ++name) {
+        NSString* file = [NSString stringWithFormat:@"%@-%s.zst", group, name->c_str()];
+        const std::vector<u8> packed =
+            ReadAll([FinishedFolder() stringByAppendingPathComponent:file]);
+        out = out.empty() ? DecompressDataZSTD(packed) : DecompressPatchZSTD(packed, out);
+        if (out.empty()) {
+            break;
+        }
+    }
+    return out;
+}
+
 /// One group's, unpacked if it isn't yet
-id<MTL4Archive> FinishedGroup(id<MTLDevice> device, NSString* group, NSString* first,
+id<MTL4Archive> FinishedGroup(id<MTLDevice> device, NSString* group, const Bases& bases,
                               NSString* path) {
     @autoreleasepool {
         const auto start = std::chrono::steady_clock::now();
@@ -154,17 +302,8 @@ id<MTL4Archive> FinishedGroup(id<MTLDevice> device, NSString* group, NSString* f
                 return archive;
             }
         }
-        const auto packed = [group](NSString* gpu) {
-            NSString* name = [NSString stringWithFormat:@"%@-%@.zst", group, gpu];
-            return ReadAll([FinishedFolder() stringByAppendingPathComponent:name]);
-        };
-        using namespace Common::Compression;
         NSString* gpu = device.architecture.name;
-        const std::vector<u8> own = packed(gpu);
-        const std::vector<u8> code =
-            [gpu isEqualToString:first]
-                ? DecompressDataZSTD(own)
-                : DecompressPatchZSTD(own, DecompressDataZSTD(packed(first)));
+        const std::vector<u8> code = UnpackFinished(group, gpu.UTF8String, bases);
         NSError* error = nil;
         for (const bool universal : {false, true}) {
             const std::vector<u8> file = universal ? AsUniversal(code) : std::vector<u8>{};
@@ -205,10 +344,9 @@ Archives FinishedPipelines(id<MTLDevice> device) {
     }
     @autoreleasepool {
         NSArray<NSString*>* groups = FinishedGroups();
-        NSString* first = FinishedText(@"first"); // The others are patches for it.
-        NSString* caches =
-            NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)
-                .firstObject;
+        const Bases bases = FinishedBases();
+        const Bases* const all_bases = &bases; // Outlives the blocks
+        NSString* caches = CachesFolder();
         const auto name = [](NSString* group) {
             return [NSString stringWithFormat:@"pipelines-%@.metallib", group];
         };
@@ -228,7 +366,7 @@ Archives FinishedPipelines(id<MTLDevice> device) {
         dispatch_apply(count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
                        ^(std::size_t i) {
                          archives[i] = FinishedGroup(
-                             device, groups[i], first,
+                             device, groups[i], *all_bases,
                              [caches stringByAppendingPathComponent:name(groups[i])]);
                        });
     }

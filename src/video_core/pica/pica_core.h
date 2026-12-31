@@ -192,6 +192,21 @@ public:
 
     void ProcessCmdList(PAddr list, u32 size, bool ignore_list);
 
+    /// Counts the command lists.
+    u64 ListNumber() const {
+        return list_number;
+    }
+    /// Counts the draws of vertex arrays. During one it's that one's number.
+    u64 DrawNumber() const {
+        return draw_number;
+    }
+    /**
+     * Reads the rest of the current command list without running it, for how much is still to be
+     * drawn. Takes the registers of each draw of vertex arrays, in order, and whether it will be
+     * drawn at all.
+     */
+    void LookAhead(const std::function<void(const RegsInternal&, bool)>& draw) const;
+
     /// The registers and the rest of the GPU state, to bring another copy up to the same state
     std::string SaveState();
     void LoadState(const std::string& state);
@@ -557,6 +572,8 @@ private:
     GeometryPipeline geometry_pipeline;
     PrimitiveAssembler primitive_assembler;
     CommandList cmd_list;
+    u64 list_number{};
+    u64 draw_number{};
     std::unique_ptr<ShaderEngine> shader_engine;
 
     // Parallel software vertex shading. Null when disabled.

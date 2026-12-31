@@ -18,6 +18,7 @@
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"
 #include "core/memory.h"
+#include "core/perf_stats.h"
 #include "video_core/perf_counters.h"
 
 namespace Core::Nectar {
@@ -45,7 +46,11 @@ ARM_Nectar::ARM_Nectar(Core::System& system, Memory::MemorySystem& memory, u32 i
     state_.page_pointers = empty_page_table; // Never null
 }
 
-ARM_Nectar::~ARM_Nectar() = default;
+ARM_Nectar::~ARM_Nectar() {
+    if (busy_code_ || (trace_options_.put_off && GetID() == 0)) {
+        system_.frame_limiter.SetIdleTask({});
+    }
+}
 
 // Log each unique unhandled encoding once: a bad decode in a loop would
 // otherwise flood the log on every block entry.

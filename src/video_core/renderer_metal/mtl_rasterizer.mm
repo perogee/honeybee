@@ -34,6 +34,8 @@ constexpr u32 VertexBufferSize = 64_MiB;
 constexpr u32 TextureBufferSize = 16_MiB;
 /// Milliseconds of ubershader work in a frame that aren't worth leaving pixels out for
 constexpr double LittleTime = 4.0;
+// Pixels of the smallest picture that detail is lowered in
+constexpr double SmallestPicture = 5e5;
 /// What filling in a pixel costs, as a share of the wide ubershaders' time for one
 constexpr double FillShare = 0.4;
 
@@ -111,6 +113,10 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
         }
         uber_pixels = other_pixels = 0.0;
     });
+    // For tests, HONEYBEE_LIST_AHEAD=0: doesn't read command lists ahead
+    if (const char* value = std::getenv("HONEYBEE_LIST_AHEAD"); value && *value == '0') {
+        ahead.use = false;
+    }
     if (const char* value = std::getenv("HONEYBEE_PIECES"); value && *value == '0') {
         use_pieces = false;
     }
@@ -157,6 +163,8 @@ void RasterizerMetal::CountWork() {
                                  static_cast<double>(bound.scissor.height));
     const double share = CanLeaveOut() ? pipeline_cache.UbershaderShare() : 0.0;
     if (share > 0.0) {
+        constexpr double Newest = 0.1;
+        usual_share += (share - usual_share) * Newest;
         const double work = pixels * share;
         const double drawn = work / static_cast<double>(1u << halvings);
         frame_uber_pixels += work;
@@ -180,10 +188,120 @@ bool RasterizerMetal::CanLeaveOut() const {
                                                  : pipeline_cache.UsingUbershader();
 }
 
+Pica::Shader::FSConfig RasterizerMetal::MakeConfig(const Pica::RegsInternal& from,
+                                                   bool no_depth_output) const {
+    Pica::Shader::FSConfig config{from};
+    if (use_leave_out) {
+        config.lighting.LeaveOutUnused(from.lighting);
+    }
+    config.texture.always_corrects_corners.Assign(!use_corner_check && from.lighting.disable == 0);
+    if (use_one_size) {
+        config.texture.FindOneSizeUnits(from);
+    }
+    if (no_depth_output) {
+        config.framebuffer.no_depth_output.Assign(1);
+    }
+    if (use_clean_up) {
+        config.LeaveOutUnused(pipeline_cache.GetProfile());
+    }
+    return config;
+}
+
+void RasterizerMetal::LookAhead(u32 scale) {
+    if (!ahead.use || ahead.list == pica.ListNumber()) {
+        return;
+    }
+    const VideoCore::ScopedPerfTimer timer{VideoCore::g_perf_counters.lists_ahead_us};
+    ahead.list = pica.ListNumber();
+    ahead.first = pica.DrawNumber();
+    ahead.rest.clear();
+    ahead.into.clear();
+    const double new_time = std::max(uber_time, NewUberTime());
+    const auto add = [&](const Pica::RegsInternal& draw, bool drawn) {
+        ahead.rest.push_back({});
+        const auto& target = draw.framebuffer.framebuffer;
+        const auto& merger = draw.framebuffer.output_merger;
+        if (!drawn || draw.framebuffer.IsShadowRendering()) {
+            return;
+        }
+        const s32 width = static_cast<s32>(target.GetWidth());
+        const s32 height = static_cast<s32>(target.GetHeight());
+        const Common::Rectangle<s32> view = draw.rasterizer.GetViewportRect();
+        s32 left = std::max(view.left, 0);
+        s32 right = std::min(view.right, width);
+        s32 bottom = std::max(view.bottom, 0);
+        s32 top = std::min(view.top, height);
+        const auto& scissor = draw.rasterizer.scissor_test;
+        if (scissor.mode == Pica::RasterizerRegs::ScissorMode::Include) {
+            left = std::max(left, static_cast<s32>(scissor.x1));
+            right = std::min(right, static_cast<s32>(scissor.x2) + 1);
+            bottom = std::max(bottom, static_cast<s32>(scissor.y1));
+            top = std::min(top, static_cast<s32>(scissor.y2) + 1);
+        }
+        if (left >= right || bottom >= top) {
+            return;
+        }
+        // As for the draw itself, except that there may be no depth buffer.
+        const bool writes_depth = target.allow_depth_write != 0 && merger.depth_write_enable;
+        const bool uses_depth =
+            writes_depth || (merger.depth_test_enable &&
+                             merger.depth_test_func != Pica::FramebufferRegs::CompareFunc::Always);
+        Pica::Shader::FSConfig config =
+            MakeConfig(draw, !uses_depth && pipeline_cache.LeanDepth());
+        auto known = pipeline_cache.LastShare(config, frame_number);
+        if (!known && config.framebuffer.no_depth_output == 0) {
+            config.framebuffer.no_depth_output.Assign(1);
+            known = pipeline_cache.LastShare(config, frame_number);
+        }
+        const auto& texture = draw.texturing.texture0;
+        if (use_in_place && draw.texturing.main_config.texture0_enable &&
+            texture.GetPhysicalAddress() == target.GetColorBufferPhysicalAddress()) {
+            // Its own shader may be the one that reads the target.
+            config.framebuffer.texture0_in_place.Assign(1);
+            if (const auto own = pipeline_cache.LastShare(config, frame_number)) {
+                known = own;
+            }
+        }
+        // One that was never drawn has a stand-in for sure.
+        const double share = known ? known->share : usual_share;
+        const double work = Pixels(static_cast<double>(right - left) * scale,
+                                   static_cast<double>(top - bottom) * scale) *
+                            share;
+        const double time = work * (!known || known->is_new ? new_time : uber_time);
+        const bool can_discard =
+            merger.alpha_test.enable &&
+            merger.alpha_test.func != Pica::FramebufferRegs::CompareFunc::Always;
+        const bool outputs_depth =
+            uses_depth &&
+            draw.rasterizer.depthmap_enable == Pica::RasterizerRegs::DepthBuffering::WBuffering;
+        const bool can_leave_out =
+            !can_discard && !outputs_depth && !merger.stencil_test.enable &&
+            static_cast<double>(width) * height * scale * scale >= SmallestPicture;
+        if (can_leave_out) {
+            ahead.rest.back().divisible = time;
+            ahead.into[target.GetColorBufferPhysicalAddress()] += work;
+        } else {
+            ahead.rest.back().fixed = time;
+        }
+    };
+    add(regs, true);
+    pica.LookAhead(add);
+    for (std::size_t i = ahead.rest.size() - 1; i-- > 0;) {
+        ahead.rest[i].divisible += ahead.rest[i + 1].divisible;
+        ahead.rest[i].fixed += ahead.rest[i + 1].fixed;
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.lists_ahead);
+}
+
+RasterizerMetal::Ahead::Work RasterizerMetal::WorkAhead() const {
+    const u64 draw = pica.DrawNumber() - ahead.first;
+    return ahead.list == pica.ListNumber() && draw < ahead.rest.size() ? ahead.rest[draw]
+                                                                       : Ahead::Work{};
+}
+
 u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) const {
     using VideoCore::SurfaceType;
     // Blocks have to be finer than the console's pixels, and filling them in costs something too.
-    constexpr double SmallestPicture = 1e6;
     if (framebuffer.shadow_rendering || framebuffer.Scale() < 2 ||
         framebuffer.color_level != 0 || framebuffer.depth_level != 0 ||
         !framebuffer.Attachment(SurfaceType::Color) ||
@@ -197,12 +315,17 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) 
     const u32 scale = framebuffer.Scale();
     const u32 most = std::min(most_halvings, static_cast<u32>(std::bit_width(scale * scale)) - 1);
     // Before the GPU's times say it (MeasureFrames): by the ubershaders' measured speed, and by
-    // the last picture for what's still to come. In a new scene that's as much as there was so far.
-    const double rest = std::max({(last_uber_pixels - frame_uber_pixels) * uber_time,
-                                  pixels * draw_time, frame_new_time});
-    const double left = std::max(TimeForFrame() - plain_time - frame_uber_time, 0.0);
+    // the command list for what's still to come. Other lists may follow, as in the last picture.
+    // If the list isn't known, a new scene has as much to come as there was so far.
+    const Ahead::Work work = WorkAhead();
+    const bool knows = work.divisible + work.fixed > 0.0;
+    const double rest =
+        std::max({(last_uber_pixels - frame_uber_pixels) * uber_time - work.fixed,
+                  pixels * draw_time, knows ? work.divisible : frame_new_time});
+    const double left =
+        std::max(TimeForFrame() - plain_time - frame_uber_time - work.fixed, 0.0);
     u32 wanted = std::max(least_halvings, frame_halvings);
-    if (frame_uber_time + rest > LittleTime) {
+    if (frame_uber_time + work.fixed + rest > LittleTime) {
         while (wanted < most && rest / static_cast<double>(1u << wanted) > left) {
             ++wanted;
         }
@@ -981,26 +1104,13 @@ bool RasterizerMetal::Draw(bool accelerate) {
         fs_data.scissor_y2 = scissor_y2;
     }
 
-    Pica::Shader::FSConfig fs_config{regs};
-    if (use_leave_out) {
-        fs_config.lighting.LeaveOutUnused(regs.lighting);
-    }
-    fs_config.texture.always_corrects_corners.Assign(!use_corner_check &&
-                                                     regs.lighting.disable == 0);
-    if (use_one_size) {
-        fs_config.texture.FindOneSizeUnits(regs);
-    }
     // Without a depth test or write, nothing uses the depth the shader works out.
     const bool uses_depth =
         ds.depth_test &&
         (ds.depth_write || ds.depth_func != Pica::FramebufferRegs::CompareFunc::Always);
-    if (!framebuffer->Attachment(VideoCore::SurfaceType::DepthStencil) ||
-        (!uses_depth && !shadow_rendering && pipeline_cache.LeanDepth())) {
-        fs_config.framebuffer.no_depth_output.Assign(1);
-    }
-    if (use_clean_up) {
-        fs_config.LeaveOutUnused(pipeline_cache.GetProfile());
-    }
+    const Pica::Shader::FSConfig fs_config =
+        MakeConfig(regs, !framebuffer->Attachment(VideoCore::SurfaceType::DepthStencil) ||
+                             (!uses_depth && !shadow_rendering && pipeline_cache.LeanDepth()));
     if (stage_search && fs_config.lighting.enable) {
         // The lights themselves aren't part of a material.
         const auto material_part = [](Pica::Shader::LightConfig lighting) {
@@ -1073,6 +1183,10 @@ bool RasterizerMetal::Draw(bool accelerate) {
     const bool stencil_test = ds.stencil_test && !shadow_rendering &&
                               framebuffer->Attachment(SurfaceType::DepthStencil);
     if (!stencil_test && pipeline_key.write_mask != 0) {
+        if (static_cast<double>(framebuffer->Width()) * framebuffer->Height() >= SmallestPicture &&
+            !pipeline_cache.HasOwnPipeline(pipeline_key)) {
+            LookAhead(framebuffer->Scale());
+        }
         wanted_halvings =
             HalvingsFor(*framebuffer, Pixels(static_cast<double>(scissor_rect.GetWidth()),
                                              static_cast<double>(scissor_rect.GetHeight())));
@@ -1089,6 +1203,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (!pipeline) {
         return false;
     }
+    pipeline_cache.NoteShare();
     DepthStencilKey ds_key = ds;
     if (pipeline_key.depth == PixelFormat::Invalid || shadow_rendering) {
         ds_key = {};
@@ -1117,12 +1232,22 @@ bool RasterizerMetal::Draw(bool accelerate) {
                         .before = target_work->now,
                         .fills_before = target_work->fills};
     }
+    if (ahead.list == pica.ListNumber() && ahead.first == pica.DrawNumber()) {
+        // This is the draw the list was read at.
+        ahead.into[regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress()] +=
+            target_work->now;
+    }
+    if (ahead.list == pica.ListNumber()) {
+        const auto into =
+            ahead.into.find(regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress());
+        target_work->ahead = into != ahead.into.end() ? into->second : 0.0;
+    }
     if (halvings != 0 && use_shape_detail && !blit_helper.HasGaps(color_target)) {
         // Only if all that's drawn into it saves more than filling it in takes
         const double pixels = Pixels(static_cast<double>(scissor_rect.GetWidth()),
                                      static_cast<double>(scissor_rect.GetHeight()));
-        const double work = std::max(target_work->before,
-                                     target_work->now + pixels * pipeline_cache.UbershaderShare());
+        const double now = target_work->now + pixels * pipeline_cache.UbershaderShare();
+        const double work = std::max({target_work->before, target_work->ahead, now});
         const double filled = Pixels(static_cast<double>(scissor_rect.right),
                                      static_cast<double>(scissor_rect.top)) *
                               FillShare;

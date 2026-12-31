@@ -18,6 +18,7 @@
 #import "honeybee/ios/scouting.h"
 #import "honeybee/ios/shared_list.h"
 #import "honeybee/ios/sounds.h"
+#include "core/arm/nectar/nectar_busy.h"
 #include "honeybee/saved_data.h"
 #include "honeybee/scout.h"
 #include "honeybee/session.h"
@@ -143,8 +144,10 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
                                 error:nil];
                  DeleteGameLogs(game);
                  DontScout(game);
-                 const std::string shaders = Honeybee::GetShaderListPath(identifier);
-                 [NSFileManager.defaultManager removeItemAtPath:@(shaders.c_str()) error:nil];
+                 for (const std::string& path : {Honeybee::GetShaderListPath(identifier),
+                                                 Core::Nectar::BusyCodePath(identifier)}) {
+                     [NSFileManager.defaultManager removeItemAtPath:@(path.c_str()) error:nil];
+                 }
                  deleted();
                });
 }

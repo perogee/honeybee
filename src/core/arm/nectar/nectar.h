@@ -5,7 +5,9 @@
 #pragma once
 
 #include <memory>
+#include <vector>
 #include "core/arm/arm_interface.h"
+#include "core/arm/nectar/nectar_busy.h"
 #include "core/arm/nectar/nectar_cache.h"
 #include "core/arm/nectar/nectar_decode.h"
 #include "core/arm/nectar/nectar_trace.h"
@@ -58,6 +60,7 @@ public:
     bool StartBootCompile() override;
     AheadOfTimeProgress StepBootCompile(std::chrono::microseconds budget) override;
     void EndBootCompile() override;
+    void WorkAhead(std::chrono::microseconds budget) override;
 
     /// Block execution with chaining does not stop at single-instruction
     /// boundaries, and the PC is not kept current between memory accesses within
@@ -93,6 +96,8 @@ private:
 
     /// Replaces the trace at `key` by an optimized one.
     Trace* BuildHotTrace(u32 key);
+    /// Builds an optimized trace and notes where it leads.
+    Trace* BuildHot(u32 key);
 
     /// The store for a page table's code, created on first use.
     TraceStore& StoreFor(const std::shared_ptr<Memory::PageTable>& table);
@@ -129,6 +134,10 @@ private:
     Trace::Link* last_link_{nullptr}; ///< ExecutePieces: the link execution came through.
     u64 host_fp_mode_ = 0;            ///< The host's floating-point mode outside guest code.
     std::unique_ptr<TraceBootBuild> boot_build_;
+    std::unique_ptr<BusyCode> busy_code_;    ///< The game's; only the first core has it.
+    std::shared_ptr<Memory::PageTable> busy_table_; ///< The address space it's for
+    std::vector<u32> put_off_;               ///< Traces to rebuild in idle time,
+    std::vector<u32> next_up_;               ///< and where hot ones lead: likely hot soon
     Core::System& system_;
 
     std::shared_ptr<Memory::PageTable> page_table_;

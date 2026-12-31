@@ -1743,13 +1743,30 @@ u64 PipelineCache::AddVertexLayout(const VertexLayout& layout) {
     return layout_hash;
 }
 
+namespace {
+// The GPU's times of the first pictures with a configuration say what it takes after that.
+constexpr u64 NewFrames = 4;
+} // Anonymous namespace
+
 bool PipelineCache::IsNew(u64 frame) {
-    // The GPU's times of the first pictures with it say what it takes after that.
-    constexpr u64 Frames = 4;
     if (!current->first_frame) {
         current->first_frame = frame;
     }
-    return frame - *current->first_frame < Frames;
+    return frame - *current->first_frame < NewFrames;
+}
+
+std::optional<PipelineCache::Known> PipelineCache::LastShare(const Pica::Shader::FSConfig& config,
+                                                             u64 frame) const {
+    const auto it = fragment_shaders.find(config.Hash());
+    if (it == fragment_shaders.end() || !(it->second.config == config)) {
+        return std::nullopt;
+    }
+    const FragmentShader& shader = it->second;
+    if (!shader.last_share && !shader.function) {
+        return std::nullopt;
+    }
+    return Known{shader.last_share.value_or(0.0),
+                 frame - shader.first_frame.value_or(frame) < NewFrames};
 }
 
 void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {

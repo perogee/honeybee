@@ -189,6 +189,20 @@ public:
                : using_ubershader ? 1.0
                                   : 0.0;
     }
+    /// Notes that for the last configuration, for LastShare.
+    void NoteShare() {
+        if (current) {
+            current->last_share = UbershaderShare();
+        }
+    }
+    struct Known {
+        double share;
+        bool is_new; ///< As IsNew
+    };
+    /// UbershaderShare when a configuration was last drawn with, nothing if that never happened
+    /// and its own shader isn't there
+    std::optional<Known> LastShare(const Pica::Shader::FSConfig& config, u64 frame) const;
+
     /// How the last pipeline's mini shader came to the draw, for tests
     const char* PollenKind() const {
         return !using_pollen             ? ""
@@ -241,6 +255,7 @@ private:
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
         std::optional<u64> first_frame; ///< See IsNew
+        std::optional<double> last_share; ///< UbershaderShare of its last draw
         std::array<std::optional<u64>, 2> pollen; ///< Its PollenShader, without and with depth
         /// The ready ones for the same, each without and with a color target, then the one that
         /// blends by itself

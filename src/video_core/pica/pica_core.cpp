@@ -334,6 +334,7 @@ void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
 
     const u8* head = ListPointer(list, size);
     cmd_list.Reset(list, head, size);
+    ++list_number;
     list_copies.clear();
     if (head && !dry_run && VideoCore::PerfLogEnabled()) {
         VideoCore::Bump(VideoCore::g_perf_counters.cmdlist_hash, Common::ComputeHash64(head, size));
@@ -1669,7 +1670,74 @@ void PicaCore::DrawImmediate() {
     }
 }
 
+void PicaCore::LookAhead(const std::function<void(const RegsInternal&, bool)>& draw) const {
+    // Lists can jump back to where they were.
+    constexpr u32 MostCommands = 0x40000;
+    constexpr u32 MostDraws = 0x1000;
+    RegsInternal next = regs.internal;
+    CommandList list = cmd_list;
+    u32 draws = 0;
+    bool stop = false;
+    const auto jump = [&](u32 index) {
+        const PAddr addr = next.pipeline.command_buffer.GetPhysicalAddress(index);
+        const u32 size = next.pipeline.command_buffer.GetSize(index);
+        if (list_source) {
+            for (const auto& [start, bytes] : *list_source) {
+                if (start == addr && bytes.size() >= size) {
+                    list.Reset(addr, bytes.data(), size);
+                    return;
+                }
+            }
+        }
+        const u8* head = memory.GetPhysicalPointer(addr);
+        list.Reset(addr, head, head ? size : 0);
+    };
+    const auto write = [&](u32 id, u32 value, u32 write_mask) {
+        if (id >= RegsInternal::NUM_REGS) {
+            return;
+        }
+        next.reg_array[id] = (next.reg_array[id] & ~write_mask) | (value & write_mask);
+        switch (id) {
+        case PICA_REG_INDEX(irq_request):
+            stop = next.irq_autostop && any_byte_match(next.reg_array[id], next.irq_compare);
+            break;
+        case PICA_REG_INDEX(pipeline.command_buffer.trigger[0]):
+        case PICA_REG_INDEX(pipeline.command_buffer.trigger[1]):
+            jump(id - static_cast<u32>(PICA_REG_INDEX(pipeline.command_buffer.trigger[0])));
+            break;
+        case PICA_REG_INDEX(pipeline.trigger_draw):
+        case PICA_REG_INDEX(pipeline.trigger_draw_indexed): {
+            const std::size_t plan = draw_plan_next + draws;
+            draw(next, !draw_plans_in || plan >= draw_plans_in->size() ||
+                           (*draw_plans_in)[plan].fate != DrawFate::LeaveOut);
+            stop = ++draws == MostDraws;
+            break;
+        }
+        default:
+            break;
+        }
+    };
+    for (u32 commands = 0; commands < MostCommands && !stop; ++commands) {
+        list.current_index += list.current_index % 2;
+        if (list.current_index + 1 >= list.length) {
+            break;
+        }
+        const u32 value = list.head[list.current_index++];
+        const CommandHeader header{list.head[list.current_index++]};
+        const u32 write_mask = ExpandBitsToBytes[header.parameter_mask];
+        const u32 count =
+            std::min<u32>(header.extra_data_length, list.length - list.current_index);
+        const u32* extra = &list.head[list.current_index];
+        list.current_index += count;
+        write(header.cmd_id, value, write_mask);
+        for (u32 i = 0; i < count && !stop; ++i) {
+            write(header.cmd_id + (header.group_commands ? i + 1 : 0), extra[i], write_mask);
+        }
+    }
+}
+
 void PicaCore::DrawArrays(bool is_indexed) {
+    ++draw_number;
     if (eye_watch) {
         eye_watch->CountDraw();
     }

@@ -58,7 +58,17 @@ out=$(cd "$out" && pwd)
 # The GPUs of what iOS 27 runs on that has Metal 4: A14 and M1 or later. Phones and the smaller
 # tablets have a p, the others a g.
 gpus="g13p g13g g14p g14g g15p g15g g16p g16g g17p g17g g18p g18g g19p"
-first=g14p # The others are packed as patches for it.
+# Each is packed as a patch for the one that's most like it, except for the first.
+base_of() {
+    case $1 in
+    g14p) ;;
+    g16p) echo g15g ;;
+    g16g | g17p) echo g16p ;;
+    g18p) echo g17g ;;
+    g19p) echo g18g ;;
+    *) echo g14p ;;
+    esac
+}
 
 # A group's for one GPU: only what's made of the same libraries by the same compiler is found by the
 # app, so those are kept with it.
@@ -79,17 +89,21 @@ pack() {
     cd "$libraries/$1"
     file=applegpu_$2
     [ -s "$file.metallib" ] || return 0
-    if [ ! -s "$file.zst" ]; then
-        option=--patch-from=applegpu_$first.metallib
-        [ "$2" != "$first" ] || option=--long=27
-        [ -s "applegpu_$first.metallib" ] || return 0
+    base=$(base_of "$2")
+    packed=$file-from-${base:-nothing}.zst
+    if [ ! -s "$packed" ]; then
+        option=--long=27
+        if [ -n "$base" ]; then
+            [ -s "applegpu_$base.metallib" ] || return 0
+            option=--patch-from=applegpu_$base.metallib
+        fi
+        rm -f "$file".zst "$file"-from-*.zst
         zstd -q -f -19 "$option" "$file.metallib" -o "$work/$1-$file.zst" || return 0
-        mv "$work/$1-$file.zst" "$file.zst"
+        mv "$work/$1-$file.zst" "$packed"
     fi
-    cp "$file.zst" "$out/finished/$1-$file.zst"
+    cp "$packed" "$out/finished/$1-$file.zst"
 }
-export -f finish pack
-export first
+export -f base_of finish pack
 # Names what the given files contain, and the compiler.
 name_of() {
     (cat "$@"; echo "$compiler") | shasum -a 256 | cut -c1-16
@@ -139,11 +153,40 @@ finished() {
     time (xargs -P 3 -L 1 bash -c 'finish "$1" "$2"' _ <"$jobs")
     time (xargs -P 3 -L 1 bash -c 'pack "$1" "$2"' _ <"$jobs")
     shasum -a 256 <"$out/finished/groups" | cut -c1-16 >"$out/finished/key"
-    echo "applegpu_$first" >"$out/finished/first"
+    for gpu in $gpus; do
+        base=$(base_of "$gpu")
+        [ -z "$base" ] || echo "applegpu_$gpu applegpu_$base"
+    done >"$out/finished/bases"
     ls -la "$out/finished"
 }
 # The app makes them itself if this fails.
 (finished) || echo "no finished pipelines"
+
+# The libraries as one file: they have much in common. The app unpacks it (UnpackLibraries).
+together() {
+    python3 - "$out" "$work/libraries" <<'EOF' || return 1
+import pathlib, struct, sys
+folder = pathlib.Path(sys.argv[1])
+names = sorted(hash.stem for hash in folder.glob("*.hash"))
+files = [folder / (name + end) for name in names for end in (".hash", ".metallib")]
+files = [file for file in files if file.exists()]
+with open(sys.argv[2], "wb") as out:
+    out.write(struct.pack("<I", len(files)))
+    for file in files:
+        name = file.name.encode()
+        out.write(struct.pack("<II", len(name), file.stat().st_size) + name)
+    for file in files:
+        out.write(file.read_bytes())
+EOF
+    zstd -q -f -19 --long=27 "$work/libraries" -o "$out/libraries.zst" || return 1
+    zstd -q -t --long=27 "$out/libraries.zst" || return 1
+    shasum -a 256 <"$out/libraries.zst" | cut -c1-16 >"$out/libraries.key" || return 1
+    for hash in "$out"/*.hash; do
+        rm -f "$hash" "${hash%.hash}.metallib"
+    done
+    ls -la "$out"
+}
+together || rm -f "$out"/libraries.*
 
 # For tests: mini shaders, some of them with finished code for every GPU. The app does without what
 # fails here.

@@ -224,6 +224,29 @@ private:
      * @param pixels Millions of pixels the draw may cover
      */
     u32 HalvingsFor(const Framebuffer& framebuffer, double pixels) const;
+    /// The shaders' configuration for registers, without what the depth buffer decides
+    Pica::Shader::FSConfig MakeConfig(const Pica::RegsInternal& from, bool no_depth_output) const;
+
+    /// What stand-ins have to draw in the rest of a command list, read before it's drawn
+    struct Ahead {
+        /// Milliseconds with all pixels
+        struct Work {
+            double divisible = 0.0; ///< By leaving out blocks
+            double fixed = 0.0;
+        };
+        u64 list = 0;      ///< PicaCore::ListNumber
+        u64 first = 0;     ///< PicaCore::DrawNumber of the first one
+        std::vector<Work> rest;                 ///< From each draw to the last
+        std::unordered_map<PAddr, double> into; ///< Millions of wide pixels for each color target
+        bool use = true;                        ///< For tests
+    };
+    Ahead ahead;
+    double usual_share = 0.3; ///< PipelineCache::UbershaderShare, of the last stand-ins
+    /// Reads the current list to its end, if that hasn't happened yet.
+    void LookAhead(u32 scale);
+    /// From the current draw on
+    Ahead::Work WorkAhead() const;
+
     /// Whether the last pipeline is one whose draws may be drawn with fewer pixels: never one with
     /// the game's own shader.
     bool CanLeaveOut() const;
@@ -279,6 +302,7 @@ private:
         u64 frame = 0;       ///< The last one that drew into it
         double now = 0.0;    ///< In that frame, so far
         double before = 0.0; ///< In the one before it that did
+        double ahead = 0.0;  ///< With what the command list still has, once that's known
         u32 fills = 0;       ///< How often left out blocks have to be filled in
         u32 fills_before = 0;
     };

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <string_view>
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/arm/nectar/nectar_pieces.h"
@@ -18,8 +19,6 @@ namespace {
 
 constexpr u8 Always = 0xE;
 
-/// Entries after which a short trace is rebuilt as a hot one.
-constexpr u32 HotEntryCount = 64;
 /// Limits of hot traces.
 constexpr std::size_t MaxSegments = 10;
 constexpr std::size_t MaxItems = 112;
@@ -319,7 +318,17 @@ Opcode Plus(Opcode base, int offset) {
 } // namespace
 
 const TraceOptions& TraceOptions::Get() {
-    static const TraceOptions options{};
+    static const TraceOptions options = [] {
+        TraceOptions out{};
+        // For tests, HONEYBEE_TRACES_AHEAD: letters of what's on (p, l, r), or 0 for nothing
+        if (const char* set = std::getenv("HONEYBEE_TRACES_AHEAD")) {
+            const std::string_view on{set};
+            out.put_off = on.find('p') != on.npos;
+            out.look_ahead = on.find('l') != on.npos;
+            out.remember = on.find('r') != on.npos;
+        }
+        return out;
+    }();
     return options;
 }
 

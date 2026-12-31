@@ -20,6 +20,7 @@
 #include "core/hle/kernel/process.h"
 #include "core/hle/kernel/svc.h"
 #include "core/memory.h"
+#include "core/perf_stats.h"
 #include "video_core/perf_counters.h"
 
 namespace Core::Nectar {
@@ -62,12 +63,74 @@ Trace* ARM_Nectar::FindTrace(u32 key) {
         return trace;
     }
     const BuildTimer timer;
+    // Code that was loaded since the start can be known to get busy, too.
+    if (busy_code_ && busy_table_ == page_table_ && busy_code_->IsRemembered(key)) {
+        return BuildHot(key);
+    }
     return store_->Build(CodeReader{state_.page_pointers, &memory_}, key, false);
 }
 
 Trace* ARM_Nectar::BuildHotTrace(u32 key) {
+    // A new scene makes hundreds of traces hot at once. Building one takes as long as running it
+    // hundreds of times, so only those that go on being busy are built while the game waits.
+    if (Trace* const trace = store_->Find(key);
+        trace_options_.put_off && trace && !trace->hot && !trace->put_off) {
+        trace->put_off = true;
+        trace->Ops()->imm32 = PutOffEntryCount;
+        put_off_.push_back(key);
+        VideoCore::Bump(VideoCore::g_perf_counters.nectar_put_off);
+        return trace;
+    }
     const BuildTimer timer;
-    return store_->Build(CodeReader{state_.page_pointers, &memory_}, key, true);
+    return BuildHot(key);
+}
+
+Trace* ARM_Nectar::BuildHot(u32 key) {
+    Trace* const trace = store_->Build(CodeReader{state_.page_pointers, &memory_}, key, true);
+    if (!trace) {
+        return nullptr;
+    }
+    if (busy_code_ && busy_table_ == page_table_) {
+        busy_code_->Add(key);
+    }
+    constexpr std::size_t MostNextUp = 4096;
+    if (trace_options_.look_ahead && next_up_.size() < MostNextUp) {
+        const auto& exits = store_->LastExits();
+        next_up_.insert(next_up_.end(), exits.begin(), exits.end());
+    }
+    return trace;
+}
+
+void ARM_Nectar::WorkAhead(std::chrono::microseconds budget) {
+    if (!store_ || (put_off_.empty() && next_up_.empty())) {
+        return;
+    }
+    const auto end = std::chrono::steady_clock::now() + budget;
+    const auto has_time = [&end] { return std::chrono::steady_clock::now() < end; };
+    // The latest first: that's what runs now.
+    while (!put_off_.empty() && has_time()) {
+        const u32 key = put_off_.back();
+        put_off_.pop_back();
+        // Another address space's, or built since
+        if (const Trace* const trace = store_->Find(key); trace && trace->put_off) {
+            BuildHot(key);
+            VideoCore::Bump(VideoCore::g_perf_counters.nectar_idle_builds);
+        }
+    }
+    // Then those that are halfway there. The others are looked at again when something else leads
+    // to them.
+    while (!next_up_.empty() && has_time()) {
+        const u32 key = next_up_.back();
+        next_up_.pop_back();
+        if (Trace* const trace = store_->Find(key);
+            trace && !trace->hot && trace->Ops()->imm32 <= HotEntryCount / 2) {
+            BuildHot(key);
+            VideoCore::Bump(VideoCore::g_perf_counters.nectar_idle_builds);
+        }
+    }
+    if (busy_code_) {
+        busy_code_->SaveSometimes();
+    }
 }
 
 void ARM_Nectar::RunTraces() {
@@ -146,7 +209,22 @@ bool ARM_Nectar::StartBootCompile() {
     for (const Aot::Seed& seed : Aot::FindSeeds(Aot::TakeSnapshot(memory_, *process))) {
         boot_build_->queue.push_back(seed.pc | (seed.thumb ? 1 : 0));
     }
+    if (trace_options_.remember) {
+        busy_code_ = std::make_unique<BusyCode>(process->codeset->program_id, code.size);
+        busy_table_ = table;
+        boot_build_->busy_count = busy_code_->Remembered().size();
+    }
     boot_build_->spent = std::chrono::steady_clock::now() - start;
+    if (trace_options_.put_off) {
+        system_.frame_limiter.SetIdleTask([this](std::chrono::microseconds budget) {
+            const auto end = std::chrono::steady_clock::now() + budget;
+            for (u32 core = 0; core < system_.GetNumCores(); ++core) {
+                const auto left = std::chrono::duration_cast<std::chrono::microseconds>(
+                    end - std::chrono::steady_clock::now());
+                system_.GetCore(core).WorkAhead(left);
+            }
+        });
+    }
     return true;
 }
 
@@ -171,17 +249,31 @@ ARM_Interface::AheadOfTimeProgress ARM_Nectar::StepBootCompile(
         const auto& exits = build.store.LastExits();
         build.queue.insert(build.queue.end(), exits.begin(), exits.end());
     }
+    while (build.next == build.queue.size() && build.next_busy < build.busy_count) {
+        if (++steps % 16 == 0 && std::chrono::steady_clock::now() - start >= budget) {
+            break;
+        }
+        // What's loaded later isn't there yet: see FindTrace.
+        const u32 key = busy_code_->Remembered()[build.next_busy++];
+        const Trace* const trace = build.store.Find(key);
+        if (trace && !trace->hot) {
+            build.store.Build(code, key, true);
+        }
+    }
     build.spent += std::chrono::steady_clock::now() - start;
-    return {build.next, build.queue.size(), build.next == build.queue.size()};
+    const std::size_t done = build.next + build.next_busy;
+    const std::size_t all = build.queue.size() + build.busy_count;
+    return {done, all, done == all};
 }
 
 void ARM_Nectar::EndBootCompile() {
     if (!boot_build_) {
         return;
     }
-    LOG_INFO(Core_ARM11, "Nectar: decoded {} blocks in {} ms, {} MB",
+    LOG_INFO(Core_ARM11, "Nectar: decoded {} blocks in {} ms, {} of them known as busy, {} MB",
              boot_build_->store.TraceCount(),
              std::chrono::duration_cast<std::chrono::milliseconds>(boot_build_->spent).count(),
+             boot_build_->next_busy,
              boot_build_->store.MemoryUsed() >> 20);
     boot_build_.reset();
 }
