@@ -225,6 +225,9 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
     if (const char* frames = std::getenv("HONEYBEE_POLLEN_FRAMES"); frames && *frames) {
         pollen_frames_from_source = std::strcmp(frames, "source") == 0;
     }
+    if (const char* glue = std::getenv("HONEYBEE_POLLEN_GLUE"); glue && *glue == '0') {
+        pollen_glue = false; // Only those that are whole already
+    }
     if (const char* link = std::getenv("HONEYBEE_POLLEN_LINK"); link && *link) {
         pollen_link_classic = std::strcmp(link, "classic") == 0;
     }
@@ -619,6 +622,9 @@ id<MTLRenderPipelineState> PipelineCache::GetPollenPipeline(PipelineKey key) {
         return nil;
     }
     PollenShader& shader = pollen_shaders.at(key.fs_hash);
+    if (!pollen_glue) {
+        return GetReadyPollen(key);
+    }
     if (shader.failed) {
         return nil;
     }

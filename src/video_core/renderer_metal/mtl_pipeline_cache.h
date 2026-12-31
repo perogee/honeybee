@@ -475,6 +475,7 @@ private:
     std::vector<u64> ready_pollen;
     bool pollen_frames_from_source = false;
     bool pollen_link_classic = false;
+    bool pollen_glue = true;
     id<MTLFunction> FunctionOf(const PollenShader& shader) const {
         return shader.whole ? shader.whole : pollen_frames[shader.frame];
     }

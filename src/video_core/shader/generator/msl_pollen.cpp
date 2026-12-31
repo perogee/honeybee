@@ -619,10 +619,13 @@ Wiring Wire(const Mini& mini) {
             }
         }
     }
-    // The last node is the result, and a save may have come after it.
-    if (out.nodes.empty() || previous != Wiring::NumInputs + out.nodes.size() - 1) {
-        add("piece_pass", {previous});
+    // The last node is the result. It takes all that the function is given: Metal could leave out
+    // what no node takes, and the rest would then come in the wrong places.
+    std::vector<u32> all = {previous};
+    for (u32 input = 0; input < Wiring::NumInputs; ++input) {
+        all.push_back(input);
     }
+    add("piece_result", std::move(all));
     return out;
 }
 
@@ -630,7 +633,9 @@ std::string GeneratePieces(const Profile& profile) {
     std::string out = WithoutSteps(profile, {.opaque = true});
     out.resize(out.find("// Shadow rendering writes the shadow map"));
     out += WideCode;
-    out += "[[stitchable]] vec4 piece_pass(vec4 color) {\n    return color;\n}\n";
+    out += "[[stitchable]] vec4 piece_result(vec4 color, vec4, vec4, vec4, vec4, vec4, vec4, vec4, "
+           "vec4, vec4,\n                                  constant UberStage*, constant WideSlot*) "
+           "{\n    return color;\n}\n";
     const auto add = [&out](std::string_view name, u32 at, std::string_view arguments,
                             const std::string& result) {
         out += fmt::format("[[stitchable]] vec4 piece_{}_{}({}) {{\n    return {};\n}}\n", name, at,
