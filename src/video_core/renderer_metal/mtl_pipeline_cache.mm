@@ -233,6 +233,10 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
     if (const char* glue = std::getenv("HONEYBEE_POLLEN_GLUE"); glue && *glue == '0') {
         pollen_glue = false; // Only those that are whole already
     }
+    // For tests: HONEYBEE_POLLEN_MISSING=<n> does as if no exact one was ready for every nth.
+    if (const char* missing = std::getenv("HONEYBEE_POLLEN_MISSING"); missing && *missing) {
+        pollen_missing = static_cast<u64>(std::atoi(missing));
+    }
     if (const char* link = std::getenv("HONEYBEE_POLLEN_LINK"); link && *link) {
         pollen_link_classic = std::strcmp(link, "classic") == 0;
     }
@@ -255,12 +259,17 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
         finish_queue = dispatch_queue_create(
             "finished pipelines", dispatch_queue_attr_make_with_qos_class(
                                       DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+        join_compiler = make();
+        join_queue = dispatch_queue_create(
+            "joined shaders", dispatch_queue_attr_make_with_qos_class(
+                                  DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INTERACTIVE, 0));
         for (std::size_t i = 0; i < queen_limit && petal_compiler; ++i) {
             if (id<MTL4Compiler> compiler = make()) {
                 petal_compilers.push_back(compiler);
             }
         }
-        petal = petal_compiler != nil && finish_compiler != nil && !petal_compilers.empty();
+        petal = petal_compiler != nil && finish_compiler != nil && join_compiler != nil &&
+                !petal_compilers.empty();
         if (!petal) {
             LOG_ERROR(Render, "Metal: no Metal 4 compiler for Petal: {}",
                       error ? error.localizedDescription.UTF8String : "");
@@ -982,7 +991,8 @@ u64 PipelineCache::PollenOf(bool has_depth) {
         const Pollen::Mini& steps = place == 0 ? depth_steps : mini;
         if (const auto ready = Pollen::FindReady(steps, wanted, place != 0);
             ready && *ready < ready_pollen.size()) {
-            const bool fits = Pollen::Fits(*ready, steps, wanted);
+            const bool fits = Pollen::Fits(*ready, steps, wanted) &&
+                              (pollen_missing == 0 || *ready % pollen_missing != 0);
             current->pollen_ready[has_depth ? 1 : 0][place] = {ready_pollen[*ready], fits};
             if (place == 1 && !fits) {
                 LOG_INFO(Render, "Metal: Pollen makes {} {}, until then draws have {}",
@@ -1037,7 +1047,7 @@ void PipelineCache::JoinPollen(PollenShader& shader) {
     const u64 hash = shader.hash;
     const Pollen::Mini mini = shader.mini;
     NSString* const lights = shader.linked.empty() ? nil : shader.linked[0].second;
-    dispatch_async(BackgroundQueue(), ^{
+    dispatch_async(join_queue, ^{
         const auto inputs = [](NSUInteger count) {
             NSMutableArray<id<MTLFunctionStitchingNode>>* nodes = [NSMutableArray array];
             for (NSUInteger i = 0; i < count; ++i) {
@@ -1095,15 +1105,15 @@ void PipelineCache::JoinPollen(PollenShader& shader) {
         MTLStitchedLibraryDescriptor* desc = [MTLStitchedLibraryDescriptor new];
         desc.functionGraphs = graphs;
         desc.functions = functions;
-        [dev newLibraryWithStitchedDescriptor:desc
-                            completionHandler:^(id<MTLLibrary> library, NSError* error) {
-                              if (!library) {
-                                  LOG_ERROR(Render, "Metal: Pollen couldn't join a shader: {}",
-                                            error ? error.localizedDescription.UTF8String : "");
-                              }
-                              std::scoped_lock lock{shared->mutex};
-                              shared->pollen_joined.emplace_back(hash, library);
-                            }];
+        // (Not the call that comes back at once: Metal puts those behind all others that wait.)
+        NSError* error = nil;
+        id<MTLLibrary> library = [dev newLibraryWithStitchedDescriptor:desc error:&error];
+        if (!library) {
+            LOG_ERROR(Render, "Metal: Pollen couldn't join a shader: {}",
+                      error ? error.localizedDescription.UTF8String : "");
+        }
+        std::scoped_lock lock{shared->mutex};
+        shared->pollen_joined.emplace_back(hash, library);
     });
 }
 
@@ -2292,10 +2302,11 @@ void PipelineCache::PetalSpecialize(const PetalBase& base, const PetalWaiter& wa
     MTL4RenderPipelineDescriptor* desc = [base.desc copy];
     SetPetalOutput(desc, waiter.key);
     std::shared_ptr<Finished> shared = finished;
-    id<MTL4Compiler> compiler = NextPetalCompiler();
+    const bool joined = IsJoined(waiter.key.fs_hash);
+    id<MTL4Compiler> compiler = joined ? join_compiler : NextPetalCompiler();
     id<MTLRenderPipelineState> open = base.state;
     const PetalWaiter waiting = waiter;
-    dispatch_async(BackgroundQueue(), ^{
+    dispatch_async(joined ? join_queue : BackgroundQueue(), ^{
       [compiler
           newRenderPipelineStateBySpecializationWithDescriptor:desc
                                                       pipeline:open
@@ -2361,6 +2372,26 @@ void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey&
                     base.building = true;
                     base.desc = desc;
                     std::shared_ptr<Finished> shared = finished;
+                    if (IsJoined(key.fs_hash)) {
+                        id<MTL4Compiler> joiner = join_compiler;
+                        const auto asked = std::chrono::steady_clock::now();
+                        dispatch_async(join_queue, ^{
+                          const double waited = MsSince(asked);
+                          NSError* error = nil;
+                          id<MTLRenderPipelineState> state =
+                              [joiner newRenderPipelineStateWithDescriptor:desc
+                                                       compilerTaskOptions:nil
+                                                                     error:&error];
+                          LOG_INFO(Render,
+                                   "Metal: a joined shader's pipeline waited {:.1f} ms, done after "
+                                   "{:.1f} {}",
+                                   waited, MsSince(asked),
+                                   error ? error.localizedDescription.UTF8String : "");
+                          std::scoped_lock lock{shared->mutex};
+                          shared->petal_bases.emplace_back(base_hash, state);
+                        });
+                        return;
+                    }
                     id<MTL4Compiler> compiler = NextPetalCompiler();
                     QueenDispatch(
                         QueenPetalBase, base_hash, key.fs_hash,
@@ -2384,7 +2415,7 @@ void PipelineCache::Build(u64 hash, id<MTLFunction> fragment, const PipelineKey&
                                                                                     state);
                                                  }];
                         },
-                        prewarming.contains(hash) || IsJoined(key.fs_hash));
+                        prewarming.contains(hash));
                 }
             }
             return;

@@ -299,6 +299,7 @@ private:
         options.languageVersion = MTLLanguageVersion3_2;
         options.mathMode = MTLMathModeSafe;
         options.preserveInvariance = YES;
+        options.allowReferencingUndefinedSymbols = YES;
         NSError* error = nil;
         id<MTLLibrary> library =
             [device newLibraryWithSource:@(MiniTest::FrameOf(draw).c_str())

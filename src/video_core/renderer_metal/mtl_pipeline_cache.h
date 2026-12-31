@@ -579,12 +579,16 @@ private:
     u64 finish_frame = 0;
     id<MTL4Compiler> finish_compiler;
     dispatch_queue_t finish_queue;
+    /// For Pollen's joined shaders: draws wait for those, so they don't wait for others.
+    id<MTL4Compiler> join_compiler;
+    dispatch_queue_t join_queue;
     bool ready_finished = false; ///< FinishReadyPollen's are here.
     std::vector<u64> ready_pollen; ///< In the order of Pollen::ReadyMinis
     bool ready_found = false;      ///< What came with the app is here.
     bool pollen_frames_from_source = false;
     bool pollen_link_classic = false;
     bool pollen_glue = true;
+    u64 pollen_missing = 0; ///< For tests: every so many ready ones don't count as fitting.
     /// Whether the open pipelines of those are all made, or there won't be any
     bool HasReadyPollen() const;
     std::size_t preparing = 0; ///< How many PrepareEverything makes

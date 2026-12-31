@@ -852,7 +852,7 @@ struct FinishMinis {
 };
 constexpr std::array MoreMinis{
     FinishMinis{"layer_opaque",
-        "0_0P_P 0_xVVP V01_P_BP V01_P_BP_P_xVP V0_x0P V1_P_xP V_1P_1P_P V_1P_P "
+        "01_x2P_P_x2P_P 0_0P_P 0_xVVP V01_P_BP V01_P_BP_P_xVP V0_x0P V1_P_xP V_1P_1P_P V_1P_P "
         "all_0_xP_xBP_xBP_xBP_xPP all_x0_0P_0BP_BP_0BP_BP x011_x01P_BP x012_P "
         "x01_x02_xBP_x0PP_P_xPP x0_0P_P_P xV xV00_VP_BP_1P_2P_P xV01_P_BP 0_xPP",
         ""},
