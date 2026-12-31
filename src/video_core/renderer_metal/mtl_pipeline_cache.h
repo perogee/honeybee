@@ -148,6 +148,19 @@ public:
         return using_pollen ? using_pollen->tests_first
                             : Libraries::UbershaderTestsFirst(uber_given);
     }
+    bool UsesPollen() const {
+        return use_pollen;
+    }
+    /// Whether the last pipeline's shader leaves out pixels by itself, in blocks of 8x8: those of
+    /// Pollen that don't test first
+    bool LeavesOutItself() const {
+        return using_pollen && !using_pollen->tests_first && !using_pollen->finish.shadow;
+    }
+    /// The part of the work that's left after halving the pixels that often
+    double ShareLeft(u32 halvings, bool by_itself) const {
+        const double drawn = 1.0 / static_cast<double>(1u << halvings);
+        return by_itself ? drawn + (1.0 - drawn) * costs.left_out : drawn;
+    }
 
     /**
      * Selects the fragment shader for the configuration. A new one that the ubershader can stand
@@ -615,6 +628,13 @@ private:
     /// The open pipeline of a shader that calls blocks
     /// @param single It's for a single call, which is quicker when it's known.
     MTL4RenderPipelineDescriptor* DescribeCaller(u32 frame, bool interpreted, bool single);
+    /// All of them, still without outputs
+    NSArray<MTL4RenderPipelineDescriptor*>* DescribeCallers();
+    /// What draws do with their colors, each in a description with nothing else
+    NSArray<MTL4RenderPipelineDescriptor*>* DescribeOutputs(bool rare);
+    /// Has what most called blocks need loaded, once it's there, before a draw asks for it.
+    void WarmUpCalls();
+    bool calls_warm = false;
     /// What all open pipelines have in common
     static void DescribeOpen(MTL4RenderPipelineDescriptor* desc, MTLVertexDescriptor* layout,
                              bool color);

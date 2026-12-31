@@ -107,6 +107,11 @@ struct Finish {
 
     auto operator<=>(const Finish&) const = default;
 
+    /// The stencil test keeps the shader from running. For the others, it comes after them.
+    bool TestsFirst() const {
+        return opaque && !depth_output && !everything;
+    }
+
     std::string Name() const;
 };
 
@@ -158,8 +163,10 @@ struct Costs {
     double call = 0.4; ///< Each block that's called
     /// What a shader takes longer just because it calls some: without lights, then by LightsTier
     std::array<double, 5> kept{0.0, 2.4, 0.4, 0.4, 0.4};
+    /// The part of its time that a pixel still takes where a shader leaves it out by itself
+    double left_out = 0.25;
 
-    static constexpr std::size_t NumValues = 13;
+    static constexpr std::size_t NumValues = 14;
     std::array<double, NumValues> Values() const;
     static Costs FromValues(const std::array<double, NumValues>& values);
 };
@@ -247,6 +254,8 @@ struct CostDraw {
 FSUniformData CostSettings();
 /// Nothing if there's no ready mini shader or no block for one
 std::optional<std::vector<CostDraw>> CostDraws(const Profile& profile);
+/// One that leaves out pixels by itself: a lit one with an alpha test that all of them pass
+std::optional<CostDraw> LeftOutDraw(const Profile& profile);
 struct CostTimes {
     double ready = 0.0;
     double called = 0.0;

@@ -207,8 +207,10 @@ public:
     /**
      * While the ubershaders and Pollen have too much to draw, their draws leave out blocks of 2x2
      * pixels: every other one (a checkerboard), or up to 63 of 64. The stencil buffer's top bits
-     * mark those, so the GPU drops them before it shades anything (dropped by the shader, they
-     * would cost as much as drawn). Whatever else is drawn may be wrong there too (what was left
+     * mark those, so the GPU drops them before it shades anything. That doesn't work for shaders
+     * that write depth or may drop pixels: they run before the test. Those leave out blocks by
+     * themselves, of 8x8 pixels: smaller ones would cost as much as drawn. All draws of a picture
+     * have the same blocks. Whatever else is drawn may be wrong there too (what was left
      * out has no depth either), so all of them are filled in from the blocks around them, right
      * before anything reads the picture. The rasterizer says which pictures its draws read
      * (FillIfRead); anything else but an upload may read all of them.
@@ -218,6 +220,14 @@ public:
     /// The mark of the blocks left out when the pixels are halved this many times (1 to 6)
     static constexpr u32 LeftOutBit(u32 halvings) {
         return 0x100 >> halvings;
+    }
+    static constexpr u32 SmallBlocks = 2;
+    static constexpr u32 LargeBlocks = 8;
+    /// Has the blocks this wide from now on, unless some that were left out aren't filled in yet.
+    /// Returns whether they are.
+    bool UseBlocks(u32 width);
+    bool HasLargeBlocks() const {
+        return block_width == LargeBlocks;
     }
     /// Marks the blocks to leave out in the open pass, if they aren't yet.
     void MarkBlocks(id<MTLTexture> depth);
@@ -277,8 +287,10 @@ private:
         u32 right = 0;
         u32 bottom = 0;
         u32 halvings = 0;
+        u32 block_width = SmallBlocks;
     };
     std::vector<Gaps> gaps; ///< To be filled in
+    u32 block_width = SmallBlocks;
     bool filling = false;
     /// Fills in all but those of one texture.
     void FillAllBut(id<MTLTexture> color);

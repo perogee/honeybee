@@ -7,6 +7,7 @@
 #include <numeric>
 #include <string>
 #include <fmt/format.h>
+#include <os/proc.h>
 #include "common/logging/log.h"
 #include "video_core/renderer_metal/mtl_blocks.h"
 #include "video_core/renderer_metal/mtl_libraries.h"
@@ -27,6 +28,10 @@ const char* Text(NSError* error) {
 
 NSString* FileName(std::size_t file) {
     return [NSString stringWithFormat:@"%02zu", file];
+}
+
+NSString* CallerFileName(bool rare) {
+    return rare ? @"callers-rare" : @"callers";
 }
 
 /// Single steps that aren't wide are in the most shaders, then runs. There are thousands of wide
@@ -118,12 +123,13 @@ void BlockStore::Load(id<MTLDevice> device_, const Pica::Shader::Profile& profil
                 files[i] = open(FileName(i));
                 found += files[i] != nil;
             }
-            caller_file = open(@"callers");
-            finished = found == files.size() && caller_file;
+            caller_files = {open(CallerFileName(false)), open(CallerFileName(true))};
+            finished = found == files.size() && caller_files[0] && caller_files[1];
         }
         LOG_INFO(Render,
                  "Metal: {} of {} files with Pollen's blocks are here, callers {}, {:.0f} ms",
-                 found, files.size(), caller_file != nil, MsSince(start));
+                 found, files.size(), (caller_files[0] != nil) + (caller_files[1] != nil),
+                 MsSince(start));
         loaded = true;
     }
 }
@@ -162,6 +168,9 @@ id<MTL4BinaryFunction> BlockStore::Take(u32 block, id<MTL4Compiler> compiler) {
     }
     MTL4BinaryFunctionDescriptor* desc = Describe(block);
     id<MTL4BinaryFunction> made = [file newBinaryFunctionWithDescriptor:desc error:nil];
+    if (!made && !compiler) {
+        return nil;
+    }
     if (!made) {
         NSError* error = nil;
         made = [compiler newBinaryFunctionWithDescriptor:desc
@@ -177,9 +186,9 @@ id<MTL4BinaryFunction> BlockStore::Take(u32 block, id<MTL4Compiler> compiler) {
     return taken.try_emplace(block, made).first->second;
 }
 
-id<MTL4Archive> BlockStore::Callers() {
+id<MTL4Archive> BlockStore::Callers(bool rare) {
     std::scoped_lock lock{mutex};
-    return caller_file;
+    return caller_files[rare];
 }
 
 id<MTL4Archive> BlockStore::MakeFile(
@@ -247,23 +256,87 @@ id<MTL4Archive> BlockStore::MakeFile(
     }
 }
 
-void BlockStore::Finish(NSArray<MTL4RenderPipelineDescriptor*>* all_callers, std::size_t threads,
-                        const std::function<bool()>& stop) {
+namespace {
+/// The caller at this place, counted without an output first, then with each
+MTL4RenderPipelineDescriptor* WithOutput(NSArray<MTL4RenderPipelineDescriptor*>* callers,
+                                         NSArray<MTL4RenderPipelineDescriptor*>* outputs,
+                                         std::size_t place) {
+    MTL4RenderPipelineDescriptor* caller = callers[place % callers.count];
+    if (place < callers.count) {
+        return caller;
+    }
+    MTL4RenderPipelineDescriptor* out = [caller copy];
+    out.colorAttachments[0] = outputs[place / callers.count - 1].colorAttachments[0];
+    return out;
+}
+
+/// As a caller is linked: which blocks it gets isn't part of what's kept.
+MTL4RenderPipelineDynamicLinkingDescriptor* CallerLinking() {
+    MTL4RenderPipelineDynamicLinkingDescriptor* linking =
+        [MTL4RenderPipelineDynamicLinkingDescriptor new];
+    linking.fragmentLinkingDescriptor.maxCallStackDepth = 1;
+    return linking;
+}
+} // Anonymous namespace
+
+void BlockStore::WarmUp(NSArray<MTL4RenderPipelineDescriptor*>* all_callers,
+                        NSArray<MTL4RenderPipelineDescriptor*>* outputs) {
+    const auto start = std::chrono::steady_clock::now();
+    const std::size_t memory = os_proc_available_memory();
+    std::size_t blocks = 0;
+    for (std::size_t i = 0; i < std::min(BlocksPerFile, order.size()); ++i) {
+        @autoreleasepool {
+            blocks += Take(order[i], nil) != nil;
+        }
+    }
+    const double taken = MsSince(start);
+    id<MTL4Archive> file = Callers();
+    const std::size_t count = all_callers.count * (1 + outputs.count);
+    NSMutableArray<id<MTLRenderPipelineState>>* found = [NSMutableArray array];
+    for (std::size_t i = 0; i < count; ++i) {
+        @autoreleasepool {
+            id<MTLRenderPipelineState> state =
+                [file newRenderPipelineStateWithDescriptor:WithOutput(all_callers, outputs, i)
+                                  dynamicLinkingDescriptor:CallerLinking()
+                                                     error:nil];
+            if (state) {
+                [found addObject:state];
+            }
+        }
+    }
+    warm_callers = found;
+    const std::size_t now = os_proc_available_memory();
+    LOG_INFO(Render,
+             "Metal: {} blocks ready to be called after {:.0f} ms, {} of {} callers after {:.0f}, "
+             "with {} MB",
+             blocks, taken, static_cast<std::size_t>(found.count), count, MsSince(start),
+             memory > now ? (memory - now) >> 20 : 0);
+}
+
+void BlockStore::Finish(NSArray<MTL4RenderPipelineDescriptor*>* all_callers,
+                        const std::array<NSArray<MTL4RenderPipelineDescriptor*>*, 2>& outputs,
+                        std::size_t threads, const std::function<bool()>& stop) {
     if (!loaded || finished) {
         return;
     }
     const auto start = std::chrono::steady_clock::now();
     std::size_t made = 0;
-    if (!Callers()) {
+    const auto make_callers = [&](bool rare) {
+        if (Callers(rare)) {
+            return;
+        }
+        const auto began = std::chrono::steady_clock::now();
+        NSArray<MTL4RenderPipelineDescriptor*>* mine = outputs[rare];
+        // Those without an output are in the first file only.
+        const std::size_t skipped = rare ? all_callers.count : 0;
+        const std::size_t count = all_callers.count * (1 + mine.count) - skipped;
         id<MTL4Archive> file = MakeFile(
-            @"callers", all_callers.count, threads, stop,
-            [all_callers](id<MTL4Compiler> compiler, std::size_t i) {
+            CallerFileName(rare), count, threads, stop,
+            [all_callers, mine, skipped](id<MTL4Compiler> compiler, std::size_t i) {
                 NSError* error = nil;
-                MTL4RenderPipelineDynamicLinkingDescriptor* linking =
-                    [MTL4RenderPipelineDynamicLinkingDescriptor new];
-                linking.fragmentLinkingDescriptor.maxCallStackDepth = 1;
-                if (![compiler newRenderPipelineStateWithDescriptor:all_callers[i]
-                                           dynamicLinkingDescriptor:linking
+                if (![compiler newRenderPipelineStateWithDescriptor:WithOutput(all_callers, mine,
+                                                                               skipped + i)
+                                           dynamicLinkingDescriptor:CallerLinking()
                                                 compilerTaskOptions:nil
                                                               error:&error]) {
                     LOG_ERROR(Render, "Metal: a caller of blocks couldn't be made: {}",
@@ -271,13 +344,15 @@ void BlockStore::Finish(NSArray<MTL4RenderPipelineDescriptor*>* all_callers, std
                 }
             });
         if (file) {
-            LOG_INFO(Render, "Metal: {} callers of Pollen's blocks made in {:.0f} ms",
-                     static_cast<std::size_t>(all_callers.count), MsSince(start));
+            LOG_INFO(Render, "Metal: {} callers of Pollen's blocks made in {:.0f} ms", count,
+                     MsSince(began));
             std::scoped_lock lock{mutex};
-            caller_file = file;
-        } else if (stop()) {
-            return;
+            caller_files[rare] = file;
         }
+    };
+    make_callers(false);
+    if (stop()) {
+        return;
     }
     for (std::size_t i = 0; i < files.size(); ++i) {
         {
@@ -304,12 +379,15 @@ void BlockStore::Finish(NSArray<MTL4RenderPipelineDescriptor*>* all_callers, std
         std::scoped_lock lock{mutex};
         files[i] = file;
     }
+    if (!stop()) {
+        make_callers(true);
+    }
     std::size_t missing = 0;
     {
         std::scoped_lock lock{mutex};
         missing = std::ranges::count_if(files, [](id<MTL4Archive> file) { return !file; });
         // Without a file, blocks are made when a draw needs them. There's no use in trying again.
-        finished = !stop() || missing == 0;
+        finished = !stop() || (missing == 0 && caller_files[1]);
     }
     LOG_INFO(Render, "Metal: {} files with blocks made in {:.1f} s, {} missing", made,
              MsSince(start) / 1000.0, missing);

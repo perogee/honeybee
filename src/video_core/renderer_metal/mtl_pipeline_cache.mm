@@ -462,7 +462,7 @@ void PipelineCache::StartReadyPollen() {
         const Pollen::Finish& finish = finishes[ready.finish];
         shader.finish = finish;
         shader.self_blend = finish.self_blend;
-        shader.tests_first = finish.opaque && !finish.depth_output && !finish.everything;
+        shader.tests_first = finish.TestsFirst();
         shader.share = Pollen::PixelShare(ready.mini, finish, costs);
         shader.whole = whole;
         Register(whole, library, function);
@@ -704,7 +704,15 @@ void PipelineCache::CompileReadyPollen() {
     }
 }
 
-void PipelineCache::FinishReadyPollen() {
+namespace {
+/// What draws do with their colors: a key with only that for each
+struct Outputs {
+    std::vector<PipelineKey> usual; ///< The most frequent first
+    std::vector<PipelineKey> rare;
+    std::vector<PipelineKey> formats; ///< For those that blend by themselves
+};
+
+Outputs MakeOutputs() {
     using VideoCore::PixelFormat;
     using Factor = FramebufferRegs::BlendFactor;
     const auto output = [](PixelFormat color, u8 write_mask, Factor source = Factor::One,
@@ -725,8 +733,8 @@ void PipelineCache::FinishReadyPollen() {
         output(PixelFormat::RGBA8, All, Factor::SourceAlpha, Factor::OneMinusSourceAlpha);
     keeps_alpha.src_alpha = Factor::One;
     keeps_alpha.dst_alpha = Factor::Zero;
-    // What most draws do with their colors, the most frequent first
-    const std::vector<PipelineKey> outputs{
+    Outputs out;
+    out.usual = {
         output(PixelFormat::RGBA8, All),
         output(PixelFormat::RGBA8, All, Factor::SourceAlpha, Factor::OneMinusSourceAlpha),
         keeps_alpha,
@@ -736,7 +744,6 @@ void PipelineCache::FinishReadyPollen() {
         output(PixelFormat::RGB565, All),
         output(PixelFormat::RGB565, All, Factor::SourceAlpha, Factor::OneMinusSourceAlpha),
     };
-    // Rarer ones
     const auto apart = [&](u8 write_mask, Factor src_color, Factor dst_color, Factor src_alpha,
                            Factor dst_alpha) {
         PipelineKey key = output(PixelFormat::RGBA8, write_mask, src_color, dst_color);
@@ -745,7 +752,7 @@ void PipelineCache::FinishReadyPollen() {
         key.dst_alpha = dst_alpha;
         return key;
     };
-    const std::vector<PipelineKey> rare{
+    out.rare = {
         output(PixelFormat::RGBA8, Colors, Factor::DestAlpha, Factor::Zero),
         output(PixelFormat::RGBA8, Colors, Factor::SourceAlpha, Factor::One),
         output(PixelFormat::RGB565, All, Factor::SourceAlpha, Factor::One),
@@ -761,12 +768,17 @@ void PipelineCache::FinishReadyPollen() {
         apart(Colors, Factor::SourceAlpha, Factor::OneMinusSourceAlpha, Factor::One, Factor::Zero),
         apart(Colors, Factor::SourceAlpha, Factor::One, Factor::One, Factor::Zero),
     };
-    constexpr std::size_t MostFrequent = 2;
     // Those that blend by themselves only need the format. With them, a draw can have any output.
-    const std::vector<PipelineKey> formats{
-        output(PixelFormat::RGBA8, All), output(PixelFormat::RGB8, All),
-        output(PixelFormat::RGB5A1, All), output(PixelFormat::RGB565, All),
-        output(PixelFormat::RGBA4, All)};
+    out.formats = {output(PixelFormat::RGBA8, All), output(PixelFormat::RGB8, All),
+                   output(PixelFormat::RGB5A1, All), output(PixelFormat::RGB565, All),
+                   output(PixelFormat::RGBA4, All)};
+    return out;
+}
+} // Anonymous namespace
+
+void PipelineCache::FinishReadyPollen() {
+    constexpr std::size_t MostFrequent = 2;
+    const auto [outputs, rare, formats] = MakeOutputs();
     const auto& minis = Pollen::ReadyMinis();
     std::vector<PetalWaiter> waiters;
     const auto add = [&](std::size_t place, std::span<const PipelineKey> keys) {
@@ -1044,7 +1056,7 @@ u64 PipelineCache::PollenOf(bool has_depth) {
         it->second.hash = hash;
         it->second.mini = mini;
         it->second.frame = *frame;
-        it->second.tests_first = finish.opaque && !finish.depth_output && !finish.everything;
+        it->second.tests_first = finish.TestsFirst();
         it->second.finish = finish;
         it->second.share = Pollen::PixelShare(mini, finish, costs);
         if (!lights.empty()) {
@@ -1341,12 +1353,7 @@ void PipelineCache::LoadBlocks() {
     }
 }
 
-void PipelineCache::PrepareBlocks(const std::function<bool()>& stop) {
-    if (!use_pollen) {
-        return;
-    }
-    LoadBlocks();
-    BlockStore& store = BlockStore::Get();
+NSArray<MTL4RenderPipelineDescriptor*>* PipelineCache::DescribeCallers() {
     NSMutableArray<MTL4RenderPipelineDescriptor*>* callers = [NSMutableArray array];
     for (u32 frame = 0; frame < Pollen::Frames().size(); ++frame) {
         for (const bool interpreted : {false, true}) {
@@ -1358,8 +1365,52 @@ void PipelineCache::PrepareBlocks(const std::function<bool()>& stop) {
             }
         }
     }
+    return callers;
+}
+
+NSArray<MTL4RenderPipelineDescriptor*>* PipelineCache::DescribeOutputs(bool rare) {
+    const Outputs outputs = MakeOutputs();
+    NSMutableArray<MTL4RenderPipelineDescriptor*>* out = [NSMutableArray array];
+    for (const PipelineKey& key : rare ? outputs.rare : outputs.usual) {
+        MTL4RenderPipelineDescriptor* desc = [MTL4RenderPipelineDescriptor new];
+        SetPetalOutput(desc, key);
+        [out addObject:desc];
+    }
+    return out;
+}
+
+void PipelineCache::PrepareBlocks(const std::function<bool()>& stop) {
+    if (!use_pollen) {
+        return;
+    }
+    LoadBlocks();
     // The menus need something, too.
-    store.Finish(callers, std::max<std::size_t>(queen_limit - 1, 1), stop);
+    const std::size_t threads = std::max<std::size_t>(queen_limit - 1, 1);
+    BlockStore::Get().Finish(DescribeCallers(), {DescribeOutputs(false), DescribeOutputs(true)},
+                             threads, stop);
+}
+
+void PipelineCache::WarmUpCalls() {
+    BlockStore& store = BlockStore::Get();
+    const auto interpreter = vertex_shaders.find(InterpreterHash);
+    if (calls_warm || !pollen_call || !store.IsLoaded() || !store.Callers() ||
+        interpreter == vertex_shaders.end() || !interpreter->second.function) {
+        return;
+    }
+    // For tests: HONEYBEE_WARM_CALLS=0 only loads what draws ask for.
+    const char* value = std::getenv("HONEYBEE_WARM_CALLS");
+    calls_warm = true;
+    if (value && *value == '0') {
+        return;
+    }
+    if (!store.StartWarmUp()) {
+        return;
+    }
+    NSArray* callers = DescribeCallers();
+    NSArray* outputs = DescribeOutputs(false);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      BlockStore::Get().WarmUp(callers, outputs);
+    });
 }
 
 bool PipelineCache::WantsBlocks() const {
@@ -1405,14 +1456,27 @@ PipelineCache::Called PipelineCache::MakeCalled(const CalledPlan& plan, id<MTL4C
         }
     }
     const double taken = MsSince(asked);
+    double found = 0.0;
     MTL4RenderPipelineDynamicLinkingDescriptor* linking =
         [MTL4RenderPipelineDynamicLinkingDescriptor new];
     linking.fragmentLinkingDescriptor.maxCallStackDepth = 1;
     linking.fragmentLinkingDescriptor.binaryLinkedFunctions = functions;
     NSError* error = nil;
     id<MTLRenderPipelineState> open = nil;
+    id<MTLRenderPipelineState> state = nil;
     bool kept = false;
     if (functions.count == plan.blocks.size()) {
+        // With most outputs, they're there as they are.
+        for (const bool rare : {false, true}) {
+            if (!state) {
+                state = [store.Callers(rare) newRenderPipelineStateWithDescriptor:plan.output
+                                                         dynamicLinkingDescriptor:linking
+                                                                            error:nil];
+            }
+        }
+    }
+    const bool whole = state != nil;
+    if (!whole && functions.count == plan.blocks.size()) {
         open = [store.Callers() newRenderPipelineStateWithDescriptor:plan.desc
                                             dynamicLinkingDescriptor:linking
                                                                error:&error];
@@ -1424,11 +1488,13 @@ PipelineCache::Called PipelineCache::MakeCalled(const CalledPlan& plan, id<MTL4C
                                                             error:&error];
         }
     }
-    id<MTLRenderPipelineState> state =
-        open ? [compiler newRenderPipelineStateBySpecializationWithDescriptor:plan.output
-                                                                     pipeline:open
-                                                                        error:&error]
-             : nil;
+    found = MsSince(asked);
+    if (open) {
+        state = [compiler newRenderPipelineStateBySpecializationWithDescriptor:plan.output
+                                                                      pipeline:open
+                                                                         error:&error];
+    }
+    const double finished_after = MsSince(asked);
     if (!state) {
         LOG_ERROR(Render, "Metal: no blocks for {}: {}", name,
                   error ? error.localizedDescription.UTF8String : "");
@@ -1444,8 +1510,10 @@ PipelineCache::Called PipelineCache::MakeCalled(const CalledPlan& plan, id<MTL4C
     }
     out.state = state;
     LOG_INFO(Render,
-             "Metal: {} has its {} blocks after {:.1f} ms, its caller {} after {:.1f}", name,
-             plan.blocks.size(), taken, kept ? "found" : "made", MsSince(asked));
+             "Metal: {} has its {} blocks after {:.1f} ms, its caller {} after {:.1f}, its output "
+             "after {:.1f}, its table after {:.1f}",
+             name, plan.blocks.size(), taken, whole ? "found whole" : kept ? "found" : "made",
+             found, finished_after, MsSince(asked));
     return out;
 }
 
@@ -1594,6 +1662,7 @@ void PipelineCache::StartUbershaders() {
 }
 
 void PipelineCache::CollectFinished() {
+    WarmUpCalls();
     decltype(Finished::shaders) shaders;
     decltype(Finished::pipelines) built;
     decltype(Finished::ubershaders) ubers;

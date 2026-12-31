@@ -345,6 +345,29 @@ void PipelineCache::MeasureCosts(const std::function<bool()>& stop, bool only_ub
             }
         }
 
+        // One with all of its pixels, then with a quarter of them
+        constexpr u32 Halvings = 2;
+        std::size_t left_out = 0;
+        const auto partly = all ? Pollen::LeftOutDraw(profile) : std::nullopt;
+        if (const auto shader =
+                partly ? pollen_shaders.find(ready_pollen[partly->ready]) : pollen_shaders.end();
+            shader != pollen_shaders.end()) {
+            PixelTimer::Draw draw;
+            draw.config = partly->config;
+            draw.numbers = MSL::PrepareUberDraw(draw.config, timer.Settings());
+            const auto numbers =
+                Pollen::Numbers(shader->second.mini, partly->config, timer.Settings());
+            draw.state = numbers ? MakeMeasured(shader->first, shader->second.whole) : nil;
+            if (draw.state) {
+                draw.numbers.stages = numbers->stages;
+                draw.slots = numbers->slots;
+                left_out = draws.size();
+                draws.push_back(draw);
+                draw.config.proctex_lod[2] = static_cast<f32>(Halvings);
+                draws.push_back(std::move(draw));
+            }
+        }
+
         constexpr int Rounds = 8;
         const std::vector<double> times = TimeAll(timer, draws, Rounds, stop);
         if (times.empty()) {
@@ -363,10 +386,18 @@ void PipelineCache::MeasureCosts(const std::function<bool()>& stop, bool only_ub
                      each.back().ready, (*wanted)[i].calls.count, (*wanted)[i].finish.Name(),
                      (*wanted)[i].mini.Name(), each.back().called);
         }
-        const auto found = Pollen::CostsFrom(*wanted, uber_time, each);
+        auto found = Pollen::CostsFrom(*wanted, uber_time, each);
         if (!found) {
             LOG_ERROR(Render, "Metal: no costs come from those");
             return;
+        }
+        if (left_out != 0) {
+            constexpr double Drawn = 1.0 / (1u << Halvings);
+            const double part = times[left_out + 1] / times[left_out];
+            found->left_out = std::clamp((part - Drawn) / (1.0 - Drawn), 0.0, 1.0);
+            LOG_INFO(Render, "Metal: {} {} takes {:.3f} ms, with a quarter of its pixels {:.3f}",
+                     partly->finish.Name(), partly->mini.Name(), times[left_out],
+                     times[left_out + 1]);
         }
         UseCosts(*found);
         const auto values = found->Values();

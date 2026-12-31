@@ -2436,6 +2436,22 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
     return out;
 }
 
+/// Leaves out a draw's blocks of 8x8 pixels before anything is worked out for them, by the pattern
+/// in left_out (mtl_helper_shaders.h). The GPU shades pixels in groups of a few quads, and a group
+/// only ends early if all of it does.
+constexpr std::string_view LeaveOut = R"(
+    const uint halvings = uint(u_proctex_lod.z);
+    if (halvings != 0u) {
+        const uint2 block = uint2(in.i_position.xy) / 8u;
+        const uint apart = halvings / 2u;
+        if (((block.x | block.y) & ((1u << apart) - 1u)) != 0u ||
+            ((halvings & 1u) != 0u && (((block.x + block.y) >> apart) & 1u) != 0u)) {
+            discard_fragment();
+            RETURN_OUT;
+        }
+    }
+)";
+
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
                                        bool shadow, u32 light_tier, bool simple_combiners,
@@ -2517,6 +2533,12 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     out += QuaternionDerivativesDef;
     out += use_constants ? ConstantConfig(material_only) : std::string{BufferConfig};
     out += UberBody;
+    // Those that test first need nothing for it: the stencil buffer's marks (BlitHelper) keep them
+    // from pixels that are left out. For the others that would be too late.
+    const bool tests_first = layer.opaque && !depth_output && variant != UberVariant::General;
+    if (pollen && !shadow && !tests_first) {
+        out.insert(out.find('\n', out.find("FragOut frag_out;")) + 1, LeaveOut);
+    }
     return out;
 }
 

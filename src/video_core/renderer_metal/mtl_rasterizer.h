@@ -247,11 +247,13 @@ private:
     double TimeAhead() const; ///< Of the ubershader work the GPU still has (milliseconds)
 
     /**
-     * How often an ubershader draw halves its pixels (see BlitHelper): as often as it takes for the
-     * GPU to be done in time, with what the frame's ubershader draws still to come may need.
+     * How often a stand-in's draw halves its pixels (see BlitHelper): as often as it takes for the
+     * GPU to be done in time, with what the frame's stand-ins still to come may need.
      * @param pixels Millions of pixels the draw may cover
      */
-    u32 HalvingsFor(const Framebuffer& framebuffer, double pixels) const;
+    u32 HalvingsFor(const Framebuffer& framebuffer, double pixels);
+    /// Picks the blocks that suit most of the picture's work, as long as none were left out yet.
+    void ChooseBlocks(u32 scale, double pixels);
     /// The shaders' configuration for registers, without what the depth buffer decides
     Pica::Shader::FSConfig MakeConfig(const Pica::RegsInternal& from, bool no_depth_output) const;
 
@@ -261,6 +263,7 @@ private:
         /// Milliseconds with all pixels
         struct Work {
             double divisible = 0.0; ///< By leaving out blocks
+            double by_itself = 0.0; ///< If those are large (PipelineCache::LeavesOutItself)
             double fixed = 0.0;
         };
         u64 list = 0;          ///< PicaCore::ListNumber where it was read,
@@ -337,6 +340,8 @@ private:
     double frame_new_time = 0.0;  ///< Of new configurations, with what was left out
     double draw_time = 0.0;       ///< uber_time for the current draw
     bool draw_is_new = false;     ///< See PipelineCache::IsNew
+    double frame_itself_time = 0.0; ///< Of draws that leave out pixels by themselves, with those
+    double last_itself_time = 0.0;  ///< In the last frame that drew something
     double last_uber_pixels = 0.0;        ///< Of the last frame that drew something
     bool begins_stand_ins = true;         ///< It had none.
     /// What the ubershaders have to draw into a texture, in millions of the wide ones' pixels
@@ -352,6 +357,7 @@ private:
     TargetWork* target_work = nullptr;    ///< The last draw's
     bool use_shape_detail = true;
     bool use_pollen_detail = true;
+    bool use_large_blocks = true;
     u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
     u32 light_frames = 0;                 ///< In a row, with little for the ubershaders
     struct FrameTime {
@@ -402,6 +408,7 @@ private:
         bool uber = false;
         std::optional<u32> uber_shape; ///< The shape of layers its numbers are for
         u64 uber_pollen = 0;           ///< Or the mini shader
+        u32 uber_halvings = 0;         ///< For a shader that leaves out pixels by itself
         const void* blocks = nullptr;  ///< Its table of blocks
         bool luts = false;
         bool vertex_data = false; ///< The interpreter's

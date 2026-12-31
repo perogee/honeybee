@@ -620,9 +620,17 @@ void BlitHelper::UnmarkBlocks(id<MTLTexture> depth) {
     }
 }
 
+bool BlitHelper::UseBlocks(u32 width) {
+    if (width != block_width && gaps.empty() && !gap_depth) {
+        block_width = width;
+        marked_depth = nil;
+    }
+    return width == block_width;
+}
+
 void BlitHelper::DrawMarks(bool marks) {
     constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-    const u32 mark = marks ? LeftOutBits : 0;
+    const std::array<u32, 2> settings = {marks ? LeftOutBits : 0, block_width};
     const u32 width = render_manager.Width();
     const u32 height = render_manager.Height();
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
@@ -634,7 +642,7 @@ void BlitHelper::DrawMarks(bool marks) {
     [encoder setScissorRect:MTLScissorRect{0, 0, width, height}];
     [encoder setCullMode:MTLCullModeNone];
     [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
-    [encoder setFragmentBytes:&mark length:sizeof(mark) atIndex:0];
+    [encoder setFragmentBytes:settings.data() length:sizeof(settings) atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     render_manager.Touched();
 }
@@ -642,7 +650,7 @@ void BlitHelper::DrawMarks(bool marks) {
 void BlitHelper::LeftGaps(id<MTLTexture> color, u32 right, u32 bottom, u32 halvings) {
     auto gap = std::ranges::find(gaps, color, &Gaps::color);
     if (gap == gaps.end()) {
-        gap = gaps.insert(gaps.end(), Gaps{.color = color});
+        gap = gaps.insert(gaps.end(), Gaps{.color = color, .block_width = block_width});
     }
     gap->halvings = std::max(gap->halvings, halvings);
     gap->right = std::max(gap->right, right);
@@ -715,7 +723,7 @@ void BlitHelper::Fill(const Gaps& gap) {
         pass.renderTargetHeight = dest_height;
         id<MTLRenderCommandEncoder> encoder = scheduler.BeginRender(pass);
         constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-        const std::array<u32, 4> settings = {width, height, gap.halvings, 0};
+        const std::array<u32, 4> settings = {width, height, gap.halvings, gap.block_width};
         [encoder setRenderPipelineState:made.FillPipeline(format, step)];
         [encoder setDepthStencilState:no_depth];
         [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(dest_width),
@@ -728,7 +736,7 @@ void BlitHelper::Fill(const Gaps& gap) {
     };
     @autoreleasepool {
         if (gap.halvings > 1) {
-            const u32 apart = 2u << (gap.halvings / 2); // The blocks, in pixels
+            const u32 apart = gap.block_width << (gap.halvings / 2); // The blocks, in pixels
             const u32 blocks_width = (width + apart - 1) / apart;
             const u32 blocks_height = (height + apart - 1) / apart;
             MakeGapSource(gap_blocks, format, blocks_width, blocks_height,

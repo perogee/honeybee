@@ -41,14 +41,26 @@ public:
     id<MTLLibrary> Caller(u32 frame) const;
 
     /// A finished block by its place in Pollen::Blocks. Makes it if it isn't there. nil if that
-    /// fails.
+    /// fails, or there's no compiler for it.
     id<MTL4BinaryFunction> Take(u32 block, id<MTL4Compiler> compiler);
 
     /// The finished pipelines of the callers, nil if this device hasn't made them yet
-    id<MTL4Archive> Callers();
+    /// @param rare Those with outputs that few draws have. The others are there without one too.
+    id<MTL4Archive> Callers(bool rare = false);
     /// Makes and keeps those, then every block that's missing. Leaves off when stop says so.
-    void Finish(NSArray<MTL4RenderPipelineDescriptor*>* callers, std::size_t threads,
-                const std::function<bool()>& stop);
+    /// @param outputs Descriptions of which only the first color attachment counts: the usual ones,
+    ///                then those that are rare
+    void Finish(NSArray<MTL4RenderPipelineDescriptor*>* callers,
+                const std::array<NSArray<MTL4RenderPipelineDescriptor*>*, 2>& outputs,
+                std::size_t threads, const std::function<bool()>& stop);
+    /// Loads the callers with these outputs and the blocks that draws need most: the first time
+    /// that something from a file is used takes many times longer than the next.
+    void WarmUp(NSArray<MTL4RenderPipelineDescriptor*>* callers,
+                NSArray<MTL4RenderPipelineDescriptor*>* outputs);
+    /// Whether that's still to be done. Only says so once.
+    bool StartWarmUp() {
+        return !warm_up_started.exchange(true);
+    }
     /// Whether there's nothing left to do for that
     bool IsFinished() const {
         return finished;
@@ -72,6 +84,7 @@ private:
     std::mutex load_mutex;
     std::atomic_bool loaded{};
     std::atomic_bool finished{};
+    std::atomic_bool warm_up_started{};
     id<MTLDevice> device;
     NSString* folder;
     NSString* key; ///< Different for other blocks, another GPU or version of iOS
@@ -82,8 +95,9 @@ private:
 
     std::mutex mutex; ///< For what's below
     std::vector<id<MTL4Archive>> files; ///< nil: not there yet
-    id<MTL4Archive> caller_file;
+    std::array<id<MTL4Archive>, 2> caller_files; ///< With usual outputs, and with rare ones
     std::map<u32, id<MTL4BinaryFunction>> taken;
+    NSArray<id<MTLRenderPipelineState>>* warm_callers; ///< Kept, so that they stay loaded
 };
 
 } // namespace Metal

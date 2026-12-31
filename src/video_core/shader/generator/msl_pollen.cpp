@@ -1460,7 +1460,7 @@ double CallsShare(const BlockCalls& calls, const Finish& finish, const Costs& co
 
 std::array<double, Costs::NumValues> Costs::Values() const {
     return {base,      work,      wide_read, lights[0], lights[1], lights[2], lights[3],
-            call,      kept[0],   kept[1],   kept[2],   kept[3],   kept[4]};
+            call,      kept[0],   kept[1],   kept[2],   kept[3],   kept[4],   left_out};
 }
 
 Costs Costs::FromValues(const std::array<double, NumValues>& v) {
@@ -1469,7 +1469,8 @@ Costs Costs::FromValues(const std::array<double, NumValues>& v) {
             .wide_read = v[2],
             .lights = {v[3], v[4], v[5], v[6]},
             .call = v[7],
-            .kept = {v[8], v[9], v[10], v[11], v[12]}};
+            .kept = {v[8], v[9], v[10], v[11], v[12]},
+            .left_out = v[13]};
 }
 
 FSUniformData CostSettings() {
@@ -1564,6 +1565,25 @@ std::optional<std::vector<CostDraw>> CostDraws(const Profile& profile) {
         }
         draw.ready = *ready;
         draw.frame = *frame;
+    }
+    return out;
+}
+
+std::optional<CostDraw> LeftOutDraw(const Profile& profile) {
+    const auto draws = CostDraws(profile);
+    if (!draws) {
+        return std::nullopt;
+    }
+    std::optional<CostDraw> out;
+    for (CostDraw draw : *draws) {
+        constexpr s32 AboveZero = static_cast<s32>(FramebufferRegs::CompareFunc::GreaterThan);
+        draw.config.fb[0] = AboveZero;
+        draw.finish = FindFinish(draw.config, profile, false, true);
+        const auto ready = FindReady(draw.mini, draw.finish, true);
+        if (ready && !draw.finish.TestsFirst()) {
+            draw.ready = *ready;
+            out = draw; // The last ones have the most to do.
+        }
     }
     return out;
 }
