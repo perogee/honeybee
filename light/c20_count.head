@@ -1,0 +1,13 @@
+#define LIGHT_KIND
+#define LIGHT_D0 true
+#define LIGHT_D1 true
+#define LIGHT_RED false
+#define LIGHT_FRESNEL true
+#define LIGHT_CLAMP true
+#define LIGHT_DISTANCE(flags) (((flags) & 1) != 0)
+#define LIGHT_SPOT(flags) (((flags) & 2) != 0)
+#define LIGHT_GEO0(flags) (((flags) & 4) != 0)
+#define LIGHT_GEO1(flags) (((flags) & 8) != 0)
+#define LIGHT_DIFFUSE(flags) true
+#define LIGHT_SPECULAR(flags) true
+#define LIGHT_COUNT 7
