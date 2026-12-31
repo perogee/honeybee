@@ -26,6 +26,9 @@ fragment FragOut pollen_V0_0P_DP(FragIn in [[stage_in]]
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
     , constant UberDraw& uber_draw [[buffer(BINDING_UBER_DRAW)]]
 #endif
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY)
+    , visible_function_table<LightBlock> light_blocks [[buffer(BINDING_LIGHT_BLOCKS)]]
+#endif
     , texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]]
     , texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]]
     , texture2d<float> tex2 [[texture(2)]], sampler tex2_s [[sampler(2)]]
@@ -149,7 +152,7 @@ fragment FragOut pollen_V0_0P_DP(FragIn in [[stage_in]]
             shadow_texel = SAMPLE_UNIT(unit);
         }
 #endif
-        ComputeLighting(c, s, bump_texel, shadow_texel);
+        ComputeLighting(c, s, bump_texel, shadow_texel PASS_LIGHT_TABLE);
     }
 #endif
 

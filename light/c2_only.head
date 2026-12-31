@@ -1,0 +1,2 @@
+#define LIGHT_BLOCKS
+#define LIGHT_ONLY 76u
