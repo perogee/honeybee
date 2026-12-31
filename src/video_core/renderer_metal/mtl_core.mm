@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -71,11 +72,67 @@ std::vector<u8> AsUniversal(const std::vector<u8>& code) {
 }
 } // Anonymous namespace
 
+namespace {
+NSString* FinishedFolder() {
+    return [[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"metal/finished"];
+}
+
+/// The device's own, made by PipelineCache::PrepareEverything
+id<MTL4Archive> OwnPipelines(id<MTLDevice> device) {
+    NSString* path = OwnPipelinesPath();
+    if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
+        return nil;
+    }
+    NSError* error = nil;
+    id<MTL4Archive> archive = [device newArchiveWithURL:[NSURL fileURLWithPath:path] error:&error];
+    if (!archive) {
+        LOG_ERROR(Render, "Metal: the pipelines made earlier can't be used: {}",
+                  error ? error.localizedDescription.UTF8String : "");
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    }
+    return archive;
+}
+} // Anonymous namespace
+
+bool HasFinishedPipelines(id<MTLDevice> device) {
+    // For tests: HONEYBEE_FINISHED=0 is a GPU the app has none for.
+    if (const char* value = std::getenv("HONEYBEE_FINISHED"); value && *value == '0') {
+        return false;
+    }
+    @autoreleasepool {
+        NSString* name = [device.architecture.name stringByAppendingString:@".zst"];
+        return [NSFileManager.defaultManager
+            fileExistsAtPath:[FinishedFolder() stringByAppendingPathComponent:name]];
+    }
+}
+
+NSString* FinishedKey() {
+    NSString* key = [NSString
+        stringWithContentsOfFile:[FinishedFolder() stringByAppendingPathComponent:@"key"]
+                        encoding:NSUTF8StringEncoding
+                           error:nil];
+    key = [key stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return key.length ? key : [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+}
+
+NSString* OwnPipelinesPath() {
+    // Not with the caches, which iOS can empty: making them again would take minutes.
+    NSString* folder = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,
+                                                           NSUserDomainMask, YES)
+                           .firstObject;
+    NSString* name = [NSString stringWithFormat:@"pipelines-%@.metallib", FinishedKey()];
+    return [folder stringByAppendingPathComponent:name];
+}
+
 id<MTL4Archive> FinishedPipelines(id<MTLDevice> device) {
+    if (!HasFinishedPipelines(device)) {
+        LOG_WARNING(Render, "Metal: no finished pipelines for {}",
+                    device.architecture.name.UTF8String);
+        return OwnPipelines(device);
+    }
     @autoreleasepool {
         const auto start = std::chrono::steady_clock::now();
-        NSString* folder = [[NSBundle mainBundle].resourcePath
-            stringByAppendingPathComponent:@"metal/finished"];
+        NSString* folder = FinishedFolder();
         const auto text = [folder](NSString* name) -> NSString* {
             NSString* content =
                 [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:name]
@@ -95,10 +152,6 @@ id<MTL4Archive> FinishedPipelines(id<MTLDevice> device) {
                 stringByAppendingPathComponent:[name stringByAppendingString:@".zst"]]);
         };
         const std::vector<u8> own = packed(gpu);
-        if (own.empty()) {
-            LOG_WARNING(Render, "Metal: no finished pipelines for {}", gpu.UTF8String);
-            return nil;
-        }
         NSString* caches =
             NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)
                 .firstObject;

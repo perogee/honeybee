@@ -499,6 +499,146 @@ void PipelineCache::StartReadyPollen() {
     });
 }
 
+void PipelineCache::PrepareEverything() {
+    struct Work {
+        std::vector<std::pair<u64, MTL4RenderPipelineDescriptor*>> wanted;
+        std::vector<id<MTLRenderPipelineState>> states;
+        std::atomic_size_t next{};
+        std::atomic_size_t running{};
+        std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    };
+    if (!use_pollen) {
+        return; // The ubershaders are everything there is.
+    }
+    auto work = std::make_shared<Work>();
+    for (const u64 hash : ready_pollen) {
+        const auto shader = pollen_shaders.find(hash);
+        if (shader == pollen_shaders.end()) {
+            continue;
+        }
+        for (const u64 base_hash : shader->second.ready_bases) {
+            const auto base = petal_bases.find(base_hash);
+            if (base != petal_bases.end() && !base->second.state && !base->second.building) {
+                work->wanted.emplace_back(base_hash, base->second.desc);
+            }
+        }
+    }
+    if (work->wanted.empty()) {
+        return;
+    }
+    work->states.resize(work->wanted.size());
+    preparing = work->wanted.size();
+
+    MTL4PipelineDataSetSerializerDescriptor* what = [MTL4PipelineDataSetSerializerDescriptor new];
+    what.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+    id<MTL4PipelineDataSetSerializer> kept =
+        [device.Get() newPipelineDataSetSerializerWithDescriptor:what];
+    MTL4CompilerDescriptor* compiling = [MTL4CompilerDescriptor new];
+    compiling.pipelineDataSetSerializer = kept;
+    NSString* path = OwnPipelinesPath();
+
+    std::shared_ptr<Finished> shared = finished;
+    {
+        std::scoped_lock lock{shared->mutex};
+        ready_found = ready_finished = false;
+        shared->ready_found = shared->ready_finished = false;
+        shared->prepared = 0;
+        shared->stop_preparing = false;
+    }
+    std::vector<id<MTL4Compiler>> compilers;
+    for (std::size_t i = 0; i < queen_limit; ++i) {
+        if (id<MTL4Compiler> compiler = [device.Get() newCompilerWithDescriptor:compiling
+                                                                          error:nil]) {
+            compilers.push_back(compiler);
+        }
+    }
+    if (compilers.empty()) {
+        compilers.push_back(petal_compiler);
+    }
+    work->running = compilers.size();
+    for (id<MTL4Compiler> compiler : compilers) {
+        dispatch_async(BackgroundQueue(), ^{
+          for (;;) {
+              const std::size_t i = work->next++;
+              if (i >= work->wanted.size() || shared->stop_preparing) {
+                  break;
+              }
+              @autoreleasepool {
+                  NSError* error = nil;
+                  work->states[i] =
+                      [compiler newRenderPipelineStateWithDescriptor:work->wanted[i].second
+                                                 compilerTaskOptions:nil
+                                                               error:&error];
+                  if (!work->states[i]) {
+                      LOG_ERROR(Render, "Metal: a pipeline couldn't be prepared: {}",
+                                error ? error.localizedDescription.UTF8String : "");
+                  }
+              }
+              ++shared->prepared;
+          }
+          if (--work->running != 0) {
+              return;
+          }
+          const bool stopped = shared->stop_preparing;
+          std::vector<std::pair<u64, id<MTLRenderPipelineState>>> found;
+          for (std::size_t i = 0; i < work->states.size(); ++i) {
+              if (work->states[i]) {
+                  found.emplace_back(work->wanted[i].first, work->states[i]);
+              }
+          }
+          LOG_INFO(Render, "Metal: {} of {} pipelines prepared on this device in {:.1f} s",
+                   found.size(), work->wanted.size(),
+                   std::chrono::duration<double>(std::chrono::steady_clock::now() - work->start)
+                       .count());
+          {
+              std::scoped_lock lock{shared->mutex};
+              shared->ready_bases = std::move(found);
+              shared->ready_found = true;
+          }
+          if (stopped || !kept) {
+              return;
+          }
+          @autoreleasepool {
+              // If it can't be kept, iOS's own cache is left for the next start.
+              NSURL* url = [NSURL fileURLWithPath:path];
+              NSFileManager* files = NSFileManager.defaultManager;
+              NSString* folder = path.stringByDeletingLastPathComponent;
+              [files createDirectoryAtPath:folder
+                  withIntermediateDirectories:YES
+                                   attributes:nil
+                                        error:nil];
+              for (NSString* old in [files contentsOfDirectoryAtPath:folder error:nil]) {
+                  if ([old hasPrefix:@"pipelines-"]) { // Another version's
+                      [files removeItemAtPath:[folder stringByAppendingPathComponent:old]
+                                        error:nil];
+                  }
+              }
+              NSError* error = nil;
+              const bool written = [kept serializeAsArchiveAndFlushToURL:url error:&error];
+              [url setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+              LOG_INFO(Render, "Metal: the prepared pipelines are kept: {}, {} MB {}", written,
+                       [files attributesOfItemAtPath:path error:nil].fileSize >> 20,
+                       error ? error.localizedDescription.UTF8String : "");
+          }
+        });
+    }
+}
+
+void PipelineCache::StopPreparing() {
+    finished->stop_preparing = true;
+}
+
+double PipelineCache::Prepared() const {
+    const auto part = [](std::size_t made, std::size_t all) {
+        return all == 0 ? 0.0 : static_cast<double>(made) / static_cast<double>(all);
+    };
+    const double rest =
+        part(rest_total - rest_queue.size() - rest_in_flight.size(), rest_total);
+    constexpr double RestShare = 0.1; // They're few, and many differ only in their output.
+    return use_pollen ? rest * RestShare + part(finished->prepared, preparing) * (1.0 - RestShare)
+                      : rest;
+}
+
 void PipelineCache::CompileReadyPollen() {
     // Only those that draws need the most: compiling all of them would take too long.
     const auto& minis = Pollen::ReadyMinis();

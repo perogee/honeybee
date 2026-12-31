@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #import "honeybee/ios/banner_view.h"
 #import "honeybee/ios/import_view.h"
@@ -132,8 +133,73 @@ bool SetupDone() {
 
 namespace {
 
-/// Calls `next` once the shaders every game needs are made, with `sign` shown until then.
-void WaitForShaders(UIView* sign, CFTimeInterval until, void (^next)(void)) {
+NSString* const PreparingText = @"preparing hive";
+
+/// Asks on the welcome whether this device should make all shaders now.
+void AskToPrepare(SetupPage* page, void (^answer)(bool)) {
+    NSMutableArray<UIView*>* const views = [NSMutableArray array];
+    void (^const choose)(bool) = ^(bool yes) {
+      NSArray<UIView*>* const shown = [views copy];
+      [views removeAllObjects];
+      if (shown.count == 0) {
+          return; // Already answered
+      }
+      [UIView animateWithDuration:0.2
+          animations:^{
+            for (UIView* view in shown) {
+                view.alpha = 0;
+            }
+          }
+          completion:^(BOOL) {
+            for (UIView* view in shown) {
+                [view removeFromSuperview];
+            }
+          }];
+      answer(yes);
+    };
+    const CGFloat title_size = TextSize(19);
+    LookButton* const accept = [[LookButton alloc] initWithTitle:@"Yes!"
+                                                            main:true
+                                                            size:title_size
+                                                          tapped:^{
+                                                            choose(true);
+                                                          }];
+    LookButton* const decline = [[LookButton alloc] initWithTitle:@"No thanks"
+                                                             main:false
+                                                             size:title_size
+                                                           tapped:^{
+                                                             choose(false);
+                                                           }];
+    const auto add = [&](UIView* view, CGFloat x, CGFloat y, CGFloat width, CGFloat height) {
+        [views addObject:view];
+        [page add:view x:x y:y width:width height:height];
+    };
+    constexpr CGFloat Middle = PageWidth / 2;
+    add(MakeText(@"Prepare Shaders?", 30, LookSemiBold, CreamColor()), Middle, 1650, 1240, 0);
+    add(MakeText(@"This should help reduce stutters!", 14, LookRegular, AmberColor()), Middle, 1755,
+        1100, 0);
+    add(accept, 367, 1950, 499, 120);
+    add(decline, 953, 1950, 499, 120);
+    [page layoutIfNeeded];
+    page.isAccessibilityElement = NO; // What's on it can be read, then.
+    for (UIView* view in views) {
+        view.alpha = 0;
+    }
+    [UIView animateWithDuration:0.3
+                     animations:^{
+                       for (UIView* view in views) {
+                           view.alpha = 1;
+                       }
+                     }];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, views.firstObject);
+}
+
+/// Calls `next` once the shaders are made, with `sign` shown until then: those every game needs, or
+/// all of them. `text` is the sign's.
+void WaitForShaders(UIView* sign, UILabel* text, CFTimeInterval until, void (^next)(void)) {
+    if (const auto percent = Metal::PreparedPercent()) {
+        text.text = [NSString stringWithFormat:@"%@ %d%%", PreparingText, *percent];
+    }
     if (!Metal::IsPreparing() || CACurrentMediaTime() >= until) {
         [UIView animateWithDuration:0.2
                          animations:^{
@@ -150,7 +216,7 @@ void WaitForShaders(UIView* sign, CFTimeInterval until, void (^next)(void)) {
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(),
                    ^{
-                     WaitForShaders(sign, until, next);
+                     WaitForShaders(sign, text, until, next);
                    });
 }
 
@@ -202,9 +268,9 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
         initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     spinner.color = AmberColor();
     [spinner startAnimating];
-    UIStackView* const sign = [[UIStackView alloc] initWithArrangedSubviews:@[
-        spinner, MakeText(@"preparing hive", 14, LookRegular, AmberColor())
-    ]];
+    UILabel* const text = MakeText(PreparingText, 14, LookRegular, AmberColor());
+    UIStackView* const sign =
+        [[UIStackView alloc] initWithArrangedSubviews:@[ spinner, text ]];
     sign.axis = UILayoutConstraintAxisVertical;
     sign.alignment = UIStackViewAlignmentCenter;
     sign.spacing = 8;
@@ -214,14 +280,33 @@ SetupPage* MakeWelcome(double rest, void (^next)(void)) {
     page.accessibilityLabel = @"Welcome to Honeybee";
     constexpr CFTimeInterval Longest = 20;
     const CFTimeInterval until = CACurrentMediaTime() + Longest;
+    __weak SetupPage* const weak_page = page;
     __block bool over = false;
     __block bool left = false;
     void (^const go_on)(void) = ^{
       if (!over) {
           over = true;
-          WaitForShaders(sign, until, ^{
+          void (^const leave)(void) = ^{
             left = true;
             next();
+          };
+          if (!Metal::CanPrepareEverything()) {
+              WaitForShaders(sign, text, until, leave);
+              return;
+          }
+          AskToPrepare(weak_page, ^(bool yes) {
+            if (!yes) {
+                Metal::PrepareNoMore();
+                leave(); // The rest is made while the app is used.
+                return;
+            }
+            Metal::PrepareEverything();
+            UIApplication* const app = UIApplication.sharedApplication;
+            app.idleTimerDisabled = YES; // It would stop with the screen.
+            WaitForShaders(sign, text, INFINITY, ^{
+              app.idleTimerDisabled = NO;
+              leave();
+            });
           });
       }
     };

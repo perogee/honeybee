@@ -73,6 +73,15 @@ private:
 /// folder the first time. nil if there are none for it.
 id<MTL4Archive> FinishedPipelines(id<MTLDevice> device);
 
+/// Whether the app has them for this GPU.
+bool HasFinishedPipelines(id<MTLDevice> device);
+
+/// Changes with the shaders they're made of.
+NSString* FinishedKey();
+
+/// Where those that this device made itself are kept.
+NSString* OwnPipelinesPath();
+
 /// One of the libraries the build made ahead of time, if it's there and made from this source.
 id<MTLLibrary> PrebuiltLibrary(id<MTLDevice> device, const std::string& name,
                                const std::string& source);

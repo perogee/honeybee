@@ -73,6 +73,12 @@ public:
     bool IsPrepared() const {
         return !use_ubershaders || (rest_done && HasReadyPollen());
     }
+    /// Makes all of Pollen's ready shaders that aren't there, once what every game needs is.
+    void PrepareEverything();
+    /// Leaves out what of it hasn't been started.
+    void StopPreparing();
+    /// How much of everything is made, from 0 to 1
+    double Prepared() const;
     /// No game waits for shaders, so what every game needs may use everything there is.
     void SetAlone(bool alone_) {
         alone = alone_;
@@ -324,6 +330,9 @@ private:
         std::vector<std::pair<u64, id<MTLRenderPipelineState>>> ready_bases;
         bool ready_found = false;
         bool ready_finished = false;
+        /// For PrepareEverything
+        std::atomic_size_t prepared{};
+        std::atomic_bool stop_preparing{};
     };
 
     struct VertexShader {
@@ -536,6 +545,7 @@ private:
     bool pollen_glue = true;
     /// Whether the open pipelines of those are all made, or there won't be any
     bool HasReadyPollen() const;
+    std::size_t preparing = 0; ///< How many PrepareEverything makes
     /// The pipeline with that, nil while it's made (which this starts).
     id<MTLRenderPipelineState> GetPollenPipeline(PipelineKey key);
     u64 AddVertexLayout(const VertexLayout& layout);
