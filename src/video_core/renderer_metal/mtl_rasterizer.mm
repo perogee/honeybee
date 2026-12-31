@@ -12,6 +12,7 @@
 #include "common/literals.h"
 #include "common/logging/log.h"
 #include "common/math_util.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/memory.h"
 #include "video_core/perf_counters.h"
@@ -586,6 +587,7 @@ void RasterizerMetal::PrepareSent(std::size_t most) {
         return;
     }
     repeat.valid = false; // The pipeline cache no longer has the last draw's shaders.
+    SCOPE_EXIT({ pipeline_cache.ReleaseQueen(); });
     for (std::size_t i = 0; i < most; ++i) {
         Sent draw;
         {

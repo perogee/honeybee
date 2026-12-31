@@ -1078,15 +1078,26 @@ bool Fits(u32 ready, const Mini& mini, const Finish& finish) {
     return WorkOf(has.mini) + WorkOf(ReadyFinishes()[has.finish]) <= WorkOf(mini) + WorkOf(finish);
 }
 
-double PixelShare(const Mini& mini, const Finish& finish) {
-    constexpr double PerWork = 0.022; // From how long some of them take
-    u32 wide_reads = 0;               // Those take twice as long as others.
+namespace {
+/// How often a mini shader's wide steps read something
+u32 WideReads(const Mini& mini) {
+    u32 reads = 0;
     for (const Step& step : mini.steps) {
         for (u32 source = 0; source < NumSources && step.wide; ++source) {
-            wide_reads += step.slots[source];
+            reads += step.slots[source];
         }
     }
-    return (WorkOf(mini) + WorkOf(finish) + wide_reads) * PerWork;
+    return reads;
+}
+} // Anonymous namespace
+
+double PixelShare(const Mini& mini, const Finish& finish, const Costs& costs) {
+    Finish unlit = finish;
+    unlit.lit = false;
+    // (What it does besides its lights is work like that of the steps.)
+    const u32 work = WorkOf(mini) + WorkOf(unlit) - (finish.lit && !finish.simple ? 1 : 0);
+    return costs.base + work * costs.work + WideReads(mini) * costs.wide_read +
+           (finish.lit ? costs.lights[finish.light_tier] : 0.0);
 }
 
 const std::vector<Finish>& ReadyFinishes() {
@@ -1441,9 +1452,219 @@ std::optional<Wiring> WireBlocks(const Mini& mini) {
     return out;
 }
 
-double CallsShare(const BlockCalls& calls) {
-    constexpr double PerCall = 0.4; // From how long some of them take
-    return calls.count * PerCall;
+double CallsShare(const BlockCalls& calls, const Finish& finish, const Costs& costs) {
+    return calls.count == 0 ? 0.0
+                            : costs.kept[finish.lit ? 1 + finish.light_tier : 0] +
+                                  calls.count * costs.call;
+}
+
+std::array<double, Costs::NumValues> Costs::Values() const {
+    return {base,      work,      wide_read, lights[0], lights[1], lights[2], lights[3],
+            call,      kept[0],   kept[1],   kept[2],   kept[3],   kept[4]};
+}
+
+Costs Costs::FromValues(const std::array<double, NumValues>& v) {
+    return {.base = v[0],
+            .work = v[1],
+            .wide_read = v[2],
+            .lights = {v[3], v[4], v[5], v[6]},
+            .call = v[7],
+            .kept = {v[8], v[9], v[10], v[11], v[12]}};
+}
+
+FSUniformData CostSettings() {
+    FSUniformData out{};
+    for (auto& color : out.const_color) {
+        color = {0.4f, 0.7f, 0.2f, 1.0f};
+    }
+    for (u32 i = 0; i < 8; ++i) {
+        const f32 t = static_cast<f32>(i);
+        auto& light = out.light_src[i];
+        light.position = {t * 0.4f - 0.5f, 1.0f - t * 0.3f, 1.5f};
+        light.spot_direction = {0.1f * t - 0.3f, 0.2f, 0.9f};
+        light.diffuse = {0.3f, 0.2f, 0.25f};
+        light.ambient = {0.02f, 0.01f, 0.03f};
+        light.specular_0 = {0.1f, 0.15f, 0.1f};
+        light.specular_1 = {0.12f, 0.1f, 0.08f};
+        light.dist_atten_bias = 0.2f;
+        light.dist_atten_scale = 0.1f;
+    }
+    for (s32 i = 0; i < 24; ++i) {
+        out.lighting_lut_offset[i / 4][i % 4] = i * 256;
+    }
+    out.lighting_global_ambient = {0.05f, 0.06f, 0.04f};
+    return out;
+}
+
+std::optional<std::vector<CostDraw>> CostDraws(const Profile& profile) {
+    enum Source : u32 { Vertex, Diffuse, Specular, Tex0, Tex1, Tex2, Number = 14, Before = 15 };
+    enum Op : u32 { Modulate = 1, Add, AddSigned, Lerp, Subtract, MultiplyAdd = 8 };
+    constexpr u32 ItsAlpha = 2; // The first input's alpha for the color
+    // The color's inputs, then what the alpha takes over
+    const auto step = [](u32 a, u32 b, u32 c, u32 op, u32 alpha, u32 modifiers = 0) {
+        return std::array<u32, 4>{a | b << 4 | c << 8 | alpha << 16, modifiers, op, 0};
+    };
+    std::vector<CostDraw> out;
+    const auto add = [&out](const std::vector<std::array<u32, 4>>& steps) -> auto& {
+        auto& config = out.emplace_back().config;
+        config.fb = {1, 0, 0, 3}; // No alpha or scissor test, the color as it is
+        config.fb2[3] = static_cast<s32>(steps.size());
+        config.tev.fill({Before | Before << 16, 0, 0, 0});
+        std::ranges::copy(steps, config.tev.begin());
+        for (auto& scale : config.lut_scale) {
+            scale.fill(1.0f);
+        }
+        config.tex2[3] = 7;
+        return config;
+    };
+    const auto first = step(Tex0, Vertex, 0, Modulate, Tex0);
+    const auto number = step(Before, Number, 0, Modulate, Before);
+    const auto other = step(Before, Number, 0, Subtract, Before);
+    add({first});
+    add({step(Tex0, Number, 0, Modulate, Tex0), step(Before, Tex1, 0, Add, Before), other,
+         step(Before, Vertex, 0, Modulate, Before)});
+    add({first, other, number, other, number, other});
+    add({step(Tex0, Number, 0, Modulate, Vertex, ItsAlpha),
+         step(Before, Tex0, 0, Modulate, Tex0, ItsAlpha),
+         step(Before, Tex0, 0, Add, Tex0, ItsAlpha)});
+    // Ready ones that can do more draw these.
+    add({step(Tex0, Tex1, Vertex, Lerp, Tex0), step(Before, Vertex, 0, Modulate, Before),
+         step(Before, Tex2, 0, Add, Before), step(Before, Tex0, Number, MultiplyAdd, Before),
+         step(Before, Vertex, 0, AddSigned, Before), number});
+    add({step(Tex0, Tex1, Vertex, Lerp, Vertex, ItsAlpha),
+         step(Before, Tex2, Vertex, MultiplyAdd, Tex1),
+         step(Tex2, Before, Tex0, Lerp, Before, ItsAlpha), number});
+    for (u32 tier = 0; tier < 4; ++tier) {
+        constexpr s32 Lights = 2;
+        const auto lit = step(Tex0, Diffuse, 0, Modulate, Vertex);
+        const auto shine = step(Before, Specular, 0, Add, Before);
+        auto& config = tier == 0   ? add({lit, step(Before, Vertex, 0, Modulate, Before), shine})
+                       : tier == 1 ? add({lit, number})
+                                   : add({lit, shine});
+        config.light[0] = {1, Lights, 0, 0};
+        for (s32 i = 0; i < 8; ++i) {
+            config.lights[i] = {i, 0, 0, 0};
+        }
+        if (tier != 1) {
+            // Its first table, by an input that's rare for it in the first tier
+            config.lut[0] = {1, 0, tier == 0 ? 5 : 0, 0};
+        }
+        if (tier == 3) {
+            config.lut[3] = {1, 0, 2, 0};
+        }
+    }
+    for (CostDraw& draw : out) {
+        draw.finish = FindFinish(draw.config, profile, false, true);
+        draw.mini = Find(draw.config);
+        const auto ready = FindReady(draw.mini, draw.finish, true);
+        const auto frame = FindFrame(draw.finish);
+        draw.calls = Split(draw.mini);
+        if (!ready || !frame || draw.calls.count == 0) {
+            return std::nullopt;
+        }
+        draw.ready = *ready;
+        draw.frame = *frame;
+    }
+    return out;
+}
+
+namespace {
+/// Numbers of 0 or more that come closest to the values, each off by as small a part of it as can
+/// be: value = row[0] * number[0] + row[1] * number[1] + ...
+template <std::size_t Count>
+std::array<double, Count> Fit(
+    const std::vector<std::pair<std::array<double, Count>, double>>& all) {
+    std::array<bool, Count> used;
+    used.fill(true);
+    while (true) {
+        std::array<std::array<double, Count + 1>, Count> sums{};
+        for (const auto& [row, value] : all) {
+            const double weight = 1.0 / (value * value);
+            for (std::size_t i = 0; i < Count; ++i) {
+                for (std::size_t j = 0; j < Count; ++j) {
+                    sums[i][j] += used[i] && used[j] ? row[i] * row[j] * weight : 0.0;
+                }
+                sums[i][Count] += used[i] ? row[i] * value * weight : 0.0;
+            }
+        }
+        std::array<double, Count> out{};
+        for (std::size_t i = 0; i < Count; ++i) {
+            sums[i][i] = used[i] ? sums[i][i] : 1.0;
+        }
+        for (std::size_t i = 0; i < Count; ++i) {
+            for (std::size_t j = 0; j < Count; ++j) {
+                if (i == j || sums[i][i] == 0.0) {
+                    continue;
+                }
+                const double times = sums[j][i] / sums[i][i];
+                for (std::size_t k = i; k <= Count; ++k) {
+                    sums[j][k] -= sums[i][k] * times;
+                }
+            }
+        }
+        for (std::size_t i = 0; i < Count; ++i) {
+            out[i] = sums[i][i] == 0.0 ? 0.0 : sums[i][Count] / sums[i][i];
+        }
+        const auto least = std::ranges::min_element(out);
+        if (*least >= 0.0) {
+            return out;
+        }
+        used[least - out.begin()] = false;
+    }
+}
+} // Anonymous namespace
+
+std::optional<Costs> CostsFrom(const std::vector<CostDraw>& draws, double uber,
+                               const std::vector<CostTimes>& times) {
+    if (draws.empty() || draws.size() != times.size() || !(uber > 0.0) ||
+        std::ranges::any_of(times, [](const CostTimes& time) {
+            return !(time.ready > 0.0) || !(time.called > 0.0);
+        })) {
+        return std::nullopt;
+    }
+    Costs out;
+    std::vector<std::pair<std::array<double, 3>, double>> steps;
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        if (!draws[i].finish.lit) {
+            const Mini& mini = ReadyMinis()[draws[i].ready].mini;
+            steps.push_back({{1.0, static_cast<double>(WorkOf(mini)),
+                              static_cast<double>(WideReads(mini))},
+                             times[i].ready / uber});
+        }
+    }
+    const auto found = Fit(steps);
+    out.base = found[0];
+    out.work = found[1];
+    out.wide_read = found[2];
+    out.lights.fill(0.0);
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        if (draws[i].finish.lit) {
+            const double rest = PixelShare(ReadyMinis()[draws[i].ready].mini, draws[i].finish, out);
+            out.lights[draws[i].finish.light_tier] = std::max(times[i].ready / uber - rest, 0.0);
+        }
+    }
+    // What the calls add, too little to matter at the least
+    const auto extra = [&](std::size_t i) {
+        constexpr double Least = 0.01;
+        return std::max(times[i].called / uber - PixelShare(draws[i].mini, draws[i].finish, out),
+                        Least);
+    };
+    std::vector<std::pair<std::array<double, 2>, double>> calls;
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        if (!draws[i].finish.lit) {
+            calls.push_back({{1.0, static_cast<double>(draws[i].calls.count)}, extra(i)});
+        }
+    }
+    const auto per_call = Fit(calls);
+    out.kept[0] = per_call[0];
+    out.call = per_call[1];
+    for (std::size_t i = 0; i < draws.size(); ++i) {
+        if (draws[i].finish.lit) {
+            out.kept[1 + draws[i].finish.light_tier] =
+                std::max(extra(i) - draws[i].calls.count * out.call, 0.0);
+        }
+    }
+    return out.work > 0.0 ? std::optional{out} : std::nullopt;
 }
 
 std::string GenerateCaller(const Profile& profile, const Finish& finish) {

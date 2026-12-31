@@ -57,6 +57,9 @@ struct DepthStencilKey { // No padding: hashed as bytes
  * them. While a shader compiles, the ubershader draws in its place.
  */
 class PipelineCache {
+    /// fs_hash of the ubershaders' pipelines, plus the ubershader's index
+    static constexpr u64 UberHashBase = 0x55424552'00000000ULL;
+
 public:
     PipelineCache();
     ~PipelineCache();
@@ -77,6 +80,8 @@ public:
     void PrepareEverything();
     /// Leaves out what of it hasn't been started.
     void StopPreparing();
+    /// Loads Pollen's blocks as they come with the app.
+    void LoadBlocks();
     /// Finishes Pollen's blocks for this device, until that's done or stop says so.
     void PrepareBlocks(const std::function<bool()>& stop);
     /// Whether that's still to do
@@ -89,8 +94,13 @@ public:
     }
     /// Whether the current fragment configuration was first drawn just before this frame, or in it
     bool IsNew(u64 frame);
-    /// Draws a little with an ubershader, unseen, to see how fast this GPU is with them.
-    void MeasureUbershaders();
+    /// Draws a little with an ubershader, unseen, and with some of Pollen's shaders and blocks, to
+    /// see how fast this GPU is with them. What comes out is kept: a device does it once.
+    void MeasureCosts(const std::function<bool()>& stop, bool only_ubershader = false);
+    /// Whether that's still to do
+    bool WantsCosts() const {
+        return use_pollen && !costs_known;
+    }
     /// Milliseconds per million pixels, 0 if it isn't known
     double UbershaderTime() const {
         return uber_time;
@@ -125,6 +135,12 @@ public:
      */
     void PrepareDraw(const Pica::Shader::FSConfig& config, PipelineKey key,
                      Pica::FramebufferRegs::LogicOp logic_op, bool arrays);
+    /// After those: starts the game's own shaders, if nothing comes before them.
+    void ReleaseQueen() {
+        if (std::exchange(queen_held, false)) {
+            QueenPump();
+        }
+    }
 
     /// Whether the last ubershader's stencil test comes before its work, so what fails that costs
     /// nothing: not if it can discard pixels or writes the depth.
@@ -335,6 +351,7 @@ private:
         bool holds_queen = false; ///< A draw waits for it: see PipelineCache::joining.
         bool failed = false;
         bool ready = false; ///< Made at the start (Pollen::ReadyMinis), before any draw
+        Pica::Shader::Generator::MSL::Pollen::Finish finish{};
         bool self_blend = false;  ///< It blends and masks its color, whatever a draw wants.
         bool tests_first = false; ///< See UbershaderTestsFirst
         double share = 0.0;       ///< See UbershaderShare
@@ -552,6 +569,9 @@ private:
     void QueenDispatch(u32 kind, u64 hash, u64 owner, dispatch_block_t start, bool urgent = false);
     void QueenDone(u32 kind, u64 hash);
     void QueenPump();
+    /// From when a draw brings something new until it's known whether Pollen has to make something
+    /// for it. That comes first: it takes several times as long next to other compiles.
+    bool queen_held = false;
     double QueenScore(const QueenJob& job) const;
     /// Whether it's for a material that no draw waits for.
     bool IsForLater(const QueenJob& job) const;
@@ -599,6 +619,19 @@ private:
     static void DescribeOpen(MTL4RenderPipelineDescriptor* desc, MTLVertexDescriptor* layout,
                              bool color);
     std::unordered_map<u64, Called> called;
+    /// What it takes to make one
+    struct CalledPlan {
+        Pica::Shader::Generator::MSL::Pollen::BlockCalls calls{};
+        std::vector<u32> blocks; ///< For its table
+        MTL4RenderPipelineDescriptor* desc;
+        MTL4RenderPipelineDescriptor* output; ///< With the draw's output
+    };
+    /// Nothing if blocks can't draw it
+    std::optional<CalledPlan> PlanCalled(const Pica::Shader::Generator::MSL::Pollen::Mini& mini,
+                                         u32 frame, const PipelineKey& key);
+    /// From any thread. Without a state if it fails
+    static Called MakeCalled(const CalledPlan& plan, id<MTL4Compiler> compiler,
+                             const std::string& name);
     const Called* using_called = nullptr;
     /// Whether that's what a fragment shader's hash stands for
     bool IsJoined(u64 fs_hash) const;
@@ -638,7 +671,11 @@ private:
     id<MTL4Compiler> NextJoinCompiler() {
         return join_compilers[join_next++ % join_compilers.size()];
     }
-    dispatch_queue_t join_queue;
+    dispatch_queue_t join_queue; ///< One after another: side by side, each takes longer.
+    /// Only for those that call blocks: what's joined takes much longer.
+    dispatch_queue_t call_queue;
+    std::vector<id<MTL4Compiler>> call_compilers;
+    std::size_t call_next = 0;
     /// How many are being joined that draws wait for. Queen starts nothing meanwhile.
     std::size_t joining = 0;
     std::size_t joining_ahead = 0; ///< All others
@@ -769,6 +806,15 @@ private:
     static u32 MaterialLibrary(
         u32 bloom_index, const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
     double uber_time = 0.0; ///< UbershaderTime
+    /// What Queen expects Pollen's shaders to take
+    Pica::Shader::Generator::MSL::Pollen::Costs costs{};
+    bool costs_known = false; ///< They're this device's.
+    void LoadCosts();
+    /// While no game runs
+    void UseCosts(const Pica::Shader::Generator::MSL::Pollen::Costs& new_costs);
+    static PipelineKey MeasuredKey();
+    /// A pipeline for that, made now; nil if that fails
+    id<MTLRenderPipelineState> MakeMeasured(u64 fs_hash, id<MTLFunction> function);
     std::unordered_map<u64, std::optional<double>> expected_shares; ///< ExpectedShare
     u32 uber_given = 0; ///< The ubershader of GetUberPipeline's last pipeline
     /// Notes that a draw gets the pipeline GetUberPipeline gave.

@@ -146,8 +146,26 @@ struct BlockCalls {
 /// steps can't be split.
 BlockCalls Split(const Mini& mini);
 
+/**
+ * What makes a pixel take long, each as a share of what it takes with an ubershader. Every device
+ * measures its own (CostDraws, CostsFrom). These are for the time before that.
+ */
+struct Costs {
+    double base = 0.0;
+    double work = 0.022;      ///< For each bit of work: steps, what they read, textures
+    double wide_read = 0.022; ///< What a wide step's reads take on top of that
+    std::array<double, 4> lights{0.528, 0.176, 0.264, 0.352}; ///< By LightsTier
+    double call = 0.4; ///< Each block that's called
+    /// What a shader takes longer just because it calls some: without lights, then by LightsTier
+    std::array<double, 5> kept{0.0, 2.4, 0.4, 0.4, 0.4};
+
+    static constexpr std::size_t NumValues = 13;
+    std::array<double, NumValues> Values() const;
+    static Costs FromValues(const std::array<double, NumValues>& values);
+};
+
 /// What those calls add to a pixel's time with a ready mini shader (PixelShare)
-double CallsShare(const BlockCalls& calls);
+double CallsShare(const BlockCalls& calls, const Finish& finish, const Costs& costs);
 
 /// One library with some of the blocks, each a function with its name. They can be called through
 /// a table, or joined to one function (WireBlocks).
@@ -214,7 +232,30 @@ std::optional<u32> FindReady(const Mini& mini, const Finish& finish, bool has_co
 bool Fits(u32 ready, const Mini& mini, const Finish& finish);
 
 /// What a pixel takes with one, as a share of what it takes with an ubershader
-double PixelShare(const Mini& mini, const Finish& finish);
+double PixelShare(const Mini& mini, const Finish& finish, const Costs& costs);
+
+/// What to draw to find out about the costs, each with a ready mini shader and with called blocks
+struct CostDraw {
+    GLSL::UberFSConfigData config{};
+    Mini mini{};
+    Finish finish{};
+    u32 ready = 0; ///< The place in ReadyMinis of the one that draws it, which may do more
+    u32 frame = 0; ///< Its place in Frames
+    BlockCalls calls{};
+};
+/// Settings for all of them
+FSUniformData CostSettings();
+/// Nothing if there's no ready mini shader or no block for one
+std::optional<std::vector<CostDraw>> CostDraws(const Profile& profile);
+struct CostTimes {
+    double ready = 0.0;
+    double called = 0.0;
+};
+/// @param uber The time with an ubershader
+/// @param times For each of CostDraws, in the same unit
+/// Nothing if they make no sense
+std::optional<Costs> CostsFrom(const std::vector<CostDraw>& draws, double uber,
+                               const std::vector<CostTimes>& times);
 
 /// The finishes there are whole shaders for, that only miss their color stages and lights
 const std::vector<Finish>& Frames();

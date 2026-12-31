@@ -39,9 +39,6 @@ constexpr std::optional<u32> ShapeOf(u32 index) {
     return (index - Libraries::ShapeUbershaderBase) / 2;
 }
 
-/// fs_hash of the ubershaders' pipelines, plus the ubershader's index
-constexpr u64 UberHashBase = 0x55424552'00000000ULL;
-
 /// fs_hash of the pipelines with Pollen's shaders has these bits.
 constexpr u64 PollenHashBits = 0x504F4C00'00000000ULL;
 
@@ -262,22 +259,32 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
                 join_compilers.push_back(compiler);
             }
         }
+        constexpr std::size_t CallCompilers = 2;
+        for (std::size_t i = 0; i < CallCompilers; ++i) {
+            if (id<MTL4Compiler> compiler = make()) {
+                call_compilers.push_back(compiler);
+            }
+        }
         join_queue = dispatch_queue_create(
             "joined shaders", dispatch_queue_attr_make_with_qos_class(
-                                  DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INTERACTIVE, 0));
+                                  DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+        call_queue = dispatch_queue_create(
+            "called blocks", dispatch_queue_attr_make_with_qos_class(
+                                 DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INTERACTIVE, 0));
         for (std::size_t i = 0; i < queen_limit && petal_compiler; ++i) {
             if (id<MTL4Compiler> compiler = make()) {
                 petal_compilers.push_back(compiler);
             }
         }
         petal = petal_compiler != nil && finish_compiler != nil && !join_compilers.empty() &&
-                !petal_compilers.empty();
+                !call_compilers.empty() && !petal_compilers.empty();
         if (!petal) {
             LOG_ERROR(Render, "Metal: no Metal 4 compiler for Petal: {}",
                       error ? error.localizedDescription.UTF8String : "");
         }
     }
     use_pollen &= use_ubershaders && petal && !force_ubershaders;
+    LoadCosts();
     if (use_ubershaders) {
         if (use_pollen) {
             StartPollen();
@@ -453,9 +460,10 @@ void PipelineCache::StartReadyPollen() {
         shader.mini = ready.mini;
         shader.ready = true;
         const Pollen::Finish& finish = finishes[ready.finish];
+        shader.finish = finish;
         shader.self_blend = finish.self_blend;
         shader.tests_first = finish.opaque && !finish.depth_output && !finish.everything;
-        shader.share = Pollen::PixelShare(ready.mini, finish);
+        shader.share = Pollen::PixelShare(ready.mini, finish, costs);
         shader.whole = whole;
         Register(whole, library, function);
         for (const u64 vs_hash : {u64{0}, InterpreterHash}) {
@@ -1037,7 +1045,8 @@ u64 PipelineCache::PollenOf(bool has_depth) {
         it->second.mini = mini;
         it->second.frame = *frame;
         it->second.tests_first = finish.opaque && !finish.depth_output && !finish.everything;
-        it->second.share = Pollen::PixelShare(mini, finish);
+        it->second.finish = finish;
+        it->second.share = Pollen::PixelShare(mini, finish, costs);
         if (!lights.empty()) {
             it->second.linked.push_back({nil, @(lights.c_str())}); // Until it's joined
         }
@@ -1326,12 +1335,18 @@ MTL4RenderPipelineDescriptor* PipelineCache::DescribeCaller(u32 frame, bool inte
     return desc;
 }
 
+void PipelineCache::LoadBlocks() {
+    if (use_pollen) {
+        BlockStore::Get().Load(device.Get(), profile);
+    }
+}
+
 void PipelineCache::PrepareBlocks(const std::function<bool()>& stop) {
     if (!use_pollen) {
         return;
     }
+    LoadBlocks();
     BlockStore& store = BlockStore::Get();
-    store.Load(device.Get(), profile);
     NSMutableArray<MTL4RenderPipelineDescriptor*>* callers = [NSMutableArray array];
     for (u32 frame = 0; frame < Pollen::Frames().size(); ++frame) {
         for (const bool interpreted : {false, true}) {
@@ -1351,6 +1366,89 @@ bool PipelineCache::WantsBlocks() const {
     return use_pollen && !BlockStore::Get().IsFinished();
 }
 
+std::optional<PipelineCache::CalledPlan> PipelineCache::PlanCalled(const Pollen::Mini& mini,
+                                                                   u32 frame,
+                                                                   const PipelineKey& key) {
+    CalledPlan plan;
+    plan.calls = Pollen::Split(mini);
+    plan.desc = plan.calls.count == 0
+                    ? nil
+                    : DescribeCaller(frame, key.vs_hash != 0, plan.calls.count == 1);
+    if (!plan.desc) {
+        return std::nullopt;
+    }
+    // Its own blocks are the only ones in its table.
+    for (u32 i = 0; i < plan.calls.count; ++i) {
+        u32& block = plan.calls.calls[i].block;
+        const auto place = std::ranges::find(plan.blocks, block);
+        const u32 at = static_cast<u32>(place - plan.blocks.begin());
+        if (place == plan.blocks.end()) {
+            plan.blocks.push_back(block);
+        }
+        block = at;
+    }
+    plan.output = [plan.desc copy];
+    SetPetalOutput(plan.output, key);
+    return plan;
+}
+
+PipelineCache::Called PipelineCache::MakeCalled(const CalledPlan& plan, id<MTL4Compiler> compiler,
+                                                const std::string& name) {
+    const auto asked = std::chrono::steady_clock::now();
+    Called out;
+    out.calls = plan.calls;
+    BlockStore& store = BlockStore::Get();
+    NSMutableArray<id<MTL4BinaryFunction>>* functions = [NSMutableArray array];
+    for (const u32 block : plan.blocks) {
+        if (id<MTL4BinaryFunction> function = store.Take(block, compiler)) {
+            [functions addObject:function];
+        }
+    }
+    const double taken = MsSince(asked);
+    MTL4RenderPipelineDynamicLinkingDescriptor* linking =
+        [MTL4RenderPipelineDynamicLinkingDescriptor new];
+    linking.fragmentLinkingDescriptor.maxCallStackDepth = 1;
+    linking.fragmentLinkingDescriptor.binaryLinkedFunctions = functions;
+    NSError* error = nil;
+    id<MTLRenderPipelineState> open = nil;
+    bool kept = false;
+    if (functions.count == plan.blocks.size()) {
+        open = [store.Callers() newRenderPipelineStateWithDescriptor:plan.desc
+                                            dynamicLinkingDescriptor:linking
+                                                               error:&error];
+        kept = open != nil;
+        if (!open) {
+            open = [compiler newRenderPipelineStateWithDescriptor:plan.desc
+                                         dynamicLinkingDescriptor:linking
+                                              compilerTaskOptions:nil
+                                                            error:&error];
+        }
+    }
+    id<MTLRenderPipelineState> state =
+        open ? [compiler newRenderPipelineStateBySpecializationWithDescriptor:plan.output
+                                                                     pipeline:open
+                                                                        error:&error]
+             : nil;
+    if (!state) {
+        LOG_ERROR(Render, "Metal: no blocks for {}: {}", name,
+                  error ? error.localizedDescription.UTF8String : "");
+        return out;
+    }
+    MTLVisibleFunctionTableDescriptor* size = [MTLVisibleFunctionTableDescriptor new];
+    size.functionCount = functions.count;
+    constexpr MTLRenderStages Stage = MTLRenderStageFragment;
+    out.table = [state newVisibleFunctionTableWithDescriptor:size stage:Stage];
+    for (NSUInteger i = 0; i < functions.count; ++i) {
+        [out.table setFunction:[state functionHandleWithBinaryFunction:functions[i] stage:Stage]
+                       atIndex:i];
+    }
+    out.state = state;
+    LOG_INFO(Render,
+             "Metal: {} has its {} blocks after {:.1f} ms, its caller {} after {:.1f}", name,
+             plan.blocks.size(), taken, kept ? "found" : "made", MsSince(asked));
+    return out;
+}
+
 id<MTLRenderPipelineState> PipelineCache::GetCalledPollen(PipelineKey key, bool is_drawn) {
     if (!pollen_call || !ReadyBase(key) || !BlockStore::Get().IsLoaded()) {
         return nil;
@@ -1366,88 +1464,28 @@ id<MTLRenderPipelineState> PipelineCache::GetCalledPollen(PipelineKey key, bool 
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     const auto [it, is_new] = called.try_emplace(hash);
     if (is_new) {
-        Called wanted;
-        wanted.calls = Pollen::Split(shader.mini);
-        wanted.share = Pollen::CallsShare(wanted.calls);
-        MTL4RenderPipelineDescriptor* desc =
-            wanted.calls.count == 0
-                ? nil
-                : DescribeCaller(shader.frame, key.vs_hash != 0, wanted.calls.count == 1);
-        if (!desc) {
+        const auto plan = PlanCalled(shader.mini, shader.frame, key);
+        if (!plan) {
             return nil; // Never
         }
-        // Its own blocks are the only ones in its table.
-        std::vector<u32> blocks;
-        for (u32 i = 0; i < wanted.calls.count; ++i) {
-            u32& block = wanted.calls.calls[i].block;
-            const auto place = std::ranges::find(blocks, block);
-            const u32 at = static_cast<u32>(place - blocks.begin());
-            if (place == blocks.end()) {
-                blocks.push_back(block);
-            }
-            block = at;
-        }
-        MTL4RenderPipelineDescriptor* output = [desc copy];
-        SetPetalOutput(output, key);
+        Called wanted;
+        wanted.calls = plan->calls;
+        wanted.share = Pollen::CallsShare(plan->calls, Pollen::Frames()[shader.frame], costs);
         const auto soon = std::make_shared<Called>(wanted);
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         std::shared_ptr<Finished> shared = finished;
-        id<MTL4Compiler> compiler = NextJoinCompiler();
-        const auto asked = std::chrono::steady_clock::now();
+        id<MTL4Compiler> compiler = call_compilers[call_next++ % call_compilers.size()];
         const std::string name = shader.mini.Name();
-        dispatch_async(join_queue, ^{
+        const auto asked = std::chrono::steady_clock::now();
+        dispatch_async(call_queue, ^{
           @autoreleasepool {
-              BlockStore& store = BlockStore::Get();
-              NSMutableArray<id<MTL4BinaryFunction>>* functions = [NSMutableArray array];
-              for (const u32 block : blocks) {
-                  if (id<MTL4BinaryFunction> function = store.Take(block, compiler)) {
-                      [functions addObject:function];
-                  }
+              const double waited = MsSince(asked);
+              if (waited > 1.0) {
+                  LOG_INFO(Render, "Metal: {} waited {:.1f} ms for its turn", name, waited);
               }
-              const double taken = MsSince(asked);
-              MTL4RenderPipelineDynamicLinkingDescriptor* linking =
-                  [MTL4RenderPipelineDynamicLinkingDescriptor new];
-              linking.fragmentLinkingDescriptor.maxCallStackDepth = 1;
-              linking.fragmentLinkingDescriptor.binaryLinkedFunctions = functions;
-              NSError* error = nil;
-              id<MTLRenderPipelineState> open = nil;
-              bool kept = false;
-              if (functions.count == blocks.size()) {
-                  open = [store.Callers() newRenderPipelineStateWithDescriptor:desc
-                                                      dynamicLinkingDescriptor:linking
-                                                                         error:&error];
-                  kept = open != nil;
-                  if (!open) {
-                      open = [compiler newRenderPipelineStateWithDescriptor:desc
-                                                   dynamicLinkingDescriptor:linking
-                                                        compilerTaskOptions:nil
-                                                                      error:&error];
-                  }
-              }
-              id<MTLRenderPipelineState> state =
-                  open ? [compiler newRenderPipelineStateBySpecializationWithDescriptor:output
-                                                                               pipeline:open
-                                                                                  error:&error]
-                       : nil;
-              if (state) {
-                  MTLVisibleFunctionTableDescriptor* size = [MTLVisibleFunctionTableDescriptor new];
-                  size.functionCount = functions.count;
-                  constexpr MTLRenderStages Stage = MTLRenderStageFragment;
-                  soon->table = [state newVisibleFunctionTableWithDescriptor:size stage:Stage];
-                  for (NSUInteger i = 0; i < functions.count; ++i) {
-                      [soon->table setFunction:[state functionHandleWithBinaryFunction:functions[i]
-                                                                                 stage:Stage]
-                                       atIndex:i];
-                  }
-                  soon->state = state;
-                  LOG_INFO(Render,
-                           "Metal: {} has its {} blocks after {:.1f} ms, its caller {} after "
-                           "{:.1f}",
-                           name, blocks.size(), taken, kept ? "found" : "made", MsSince(asked));
-              } else {
-                  LOG_ERROR(Render, "Metal: no blocks for {}: {}", name,
-                            error ? error.localizedDescription.UTF8String : "");
-              }
+              const Called made = MakeCalled(*plan, compiler, name);
+              soon->state = made.state;
+              soon->table = made.table;
               {
                   std::scoped_lock lock{shared->mutex};
                   shared->called.emplace_back(hash, *soon);
@@ -2002,6 +2040,7 @@ bool PipelineCache::UseProgrammableVertexShader(const Pica::RegsInternal& regs,
     VertexShader& shader = it->second;
     if (is_new) {
         VideoCore::Bump(VideoCore::g_perf_counters.new_vs_configs);
+        queen_held = use_pollen && !loading;
         AddVertexShader(hash, setup, config);
     }
     if (noted && noted->programs.insert(hash).second) {
@@ -2118,7 +2157,8 @@ std::optional<double> PipelineCache::ExpectedShare(const Pica::Shader::FSConfig&
         const auto finish = Pollen::FindFinish(uber, profile, false, has_depth);
         if (const auto ready = Pollen::FindReady(Pollen::Find(uber), finish, true)) {
             const Pollen::ReadyMini& mini = Pollen::ReadyMinis()[*ready];
-            it->second = Pollen::PixelShare(mini.mini, Pollen::ReadyFinishes()[mini.finish]);
+            it->second = Pollen::PixelShare(
+                mini.mini, Pollen::ReadyFinishes()[mini.finish], costs);
         }
     }
     return it->second;
@@ -2132,6 +2172,7 @@ void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& config) {
     }
     auto it = fragment_shaders.find(hash);
     if (it == fragment_shaders.end() || !(it->second.config == config)) {
+        queen_held = use_pollen && !loading;
         AddFragmentShader(config, hash);
         it = fragment_shaders.find(hash);
     }
@@ -2535,7 +2576,7 @@ double PipelineCache::QueenScore(const QueenJob& job) const {
 
 void PipelineCache::QueenPump() {
     // Draws wait for the shaders that are joined, and those take twice as long with others.
-    if (joining != 0 && !loading) {
+    if (queen_held || (joining != 0 && !loading)) {
         return;
     }
     while (queen_running.size() < queen_limit && !queen_queue.empty()) {
@@ -2656,10 +2697,10 @@ void PipelineCache::PetalSpecialize(const PetalBase& base, const PetalWaiter& wa
     SetPetalOutput(desc, waiter.key);
     std::shared_ptr<Finished> shared = finished;
     const bool joined = IsJoined(waiter.key.fs_hash);
-    id<MTL4Compiler> compiler = joined ? NextJoinCompiler() : NextPetalCompiler();
+    id<MTL4Compiler> compiler = joined ? finish_compiler : NextPetalCompiler();
     id<MTLRenderPipelineState> open = base.state;
     const PetalWaiter waiting = waiter;
-    dispatch_async(joined ? join_queue : BackgroundQueue(), ^{
+    dispatch_async(joined ? finish_queue : BackgroundQueue(), ^{
       [compiler
           newRenderPipelineStateBySpecializationWithDescriptor:desc
                                                       pipeline:open
@@ -2871,7 +2912,7 @@ void PipelineCache::FinishStartupWork(
     }
     loading.reset(); // What isn't there yet is made while the game runs.
     if (rest_done && uber_time == 0.0 && !stop) {
-        MeasureUbershaders();
+        MeasureCosts([&stop] { return stop.load(); }, true);
     }
     LOG_INFO(
         Render, "Metal: loading waited {:.0f} ms for {} listed shaders and the ubershaders ({})",
@@ -3032,135 +3073,6 @@ bool PipelineCache::ContinueLoading() {
         ++loading->made;
     }
     return loading->made < loading->pipelines.size();
-}
-
-void PipelineCache::MeasureUbershaders() {
-    using Pica::Shader::Generator::GLSL::UberVariant;
-    namespace MSL = Pica::Shader::Generator::MSL;
-    namespace Binding = MSL::Binding;
-    // For tests: HONEYBEE_GPU_TEST=0
-    if (const char* value = std::getenv("HONEYBEE_GPU_TEST"); value && *value == '0') {
-        return;
-    }
-    constexpr NSUInteger Side = 2048;
-    constexpr int Passes = 4;
-    constexpr int Rounds = 4; // The GPU only speeds up once it has work.
-    PipelineKey key{};
-    key.fs_hash = UberHashBase + static_cast<u32>(UberVariant::OpaqueUnlit) * 2;
-    key.color = VideoCore::PixelFormat::RGBA8;
-    key.write_mask = 0xF;
-    const auto it = pipelines.find(Common::ComputeHash64(&key, sizeof(key)));
-    if (it == pipelines.end() || !it->second.state) {
-        return;
-    }
-    @autoreleasepool {
-        id<MTLDevice> dev = device.Get();
-        // Two stages: a texture times the vertex color, then times a constant
-        Pica::Shader::Generator::GLSL::UberFSConfigData config{};
-        config.fb = {1, 0, 0, 3};
-        config.fb2[3] = 2;
-        config.tex2[3] = 1;
-        constexpr u32 Multiply = 1 | 1 << 16;
-        constexpr u32 PassOn = 15 | 15 << 16;
-        config.tev.fill({PassOn, 0, 0, 0});
-        config.tev[0] = {3 << 4 | 3 << 20, 0, Multiply, 0};
-        config.tev[1] = {15 | 14 << 4 | 15 << 16 | 14 << 20, 0, Multiply, 0};
-        auto settings = std::make_unique<Pica::Shader::Generator::FSUniformData>();
-        settings->const_color[1] = {0.5f, 0.5f, 0.5f, 1.0f};
-        const auto numbers = MSL::PrepareUberDraw(config, *settings);
-        const auto buffer = [dev](const void* data, std::size_t size) {
-            return [dev newBufferWithBytes:data
-                                    length:size
-                                   options:MTLResourceStorageModeShared];
-        };
-        id<MTLBuffer> empty = [dev newBufferWithLength:16384 options:MTLResourceStorageModeShared];
-        id<MTLBuffer> uniforms = buffer(settings.get(), sizeof(*settings));
-        id<MTLBuffer> uber = buffer(&config, sizeof(config));
-        id<MTLBuffer> draw = buffer(&numbers, sizeof(numbers));
-        // RasterizerAccelerated::HardwareVertex, for one triangle over all of it
-        constexpr std::size_t Floats = 22;
-        std::array<float, Floats * 3> vertices{};
-        for (std::size_t i = 0; i < 3; ++i) {
-            float* const vertex = vertices.data() + i * Floats;
-            const float x = i == 1 ? 3.0f : -1.0f;
-            const float y = i == 2 ? 3.0f : -1.0f;
-            const std::array<float, 10> start{x, y, -0.5f, 1.0f, 1.0f, 0.8f, 0.6f, 1.0f, x, y};
-            std::ranges::copy(start, vertex);
-        }
-        // Clip plane, viewport, depth's scale and offset; the plane
-        struct {
-            u32 enable_clip = 0;
-            u32 flip = 0;
-            float depth_scale = -1.0f;
-            float depth_offset = 0.0f;
-            std::array<float, 4> clip{};
-        } const vertex_settings{};
-        MTLTextureDescriptor* const small =
-            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                               width:64
-                                                              height:64
-                                                           mipmapped:NO];
-        small.usage = MTLTextureUsageShaderRead;
-        small.storageMode = MTLStorageModeShared;
-        id<MTLTexture> texture = [dev newTextureWithDescriptor:small];
-        const std::vector<u32> pixels(64 * 64, 0xFFC08040);
-        [texture replaceRegion:MTLRegionMake2D(0, 0, 64, 64)
-                   mipmapLevel:0
-                     withBytes:pixels.data()
-                   bytesPerRow:64 * 4];
-        id<MTLSamplerState> sampler =
-            [dev newSamplerStateWithDescriptor:[MTLSamplerDescriptor new]];
-        MTLTextureDescriptor* const big =
-            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                               width:Side
-                                                              height:Side
-                                                           mipmapped:NO];
-        big.usage = MTLTextureUsageRenderTarget;
-        big.storageMode = MTLStorageModePrivate;
-        id<MTLTexture> target = [dev newTextureWithDescriptor:big];
-        double quickest = 0.0;
-        for (int round = 0; round < Rounds; ++round) {
-            id<MTLCommandBuffer> commands = [device.Queue() commandBuffer];
-            for (int i = 0; i < Passes; ++i) {
-                MTLRenderPassDescriptor* const pass =
-                    [MTLRenderPassDescriptor renderPassDescriptor];
-                pass.colorAttachments[0].texture = target;
-                pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                id<MTLRenderCommandEncoder> encoder =
-                    [commands renderCommandEncoderWithDescriptor:pass];
-                [encoder setRenderPipelineState:it->second.state];
-                [encoder setVertexBytes:vertices.data()
-                                 length:sizeof(vertices)
-                                atIndex:Binding::VertexBuffers];
-                [encoder setVertexBytes:&vertex_settings
-                                 length:sizeof(vertex_settings)
-                                atIndex:Binding::VSUniforms];
-                [encoder setFragmentBuffer:uniforms offset:0 atIndex:Binding::FSUniforms];
-                for (const u32 table : {Binding::LutLF, Binding::LutRG, Binding::LutRGBA}) {
-                    [encoder setFragmentBuffer:empty offset:0 atIndex:table];
-                }
-                [encoder setFragmentBuffer:uber offset:0 atIndex:Binding::UberConfig];
-                [encoder setFragmentBuffer:draw offset:0 atIndex:Binding::UberDraw];
-                for (NSUInteger unit = 0; unit < 3; ++unit) {
-                    [encoder setFragmentTexture:texture atIndex:unit];
-                    [encoder setFragmentSamplerState:sampler atIndex:unit];
-                }
-                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                [encoder endEncoding];
-            }
-            [commands commit];
-            [commands waitUntilCompleted];
-            if (commands.status != MTLCommandBufferStatusCompleted) {
-                return; // The app isn't in front.
-            }
-            const double time = (commands.GPUEndTime - commands.GPUStartTime) * 1000.0 /
-                                (static_cast<double>(Side * Side) * Passes / 1e6);
-            quickest = round == 0 ? time : std::min(quickest, time);
-        }
-        uber_time = quickest;
-        LOG_INFO(Render, "Metal: a million pixels with an ubershader take {:.3f} ms", uber_time);
-    }
 }
 
 std::string PipelineCache::FragmentSource(const Pica::Shader::FSConfig& config) const {
@@ -3441,6 +3353,7 @@ PipelineKey PipelineCache::OwnKey(PipelineKey key) const {
 }
 
 id<MTLRenderPipelineState> PipelineCache::GetPipeline(PipelineKey key) {
+    SCOPE_EXIT({ ReleaseQueen(); });
     CollectFinished();
     using_ubershader = false;
     using_material = false;

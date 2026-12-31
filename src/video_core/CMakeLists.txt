@@ -161,6 +161,7 @@ if (ENABLE_METAL)
         renderer_metal/mtl_core.mm
         renderer_metal/mtl_helper_shaders.h
         renderer_metal/mtl_libraries.h
+        renderer_metal/mtl_measure.mm
         renderer_metal/mtl_pipeline_cache.h
         renderer_metal/mtl_pipeline_cache.mm
         renderer_metal/mtl_rasterizer.h
@@ -182,6 +183,7 @@ if (ENABLE_METAL)
         renderer_metal/mtl_ahead.mm
         renderer_metal/mtl_blocks.mm
         renderer_metal/mtl_core.mm
+        renderer_metal/mtl_measure.mm
         renderer_metal/mtl_pass_timer.mm
         renderer_metal/mtl_pipeline_cache.mm
         renderer_metal/mtl_rasterizer.mm

@@ -110,8 +110,9 @@ void Prepare() {
             CountPrepared();
         }
     }
-    if (!g_stop && g_cache->IsPrepared() && g_cache->UbershaderTime() == 0.0) {
-        g_cache->MeasureUbershaders();
+    if (!g_stop && g_cache->IsPrepared() && g_cache->WantsCosts()) {
+        g_cache->LoadBlocks();
+        g_cache->MeasureCosts([] { return g_stop.load(); });
     }
     const std::chrono::duration<double> time = std::chrono::steady_clock::now() - start;
     LOG_INFO(Render, "Metal: what every game needs is {} after {:.1f} s",
@@ -144,7 +145,7 @@ void Prepare() {
 
 void PrepareAhead() {
     std::scoped_lock lock{g_mutex};
-    if (!IsOn() || g_thread || (g_cache && !g_cache->WantsBlocks())) {
+    if (!IsOn() || g_thread || (g_cache && !g_cache->WantsBlocks() && !g_cache->WantsCosts())) {
         return;
     }
     g_stop = false;
