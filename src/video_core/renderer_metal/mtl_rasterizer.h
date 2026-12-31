@@ -364,6 +364,7 @@ private:
         bool uber = false;
         std::optional<u32> uber_shape; ///< The shape of layers its numbers are for
         u64 uber_pollen = 0;           ///< Or the mini shader
+        const void* blocks = nullptr;  ///< Its table of blocks
         bool luts = false;
         bool vertex_data = false; ///< The interpreter's
         u32 vertex_buffers = 0; ///< One bit for each that is bound

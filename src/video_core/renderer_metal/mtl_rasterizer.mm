@@ -1524,6 +1524,14 @@ bool RasterizerMetal::Draw(bool accelerate) {
         bound.uber_data = uber;
         bound.uber = true;
     }
+    if (const auto* called = pipeline_cache.UsingCalled();
+        called && bound.blocks != (__bridge const void*)called->table) {
+        bound.blocks = (__bridge const void*)called->table;
+        [encoder setFragmentBytes:&called->calls
+                           length:sizeof(called->calls)
+                          atIndex:Binding::BlockCalls];
+        [encoder setFragmentVisibleFunctionTable:called->table atBufferIndex:Binding::Blocks];
+    }
     CountUbershader(uses_uber);
     for (u32 i = 0; i < textures.size(); ++i) {
         if (textures[i] && textures[i] != bound.textures[i]) {

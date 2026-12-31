@@ -77,6 +77,10 @@ public:
     void PrepareEverything();
     /// Leaves out what of it hasn't been started.
     void StopPreparing();
+    /// Finishes Pollen's blocks for this device, until that's done or stop says so.
+    void PrepareBlocks(const std::function<bool()>& stop);
+    /// Whether that's still to do
+    bool WantsBlocks() const;
     /// How much of everything is made, from 0 to 1
     double Prepared() const;
     /// No game waits for shaders, so what every game needs may use everything there is.
@@ -181,10 +185,22 @@ public:
         hash = using_pollen ? using_pollen->hash : 0;
         return using_pollen ? &using_pollen->mini : nullptr;
     }
+    /// A pipeline that calls Pollen's blocks, for one mini shader and output
+    struct Called {
+        id<MTLRenderPipelineState> state;     ///< nil: it's being made, or can't be
+        id<MTLVisibleFunctionTable> table;    ///< Only with the blocks it calls
+        Pica::Shader::Generator::MSL::Pollen::BlockCalls calls{}; ///< With places in that table
+        double share = 0.0; ///< What the calls add to its mini shader's
+    };
+    /// What the last pipeline calls, null if it calls no blocks
+    const Called* UsingCalled() const {
+        return using_called;
+    }
     /// What a pixel costs with the last pipeline's ubershader, as a share of the wide ones'. 0 if
     /// it's the game's own shader or the material's.
     double UbershaderShare() const {
-        return using_pollen       ? using_pollen->share
+        return using_called       ? using_pollen->share + using_called->share
+               : using_pollen     ? using_pollen->share
                : using_shape      ? Libraries::ShapeShare(*using_shape)
                : using_ubershader ? 1.0
                                   : 0.0;
@@ -208,6 +224,7 @@ public:
     /// How the last pipeline's mini shader came to the draw, for tests
     const char* PollenKind() const {
         return !using_pollen             ? ""
+               : using_called             ? "pollen blocks"
                : using_pollen->self_blend ? "pollen blends"
                : pollen_fits             ? "pollen"
                                          : "pollen bigger";
@@ -347,6 +364,7 @@ private:
         std::vector<std::pair<u32, id<MTLLibrary>>> bloom_libraries;
         std::vector<std::pair<u32, id<MTLLibrary>>> pollen_libraries;
         std::vector<std::pair<u64, id<MTLLibrary>>> pollen_joined; ///< nil: failed
+        std::vector<std::pair<u64, Called>> called;
         std::vector<FunctionSource> sources;
         std::vector<std::pair<u64, id<MTLRenderPipelineState>>> petal_bases; ///< nil: failed
         /// Pipelines Petal couldn't specialize: made the usual way instead.
@@ -536,7 +554,8 @@ private:
     void StartPollen();
     /// The current shader's PollenShader, 0 if there's none for it.
     u64 PollenOf(bool has_depth);
-    void JoinPollen(PollenShader& shader);
+    /// Joins a shader and makes its open pipeline for a draw.
+    void JoinPollen(PollenShader& shader, const PipelineKey& key);
     /// Starts those to have from the start, once their parts are loaded.
     void StartReadyPollen();
     /// Makes what didn't come finished with the app, if draws need it often.
@@ -552,6 +571,17 @@ private:
     id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key, PollenShader& shader);
     /// The same with one joined for the current shader, nil while it's made (which this starts).
     id<MTLRenderPipelineState> GetJoinedPollen(PipelineKey key);
+    /// The same, but one that calls blocks. That's there almost at once, but slower to draw with
+    /// than a joined one.
+    id<MTLRenderPipelineState> GetCalledPollen(PipelineKey key);
+    /// The open pipeline of a shader that calls blocks
+    /// @param single It's for a single call, which is quicker when it's known.
+    MTL4RenderPipelineDescriptor* DescribeCaller(u32 frame, bool interpreted, bool single);
+    /// What all open pipelines have in common
+    static void DescribeOpen(MTL4RenderPipelineDescriptor* desc, MTLVertexDescriptor* layout,
+                             bool color);
+    std::unordered_map<u64, Called> called;
+    const Called* using_called = nullptr;
     /// Whether that's what a fragment shader's hash stands for
     bool IsJoined(u64 fs_hash) const;
     /// Notes that a draw gets a pipeline with that one.
@@ -575,19 +605,28 @@ private:
     /// Finishes one for a draw, which takes microseconds if there was one like it. nil if it isn't
     /// there almost at once: then it comes later.
     id<MTLRenderPipelineState> FinishForDraw(const PetalWaiter& waiter);
+    /// Whether a draw may still wait this many milliseconds in this frame
+    bool MayWait(double longest);
+    /// Waits that long at most. Whether it's done
+    bool WaitFor(dispatch_semaphore_t done, double longest);
     double finish_waited = 0.0; ///< Milliseconds, in this frame
     u64 finish_frame = 0;
     id<MTL4Compiler> finish_compiler;
     dispatch_queue_t finish_queue;
-    /// For Pollen's joined shaders: draws wait for those, so they don't wait for others.
-    id<MTL4Compiler> join_compiler;
+    /// For Pollen's joined shaders and those that call blocks: draws wait for them, so they don't
+    /// wait for others.
+    std::vector<id<MTL4Compiler>> join_compilers;
+    std::size_t join_next = 0;
+    id<MTL4Compiler> NextJoinCompiler() {
+        return join_compilers[join_next++ % join_compilers.size()];
+    }
     dispatch_queue_t join_queue;
+    std::size_t joining = 0; ///< How many are being joined. Queen starts nothing meanwhile.
     bool ready_finished = false; ///< FinishReadyPollen's are here.
     std::vector<u64> ready_pollen; ///< In the order of Pollen::ReadyMinis
     bool ready_found = false;      ///< What came with the app is here.
-    bool pollen_frames_from_source = false;
-    bool pollen_link_classic = false;
     bool pollen_glue = true;
+    bool pollen_call = true;
     u64 pollen_missing = 0; ///< For tests: every so many ready ones don't count as fitting.
     /// Whether the open pipelines of those are all made, or there won't be any
     bool HasReadyPollen() const;

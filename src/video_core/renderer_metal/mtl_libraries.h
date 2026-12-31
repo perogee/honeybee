@@ -253,6 +253,15 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
     for (std::size_t i = 0; i < frames.size(); ++i) {
         out.push_back(
             {"frame_" + std::to_string(i), Pollen::GenerateFrame(profile, frames[i])});
+        if (!frames[i].shadow) { // Those have no color.
+            out.push_back(
+                {"caller_" + std::to_string(i), Pollen::GenerateCaller(profile, frames[i])});
+        }
+    }
+    for (u32 i = 0; i < Pollen::NumBlockParts; ++i) {
+        out.push_back({"blocks_" + std::to_string(i),
+                       Pollen::GenerateBlocks(profile, Pollen::BlocksOfPart(i)), false,
+                       Pollen::BlocksKey(profile, i)});
     }
     out.push_back({"pollen_pieces", Pollen::GeneratePieces(profile)});
     out.push_back(

@@ -15,8 +15,8 @@
 
 /**
  * For tests: the same draws with every way there is to have a shader for them: a ready mini shader,
- * one joined from pieces, one joined from pieces with their numbers fixed, blocks that are called,
- * an ubershader, and the draw's own.
+ * one joined from pieces, from blocks and from pieces with their numbers fixed, blocks that are
+ * called, an ubershader, and the draw's own.
  */
 namespace Metal::MiniTest {
 
@@ -257,8 +257,7 @@ inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile)
     using Pica::Shader::Generator::GLSL::UberVariant;
     std::vector<Libraries::Library> out;
     out.push_back({"mini_vertex", VertexSource});
-    out.push_back({"mini_blocks", Pollen::GenerateBlocks(profile, CalledBlocks(), false)});
-    out.push_back({"mini_packed_blocks", Pollen::GenerateBlocks(profile, CalledBlocks(), true)});
+    out.push_back({"mini_blocks", Pollen::GenerateBlocks(profile, CalledBlocks())});
     out.push_back({"mini_pieces", Pollen::GeneratePieces(profile)});
     out.push_back({"mini_lights", Pollen::GenerateLights(profile, Pollen::LightKinds(), true)});
     out.push_back({"mini_fixed", FixedPieces(profile)});
@@ -269,8 +268,7 @@ inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile)
             out.push_back({fmt::format("mini_{}_{}", name, i), std::move(source)});
         };
         add("exact", Pollen::Generate(profile, finish, {Pollen::Find(cases[i].config)}));
-        add("caller", Pollen::GenerateCaller(profile, finish, false));
-        add("packed_caller", Pollen::GenerateCaller(profile, finish, true));
+        add("caller", Pollen::GenerateCaller(profile, finish));
         add("own", Libraries::BloomLibrary(
                        profile, static_cast<u32>(finish.lit ? UberVariant::Opaque
                                                             : UberVariant::OpaqueUnlit)));

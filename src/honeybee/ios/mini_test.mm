@@ -258,6 +258,7 @@ private:
         id<MTLLibrary> pieces = Load("mini_pieces");
         id<MTLLibrary> lights = Load("mini_lights");
         id<MTLLibrary> fixed = Load("mini_fixed");
+        block_library = Load("mini_blocks");
         // The first pipeline also starts the compiler.
         for (const bool first : {true, false}) {
             for (std::size_t i = 0; i < cases.size(); ++i) {
@@ -286,6 +287,9 @@ private:
                 double ms = 0.0;
                 if (id<MTLLibrary> joined = Join(pieces, lights, nil, data, ms)) {
                     add("joined", Make(DescribeJoined(frame, joined), "joined", ms));
+                }
+                if (id<MTLLibrary> joined = Join(pieces, lights, nil, data, ms, true)) {
+                    add("joined blocks", Make(DescribeJoined(frame, joined), "joined blocks", ms));
                 }
                 if (id<MTLLibrary> joined = Join(pieces, lights, fixed, data, ms)) {
                     add("joined, fixed", Make(DescribeJoined(frame, joined), "joined, fixed", ms));
@@ -396,8 +400,9 @@ private:
 
     /// Joins a mini shader's steps (Pollen::Wire), or with a library for that, fixed ones.
     /// @param ms How long that took
+    /// @param from_blocks From big and small blocks (Pollen::WireBlocks)
     id<MTLLibrary> Join(id<MTLLibrary> pieces, id<MTLLibrary> light_pieces, id<MTLLibrary> fixed,
-                        const CaseData& data, double& ms) {
+                        const CaseData& data, double& ms, bool from_blocks = false) {
         const auto start = Clock::now();
         const auto inputs = [](NSUInteger count) {
             NSMutableArray<id<MTLFunctionStitchingNode>>* nodes = [NSMutableArray array];
@@ -407,8 +412,10 @@ private:
             return nodes;
         };
         std::vector<std::vector<std::array<f32, 4>>> constants;
-        const Pollen::Wiring wiring =
-            fixed ? WireFixed(data, constants) : Pollen::Wire(data.mini);
+        const Pollen::Wiring wiring = fixed         ? WireFixed(data, constants)
+                                      : from_blocks ? *Pollen::WireBlocks(data.mini)
+                                                    : Pollen::Wire(data.mini);
+        id<MTLLibrary> block_parts = block_library;
         constants.resize(wiring.nodes.size());
         // The pieces, those with numbers each on its own thread
         std::vector<id<MTLFunction>> made(wiring.nodes.size());
@@ -422,7 +429,10 @@ private:
                          NSString* name = @((*nodes)[i].piece.c_str());
                          const auto& numbers = (*all_constants)[i];
                          if (numbers.empty()) {
-                             (*all_made)[i] = [(fixed ? fixed : pieces) newFunctionWithName:name];
+                             const bool is_block = [name hasPrefix:@"block"];
+                             (*all_made)[i] = [(fixed      ? fixed
+                                                : is_block ? block_parts
+                                                           : pieces) newFunctionWithName:name];
                              return;
                          }
                          MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
@@ -499,42 +509,36 @@ private:
         return library;
     }
 
-    /// Every block the cases call, in both kinds
+    /// Every block the cases call
     void MakeBlocks() {
-        for (const bool packed : {false, true}) {
-            id<MTLLibrary> library = Load(packed ? "mini_packed_blocks" : "mini_blocks");
-            std::vector<double> times;
-            for (const Pollen::Mini& block : MiniTest::CalledBlocks()) {
-                MTL4BinaryFunctionDescriptor* desc = [MTL4BinaryFunctionDescriptor new];
-                desc.name = @(Pollen::BlockName(block).c_str());
-                desc.functionDescriptor = Named(library, desc.name);
-                NSError* error = nil;
-                const auto start = Clock::now();
-                id<MTL4BinaryFunction> made = [compiler newBinaryFunctionWithDescriptor:desc
-                                                                    compilerTaskOptions:nil
-                                                                                  error:&error];
-                times.push_back(Ms(start));
-                if (!made) {
-                    Out(Pollen::BlockName(block) + ": " + Text(error));
-                    continue;
-                }
-                blocks[packed ? 1 : 0].emplace(block, made);
+        std::vector<double> times;
+        for (const Pollen::Mini& block : MiniTest::CalledBlocks()) {
+            MTL4BinaryFunctionDescriptor* desc = [MTL4BinaryFunctionDescriptor new];
+            desc.name = @(Pollen::BlockName(block).c_str());
+            desc.functionDescriptor = Named(block_library, desc.name);
+            NSError* error = nil;
+            const auto start = Clock::now();
+            id<MTL4BinaryFunction> made = [compiler newBinaryFunctionWithDescriptor:desc
+                                                                compilerTaskOptions:nil
+                                                                              error:&error];
+            times.push_back(Ms(start));
+            if (!made) {
+                Out(Pollen::BlockName(block) + ": " + Text(error));
+                continue;
             }
-            std::sort(times.begin(), times.end());
-            Out(fmt::format("{} {}blocks: {:.2f} ms each ({:.2f} to {:.2f})", times.size(),
-                            packed ? "packed " : "", times[times.size() / 2], times.front(),
-                            times.back()));
+            blocks.emplace(block, made);
         }
+        std::sort(times.begin(), times.end());
+        Out(fmt::format("{} blocks: {:.2f} ms each ({:.2f} to {:.2f})", times.size(),
+                        times[times.size() / 2], times.front(), times.back()));
     }
 
     /// Adds a pipeline that calls blocks.
     /// @param fixed It's only for as many calls as the case has.
-    void LinkWay(CaseData& data, id<MTLLibrary> library, bool packed, bool small_only,
-                 bool fixed) {
+    void LinkWay(CaseData& data, id<MTLLibrary> library, bool small_only, bool fixed) {
         const auto calls = MiniTest::CallsOf(data.mini, small_only);
         const std::string name =
-            fmt::format("{}{} calls{}", packed ? "packed, " : "", calls.count,
-                        fixed ? ", no more" : "");
+            fmt::format("{} calls{}", calls.count, fixed ? ", no more" : "");
         // Its own blocks are the only ones in its table.
         Way way{.name = name, .calls = calls};
         NSMutableArray<id<MTL4BinaryFunction>>* functions = [NSMutableArray array];
@@ -544,8 +548,8 @@ private:
             const auto place = std::ranges::find(places, block);
             way.calls.calls[i].block = static_cast<u32>(place - places.begin());
             if (place == places.end()) {
-                const auto it = blocks[packed ? 1 : 0].find(Pollen::Blocks()[block]);
-                if (it == blocks[packed ? 1 : 0].end()) {
+                const auto it = blocks.find(Pollen::Blocks()[block]);
+                if (it == blocks.end()) {
                     Out(name + ": a block is missing");
                     return;
                 }
@@ -600,16 +604,13 @@ private:
         for (std::size_t i = 0; i < cases.size(); ++i) {
             CaseData& data = cases[i];
             Out(data.draw.name);
-            for (const bool packed : {false, true}) {
-                id<MTLLibrary> library =
-                    Load(fmt::format("mini_{}caller_{}", packed ? "packed_" : "", i));
-                for (const bool fixed : {false, true}) {
-                    LinkWay(data, library, packed, false, fixed);
-                }
-                if (MiniTest::CallsOf(data.mini, true).count !=
-                    MiniTest::CallsOf(data.mini, false).count) {
-                    LinkWay(data, library, packed, true, true);
-                }
+            id<MTLLibrary> library = Load(fmt::format("mini_caller_{}", i));
+            for (const bool fixed : {false, true}) {
+                LinkWay(data, library, false, fixed);
+            }
+            if (MiniTest::CallsOf(data.mini, true).count !=
+                MiniTest::CallsOf(data.mini, false).count) {
+                LinkWay(data, library, true, false);
             }
         }
     }
@@ -766,7 +767,8 @@ private:
     id<MTLCommandQueue> queue;
     id<MTL4Compiler> compiler;
     id<MTLLibrary> vertex_library;
-    std::array<std::map<Pollen::Mini, id<MTL4BinaryFunction>>, 2> blocks; ///< The second packed
+    id<MTLLibrary> block_library;
+    std::map<Pollen::Mini, id<MTL4BinaryFunction>> blocks;
     std::vector<CaseData> cases;
     id<MTLTexture> target;
     std::array<id<MTLTexture>, 3> images;

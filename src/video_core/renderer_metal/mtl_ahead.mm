@@ -116,19 +116,27 @@ void Prepare() {
     const std::chrono::duration<double> time = std::chrono::steady_clock::now() - start;
     LOG_INFO(Render, "Metal: what every game needs is {} after {:.1f} s",
              g_cache->IsPrepared() ? "ready" : "partly there", time.count());
-    for (;;) {
+    for (bool has_blocks = false;;) {
+        bool everything = false;
         {
             std::scoped_lock lock{g_wish_mutex};
-            if (!g_everything || g_stop) {
+            everything = g_everything;
+            if (g_stop || (has_blocks && !everything)) {
                 g_cache->SetAlone(false);
                 g_percent = -1;
                 g_preparing = false;
                 return;
             }
         }
+        if (!everything) {
+            g_cache->PrepareBlocks([] { return g_stop || WantsEverything(); });
+            has_blocks = true;
+            continue;
+        }
         PrepareRest();
         std::scoped_lock lock{g_wish_mutex};
         g_everything = false;
+        has_blocks = false;
     }
 }
 
@@ -136,7 +144,7 @@ void Prepare() {
 
 void PrepareAhead() {
     std::scoped_lock lock{g_mutex};
-    if (!IsOn() || g_thread || g_cache) {
+    if (!IsOn() || g_thread || (g_cache && !g_cache->WantsBlocks())) {
         return;
     }
     g_stop = false;

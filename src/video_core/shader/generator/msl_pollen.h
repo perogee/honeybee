@@ -146,11 +146,19 @@ struct BlockCalls {
 /// steps can't be split.
 BlockCalls Split(const Mini& mini);
 
-/// One library with some of the blocks, each a function with its name
-/// @param packed Colors are passed in as few bits as they need.
-std::string GenerateBlocks(const Profile& profile, const std::vector<Mini>& blocks, bool packed);
-/// The shader that calls them, fs_uber in its library
-std::string GenerateCaller(const Profile& profile, const Finish& finish, bool packed);
+/// What those calls add to a pixel's time with a ready mini shader (PixelShare)
+double CallsShare(const BlockCalls& calls);
+
+/// One library with some of the blocks, each a function with its name. They can be called through
+/// a table, or joined to one function (WireBlocks).
+std::string GenerateBlocks(const Profile& profile, const std::vector<Mini>& blocks);
+/// All of them come in this many libraries. Block n is in library n % NumBlockParts.
+constexpr u32 NumBlockParts = 8;
+std::vector<Mini> BlocksOfPart(u32 part);
+/// Different whenever that library is, but much quicker to write
+std::string BlocksKey(const Profile& profile, u32 part);
+/// The shader that calls them, fs_uber in its library. For the finishes in Frames.
+std::string GenerateCaller(const Profile& profile, const Finish& finish);
 
 /// A mini shader made of ready-made pieces: what each piece's result goes into. Metal joins them
 /// into one function, in which nothing is left of the calls.
@@ -166,13 +174,16 @@ struct Wiring {
         NumInputs,
     };
     struct Node {
-        std::string piece; ///< Its function in GeneratePieces' library
+        std::string piece; ///< Its function in GeneratePieces' library or one of the blocks'
         std::vector<u32> inputs;
     };
     std::vector<Node> nodes; ///< Each after those it needs. The last one's result is the color.
 };
 
 Wiring Wire(const Mini& mini);
+/// The same from the blocks that Split gives, big ones as long as one fits, then small ones.
+/// Nothing if its steps can't be split.
+std::optional<Wiring> WireBlocks(const Mini& mini);
 
 /// One library with every piece there is
 std::string GeneratePieces(const Profile& profile);
