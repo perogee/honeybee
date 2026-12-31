@@ -15,6 +15,7 @@ struct OutputVertex;
 namespace Pica {
 struct DisplayTransferConfig;
 struct MemoryFillConfig;
+struct RegsInternal;
 } // namespace Pica
 
 namespace VideoCore {
@@ -90,6 +91,15 @@ public:
     /// Whether every pixel of the next draw reads its own place in the picture it's drawn to, as
     /// texture unit 0, and is drawn once.
     virtual void ReadsInPlace([[maybe_unused]] bool in_place) {}
+
+    /// Looks at a draw's registers when the game sends it, which is before it's drawn. That's on
+    /// the thread that sends it. Returns whether there's something for PrepareSent.
+    virtual bool SeeSent([[maybe_unused]] const Pica::RegsInternal& regs,
+                         [[maybe_unused]] bool arrays) {
+        return false;
+    }
+    /// On the drawing thread, between draws: makes what draws that were sent will need.
+    virtual void PrepareSent() {}
 
     /// Attempt to draw using hardware shaders
     virtual bool AccelerateDrawBatch([[maybe_unused]] bool is_indexed) {

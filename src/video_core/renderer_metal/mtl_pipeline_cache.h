@@ -112,6 +112,19 @@ public:
     }
     /// Makes the shader for a configuration's material ahead of any draw with it.
     void PrepareMaterial(const Pica::Shader::FSConfig& config);
+    /// Joins Pollen's shader for a configuration that no draw has yet, if no ready one fits.
+    void PreparePollen(const Pica::Shader::FSConfig& config);
+    /// Whether one of those is still being joined
+    bool IsPreparingPollen() const {
+        return joining_ahead != 0;
+    }
+    /**
+     * Starts what a draw that was sent, but isn't drawn yet, will need. Between draws only.
+     * @param key What it's drawn to and how
+     * @param arrays Its vertex program can run on the GPU.
+     */
+    void PrepareDraw(const Pica::Shader::FSConfig& config, PipelineKey key,
+                     Pica::FramebufferRegs::LogicOp logic_op, bool arrays);
 
     /// Whether the last ubershader's stencil test comes before its work, so what fails that costs
     /// nothing: not if it can discard pixels or writes the depth.
@@ -191,6 +204,8 @@ public:
         id<MTLVisibleFunctionTable> table;    ///< Only with the blocks it calls
         Pica::Shader::Generator::MSL::Pollen::BlockCalls calls{}; ///< With places in that table
         double share = 0.0; ///< What the calls add to its mini shader's
+        std::shared_ptr<Called> soon;      ///< While it's being made: what it will be,
+        dispatch_semaphore_t done = nil;   ///< once this says so.
     };
     /// What the last pipeline calls, null if it calls no blocks
     const Called* UsingCalled() const {
@@ -317,13 +332,14 @@ private:
         u32 frame = 0;
         std::vector<std::pair<id<MTLLibrary>, NSString*>> linked; ///< What its frame calls
         bool joining = false;
+        bool holds_queen = false; ///< A draw waits for it: see PipelineCache::joining.
         bool failed = false;
         bool ready = false; ///< Made at the start (Pollen::ReadyMinis), before any draw
         bool self_blend = false;  ///< It blends and masks its color, whatever a draw wants.
         bool tests_first = false; ///< See UbershaderTestsFirst
         double share = 0.0;       ///< See UbershaderShare
         id<MTLFunction> whole; ///< If it isn't joined, but came whole with the app
-        /// If it's ready, its PetalBases (ReadyBase); 0 if there's none
+        /// Its PetalBases (ReadyBase), if it's ready or joined; 0 if there's none
         std::array<u64, 4> ready_bases{};
         std::vector<u64> ready_pipelines; ///< If it's ready, those that had to be made here
         std::vector<PipelineKey> keys; ///< Pipelines its draws needed before it was there
@@ -555,7 +571,8 @@ private:
     /// The current shader's PollenShader, 0 if there's none for it.
     u64 PollenOf(bool has_depth);
     /// Joins a shader and makes its open pipeline for a draw.
-    void JoinPollen(PollenShader& shader, const PipelineKey& key);
+    /// @param ahead No draw needs it yet.
+    void JoinPollen(PollenShader& shader, const PipelineKey& key, bool ahead = false);
     /// Starts those to have from the start, once their parts are loaded.
     void StartReadyPollen();
     /// Makes what didn't come finished with the app, if draws need it often.
@@ -573,7 +590,8 @@ private:
     id<MTLRenderPipelineState> GetJoinedPollen(PipelineKey key);
     /// The same, but one that calls blocks. That's there almost at once, but slower to draw with
     /// than a joined one.
-    id<MTLRenderPipelineState> GetCalledPollen(PipelineKey key);
+    /// @param is_drawn Or it's only started, for a draw that's still to come.
+    id<MTLRenderPipelineState> GetCalledPollen(PipelineKey key, bool is_drawn = true);
     /// The open pipeline of a shader that calls blocks
     /// @param single It's for a single call, which is quicker when it's known.
     MTL4RenderPipelineDescriptor* DescribeCaller(u32 frame, bool interpreted, bool single);
@@ -621,7 +639,9 @@ private:
         return join_compilers[join_next++ % join_compilers.size()];
     }
     dispatch_queue_t join_queue;
-    std::size_t joining = 0; ///< How many are being joined. Queen starts nothing meanwhile.
+    /// How many are being joined that draws wait for. Queen starts nothing meanwhile.
+    std::size_t joining = 0;
+    std::size_t joining_ahead = 0; ///< All others
     bool ready_finished = false; ///< FinishReadyPollen's are here.
     std::vector<u64> ready_pollen; ///< In the order of Pollen::ReadyMinis
     bool ready_found = false;      ///< What came with the app is here.

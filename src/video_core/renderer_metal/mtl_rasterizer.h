@@ -4,10 +4,14 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <deque>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_metal/mtl_pipeline_cache.h"
@@ -60,6 +64,10 @@ public:
     void ReadsInPlace(bool in_place) override {
         reads_in_place = in_place;
     }
+    bool SeeSent(const Pica::RegsInternal& from, bool arrays) override;
+    void PrepareSent() override {
+        PrepareSent(~std::size_t{0});
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
     void FinishStartupWork(const std::atomic_bool& stop_loading,
                            const VideoCore::DiskResourceLoadCallback& callback) override;
@@ -100,6 +108,25 @@ private:
     };
 
     void SyncDrawState();
+    /// How a draw writes its color, for its pipeline
+    static void SetOutput(PipelineKey& key, const Pica::RegsInternal& from);
+
+    /// Draws that were sent with a configuration that none had before
+    struct Sent {
+        std::unique_ptr<Pica::RegsInternal> regs;
+        bool arrays;
+        std::chrono::steady_clock::time_point time;
+    };
+    static constexpr std::size_t MostSentAtOnce = 4; ///< Before a draw
+    /// Prepares that many of them at most.
+    void PrepareSent(std::size_t most);
+    std::unordered_set<u64> sent_known; ///< Only for the thread that sends, as the next
+    u64 sent_last = 0;
+    bool use_sent = true;
+    std::mutex sent_mutex;
+    std::deque<Sent> sent;
+    std::atomic_bool any_sent = false;
+
     /// @param in_place Unit 0 is what's drawn to, and the shader reads it there.
     void SyncTextureUnits(const Framebuffer* framebuffer, bool in_place);
     void SyncAndUploadLUTs();
@@ -204,6 +231,7 @@ private:
     std::vector<Pica::Shader::LightConfig> known_lighting;
     std::vector<Pica::Shader::StageSearch::Stages> lit_stages; ///< Found, for those yet to come
     std::deque<Pica::Shader::FSConfig> found_configs;          ///< To be prepared
+    bool uses_w_buffer = false; ///< The game does, so what's found may be drawn with it.
 
     /**
      * While ubershaders draw more than the GPU keeps up with, a picture's work goes to it in

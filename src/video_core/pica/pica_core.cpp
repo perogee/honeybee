@@ -1527,6 +1527,9 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
         const auto cover = arrays ? GetColorCover(is_indexed) : ColorCover::None;
         fate = draw_plans->emplace_back(plan_draw(cover, arrays, is_indexed)).fate;
     }
+    if (sent_draw && fate != DrawFate::LeaveOut) {
+        sent_draw(arrays);
+    }
     if (!arrays) {
         return;
     }

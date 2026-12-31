@@ -138,6 +138,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     use_leave_out = !is_off("HONEYBEE_LEAVE_OUT");
     use_clean_up = !is_off("HONEYBEE_CLEAN_UP");
     use_corner_check = !is_off("HONEYBEE_CORNER_CHECK");
+    use_sent = !is_off("HONEYBEE_SENT");
     if (!is_off("HONEYBEE_STAGE_SEARCH")) {
         const std::size_t size =
             Settings::values.is_new_3ds.GetValue() ? Memory::FCRAM_N3DS_SIZE : Memory::FCRAM_SIZE;
@@ -461,6 +462,11 @@ void RasterizerMetal::AddFoundStages(const Pica::Shader::StageSearch::Stages& st
     config.lighting = lighting;
     config.LeaveOutUnused(pipeline_cache.GetProfile());
     found_configs.push_back(config);
+    if (uses_w_buffer) {
+        // The game's draws may have either, and shaders that write the depth are others.
+        config.framebuffer.depthmap_enable.Assign(Pica::RasterizerRegs::DepthBuffering::WBuffering);
+        found_configs.push_back(config);
+    }
 }
 
 void RasterizerMetal::PrepareFoundStages() {
@@ -470,8 +476,9 @@ void RasterizerMetal::PrepareFoundStages() {
     stage_search->Continue();
     // At most one with each frame, so none of them takes noticeably longer
     if (!found_configs.empty()) {
-        if (pipeline_cache.HasRoomForLater()) {
+        if (pipeline_cache.HasRoomForLater() && !pipeline_cache.IsPreparingPollen()) {
             pipeline_cache.PrepareMaterial(found_configs.front());
+            pipeline_cache.PreparePollen(found_configs.front());
             found_configs.pop_front();
         }
         return;
@@ -527,15 +534,9 @@ void RasterizerMetal::TickFrame() {
     }
 }
 
-void RasterizerMetal::SyncDrawState() {
-    SyncDrawUniforms();
-
-    const auto& output_merger = regs.framebuffer.output_merger;
-    const auto& framebuffer = regs.framebuffer.framebuffer;
-    state.cull_mode = regs.rasterizer.cull_mode;
-    state.flip_viewport = framebuffer.IsFlipped();
-
-    PipelineKey& key = state.pipeline;
+void RasterizerMetal::SetOutput(PipelineKey& key, const Pica::RegsInternal& from) {
+    const auto& output_merger = from.framebuffer.output_merger;
+    const auto& framebuffer = from.framebuffer.framebuffer;
     key.blend_enable = output_merger.alphablend_enable;
     key.color_eq = output_merger.alpha_blending.blend_equation_rgb;
     key.alpha_eq = output_merger.alpha_blending.blend_equation_a;
@@ -543,7 +544,6 @@ void RasterizerMetal::SyncDrawState() {
     key.dst_color = output_merger.alpha_blending.factor_dest_rgb;
     key.src_alpha = output_merger.alpha_blending.factor_source_a;
     key.dst_alpha = output_merger.alpha_blending.factor_dest_a;
-    state.blend_color = output_merger.blend_const.raw;
     const bool plain_copy = IsPlainCopy(key);
     if (!key.blend_enable || plain_copy) {
         key.blend_enable = 0;
@@ -560,6 +560,79 @@ void RasterizerMetal::SyncDrawState() {
         color_mask = 0;
     }
     key.write_mask = color_mask;
+}
+
+bool RasterizerMetal::SeeSent(const Pica::RegsInternal& from, bool arrays) {
+    if (!use_sent) {
+        return false;
+    }
+    const u64 hash = Pica::Shader::FSConfig{from}.Hash();
+    if (hash == sent_last) {
+        return false;
+    }
+    sent_last = hash;
+    if (!sent_known.insert(hash).second) {
+        return false;
+    }
+    Sent draw{std::make_unique<Pica::RegsInternal>(from), arrays, std::chrono::steady_clock::now()};
+    std::scoped_lock lock{sent_mutex};
+    sent.push_back(std::move(draw));
+    any_sent = true;
+    return true;
+}
+
+void RasterizerMetal::PrepareSent(std::size_t most) {
+    if (!any_sent.load(std::memory_order_relaxed) || !pipeline_cache.IsReady()) {
+        return;
+    }
+    repeat.valid = false; // The pipeline cache no longer has the last draw's shaders.
+    for (std::size_t i = 0; i < most; ++i) {
+        Sent draw;
+        {
+            std::scoped_lock lock{sent_mutex};
+            if (sent.empty()) {
+                any_sent = false;
+                return;
+            }
+            draw = std::move(sent.front());
+            sent.pop_front();
+        }
+        const Pica::RegsInternal& from = *draw.regs;
+        const auto& target = from.framebuffer.framebuffer;
+        const auto& merger = from.framebuffer.output_merger;
+        PipelineKey key{};
+        SetOutput(key, from);
+        key.shadow = from.framebuffer.IsShadowRendering();
+        if (key.write_mask != 0 && !key.shadow) {
+            key.color = VideoCore::PixelFormatFromColorFormat(target.color_format);
+        }
+        const bool writes_depth = target.allow_depth_write != 0 && merger.depth_write_enable;
+        const bool uses_depth =
+            writes_depth || (merger.depth_test_enable &&
+                             merger.depth_test_func != Pica::FramebufferRegs::CompareFunc::Always);
+        if (writes_depth || merger.depth_test_enable) {
+            key.depth = VideoCore::PixelFormatFromDepthFormat(target.depth_format);
+        }
+        const auto config =
+            MakeConfig(from, !uses_depth && !key.shadow && pipeline_cache.LeanDepth());
+        pipeline_cache.PrepareDraw(config, key,
+                                   merger.alphablend_enable ? Pica::FramebufferRegs::LogicOp::Copy
+                                                            : merger.logic_op.Value(),
+                                   draw.arrays &&
+                                       from.pipeline.use_gs == Pica::PipelineRegs::UseGS::No &&
+                                       from.rasterizer.flat_shading == 0);
+    }
+}
+
+void RasterizerMetal::SyncDrawState() {
+    SyncDrawUniforms();
+
+    const auto& output_merger = regs.framebuffer.output_merger;
+    const auto& framebuffer = regs.framebuffer.framebuffer;
+    state.cull_mode = regs.rasterizer.cull_mode;
+    state.flip_viewport = framebuffer.IsFlipped();
+    state.blend_color = output_merger.blend_const.raw;
+    SetOutput(state.pipeline, regs);
 
     // Like the depth test, a disabled stencil test still runs its operations as if it always
     // passed (games stamp IDs into it that way).
@@ -595,6 +668,7 @@ void RasterizerMetal::DrawTriangles() {
     if (vertex_batch.empty()) {
         return;
     }
+    PrepareSent(MostSentAtOnce);
     pipeline_cache.UseTrivialVertexShader();
     Draw(false);
     vertex_batch.clear();
@@ -610,6 +684,7 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     if (regs.rasterizer.flat_shading != 0) {
         return false; // Whole triangles are needed for that.
     }
+    PrepareSent(MostSentAtOnce);
     const VertexArrayInfo info = AnalyzeVertexArray(is_indexed, 4);
     if (info.Invalid()) {
         return true; // Nothing to draw
@@ -1123,6 +1198,8 @@ bool RasterizerMetal::Draw(bool accelerate) {
     const Pica::Shader::FSConfig fs_config =
         MakeConfig(regs, !framebuffer->Attachment(VideoCore::SurfaceType::DepthStencil) ||
                              (!uses_depth && !shadow_rendering && pipeline_cache.LeanDepth()));
+    uses_w_buffer |= uses_depth && regs.rasterizer.depthmap_enable ==
+                                       Pica::RasterizerRegs::DepthBuffering::WBuffering;
     if (stage_search && fs_config.lighting.enable) {
         // The lights themselves aren't part of a material.
         const auto material_part = [](Pica::Shader::LightConfig lighting) {

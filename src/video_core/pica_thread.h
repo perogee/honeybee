@@ -23,6 +23,7 @@ enum class JobKind : u8 {
     Small,    ///< Waits, without waking it, for the next normal job or a wait (register writes)
     FrameEnd, ///< The swap that ends a frame; never held back
     Ahead,    ///< Small, but never held back: what the next swap shows
+    First,    ///< Runs before all others and is never held back: it only prepares something.
 };
 
 /**

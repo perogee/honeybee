@@ -109,6 +109,11 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
         impl->pica.waiting_lists = [this](Pica::WaitingLists& lists) {
             return impl->pica_thread->GetWaitingLists(lists);
         };
+        impl->front.sent_draw = [this](bool arrays) {
+            if (impl->rasterizer->SeeSent(impl->front.regs.internal, arrays)) {
+                PushWork([this] { impl->rasterizer->PrepareSent(); }, JobKind::First);
+            }
+        };
         impl->swarm_hold = std::make_unique<SwarmHold>();
         impl->data_keeper = std::make_unique<Pica::DrawDataKeeper>();
     }

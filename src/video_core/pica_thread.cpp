@@ -48,6 +48,18 @@ void PicaThread::Push(std::function<void()> work, JobKind kind,
         work();
         return;
     }
+    if (kind == JobKind::First) {
+        bool wake_first;
+        {
+            std::scoped_lock lock{mutex};
+            queue.push_front({std::move(work), false});
+            wake_first = sleeping;
+        }
+        if (wake_first) {
+            work_ready.notify_one();
+        }
+        return;
+    }
     const bool frame_end = kind == JobKind::FrameEnd;
     if (parked && !frame_end && kind != JobKind::Ahead) {
         parked_work.push_back({std::move(work), false, std::move(list)});

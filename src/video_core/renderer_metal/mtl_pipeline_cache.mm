@@ -13,6 +13,7 @@
 #include "common/assert.h"
 #include "common/hash.h"
 #include "common/logging/log.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/warm_up.h"
 #include "video_core/perf_counters.h"
@@ -1044,7 +1045,7 @@ u64 PipelineCache::PollenOf(bool has_depth) {
     return hash;
 }
 
-void PipelineCache::JoinPollen(PollenShader& shader, const PipelineKey& key) {
+void PipelineCache::JoinPollen(PollenShader& shader, const PipelineKey& key, bool ahead) {
     const std::size_t num_frames = Pollen::Frames().size();
     id<MTLLibrary> pieces = pollen_libraries[num_frames];
     id<MTLLibrary> light_pieces = pollen_libraries[num_frames + 1];
@@ -1060,8 +1061,12 @@ void PipelineCache::JoinPollen(PollenShader& shader, const PipelineKey& key) {
         return;
     }
     shader.joining = true;
+    shader.holds_queen = !ahead;
     shader.wanted_since = std::chrono::steady_clock::now();
-    ++joining;
+    ++(ahead ? joining_ahead : joining);
+    if (const auto place = ReadyBase(key)) {
+        shader.ready_bases[*place] = base_hash;
+    }
     base.building = true;
     base.desc = desc;
     const u64 pipeline = Common::ComputeHash64(&key, sizeof(key));
@@ -1248,8 +1253,24 @@ id<MTLRenderPipelineState> PipelineCache::GetJoinedPollen(PipelineKey key) {
     }
     if (!shader.linked.empty() && shader.linked[0].first) {
         pipelines.emplace(hash, Pipeline{nil, true});
+        const auto place = ReadyBase(key);
+        const auto base = petal_bases.find(place ? shader.ready_bases[*place] : 0);
+        const bool has_color = !key.shadow && key.color != VideoCore::PixelFormat::Invalid;
+        if (has_color && base != petal_bases.end() && base->second.state) {
+            // Only its output is new, so it's there at once.
+            id<MTLRenderPipelineState> state = FinishForDraw({hash, key, nil});
+            if (state) {
+                pipelines[hash] = Pipeline{state, false};
+            }
+            return UsePollen(shader, true, state);
+        }
         Build(hash, pollen_frames[shader.frame], key);
         return nil;
+    }
+    if (shader.joining && !shader.holds_queen) {
+        shader.holds_queen = true;
+        joining_ahead -= std::min<std::size_t>(joining_ahead, 1);
+        ++joining;
     }
     if (!shader.joining) {
         JoinPollen(shader, key);
@@ -1330,7 +1351,7 @@ bool PipelineCache::WantsBlocks() const {
     return use_pollen && !BlockStore::Get().IsFinished();
 }
 
-id<MTLRenderPipelineState> PipelineCache::GetCalledPollen(PipelineKey key) {
+id<MTLRenderPipelineState> PipelineCache::GetCalledPollen(PipelineKey key, bool is_drawn) {
     if (!pollen_call || !ReadyBase(key) || !BlockStore::Get().IsLoaded()) {
         return nil;
     }
@@ -1434,11 +1455,19 @@ id<MTLRenderPipelineState> PipelineCache::GetCalledPollen(PipelineKey key) {
               dispatch_semaphore_signal(done);
           }
         });
+        it->second.soon = soon;
+        it->second.done = done;
+    }
+    if (!is_drawn) {
+        return nil;
+    }
+    if (it->second.soon) {
         constexpr double Longest = 0.8;
-        if (!MayWait(Longest) || !WaitFor(done, Longest)) {
+        if (!MayWait(Longest) || !WaitFor(it->second.done, Longest)) {
             return nil;
         }
-        it->second = *soon;
+        const Called made = *it->second.soon;
+        it->second = made;
     }
     if (!it->second.state) {
         return nil;
@@ -1592,6 +1621,8 @@ void PipelineCache::CollectFinished() {
     };
     for (auto& [hash, library] : joined) {
         PollenShader& shader = pollen_shaders.at(hash);
+        std::size_t& others = shader.holds_queen ? joining : joining_ahead;
+        others -= std::min<std::size_t>(others, 1);
         shader.failed = library == nil;
         shader.joined_ms = MsSince(shader.wanted_since);
         const bool lit = !shader.linked.empty();
@@ -1614,7 +1645,6 @@ void PipelineCache::CollectFinished() {
     }
     // (Only those: more of a joined shader's pipelines take no time to speak of.)
     if (!joined.empty()) {
-        joining -= std::min(joining, joined.size());
         QueenPump();
     }
     for (auto& [base_hash, state] : bases) {
@@ -2171,6 +2201,63 @@ void PipelineCache::AddFragmentShader(const Pica::Shader::FSConfig& config, u64 
         shader.failed = shader.function == nil;
     }
     fragment_shaders.insert_or_assign(hash, std::move(shader));
+}
+
+void PipelineCache::PreparePollen(const Pica::Shader::FSConfig& config) {
+    if (!use_pollen || !pollen_glue || !ready_found ||
+        !Pica::Shader::Generator::MSL::IsUberShaderCompatible(config, {}, profile) ||
+        Pica::Shader::Generator::MSL::ReadsDestination(config, profile)) {
+        return;
+    }
+    FragmentShader guess{.config = config, .function = nil, .uber_compatible = true};
+    Pica::Shader::Generator::GLSL::PackUberFSConfig(config, profile, guess.uber);
+    FragmentShader* const last = std::exchange(current, &guess);
+    SCOPE_EXIT({ current = last; });
+    const auto interpreter = vertex_shaders.find(InterpreterHash);
+    PipelineKey key{}; // As most draws have it
+    key.color = VideoCore::PixelFormat::RGBA8;
+    key.depth = VideoCore::PixelFormat::D24S8;
+    key.write_mask = 0xF;
+    if (interpreter != vertex_shaders.end() && interpreter->second.function) {
+        key.vs_hash = InterpreterHash;
+    }
+    bool fits = false;
+    if (FindReadyPollen(key, false, &fits) && fits) {
+        return;
+    }
+    key.fs_hash = PollenOf(true);
+    if (key.fs_hash == 0) {
+        return;
+    }
+    PollenShader& shader = pollen_shaders.at(key.fs_hash);
+    if (!shader.joining && !shader.failed) {
+        JoinPollen(shader, key, true);
+    }
+}
+
+void PipelineCache::PrepareDraw(const Pica::Shader::FSConfig& config, PipelineKey key,
+                                FramebufferRegs::LogicOp logic_op, bool arrays) {
+    UseFragmentShader(config);
+    const bool has_color = !key.shadow && key.color != VideoCore::PixelFormat::Invalid;
+    const auto material = materials.find(current->material);
+    if (!SuitsPollen() || !has_color || current->function ||
+        (material != materials.end() && material->second.function)) {
+        return;
+    }
+    SetBlendState(key, logic_op);
+    if (current->reads_destination || reads_color) {
+        return;
+    }
+    const auto interpreter = vertex_shaders.find(InterpreterHash);
+    if (arrays && interpreter != vertex_shaders.end() && interpreter->second.function) {
+        key.vs_hash = InterpreterHash;
+    }
+    bool fits = false;
+    if (FindReadyPollen(key, false, &fits) && fits) {
+        return;
+    }
+    GetJoinedPollen(key);
+    GetCalledPollen(key, false);
 }
 
 void PipelineCache::PrepareMaterial(const Pica::Shader::FSConfig& config) {

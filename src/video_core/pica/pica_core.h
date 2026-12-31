@@ -488,6 +488,8 @@ public:
     /// When set, gets every piece of memory the next draw reads or writes, so the draw can run
     /// later without the game changing them first.
     std::function<void(PAddr, u32, RegionUse)> region_sink;
+    /// When set, gets every draw that will be drawn, with its registers as they are now.
+    std::function<void(bool arrays)> sent_draw;
     /// Tells the right-eye skip which textures the draws read (on the copy that sends them).
     bool reports_textures{};
     void PredictDrawRegions(bool arrays, bool is_indexed);
