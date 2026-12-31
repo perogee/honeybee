@@ -1480,6 +1480,9 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
     , constant UberDraw& uber_draw [[buffer(BINDING_UBER_DRAW)]]
+#ifdef WIDE_SLOTS
+    , constant WideSlot* wide_slots [[buffer(WIDE_SLOTS)]]
+#endif
 #endif
 #if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY)
     , visible_function_table<LightBlock> light_blocks [[buffer(BINDING_LIGHT_BLOCKS)]]

@@ -13,9 +13,9 @@
 
 /**
  * Pollen: small shaders made ahead of time that between them do all the PICA's color stages can.
- * What makes them different from each other is what each step reads and, where that isn't all, how
- * it's combined. All the rest is numbers (UberStage). No step asks for its settings, or reads or
- * works out anything a draw has no use for.
+ * What makes them different from each other is only what each step reads. All the rest is numbers
+ * (UberStage, WideSlot). No step asks for its settings, or reads or works out anything a draw has
+ * no use for.
  */
 namespace Pica::Shader::Generator::MSL::Pollen {
 
@@ -33,21 +33,20 @@ enum Source : u32 {
     NumSources,
 };
 
-/// One of a step's inputs
-struct Input {
-    u8 source = NumSources; ///< None: only a number
-    u8 part = 0;            ///< As Recipes::Operand has it
-
-    auto operator<=>(const Input&) const = default;
-};
-
 struct Step {
     u32 sources = 0; ///< A bit for each
-    /// Not a sum of up to three sources and their products, but an operation of its own for the
-    /// color and one for the alpha, with these inputs
-    bool fixed = false;
-    std::array<u8, 2> ops{};
-    std::array<std::array<Input, 3>, 2> inputs{};
+    /**
+     * Not a sum of up to three sources and their products, but limit(u) * v + w, with u, v and w
+     * sums of any parts of its sources. That can be every operation there is.
+     */
+    bool wide = false;
+    /// For a wide one: how often it reads each source. Only parts that differ need another time.
+    std::array<u8, NumSources> slots{};
+
+    /// How often it has to read a source for what another step does
+    u32 Slots(u32 source) const {
+        return wide ? slots[source] : sources >> source & 1;
+    }
 
     auto operator<=>(const Step&) const = default;
 };
@@ -65,31 +64,30 @@ struct Mini {
     u32 Sources() const;
     /// Whether this one can draw whatever other can
     bool Covers(const Mini& other) const;
-    /// Like "V0_P". Fixed steps have an x, then the operation and the inputs of the color, a y and
-    /// those of the alpha.
+    /// Like "V0_P". Wide steps have an x first.
     std::string Name() const;
 };
-
-/// The parts of a texture that take the place of its own, as Recipes::Operand has them
-struct TextureParts {
-    u8 color = 0; ///< One for all three colors
-    u8 alpha = 0;
-
-    auto operator<=>(const TextureParts&) const = default;
-};
-
-/// How textures 0 to 2 have to be bound for a configuration's mini shader. If all of its steps take
-/// the same parts of a texture, a view of it has those in place already, and the steps are the
-/// usual ones.
-std::array<TextureParts, 3> RearrangedTextures(const GLSL::UberFSConfigData& config);
 
 /// The one that does just what a configuration's color stages come to. There is one for all.
 Mini Find(const GLSL::UberFSConfigData& config);
 
+/// A source as a wide step reads it, WideSlot in the shaders
+struct WideSlot {
+    std::array<f32, 4> color_part; ///< How much of each of its parts all three colors get
+    std::array<f32, 4> alpha_part;
+    std::array<f32, 4> uv; ///< How much of that u's color and alpha get, then v's
+    std::array<f32, 4> w;  ///< The same for w, then how much of its own three the colors get
+};
+static_assert(sizeof(WideSlot) == 64);
+
+struct StepNumbers {
+    std::array<UberStage, 6> stages{};
+    std::vector<WideSlot> slots; ///< Those of all wide steps, one after another
+};
+
 /// The numbers for a draw. Nothing if the mini shader doesn't cover the configuration.
-std::optional<std::array<UberStage, 6>> Numbers(const Mini& mini,
-                                                const GLSL::UberFSConfigData& config,
-                                                const FSUniformData& fs);
+std::optional<StepNumbers> Numbers(const Mini& mini, const GLSL::UberFSConfigData& config,
+                                   const FSUniformData& fs);
 
 /// Everything about a shader besides its color stages: what there is before and after them
 struct Finish {

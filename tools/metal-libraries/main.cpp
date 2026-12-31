@@ -42,5 +42,7 @@ int main(int argc, char** argv) {
     }
     std::ofstream{folder + "/mini/mini.mtlp-json", std::ios::binary}
         << Metal::MiniTest::PipelinesScript();
+    std::ofstream{folder + "/mini/mini_open.mtl4-json", std::ios::binary}
+        << Metal::MiniTest::PipelinesScript(true);
     return 0;
 }

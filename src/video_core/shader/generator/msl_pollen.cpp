@@ -27,7 +27,7 @@ constexpr u32 SaveAlpha = 0x8000;
 constexpr std::array<std::string_view, NumSources> Names = {
     "vertex_color", "diffuse_light", "specular_light", "texel0",  "texel1",
     "texel2",       "texel3",        "buffer_color",   "previous"};
-constexpr std::string_view Letters = "VDS0123BPN"; // (N: a number)
+constexpr std::string_view Letters = "VDS0123BP";
 
 u32 SourceOf(const Operand& operand) {
     switch (operand.source) {
@@ -102,63 +102,217 @@ bool WriteSum(const std::array<Combine, 2>& step, u32 sources, UberStage& out) {
     return order && form->Write(*order, false, out);
 }
 
-/// The same with its first two inputs in the order the shaders have them, if it doesn't matter
-Combine InOrder(Combine combine) {
-    const auto place = [](const Operand& operand) {
-        const bool number = operand.kind == Operand::Kind::Number;
-        return number ? 0xFFFFu : SourceOf(operand) << 8 | operand.part;
-    };
-    const u32 op = combine.op;
-    const bool either_way = op == 1 || op == 2 || op == 3 || op >= 6;
-    if (either_way && place(combine.operands[0]) > place(combine.operands[1])) {
-        std::swap(combine.operands[0], combine.operands[1]);
-    }
-    return combine;
-}
+/// A source with the parts of it that a wide step takes. For the color and the alpha one each.
+struct Taken {
+    u32 source;
+    std::array<std::optional<u8>, 2> parts;
+};
 
-/// As two operations and their inputs
-Step FixedStep(const std::array<Combine, 2>& step, u32 sources) {
-    Step out{.sources = sources, .fixed = true};
-    for (u32 group = 0; group < 2; ++group) {
-        const Combine combine = InOrder(step[group]);
-        out.ops[group] = static_cast<u8>(combine.op);
-        for (u32 k = 0; k < 3; ++k) {
-            const Operand& operand = combine.operands[k];
-            if (TakesSource(combine.op, k) && operand.kind != Operand::Kind::Number) {
-                out.inputs[group][k] = {static_cast<u8>(SourceOf(operand)), operand.part};
+/// What a step reads, by source, and for each input of the color and the alpha where that is
+struct Reads {
+    std::vector<Taken> taken;
+    std::array<std::array<u32, 3>, 2> places{};
+};
+
+Reads ReadsOf(const std::array<Combine, 2>& step) {
+    Reads out;
+    const auto each = [&step](const auto& use) {
+        for (u32 group = 0; group < 2; ++group) {
+            for (u32 k = 0; k < 3; ++k) {
+                const Operand& operand = step[group].operands[k];
+                if (TakesSource(step[group].op, k) && operand.kind != Operand::Kind::Number) {
+                    use(group, k, SourceOf(operand), operand.part);
+                }
             }
         }
+    };
+    const auto find = [&out](u32 group, u32 source, u8 part) {
+        return std::ranges::find_if(out.taken, [&](const Taken& taken) {
+            return taken.source == source && taken.parts[group].value_or(part) == part;
+        });
+    };
+    each([&](u32 group, u32, u32 source, u8 part) {
+        const auto it = find(group, source, part);
+        Taken& taken = it != out.taken.end() ? *it : out.taken.emplace_back(Taken{source, {}});
+        taken.parts[group] = part;
+    });
+    std::ranges::stable_sort(out.taken, {}, &Taken::source);
+    each([&](u32 group, u32 k, u32 source, u8 part) {
+        out.places[group][k] = static_cast<u32>(find(group, source, part) - out.taken.begin());
+    });
+    return out;
+}
+
+Step WideStep(const std::array<Combine, 2>& step) {
+    Step out{.wide = true};
+    for (const Taken& taken : ReadsOf(step).taken) {
+        out.sources |= 1u << taken.source;
+        ++out.slots[taken.source];
     }
     return out;
 }
 
-/// The numbers of those: what each input is multiplied with, and what's added
-void WriteFixed(const std::array<Combine, 2>& step, UberStage& out) {
+/// A sum of what a step reads
+struct Sum {
+    std::array<f32, 6> factors{};
+    std::array<f32, 3> number{};
+
+    Sum Plus(const Sum& other, f32 factor, f32 more = 0.0f) const {
+        Sum out = *this;
+        for (std::size_t i = 0; i < factors.size(); ++i) {
+            out.factors[i] += other.factors[i] * factor;
+        }
+        for (std::size_t i = 0; i < number.size(); ++i) {
+            out.number[i] += other.number[i] * factor + more;
+        }
+        return out;
+    }
+};
+
+/// The numbers of a wide step: WideColor in WideCode has what they're for.
+bool WriteWide(const std::array<Combine, 2>& step, const Step& wide, UberStage& out,
+               std::vector<WideSlot>& slots) {
+    const Reads reads = ReadsOf(step);
+    // Where each one is among the step's own, which can have more
+    std::vector<std::size_t> at;
+    for (std::size_t i = 0, nth = 0; i < reads.taken.size(); ++i) {
+        const u32 source = reads.taken[i].source;
+        nth = i > 0 && reads.taken[i - 1].source == source ? nth + 1 : 0;
+        if (nth >= wide.slots[source]) {
+            return false;
+        }
+        std::size_t place = slots.size() + nth;
+        for (u32 before = 0; before < source; ++before) {
+            place += wide.slots[before];
+        }
+        at.push_back(place);
+    }
+    std::size_t count = 0;
+    for (const u8 times : wide.slots) {
+        count += times;
+    }
+    slots.resize(slots.size() + count);
+    for (std::size_t i = 0; i < reads.taken.size(); ++i) {
+        const auto& parts = reads.taken[i].parts;
+        WideSlot& slot = slots[at[i]];
+        const u32 color = parts[0].value_or(0);
+        slot.w[2] = color == 0 ? 1.0f : 0.0f;
+        if (color != 0) {
+            slot.color_part[(color + 2) % 4] = 1.0f; // (Alpha is their first and here the last.)
+        }
+        slot.alpha_part[(parts[1].value_or(0) + 3) % 4] = 1.0f;
+    }
     out = {};
     for (u32 group = 0; group < 2; ++group) {
-        const Combine combine = InOrder(step[group]);
-        const u32 first = group * 3;
-        const u32 count = group == 0 ? 3 : 1;
+        const Combine& combine = step[group];
+        std::array<Sum, 3> inputs;
         for (u32 k = 0; k < 3; ++k) {
+            const Operand& operand = combine.operands[k];
             if (!TakesSource(combine.op, k)) {
                 continue;
             }
-            const Operand& operand = combine.operands[k];
-            auto& number = k == 0 ? out.start : k == 1 ? out.y : out.w;
-            auto& factor = k == 0 ? out.x : k == 1 ? out.z : out.xy;
-            const bool is_number = operand.kind == Operand::Kind::Number;
-            for (u32 c = 0; c < count; ++c) {
-                number[first + c] = is_number ? operand.numbers[c] : operand.inverted ? 1.0f : 0.0f;
-                factor[first + c] = is_number ? 0.0f : operand.inverted ? -1.0f : 1.0f;
+            if (operand.kind == Operand::Kind::Number) {
+                inputs[k].number = operand.numbers;
+            } else {
+                inputs[k].factors[reads.places[group][k]] = operand.inverted ? -1.0f : 1.0f;
+                inputs[k].number.fill(operand.inverted ? 1.0f : 0.0f);
             }
         }
-        for (u32 c = 0; c < count; ++c) {
+        const auto& [a, b, c] = inputs;
+        Sum u, v, w;
+        f32 least = -1.0f;
+        bool dot = false;
+        switch (combine.op) {
+        case 0:
+            w = a;
+            break;
+        case 1:
+            u = a;
+            v = b;
+            break;
+        case 2:
+            w = a.Plus(b, 1.0f);
+            break;
+        case 3:
+            w = a.Plus(b, 1.0f, -0.5f);
+            break;
+        case 4:
+            u = a.Plus(b, -1.0f);
+            v = c;
+            w = b;
+            break;
+        case 5:
+            w = a.Plus(b, -1.0f);
+            break;
+        case Recipes::DotColor:
+        case Recipes::DotColorAlpha:
+            dot = true;
+            if (group == 0) { // (The alpha has the color's.)
+                u = a.Plus({}, 0.0f, -0.5f);
+                v = b.Plus({}, 0.0f, -0.5f);
+            }
+            break;
+        case 8:
+            u = a;
+            v = b;
+            w = c;
+            break;
+        case 9:
+            least = 0.0f;
+            u = a.Plus(b, 1.0f);
+            v = c;
+            break;
+        default:
+            break;
+        }
+        for (std::size_t i = 0; i < reads.taken.size(); ++i) {
+            slots[at[i]].uv[group] = u.factors[i];
+            slots[at[i]].uv[2 + group] = v.factors[i];
+            slots[at[i]].w[group] = w.factors[i];
+        }
+        out.z[group] = least;
+        out.z[2 + group] = dot ? 0.0f : 1.0f;
+        out.w[group] = dot ? 4.0f : 0.0f;
+        for (u32 i = 0; i < (group == 0 ? 3u : 1u); ++i) {
+            const u32 k = group * 3 + i;
+            out.start[k] = u.number[i];
+            out.x[k] = v.number[i];
+            out.y[k] = w.number[i];
             // (See StageForm::Write.)
-            out.scale[first + c] = combine.times * (1.0f / 255.0f);
-            out.shift[first + c] = combine.add[c] - out.scale[first + c] * 1024.0f;
+            out.scale[k] = combine.times * (1.0f / 255.0f);
+            out.shift[k] = combine.add[i] - out.scale[k] * 1024.0f;
         }
     }
+    return true;
 }
+
+/// What wide steps need in a shader
+constexpr std::string_view WideCode = R"(
+struct WideSlot {
+    vec4 color_part;
+    vec4 alpha_part;
+    vec4 uv;
+    vec4 w; // z: how much of its own three the colors get
+};
+
+// What a wide step has, with one more of its sources
+void AddSlot(vec4 source, constant WideSlot& slot, thread vec4& u, thread vec4& v,
+             thread vec4& w) {
+    const vec4 taken = vec4(fma(source.rgb, vec3(slot.w.z), vec3(dot(source, slot.color_part))),
+                            dot(source, slot.alpha_part));
+    u = fma(taken, slot.uv.xxxy, u);
+    v = fma(taken, slot.uv.zzzw, v);
+    w = fma(taken, slot.w.xxxy, w);
+}
+
+// limit(u) * v + w. Dot products add that up, with 0 of the rest.
+vec4 WideColor(vec4 u, vec4 v, vec4 w, constant UberStage& stage) {
+    const vec4 limited = clamp(u, stage.z.xxxy, vec4(1.0));
+    const float product = dot(limited.rgb, v.rgb);
+    return fma(limited * stage.z.zzzw, v, fma(vec4(product), stage.w.xxxy, w));
+}
+
+)";
 
 u32 SourcesOf(const std::array<Combine, 2>& step) {
     u32 out = 0;
@@ -173,65 +327,11 @@ u32 SourcesOf(const std::array<Combine, 2>& step) {
     return out;
 }
 
-/// Whether nothing but the color stages reads a texture, and all it gives comes from its texels
-bool OnlyForSteps(const GLSL::UberFSConfigData& config, u32 unit) {
-    constexpr s32 Texture2D = static_cast<s32>(TexturingRegs::TextureConfig::Texture2D);
-    constexpr s32 Projection2D = static_cast<s32>(TexturingRegs::TextureConfig::Projection2D);
-    if (unit == 0 && config.tex[0] != Texture2D && config.tex[0] != Projection2D) {
-        return false;
-    }
-    if ((config.tex2[1] >> (unit * 2) & 3) != 0) {
-        return false; // Its border has a color of its own.
-    }
-    const bool lit = config.light[0][0] != 0;
-    const bool bumps = config.light[0][2] != 0 && static_cast<u32>(config.light[0][3]) == unit;
-    const bool shadows = config.light[2][1] != 0 && static_cast<u32>(config.light[3][2]) == unit;
-    return !lit || (!bumps && !shadows);
-}
-
-/// Has steps take the textures' own parts wherever a view can have the right ones in their place.
-std::array<TextureParts, 3> Rearrange(const GLSL::UberFSConfigData& config, StepList& list) {
-    std::array<TextureParts, 3> out{};
-    for (u32 unit = 0; unit < out.size(); ++unit) {
-        std::array<std::optional<u8>, 2> parts;
-        bool same = OnlyForSteps(config, unit);
-        const auto each = [&](const auto& use) {
-            for (auto& step : list.steps) {
-                for (u32 group = 0; group < 2; ++group) {
-                    for (u32 k = 0; k < 3; ++k) {
-                        Operand& operand = step[group].operands[k];
-                        if (TakesSource(step[group].op, k) &&
-                            operand.kind == Operand::Kind::Source &&
-                            operand.source == Recipes::Texture0 + unit) {
-                            use(group, operand);
-                        }
-                    }
-                }
-            }
-        };
-        each([&](u32 group, const Operand& operand) {
-            same &= parts[group].value_or(operand.part) == operand.part;
-            parts[group] = operand.part;
-        });
-        if (same) {
-            out[unit] = {parts[0].value_or(0), parts[1].value_or(0)};
-            each([](u32, Operand& operand) { operand.part = 0; });
-        }
-    }
-    return out;
-}
-
 /// @param delayed Set if they're the stages as they are
-StepList StepsOf(const GLSL::UberFSConfigData& config, const FSUniformData* fs, bool& delayed,
-                 std::array<TextureParts, 3>* textures = nullptr) {
+StepList StepsOf(const GLSL::UberFSConfigData& config, const FSUniformData* fs, bool& delayed) {
     auto steps = RecipeMaker::Steps(config, fs);
     delayed = !steps;
-    StepList list = steps ? *steps : AsTheyAre(config, fs);
-    const auto rearranged = Rearrange(config, list);
-    if (textures) {
-        *textures = rearranged;
-    }
-    return list;
+    return steps ? *steps : AsTheyAre(config, fs);
 }
 } // Anonymous namespace
 
@@ -249,9 +349,10 @@ bool Mini::Covers(const Mini& other) const {
     }
     for (u32 i = 0; i < count; ++i) {
         const Step needed = i < other.count ? other.steps[i] : Step{.sources = 1u << Previous};
-        const bool covers = steps[i].fixed || needed.fixed
-                                ? steps[i] == needed
-                                : (needed.sources & ~steps[i].sources) == 0;
+        bool covers = steps[i].wide || !needed.wide;
+        for (u32 source = 0; source < NumSources; ++source) {
+            covers &= steps[i].Slots(source) >= needed.Slots(source);
+        }
         if (!covers) {
             return false;
         }
@@ -264,29 +365,11 @@ std::string Mini::Name() const {
     for (u32 i = 0; i < count; ++i) {
         out += '_';
         const Step& step = steps[i];
-        for (u32 source = 0; source < NumSources && !step.fixed; ++source) {
-            if ((step.sources >> source & 1) != 0) {
-                out += Letters[source];
-            }
-        }
-        for (u32 group = 0; group < 2 && step.fixed; ++group) {
-            out += fmt::format("{}{}", group == 0 ? 'x' : 'y', step.ops[group]);
-            for (u32 k = 0; k < 3; ++k) {
-                if (TakesSource(step.ops[group], k)) {
-                    const Input& input = step.inputs[group][k];
-                    out += Letters[input.source];
-                    out += input.part == 0 ? "" : std::string(1, "argb"[input.part - 1 + group]);
-                }
-            }
+        out += step.wide ? "x" : "";
+        for (u32 source = 0; source < NumSources; ++source) {
+            out.append(step.Slots(source), Letters[source]);
         }
     }
-    return out;
-}
-
-std::array<TextureParts, 3> RearrangedTextures(const GLSL::UberFSConfigData& config) {
-    std::array<TextureParts, 3> out;
-    bool delayed = false;
-    StepsOf(config, nullptr, delayed, &out);
     return out;
 }
 
@@ -299,20 +382,19 @@ Mini Find(const GLSL::UberFSConfigData& config) {
         const u32 sources = SourcesOf(list.steps[i]);
         out.steps[i] = WriteSum(list.steps[i], sources, numbers)
                            ? Step{.sources = sources}
-                           : FixedStep(list.steps[i], sources);
+                           : WideStep(list.steps[i]);
     }
     return out;
 }
 
-std::optional<std::array<UberStage, 6>> Numbers(const Mini& mini,
-                                                const GLSL::UberFSConfigData& config,
-                                                const FSUniformData& fs) {
+std::optional<StepNumbers> Numbers(const Mini& mini, const GLSL::UberFSConfigData& config,
+                                   const FSUniformData& fs) {
     bool delayed = false;
     StepList list = StepsOf(config, &fs, delayed);
     if (list.steps.size() > mini.count || delayed != mini.delayed) {
         return std::nullopt;
     }
-    std::array<UberStage, 6> out{};
+    StepNumbers out;
     while (list.steps.size() < mini.count) {
         for (Combine& combine : list.steps.emplace_back()) {
             combine.operands[0] = {.kind = Operand::Kind::Source, .source = Recipes::Previous};
@@ -320,19 +402,14 @@ std::optional<std::array<UberStage, 6>> Numbers(const Mini& mini,
     }
     for (u32 i = 0; i < mini.count; ++i) {
         const Step& step = mini.steps[i];
-        const u32 sources = SourcesOf(list.steps[i]);
-        if ((sources & ~step.sources) != 0) {
+        UberStage& stage = out.stages[i];
+        const bool written = step.wide ? WriteWide(list.steps[i], step, stage, out.slots)
+                                       : (SourcesOf(list.steps[i]) & ~step.sources) == 0 &&
+                                             WriteSum(list.steps[i], step.sources, stage);
+        if (!written) {
             return std::nullopt;
         }
-        if (step.fixed) {
-            if (step != FixedStep(list.steps[i], sources)) {
-                return std::nullopt;
-            }
-            WriteFixed(list.steps[i], out[i]);
-        } else if (!WriteSum(list.steps[i], step.sources, out[i])) {
-            return std::nullopt;
-        }
-        out[i].how[0] |= (list.saves[i][0] ? SaveColor : 0) | (list.saves[i][1] ? SaveAlpha : 0);
+        stage.how[0] |= (list.saves[i][0] ? SaveColor : 0) | (list.saves[i][1] ? SaveAlpha : 0);
     }
     return out;
 }
@@ -472,16 +549,21 @@ std::string Generate(const Profile& profile, const Finish& finish, const std::ve
                                                  Binding::LightBlocks)
                                    : "";
     out += whole.substr(0, body);
+    out += WideCode;
     for (const Mini& mini : minis) {
         const u32 sources = mini.Sources();
         const auto takes = [sources](Source source) { return (sources >> source & 1) != 0; };
         out += "#undef LAYER_SHAPE\n#undef SHAPE_TEXTURE1\n#undef SHAPE_TEXTURE2\n"
-               "#undef SHAPE_TEXTURE3\n#undef SHAPE_LIGHT\n#undef SHAPE_FIRST_BUFFER\n";
+               "#undef SHAPE_TEXTURE3\n#undef SHAPE_LIGHT\n#undef SHAPE_FIRST_BUFFER\n"
+               "#undef WIDE_SLOTS\n";
         out += takes(Texture1) ? "#define SHAPE_TEXTURE1\n" : "";
         out += takes(Texture2) ? "#define SHAPE_TEXTURE2\n" : "";
         out += takes(ProceduralTexture) ? "#define SHAPE_TEXTURE3\n" : "";
         out += takes(DiffuseLight) || takes(SpecularLight) ? "#define SHAPE_LIGHT\n" : "";
         out += mini.delayed ? "#define SHAPE_FIRST_BUFFER\n" : "";
+        if (std::ranges::any_of(mini.steps, &Step::wide)) {
+            out += fmt::format("#define WIDE_SLOTS {}\n", Binding::WideSlots);
+        }
         out += "#define LAYER_SHAPE" + StepsCode(mini, "uber_draw.stages") + "\n";
         std::size_t from = 0;
         for (std::size_t at; (at = shader.find(Function, from)) != std::string::npos;) {
@@ -498,51 +580,25 @@ std::string StepsCode(const Mini& mini, std::string_view stages) {
     if (mini.delayed) {
         out += " vec4 next_buffer = buffer_color; buffer_color = vec4(0.0);";
     }
-    for (u32 at = 0; at < mini.count; ++at) {
+    for (u32 at = 0, slot = 0; at < mini.count; ++at) {
         const Step& step = mini.steps[at];
         const std::string stage = fmt::format("{}[{}]", stages, at);
         const u32 count = static_cast<u32>(std::popcount(step.sources));
         out += " { ";
-        for (u32 source = 0, k = 0; source < NumSources && !step.fixed; ++source) {
+        for (u32 source = 0, k = 0; source < NumSources && !step.wide; ++source) {
             if ((step.sources >> source & 1) != 0) {
                 out += fmt::format("const vec4 s{} = {}; ", k++, Names[source]);
             }
         }
-        if (step.fixed) {
-            // Each input's parts are picked by name, which costs nothing.
-            constexpr std::array<std::array<std::string_view, 3>, 3> Inputs{{
-                {"a", "x", "start"},
-                {"b", "z", "y"},
-                {"c", "xy", "w"},
-            }};
-            for (u32 k = 0; k < 3; ++k) {
-                const auto& [name, factor, number] = Inputs[k];
-                const Input& color = step.inputs[0][k];
-                const Input& alpha = step.inputs[1][k];
-                if (color.source == NumSources && alpha.source == NumSources) {
-                    out += fmt::format("const vec4 {} = {}.{}; ", name, stage, number);
-                    continue;
+        if (step.wide) {
+            out += fmt::format("vec4 u = {0}.start; vec4 v = {0}.x; vec4 w = {0}.y; ", stage);
+            for (u32 source = 0; source < NumSources; ++source) {
+                for (u32 times = 0; times < step.slots[source]; ++times) {
+                    out += fmt::format("AddSlot({}, wide_slots[{}], u, v, w); ", Names[source],
+                                       slot++);
                 }
-                const std::string rgb =
-                    color.source == NumSources ? "vec3(0.0)"
-                    : color.part == 0
-                        ? fmt::format("{}.rgb", Names[color.source])
-                        : fmt::format("vec3({}.{})", Names[color.source], "argb"[color.part - 1]);
-                const std::string a =
-                    alpha.source == NumSources
-                        ? "0.0"
-                        : fmt::format("{}.{}", Names[alpha.source], "argb"[alpha.part]);
-                out += fmt::format("const vec4 {0} = fma(vec4({1}, {2}), {3}.{4}, {3}.{5}); ", name,
-                                   rgb, a, stage, factor, number);
             }
-            out += fmt::format("const vec3 rgb = ColorCombine({}u, a.rgb, b.rgb, c.rgb); ",
-                               step.ops[0]);
-            // (With this operation the color is the alpha's too.)
-            out += step.ops[1] == Recipes::DotColorAlpha
-                       ? "const vec4 color = vec4(rgb, rgb.r); "
-                       : fmt::format("const vec4 color = vec4(rgb, AlphaCombine({}u, a.a, b.a, "
-                                     "c.a)); ",
-                                     step.ops[1]);
+            out += fmt::format("const vec4 color = WideColor(u, v, w, {}); ", stage);
         } else {
             out += count == 0 ? fmt::format("vec4 color = {}.start; ", stage)
                               : fmt::format("vec4 color = WithX(s0, {}); ", stage);

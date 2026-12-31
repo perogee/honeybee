@@ -87,7 +87,7 @@ inline std::array<UberStage, 6> Numbers(const Chain& chain, bool any) {
 /// How a chain is made as Pollen's mini shaders
 enum class PollenKind {
     Sums,       ///< Steps that add up their sources and products
-    Fixed,      ///< Fixed ones: the sum of two inputs, limited and multiplied with the third
+    Wide,       ///< Wide ones that do the same
 };
 
 inline u32 PollenSource(char c) {
@@ -104,22 +104,17 @@ inline Pollen::Mini PollenOf(const Chain& chain, PollenKind kind) {
         for (const char c : chain.steps[i]) {
             step.sources |= 1u << PollenSource(c);
         }
-        if (kind == PollenKind::Fixed) {
-            step.fixed = true;
-            step.ops = {9, 9};
-            for (std::size_t k = 0; k < chain.steps[i].size(); ++k) {
-                const u8 source = static_cast<u8>(PollenSource(chain.steps[i][k]));
-                // The first one's alpha for the color, and its red for the alpha
-                const u8 part = k == 0 ? 1 : 0;
-                step.inputs[0][k] = {source, part};
-                step.inputs[1][k] = {source, part};
+        if (kind == PollenKind::Wide) {
+            step.wide = true;
+            for (const char c : chain.steps[i]) {
+                step.slots[PollenSource(c)] = 1;
             }
         }
     }
     return out;
 }
 
-/// Its numbers. Only those of Sums give the same picture as Numbers.
+/// Its numbers, those of a wide one only for how long it takes
 inline std::array<UberStage, 6> PollenNumbers(const Chain& chain, PollenKind kind) {
     const std::array<UberStage, 6> sums = Numbers(chain, false);
     const Pollen::Mini mini = PollenOf(chain, kind);
@@ -153,12 +148,26 @@ inline std::array<UberStage, 6> PollenNumbers(const Chain& chain, PollenKind kin
             continue;
         }
         to.how[0] = saves;
-        const std::array factors = {&UberStage::x, &UberStage::z, &UberStage::xy};
-        const std::array numbers = {&UberStage::start, &UberStage::y, &UberStage::w};
-        for (std::size_t k = 0; k < 3; ++k) {
-            const bool is_source = k < step.size();
-            (to.*factors[k]).fill(is_source ? 1.0f : 0.0f);
-            (to.*numbers[k]).fill(is_source ? 0.0f : k == 1 ? 0.9f : 0.05f);
+        to.x = from.x;
+        to.y = from.y;
+        to.z = {0.0f, 0.0f, 1.0f, 1.0f};
+        to.w = {};
+    }
+    return out;
+}
+
+/// What a chain's wide steps read, only for how long that takes
+inline std::vector<Pollen::WideSlot> WideSlots(const Chain& chain) {
+    std::vector<Pollen::WideSlot> out;
+    for (const std::string& step : chain.steps) {
+        for (std::size_t k = 0; k < step.size(); ++k) {
+            Pollen::WideSlot& slot = out.emplace_back();
+            // The first one's alpha for the color, and its red for the alpha
+            slot.color_part = {0.0f, 0.0f, 0.0f, k == 0 ? 1.0f : 0.0f};
+            slot.alpha_part = {k == 0 ? 1.0f : 0.0f, 0.0f, 0.0f, k == 0 ? 0.0f : 1.0f};
+            slot.uv = k < 2 ? std::array{0.6f, 0.5f, 0.1f, 0.0f}
+                            : std::array{0.0f, 0.0f, 0.9f, 1.0f};
+            slot.w = {0.1f, 0.2f, k == 0 ? 0.0f : 1.0f, 0.0f};
         }
     }
     return out;
@@ -167,7 +176,7 @@ inline std::array<UberStage, 6> PollenNumbers(const Chain& chain, PollenKind kin
 inline std::vector<Pollen::Mini> PollenMinis() {
     std::set<Pollen::Mini> out;
     for (const Chain& chain : Chains()) {
-        for (const auto kind : {PollenKind::Sums, PollenKind::Fixed}) {
+        for (const auto kind : {PollenKind::Sums, PollenKind::Wide}) {
             out.insert(PollenOf(chain, kind));
         }
     }
@@ -178,11 +187,18 @@ inline std::vector<Pollen::Mini> PollenMinis() {
 inline std::vector<Libraries::Library> Finishes(const Pica::Shader::Profile& profile) {
     using Pollen::Finish;
     constexpr u32 All = (1u << Pollen::NumSources) - 1;
-    const auto one = [](u32 sources, bool any) {
-        return Pollen::Mini{.count = 1, .steps = {Pollen::Step{sources, any}}};
+    const auto step = [](u32 sources, bool wide) {
+        Pollen::Step out{.sources = sources, .wide = wide};
+        for (u32 source = 0; source < Pollen::NumSources && wide; ++source) {
+            out.slots[source] = static_cast<u8>(sources >> source & 1);
+        }
+        return out;
+    };
+    const auto one = [&step](u32 sources, bool wide) {
+        return Pollen::Mini{.count = 1, .steps = {step(sources, wide)}};
     };
     Pollen::Mini all{.count = 6, .delayed = true};
-    all.steps.fill({All, true});
+    all.steps.fill(step(All, true));
     const u32 texture = 1u << Pollen::Texture0;
     const u32 light = 1u << Pollen::DiffuseLight | 1u << Pollen::SpecularLight;
     const auto minis = [&](bool lit) {
@@ -322,6 +338,94 @@ vertex VertOut vs_mini(uint id [[vertex_id]]) {
 }
 )";
 
+/// A draw with lights
+struct LightCase {
+    std::string name;
+    Pica::Shader::Generator::GLSL::UberFSConfigData config{};
+};
+
+inline std::vector<LightCase> LightCases() {
+    enum Source : u32 { Vertex, Diffuse, Specular, Tex0, Tex1, Tex2, Saved = 13, Number, Before };
+    // Color, then alpha: the first input of it only
+    const auto step = [](u32 a, u32 b, u32 c, u32 op, u32 alpha) {
+        return std::array<u32, 4>{a | b << 4 | c << 8 | alpha << 16, 0, op, 0};
+    };
+    std::vector<LightCase> out;
+    const auto add = [&out](const char* name, const std::vector<std::array<u32, 4>>& steps,
+                            s32 lights, s32 flags) -> auto& {
+        auto& config = out.emplace_back(LightCase{name}).config;
+        config.fb = {1, 0, 0, 3};
+        config.fb2[3] = static_cast<s32>(steps.size());
+        for (auto& stage : config.tev) {
+            stage = {Before | Before << 16, 0, 0, 0};
+        }
+        std::ranges::copy(steps, config.tev.begin());
+        for (auto& scale : config.lut_scale) {
+            scale.fill(1.0f);
+        }
+        config.tex2[3] = 7;
+        config.light[0] = {1, lights, 0, 0};
+        for (s32 i = 0; i < 8; ++i) {
+            config.lights[i] = {i, 0, 0, flags};
+        }
+        return config;
+    };
+    add("1 light, plain", {step(Tex0, Diffuse, 0, 1, Vertex), step(Before, Vertex, 0, 1, Before)},
+        1, 0);
+    auto& tables = add("1 light, 3 tables", {step(Diffuse, Specular, Tex0, 9, Vertex),
+                                             step(Before, Number, 0, 1, Before)}, 1, 0);
+    tables.lut[0] = {1, 1, 3, 0};
+    tables.lut[1] = {1, 1, 3, 0};
+    tables.lut[3] = {1, 1, 0, 0};
+    tables.light[1] = {0, 1, 3, 1};
+    auto& spots = add("7 spots", {step(Tex0, Diffuse, 0, 1, Vertex),
+                                  step(Before, Number, Specular, 8, Before)}, 7, 3);
+    spots.lut[0] = {1, 0, 3, 0};
+    spots.lut[2] = {1, 1, 4, 0};
+    spots.lut[4] = {1, 1, 0, 0};
+    auto& eight = add("8 lights", {step(Tex0, Diffuse, 0, 1, Vertex),
+                                   step(Before, Number, Specular, 8, Before)}, 8, 1);
+    eight.lut[4] = {1, 1, 0, 0};
+    return out;
+}
+
+inline Pollen::Finish LightFinish(const LightCase& lights) {
+    using namespace Pica::Shader::Generator::MSL;
+    return {.opaque = true, .lit = true, .light_tier = LightsTier(lights.config)};
+}
+
+/// The place of its block among all of them
+inline u32 LightBlock(const LightCase& lights,
+                      const Pica::Shader::Generator::FSUniformData& uniforms) {
+    auto prepared = lights.config;
+    const auto draw = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, uniforms);
+    return Pollen::FindLights(prepared, draw);
+}
+
+inline Pica::Shader::Generator::FSUniformData LightUniforms() {
+    Pica::Shader::Generator::FSUniformData out{};
+    for (u32 i = 0; i < 6; ++i) {
+        out.const_color[i] = {0.4f, 0.7f, 0.2f, 1.0f};
+    }
+    for (u32 i = 0; i < 8; ++i) {
+        const f32 t = static_cast<f32>(i);
+        auto& light = out.light_src[i];
+        light.position = {t * 0.4f - 1.5f, 1.0f - t * 0.3f, 1.5f};
+        light.spot_direction = {0.1f * t - 0.3f, 0.2f, 0.9f};
+        light.diffuse = {0.12f + 0.02f * t, 0.1f, 0.15f};
+        light.ambient = {0.02f, 0.01f, 0.03f};
+        light.specular_0 = {0.1f, 0.15f + 0.01f * t, 0.1f};
+        light.specular_1 = {0.12f, 0.1f, 0.08f};
+        light.dist_atten_bias = 0.2f;
+        light.dist_atten_scale = 0.1f;
+    }
+    for (s32 i = 0; i < 24; ++i) {
+        out.lighting_lut_offset[i / 4][i % 4] = i * 256;
+    }
+    out.lighting_global_ambient = {0.05f, 0.06f, 0.04f};
+    return out;
+}
+
 /// The libraries the test takes from the app. "mini_linked" is for the device to compile.
 inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile) {
     using Pica::Shader::Generator::MSL::GenerateMiniShaders;
@@ -345,17 +449,37 @@ inline std::vector<Libraries::Library> All(const Pica::Shader::Profile& profile)
                                                    PollenMinis())});
     out.push_back(
         {"mini_linked", GenerateMiniShaders(profile, {{"linked", six, Join::Linked, 3}})});
+    // Drawing with lights: in the shader, one kind in it, called, and without
+    out.push_back({"mini_light_blocks", Pollen::GenerateLights(profile, Pollen::LightKinds())});
+    const auto cases = LightCases();
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        const std::vector<Pollen::Mini> mini{Pollen::Find(cases[i].config)};
+        const Pollen::Finish finish = LightFinish(cases[i]);
+        const std::string name = fmt::format("mini_light_{}_", i);
+        const std::string in_it = Pollen::Generate(profile, finish, mini);
+        out.push_back({name + "asks", in_it});
+        out.push_back({name + "built_in",
+                       fmt::format("#define LIGHT_BLOCKS\n#define LIGHT_ONLY {}u\n",
+                                   Pollen::LightKinds()[LightBlock(cases[i], LightUniforms())]) +
+                           in_it});
+        out.push_back({name + "called", Pollen::Generate(profile, finish, mini, true)});
+        out.push_back({name + "none", Pollen::Generate(profile, {.opaque = true}, mini)});
+    }
     return out;
 }
 
 /// What Apple's offline compiler takes: the pipelines to have finished code for
-inline std::string PipelinesScript() {
+/// @param open Try to leave the format and the blending open.
+inline std::string PipelinesScript(bool open = false) {
     std::string pipelines;
     const auto add = [&](std::string_view library, const std::string& function) {
         pipelines += fmt::format(
             "{}\n  {{\"vertex_function\": \"alias:mini_vertex#vs_mini\", \"fragment_function\": "
-            "\"alias:{}#{}\", \"color_attachments\": [{{\"pixel_format\": \"RGBA8Unorm\"}}]}}",
-            pipelines.empty() ? "" : ",", library, function);
+            "\"alias:{}#{}\", \"color_attachments\": [{{{}}}]}}",
+            pipelines.empty() ? "" : ",", library, function,
+            open ? "\"pixel_format\": \"Unspecialized\", \"write_mask\": \"Unspecialized\", "
+                   "\"blending_state\": \"Unspecialized\""
+                 : "\"pixel_format\": \"RGBA8Unorm\"");
     };
     const std::vector<MiniShader> minis = ShortOnes();
     for (std::size_t i = 0; i < minis.size(); i += 2) {
