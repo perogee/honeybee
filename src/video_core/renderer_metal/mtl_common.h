@@ -69,9 +69,12 @@ private:
     FormatTraits null_traits{};
 };
 
+/// By their place in Libraries::FinishedGroups
+using Archives = std::array<id<MTL4Archive>, 8>;
+
 /// The pipelines the build finished for this GPU (tools/metal-libraries), unpacked into the caches
-/// folder the first time. nil if there are none for it.
-id<MTL4Archive> FinishedPipelines(id<MTLDevice> device);
+/// folder the first time. nil where there are none for it.
+Archives FinishedPipelines(id<MTLDevice> device);
 
 /// Whether the app has them for this GPU.
 bool HasFinishedPipelines(id<MTLDevice> device);

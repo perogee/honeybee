@@ -269,24 +269,46 @@ inline std::vector<Library> All(const Pica::Shader::Profile& profile) {
 /// The libraries with the vertex functions that pipelines are finished with ahead of time
 constexpr std::array<std::string_view, 2> FinishedVertex{"vs_trivial", "vs_interpreter"};
 
+/// The pipelines finished ahead of time come in groups, each in its own file. The build only makes
+/// those again whose shaders changed.
+constexpr std::array<std::string_view, 8> FinishedGroups{
+    "ubershaders", "layers", "unlit", "unlit_depth", "lit", "lit_depth", "everything", "blending"};
+constexpr u32 UbershaderGroup = 0;
+
+/// The one for Pollen's ready shaders with a finish
+inline u32 FinishedGroup(const Pica::Shader::Generator::MSL::Pollen::Finish& finish) {
+    return finish.self_blend   ? 7
+           : finish.everything ? 6
+           : finish.simple     ? 1
+                               : 2 + (finish.lit ? 2 : 0) + (finish.depth_output ? 1 : 0);
+}
+
+struct Script {
+    std::string text;
+    std::vector<std::string> libraries; ///< What it's made of
+};
+
 /**
- * What Apple's compiler takes to finish pipelines ahead of time for a GPU: the ubershaders and
- * Pollen's ready shaders, as PipelineCache::DescribePetal describes them. The app only finds
- * those that are described the same way.
+ * What Apple's compiler takes to finish a group's pipelines ahead of time for a GPU: the
+ * ubershaders or Pollen's ready shaders, as PipelineCache::DescribePetal describes them. The app
+ * only finds those that are described the same way.
  */
-inline std::string PipelinesScript() {
+inline Script PipelinesScript(u32 group) {
     namespace Pollen = Pica::Shader::Generator::MSL::Pollen;
     struct Fragment {
         std::string library, function;
         bool color, no_color;
     };
     std::vector<Fragment> fragments;
-    for (u32 i = 0; i < NumUbershaders; ++i) {
+    for (u32 i = 0; i < NumUbershaders && group == UbershaderGroup; ++i) {
         const bool shadow = i == ShadowUbershader;
         fragments.push_back({"uber_" + std::to_string(i), "fs_uber", !shadow,
                              shadow || !UbershaderSelfBlends(i)});
     }
     for (const Pollen::ReadyMini& ready : Pollen::ReadyMinis()) {
+        if (FinishedGroup(Pollen::ReadyFinishes()[ready.finish]) != group) {
+            continue;
+        }
         fragments.push_back({"ready_" + std::to_string(ready.finish), ready.mini.Name(),
                              ready.color, ready.no_color});
     }
@@ -348,11 +370,13 @@ inline std::string PipelinesScript() {
         paths += paths.empty() ? "" : ",\n";
         paths += "{\"label\": \"" + library + "\", \"path\": \"" + library + ".metallib\"}";
     }
-    return "{\"version\": {\"major\": 0, \"minor\": 1, \"sub_minor\": 0},\n"
-           "\"generator\": \"MetalFramework\",\n\"libraries\": [\n" +
-           paths + "],\n\"function_descriptors\": {\"library_function_descriptors\": [\n" +
-           functions + "]},\n\"pipeline_descriptors\": {\"render_pipeline_descriptors\": [\n" +
-           pipelines + "]}}\n";
+    std::string text =
+        "{\"version\": {\"major\": 0, \"minor\": 1, \"sub_minor\": 0},\n"
+        "\"generator\": \"MetalFramework\",\n\"libraries\": [\n" +
+        paths + "],\n\"function_descriptors\": {\"library_function_descriptors\": [\n" +
+        functions + "]},\n\"pipeline_descriptors\": {\"render_pipeline_descriptors\": [\n" +
+        pipelines + "]}}\n";
+    return {std::move(text), std::move(libraries)};
 }
 
 /// Names a source, so the app can tell whether a prebuilt library was made from it.

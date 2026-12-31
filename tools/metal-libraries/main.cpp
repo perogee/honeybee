@@ -32,8 +32,18 @@ int main(int argc, char** argv) {
             std::ofstream{folder + "/" + library.name + ".plain", std::ios::binary};
         }
     }
-    std::ofstream{folder + "/pipelines.mtl4-json", std::ios::binary}
-        << Metal::Libraries::PipelinesScript();
+    // For each group its script, and the libraries it's made of
+    std::ofstream groups{folder + "/groups", std::ios::binary};
+    for (u32 i = 0; i < Metal::Libraries::FinishedGroups.size(); ++i) {
+        const std::string name{Metal::Libraries::FinishedGroups[i]};
+        const auto script = Metal::Libraries::PipelinesScript(i);
+        std::ofstream{folder + "/" + name + ".mtl4-json", std::ios::binary} << script.text;
+        groups << name;
+        for (const auto& library : script.libraries) {
+            groups << " " << library;
+        }
+        groups << "\n";
+    }
     // For tests: mini shaders, and which pipelines to make of them ahead of time
     for (const auto& library : Metal::MiniTest::All(Metal::Libraries::MakeProfile())) {
         std::ofstream{folder + "/mini/" + library.name + ".metal", std::ios::binary}

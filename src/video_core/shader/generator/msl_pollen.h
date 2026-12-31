@@ -89,6 +89,10 @@ struct StepNumbers {
 std::optional<StepNumbers> Numbers(const Mini& mini, const GLSL::UberFSConfigData& config,
                                    const FSUniformData& fs);
 
+/// A configuration without what makes no difference: lights that no color stage reads. For draws
+/// without a color target, only what decides whether a pixel is drawn is left.
+GLSL::UberFSConfigData Needed(const GLSL::UberFSConfigData& config, bool has_color);
+
 /// Everything about a shader besides its color stages: what there is before and after them
 struct Finish {
     /// Without lights, fog or anything rare: a textured layer (IsSimpleLayer)

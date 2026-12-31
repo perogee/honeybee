@@ -257,6 +257,8 @@ private:
     double uber_time = 0.0; ///< Milliseconds per million pixels, as measured (0: not yet)
     /// The same before any picture showed it, from the test when the app or the game starts
     double FirstUberTime() const;
+    /// The same for draws of a scene that no picture was measured with yet
+    double NewUberTime() const;
     double learned_time = 0.0;
     double learned_pixels = 0.0;
     std::chrono::steady_clock::time_point front_since{}; ///< When the GPU could begin the first one
@@ -267,7 +269,10 @@ private:
     bool use_clean_up = true;
     bool use_corner_check = true;
     double frame_uber_pixels = 0.0;       ///< Of this frame, with what was left out
-    double frame_uber_drawn = 0.0;        ///< The same without it
+    double frame_uber_time = 0.0; ///< What this frame's take by draw_time, without what's left out
+    double frame_new_time = 0.0;  ///< Of new configurations, with what was left out
+    double draw_time = 0.0;       ///< uber_time for the current draw
+    bool draw_is_new = false;     ///< See PipelineCache::IsNew
     double last_uber_pixels = 0.0;        ///< Of the last frame that drew something
     /// What the ubershaders have to draw into a texture, in millions of the wide ones' pixels
     struct TargetWork {

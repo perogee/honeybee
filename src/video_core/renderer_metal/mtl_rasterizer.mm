@@ -160,7 +160,10 @@ void RasterizerMetal::CountWork() {
         const double work = pixels * share;
         const double drawn = work / static_cast<double>(1u << halvings);
         frame_uber_pixels += work;
-        frame_uber_drawn += drawn;
+        frame_uber_time += drawn * draw_time;
+        if (draw_is_new) {
+            frame_new_time += work * draw_time;
+        }
         uber_pixels += drawn;
         if (target_work && pipeline_cache.UbershaderTestsFirst()) {
             target_work->now += work;
@@ -194,12 +197,12 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) 
     const u32 scale = framebuffer.Scale();
     const u32 most = std::min(most_halvings, static_cast<u32>(std::bit_width(scale * scale)) - 1);
     // Before the GPU's times say it (MeasureFrames): by the ubershaders' measured speed, and by
-    // the last picture for what's still to come
-    const double rest = std::max(last_uber_pixels - frame_uber_pixels, pixels) * uber_time;
-    const double left =
-        std::max(TimeForFrame() - plain_time - frame_uber_drawn * uber_time, 0.0);
+    // the last picture for what's still to come. In a new scene that's as much as there was so far.
+    const double rest = std::max({(last_uber_pixels - frame_uber_pixels) * uber_time,
+                                  pixels * draw_time, frame_new_time});
+    const double left = std::max(TimeForFrame() - plain_time - frame_uber_time, 0.0);
     u32 wanted = std::max(least_halvings, frame_halvings);
-    if (frame_uber_pixels * uber_time + rest > LittleTime) {
+    if (frame_uber_time + rest > LittleTime) {
         while (wanted < most && rest / static_cast<double>(1u << wanted) > left) {
             ++wanted;
         }
@@ -372,7 +375,7 @@ void RasterizerMetal::TickFrame() {
                     static_cast<u64>(frame_uber_pixels * 1000.0));
     VideoCore::Bump(VideoCore::g_perf_counters.uber_expected_us,
                     static_cast<u64>(frame_uber_pixels * uber_time * 1000.0));
-    frame_uber_pixels = frame_uber_drawn = 0.0;
+    frame_uber_pixels = frame_uber_time = frame_new_time = 0.0;
     frame_halvings = 0;
     runtime.GetBlitHelper().TickFrame();
     res_cache.TickFrame();
@@ -1065,6 +1068,8 @@ bool RasterizerMetal::Draw(bool accelerate) {
     // If an ubershader draws this one. The marks need bits that the game doesn't use.
     constexpr u64 StencilUnused = 300;
     u32 wanted_halvings = 0;
+    draw_is_new = pipeline_cache.IsNew(frame_number);
+    draw_time = draw_is_new ? std::max(uber_time, NewUberTime()) : uber_time;
     const bool stencil_test = ds.stencil_test && !shadow_rendering &&
                               framebuffer->Attachment(SurfaceType::DepthStencil);
     if (!stencil_test && pipeline_key.write_mask != 0) {
@@ -1453,6 +1458,13 @@ void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading,
 double RasterizerMetal::FirstUberTime() const {
     // That test fills everything, while draws cover little of the rectangles that are counted.
     constexpr double Covered = 0.1;
+    return pipeline_cache.UbershaderTime() * Covered;
+}
+
+double RasterizerMetal::NewUberTime() const {
+    // The last scene's speed says little about a new one, which can cover far more. Expecting too
+    // much only takes detail from its first pictures.
+    constexpr double Covered = 0.5;
     return pipeline_cache.UbershaderTime() * Covered;
 }
 

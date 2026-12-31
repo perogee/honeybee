@@ -60,53 +60,85 @@ out=$(cd "$out" && pwd)
 gpus="g13p g13g g14p g14g g15p g15g g16p g16g g17p g17g g18p g18g g19p"
 first=g14p # The others are packed as patches for it.
 
-# One GPU's: only what's made of the same libraries by the same compiler is found by the app, so
-# those are kept with it.
+# A group's for one GPU: only what's made of the same libraries by the same compiler is found by the
+# app, so those are kept with it.
 finish() {
-    cd "$libraries"
-    file=applegpu_$1.metallib
+    cd "$libraries/$1"
+    file=applegpu_$2.metallib
     if [ ! -s "$file" ]; then
         start=$SECONDS
-        xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 -arch "applegpu_$1" \
-            pipelines.mtl4-json -o "$work/$file" >"$work/$1.log" 2>&1 ||
-            { echo "finishing for $1 failed:"; tail -5 "$work/$1.log"; return 0; }
-        mv "$work/$file" "$file"
-        echo "finished for $1 in $((SECONDS - start)) s: $(wc -c <"$file") bytes"
+        xcrun -sdk iphoneos metal-tt -target air64-apple-ios27.0 -arch "applegpu_$2" \
+            pipelines.mtl4-json -o "$work/$1-$file" >"$work/$1-$2.log" 2>&1 ||
+            { echo "finishing $1 for $2 failed:"; tail -5 "$work/$1-$2.log"; return 0; }
+        mv "$work/$1-$file" "$file"
+        echo "finished $1 for $2 in $((SECONDS - start)) s: $(wc -c <"$file") bytes"
     fi
 }
-export -f finish
-finished() {
-    key=$( (cat "$work"/*.hash "$work/pipelines.mtl4-json"; xcrun -sdk iphoneos metal --version |
-        grep "metal version") |
-        shasum -a 256 | cut -c1-16)
-    export libraries=${kept:-$work/kept}/$key
-    if [ ! -d "$libraries" ]; then
-        [ -z "$kept" ] || rm -rf "${kept:?}"/*
-        mkdir -p "$libraries"
-        cp "$out"/{vs_trivial,vs_interpreter,uber_*,ready_*}.metallib "$work/pipelines.mtl4-json" \
-            "$libraries/"
+# Most of it is the same for all GPUs.
+pack() {
+    cd "$libraries/$1"
+    file=applegpu_$2
+    [ -s "$file.metallib" ] || return 0
+    if [ ! -s "$file.zst" ]; then
+        option=--patch-from=applegpu_$first.metallib
+        [ "$2" != "$first" ] || option=--long=27
+        [ -s "applegpu_$first.metallib" ] || return 0
+        zstd -q -f -19 "$option" "$file.metallib" -o "$work/$1-$file.zst" || return 0
+        mv "$work/$1-$file.zst" "$file.zst"
     fi
-    time (echo "$gpus" | tr ' ' '\n' | xargs -P 3 -I {} bash -c 'finish "$1"' _ {})
-    cp "$libraries"/{vs_trivial,vs_interpreter,uber_*,ready_*}.metallib "$out/"
-    # Most of it is the same for all of them.
-    cd "$libraries" || return 1
-    [ -s "applegpu_$first.metallib" ] || return 1
-    mkdir -p "$out/finished"
-    pack() {
-        cd "$libraries"
-        file=applegpu_$1
-        [ -s "$file.metallib" ] || return 0
-        if [ ! -s "$file.zst" ]; then
-            option=--patch-from=applegpu_$first.metallib
-            [ "$1" != "$first" ] || option=--long=27
-            zstd -q -f -19 "$option" "$file.metallib" -o "$file.zst" || return 0
+    cp "$file.zst" "$out/finished/$1-$file.zst"
+}
+export -f finish pack
+export first
+# Names what the given files contain, and the compiler.
+name_of() {
+    (cat "$@"; echo "$compiler") | shasum -a 256 | cut -c1-16
+}
+finished() {
+    compiler=$(xcrun -sdk iphoneos metal --version | grep "metal version")
+    export libraries=${kept:-$work/kept}
+    mkdir -p "$libraries" "$out/finished"
+    # The vertex functions are the same files for every group, whenever that was made.
+    vertex=vertex-$(name_of "$work"/vs_{trivial,interpreter}.hash)
+    if [ ! -d "$libraries/$vertex" ]; then
+        mkdir "$libraries/$vertex"
+        cp "$out"/vs_{trivial,interpreter}.metallib "$libraries/$vertex/"
+    fi
+    cp "$libraries/$vertex"/*.metallib "$out/"
+    used=" $vertex "
+    jobs=$work/jobs
+    : >"$jobs"
+    : >"$out/finished/groups"
+    while read -r -a line; do
+        group=${line[0]}
+        names=("${line[@]:1}")
+        sums=("${names[@]/%/.hash}")
+        sums=("${sums[@]/#/$work/}")
+        key=$(echo "$vertex" | name_of "${sums[@]}" "$work/$group.mtl4-json" -)
+        folder=$group-$key
+        if [ ! -d "$libraries/$folder" ]; then
+            mkdir "$libraries/$folder"
+            for name in "${names[@]}"; do
+                cp "$out/$name.metallib" "$libraries/$folder/"
+            done
+            cp "$work/$group.mtl4-json" "$libraries/$folder/pipelines.mtl4-json"
         fi
-        cp "$file.zst" "$out/finished/"
-    }
-    export -f pack
-    export first
-    time (echo "$gpus" | tr ' ' '\n' | xargs -P 3 -I {} bash -c 'pack "$1"' _ {})
-    echo "$key" >"$out/finished/key"
+        for name in "${names[@]}"; do
+            cp "$libraries/$folder/$name.metallib" "$out/"
+        done
+        used="$used$folder "
+        echo "$folder" >>"$out/finished/groups"
+        for gpu in $gpus; do
+            echo "$folder $gpu" >>"$jobs"
+        done
+    done <"$work/groups"
+    # What no group needs anymore
+    for old in "$libraries"/*; do
+        [[ $used == *" $(basename "$old") "* ]] || rm -rf "$old"
+    done
+    time (xargs -P 3 -L 1 bash -c 'finish "$1" "$2"' _ <"$jobs")
+    time (xargs -P 3 -L 1 bash -c 'pack "$1" "$2"' _ <"$jobs")
+    shasum -a 256 <"$out/finished/groups" | cut -c1-16 >"$out/finished/key"
     echo "applegpu_$first" >"$out/finished/first"
     ls -la "$out/finished"
 }

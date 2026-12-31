@@ -83,6 +83,8 @@ public:
     void SetAlone(bool alone_) {
         alone = alone_;
     }
+    /// Whether the current fragment configuration was first drawn just before this frame, or in it
+    bool IsNew(u64 frame);
     /// Draws a little with an ubershader, unseen, to see how fast this GPU is with them.
     void MeasureUbershaders();
     /// Milliseconds per million pixels, 0 if it isn't known
@@ -238,6 +240,7 @@ private:
         bool bloom = false; ///< Specialized from the Bloom library (else its own source)
         Pica::Shader::Generator::GLSL::UberFSConfigData uber{};
         u64 material = 0; ///< Its material's shader, 0 if it has none
+        std::optional<u64> first_frame; ///< See IsNew
         std::array<std::optional<u64>, 2> pollen; ///< Its PollenShader, without and with depth
         /// The ready ones for the same, each without and with a color target, then the one that
         /// blends by itself
@@ -246,6 +249,8 @@ private:
             bool fits = false; ///< It does no more than the draws need.
         };
         std::array<std::array<Ready, 3>, 2> pollen_ready{};
+        /// Pollen::Needed, without and with a color target. Known once one of `pollen` is.
+        std::array<Pica::Shader::Generator::GLSL::UberFSConfigData, 2> pollen_configs{};
         Pica::Shader::Generator::MSL::Layer layer{};
         u32 light_tier = 0;        ///< MSL::UberLightingTier
         bool stages_ready = false; ///< MSL::StagesReady
@@ -408,8 +413,9 @@ private:
      */
     bool petal = false;
     id<MTL4Compiler> petal_compiler; ///< For pipelines made now
-    /// The open pipelines the build finished for this GPU, nil if there are none
-    id<MTL4Archive> finished_pipelines;
+    /// The open pipelines the build finished for this GPU, nil where there are none
+    Archives finished_pipelines{};
+    static_assert(std::tuple_size_v<Archives> == Libraries::FinishedGroups.size());
     u32 finished_found = 0;
     u32 finished_missing = 0;
     /// Takes an open pipeline from those, if it's one they should have.

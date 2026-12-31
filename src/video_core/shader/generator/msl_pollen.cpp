@@ -418,6 +418,74 @@ std::optional<StepNumbers> Numbers(const Mini& mini, const GLSL::UberFSConfigDat
     return out;
 }
 
+namespace {
+/// Needed for draws without a color target
+GLSL::UberFSConfigData WithoutColor(const GLSL::UberFSConfigData& config) {
+    constexpr s32 Always = static_cast<s32>(FramebufferRegs::CompareFunc::Always);
+    constexpr s32 Gas = static_cast<s32>(TexturingRegs::FogMode::Gas);
+    if (config.fb2[0] != 0 || config.tex[3] == Gas) {
+        return config; // What these work out isn't a color.
+    }
+    GLSL::UberFSConfigData out = config;
+    out.tex[3] = static_cast<s32>(TexturingRegs::FogMode::None);
+    if (config.fb[0] == Always) {
+        out.fb2[3] = 0; // Nothing looks at the alpha either.
+        out.light[0][0] = 0;
+        return out;
+    }
+    const auto bits = [](u32 value, u32 offset, u32 count) {
+        return value >> offset & ((1u << count) - 1);
+    };
+    constexpr u32 Dot3Alpha = 7;
+    constexpr u32 FromBuffer = 13;
+    bool has_light = false;
+    const u32 num_stages = static_cast<u32>(config.fb2[3]);
+    for (u32 i = 0; i < num_stages; ++i) {
+        const auto& stage = config.tev[i];
+        if (bits(stage[2], 0, 4) == Dot3Alpha) {
+            return out;
+        }
+        for (u32 operand = 0; operand < 3; ++operand) {
+            const u32 source = bits(stage[0], 16 + operand * 4, 4);
+            const bool is_alpha = bits(stage[1], 12 + operand * 4, 3) < 2;
+            if (source >= FromBuffer && !is_alpha) {
+                return out; // It's one of a color's parts that an earlier stage may have made.
+            }
+            has_light |= source == 1 || source == 2;
+        }
+    }
+    constexpr u32 Colors = 0xFFF;
+    constexpr u32 AlphaHalf = 0xFFFF0000;
+    for (u32 i = 0; i < num_stages; ++i) {
+        auto& stage = out.tev[i];
+        stage[0] = (stage[0] & AlphaHalf) | (i == 0 ? 0xEEE : Colors); // A constant, handed on
+        stage[1] &= ~Colors;
+        stage[2] &= AlphaHalf;
+        stage[3] &= AlphaHalf;
+    }
+    out.tex[2] &= ~0xF; // No color is saved.
+    if (!has_light) {
+        out.light[0][0] = 0;
+    }
+    return out;
+}
+} // Anonymous namespace
+
+GLSL::UberFSConfigData Needed(const GLSL::UberFSConfigData& config, bool has_color) {
+    GLSL::UberFSConfigData out = has_color ? config : WithoutColor(config);
+    if (out.fb2[0] == 0 && out.light[0][0] != 0) {
+        const u32 sources = Find(out).Sources();
+        const bool diffuse = (sources >> DiffuseLight & 1) != 0;
+        const bool specular = (sources >> SpecularLight & 1) != 0;
+        if (!diffuse && !specular) {
+            out.light[0][0] = 0;
+        } else if (!specular && out.light[1][3] == 0) {
+            out.lut[3][0] = 0; // Fresnel is only in the light's alphas.
+        }
+    }
+    return out;
+}
+
 std::string Finish::Name() const {
     std::string out = shadow       ? "shadow"
                       : everything ? "everything"
@@ -675,6 +743,11 @@ namespace {
 /// A mini shader by its name without the "pollen_" (Mini::Name)
 Mini FromName(std::string_view name) {
     Mini out{.count = 1};
+    constexpr std::string_view Delayed = "all_";
+    if (name.starts_with(Delayed)) {
+        out.delayed = true;
+        name.remove_prefix(Delayed.size());
+    }
     for (const char letter : name) {
         Step& step = out.steps[out.count - 1];
         if (letter == '_') {
@@ -727,7 +800,10 @@ const std::vector<Mini>& UnlitMinis() {
             "0_VP_P 0_x00P_VP_P 0_x0P_xVBP_VP 0_xP_BP_BP_BP 0_xP_xVP 2_1P_0P 2_1P_0P_P "
             "V0_0P_P V0_P_BP V0_P_P V0_P_P_P_P_P V0_xVP_P_xP_BP_P x00_xP_xPP_x0PP_xVP_P "
             "x01_01P_VP_VP x01_x01_BP_P_xV0PP_xVBPP x0_x0P_x0P x0_x0P_x0_BP_xBP_0P xV0_P_BP "
-            "xV0_xV0P_xVP");
+            "xV0_xV0P_xVP "
+            "V_0P_P V_0P_1P V0_VP_VP 0_0P_VP_P 01_1P_VBP_VP 01_P_BP_VP_P xV001_2P_VP_BP_P "
+            "xV0_xVP_0P_xBBP 1_x22P x012_VP x01_P_2P 0_1P_xBP_P V0_P_V0_P_BP V_xVP_P x0_VP_P "
+            "xV01 all_xV00_V0P_V0B_BP_P_BP");
         out.insert(out.begin(), Mini{.count = 1}); // Only numbers
         return out;
     }();
@@ -745,7 +821,23 @@ const std::vector<Mini>& LitMinis() {
         "V1_2P_xSP_DP_xDP_BP V1_xVSP_xDBP_SP_xBP 1_x22P_xSP_xDP_xVBP 1_xVDP_0P_P_xSP_xBP "
         "1_xVP_xDBP_SP_xBP 1_xVSP_xDBP_SP_xBP D1_xS2P_xSP_BP VS_x02P_1P_x12P_P xS_DP_VP "
         "xS_DP_xDP_VP xS_xDP_VP_1P_xS2P xV01_DP_SP xV1_SP_x0P xVDS0_V0P_P xVS1_2P_xDBP_xSP_BP "
-        "xVS1_2P_xDBP_xSP_xDP_BP xVS1_xDPP_xSP_BP xVS1_xDPP_xSP_xDP_BP xVS2_x02P_1P_P");
+        "xVS1_2P_xDBP_xSP_xDP_BP xVS1_xDPP_xSP_BP xVS1_xDPP_xSP_xDP_BP xVS2_x02P_1P_P "
+        "V0_DP VD0_VP V_0P_DP V_0P_D1P V01_VP_DP V0_01P_1P_DP 01_VP_BP_DP 012_VP_BP_DP "
+        "V01_2P_BP_VP_BP_DP V02_0P_1P_2BP_DP V0_xV02P_1P_2BP_DP V2_x1PP_VP_DP_x0P "
+        "x001_V1P_VP_BP_DP x002_V1P_2P_VP_BP_DP x002_xV11P_2P_VP_BP_DP x011_xVP_0P_xVDP "
+        "xV00_1P_2P_VP_BP_DP xV01_01P_xVDP xV1_01P_xVBP_BP_DP_x1P "
+        "V0_SP VD0_SP_P V0_1P_P_SP V0_DP_0P_SP V0_DP_0P_1P_2P_SP V1_xDSP_2P_xSP_BP "
+        "012_VDP_xSBP_P 012_VDP_BP_SP_P xV01_DP_SP_P xS_xDP_VP_1P_2P xDS0_V0P_P_xVBP_P "
+        "1_xVP_xDBP_SP_xBP");
+    return minis;
+}
+
+/// The same with rarer kinds of lights
+const std::vector<Mini>& RareLitMinis() {
+    static const std::vector<Mini> minis = FromNames(
+        "1_xVP_xDBP_SP_xBP 1_xVDP_01_P_xSBP_xBP 12_xVP_xDBP_x1P_VSP_xBPP VD0_VP_x1P_x12P_SP "
+        "xV011_xDS1P_VP_1P_SP xVD01_x12P_0P_VP_SP all_1_xVP_xDBP_xP_VSP_xBPP "
+        "all_12_xVP_xDBP_xP_VSP_xBPP");
     return minis;
 }
 
@@ -825,18 +917,21 @@ std::vector<Mini> FittingMinis(const Finish& finish) {
             constexpr u32 Few = 1u << Texture0 | 1u << VertexColor | 1u << Previous;
             return mini.count <= 2 && (mini.Sources() & ~Few) == 0;
         });
+    } else if (finish.lit && !finish.everything && finish.light_tier == 0) {
+        add(RareLitMinis(), all);
     } else if (finish.lit && finish.light_tier != 0) {
         if (finish.depth_output && !finish.opaque && finish.light_tier != 2) {
             return out; // Hardly ever drawn
         }
         add(LitMinis(), [&finish](const Mini& mini) {
-            // The first tier has no highlights, the second is only for what has.
+            // The first tier has no highlights, the others are mostly for what has.
             const bool highlights = (mini.Sources() >> SpecularLight & 1) != 0;
-            return finish.light_tier == 3 || highlights == (finish.light_tier == 2);
+            return highlights == (finish.light_tier != 1) ||
+                   (finish.light_tier == 3 && mini.count <= 3);
         });
     } else if (!finish.lit) {
         add(UnlitMinis(), all);
-        if (finish.simple || finish.self_blend) {
+        if (finish.simple || finish.self_blend || finish.depth_output) {
             add(LayerMinis(), all);
         }
     }
@@ -915,20 +1010,25 @@ const std::vector<ReadyMini>& ReadyMinis() {
         const auto& finishes = ReadyFinishes();
         for (u32 i = 0; i < finishes.size(); ++i) {
             const Finish& finish = finishes[i];
-            // Draws without a color target only have their tests and depth.
-            const bool only_depth = !finish.lit && !finish.opaque && !finish.self_blend;
+            // Draws without a color target only have their tests and depth (Needed).
+            const bool only_depth =
+                !finish.opaque && !finish.self_blend && (!finish.lit || finish.light_tier == 0);
             for (const Mini& mini : FittingMinis(finish)) {
+                const bool fits_depth =
+                    finish.opaque ? mini == Mini{.count = 1}
+                                  : only_depth && (mini.count <= 2 ||
+                                                   std::ranges::none_of(mini.steps, &Step::wide));
                 out.push_back({.mini = mini,
                                .finish = i,
                                .color = !finish.shadow,
-                               .no_color = finish.shadow || (only_depth && mini.count <= 2 &&
-                                                             !finish.simple)});
+                               .no_color = finish.shadow ||
+                                           (fits_depth && !finish.simple && !finish.lit)});
             }
             for (const Mini& mini : EvenMinis(finish)) {
                 out.push_back({.mini = mini,
                                .finish = i,
                                .color = !finish.shadow,
-                               .no_color = finish.shadow || only_depth ||
+                               .no_color = finish.shadow || (only_depth && !finish.simple) ||
                                            (finish.everything && !finish.self_blend)});
             }
         }

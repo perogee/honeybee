@@ -77,6 +77,20 @@ NSString* FinishedFolder() {
     return [[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"metal/finished"];
 }
 
+NSString* FinishedText(NSString* name) {
+    NSString* content =
+        [NSString stringWithContentsOfFile:[FinishedFolder() stringByAppendingPathComponent:name]
+                                  encoding:NSUTF8StringEncoding
+                                     error:nil];
+    return [content
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+/// In the order of Libraries::FinishedGroups, each with what changes when its shaders do
+NSArray<NSString*>* FinishedGroups() {
+    return [FinishedText(@"groups") componentsSeparatedByString:@"\n"];
+}
+
 /// The device's own, made by PipelineCache::PrepareEverything
 id<MTL4Archive> OwnPipelines(id<MTLDevice> device) {
     NSString* path = OwnPipelinesPath();
@@ -100,18 +114,19 @@ bool HasFinishedPipelines(id<MTLDevice> device) {
         return false;
     }
     @autoreleasepool {
-        NSString* name = [device.architecture.name stringByAppendingString:@".zst"];
+        NSArray<NSString*>* groups = FinishedGroups();
+        if (groups.count != Libraries::FinishedGroups.size() || !FinishedText(@"first").length) {
+            return false;
+        }
+        NSString* name = [NSString
+            stringWithFormat:@"%@-%@.zst", groups.firstObject, device.architecture.name];
         return [NSFileManager.defaultManager
             fileExistsAtPath:[FinishedFolder() stringByAppendingPathComponent:name]];
     }
 }
 
 NSString* FinishedKey() {
-    NSString* key = [NSString
-        stringWithContentsOfFile:[FinishedFolder() stringByAppendingPathComponent:@"key"]
-                        encoding:NSUTF8StringEncoding
-                           error:nil];
-    key = [key stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString* key = FinishedText(@"key");
     return key.length ? key : [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
 }
 
@@ -124,39 +139,12 @@ NSString* OwnPipelinesPath() {
     return [folder stringByAppendingPathComponent:name];
 }
 
-id<MTL4Archive> FinishedPipelines(id<MTLDevice> device) {
-    if (!HasFinishedPipelines(device)) {
-        LOG_WARNING(Render, "Metal: no finished pipelines for {}",
-                    device.architecture.name.UTF8String);
-        return OwnPipelines(device);
-    }
+namespace {
+/// One group's, unpacked if it isn't yet
+id<MTL4Archive> FinishedGroup(id<MTLDevice> device, NSString* group, NSString* first,
+                              NSString* path) {
     @autoreleasepool {
         const auto start = std::chrono::steady_clock::now();
-        NSString* folder = FinishedFolder();
-        const auto text = [folder](NSString* name) -> NSString* {
-            NSString* content =
-                [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:name]
-                                          encoding:NSUTF8StringEncoding
-                                             error:nil];
-            return [content
-                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        };
-        NSString* key = text(@"key");
-        NSString* first = text(@"first"); // The others are patches for it.
-        NSString* gpu = device.architecture.name;
-        if (!key.length || !first.length) {
-            return nil;
-        }
-        const auto packed = [folder](NSString* name) {
-            return ReadAll([folder
-                stringByAppendingPathComponent:[name stringByAppendingString:@".zst"]]);
-        };
-        const std::vector<u8> own = packed(gpu);
-        NSString* caches =
-            NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)
-                .firstObject;
-        NSString* name = [NSString stringWithFormat:@"pipelines-%@.metallib", key];
-        NSString* path = [caches stringByAppendingPathComponent:name];
         NSFileManager* files = NSFileManager.defaultManager;
         const auto open = [&](NSError** error) {
             return [device newArchiveWithURL:[NSURL fileURLWithPath:path] error:error];
@@ -166,12 +154,13 @@ id<MTL4Archive> FinishedPipelines(id<MTLDevice> device) {
                 return archive;
             }
         }
-        for (NSString* old in [files contentsOfDirectoryAtPath:caches error:nil]) {
-            if ([old hasPrefix:@"pipelines-"]) { // Another version's
-                [files removeItemAtPath:[caches stringByAppendingPathComponent:old] error:nil];
-            }
-        }
+        const auto packed = [group](NSString* gpu) {
+            NSString* name = [NSString stringWithFormat:@"%@-%@.zst", group, gpu];
+            return ReadAll([FinishedFolder() stringByAppendingPathComponent:name]);
+        };
         using namespace Common::Compression;
+        NSString* gpu = device.architecture.name;
+        const std::vector<u8> own = packed(gpu);
         const std::vector<u8> code =
             [gpu isEqualToString:first]
                 ? DecompressDataZSTD(own)
@@ -188,20 +177,62 @@ id<MTL4Archive> FinishedPipelines(id<MTLDevice> device) {
                 break;
             }
             if (id<MTL4Archive> archive = open(&error)) {
-                LOG_INFO(Render, "Metal: {} MB of finished pipelines unpacked in {:.0f} ms{}",
+                LOG_INFO(Render, "Metal: {} MB of finished pipelines unpacked in {:.0f} ms{}: {}",
                          bytes.size() >> 20,
                          std::chrono::duration<double, std::milli>(
                              std::chrono::steady_clock::now() - start)
                              .count(),
-                         universal ? ", as a universal file" : "");
+                         universal ? ", as a universal file" : "", group.UTF8String);
                 return archive;
             }
         }
         [files removeItemAtPath:path error:nil];
-        LOG_ERROR(Render, "Metal: the finished pipelines for {} can't be used: {}", gpu.UTF8String,
+        LOG_ERROR(Render, "Metal: the finished pipelines for {} can't be used: {}, {}",
+                  gpu.UTF8String, group.UTF8String,
                   error ? error.localizedDescription.UTF8String : "they're damaged");
         return nil;
     }
+}
+} // Anonymous namespace
+
+Archives FinishedPipelines(id<MTLDevice> device) {
+    Archives out{};
+    if (!HasFinishedPipelines(device)) {
+        LOG_WARNING(Render, "Metal: no finished pipelines for {}",
+                    device.architecture.name.UTF8String);
+        out.fill(OwnPipelines(device));
+        return out;
+    }
+    @autoreleasepool {
+        NSArray<NSString*>* groups = FinishedGroups();
+        NSString* first = FinishedText(@"first"); // The others are patches for it.
+        NSString* caches =
+            NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)
+                .firstObject;
+        const auto name = [](NSString* group) {
+            return [NSString stringWithFormat:@"pipelines-%@.metallib", group];
+        };
+        NSMutableSet<NSString*>* wanted = [NSMutableSet set];
+        for (NSString* group in groups) {
+            [wanted addObject:name(group)];
+        }
+        NSFileManager* files = NSFileManager.defaultManager;
+        for (NSString* old in [files contentsOfDirectoryAtPath:caches error:nil]) {
+            if ([old hasPrefix:@"pipelines-"] && ![wanted containsObject:old]) {
+                // Another version's
+                [files removeItemAtPath:[caches stringByAppendingPathComponent:old] error:nil];
+            }
+        }
+        id<MTL4Archive> __strong* const archives = out.data();
+        const std::size_t count = std::min<std::size_t>(groups.count, out.size());
+        dispatch_apply(count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                       ^(std::size_t i) {
+                         archives[i] = FinishedGroup(
+                             device, groups[i], first,
+                             [caches stringByAppendingPathComponent:name(groups[i])]);
+                       });
+    }
+    return out;
 }
 
 id<MTLLibrary> MakeLibrary(id<MTLDevice> device, const std::string& name,
