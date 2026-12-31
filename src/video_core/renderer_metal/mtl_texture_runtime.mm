@@ -163,7 +163,7 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, u32 right, u3
             pass.stencilAttachment.storeAction = MTLStoreActionStore;
         }
         SetArea(pass, framebuffer, right, bottom);
-        scheduler.BeginRender(pass);
+        BeginPass(pass);
     }
     current.depth = (__bridge void*)depth;
     current.depth_level = framebuffer->depth_level;
@@ -229,7 +229,7 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, u32 right, u3
         if (framebuffer->shadow_rendering) {
             pass.defaultRasterSampleCount = 1;
         }
-        scheduler.BeginRender(pass);
+        BeginPass(pass);
     }
     current = targets;
     open = true;
@@ -257,6 +257,12 @@ MTLPixelFormat RenderManager::DepthFormat() const {
                          : MTLPixelFormatInvalid;
 }
 
+void RenderManager::BeginPass(MTLRenderPassDescriptor* pass) {
+    begins_draws = true;
+    scheduler.BeginRender(pass);
+    begins_draws = false;
+}
+
 void RenderManager::EndRendering() {
     if (open && scheduler.RenderEncoder()) {
         scheduler.EndEncoding();
@@ -270,8 +276,8 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
     : device{device_}, scheduler{scheduler_}, render_manager{render_manager_} {
     render_manager.before_new_pass = [this] { FlushPending(); };
     scheduler.SetBeforeEncoder([this](MTLRenderPassDescriptor* pass) {
-        if (gap_color && (!pass || pass.colorAttachments[0].texture != gap_color)) {
-            FillGaps(); // It may read the picture.
+        if (!gaps.empty() && !filling && !(pass && render_manager.BeginsDraws())) {
+            FillAllBut(pass ? pass.colorAttachments[0].texture : nil); // It may read them.
         }
     });
     scheduler.SetClearDrawer([this](id<MTLRenderCommandEncoder> encoder,
@@ -378,7 +384,9 @@ BlitPipelines::BlitPipelines() {
         ColorBlitPipeline(color);
         ClearPipeline(color, false);
         InPassClearPipeline(color, MTLPixelFormatInvalid, false, false);
-        FillPipeline(color);
+        for (const FillStep step : {FillStep::Checkerboard, FillStep::Gather, FillStep::Wide}) {
+            FillPipeline(color, step);
+        }
         for (const MTLPixelFormat depth : depths) {
             if (has_stencil(depth)) {
                 MarkPipeline(color, depth);
@@ -553,15 +561,18 @@ id<MTLRenderPipelineState> BlitPipelines::MarkPipeline(MTLPixelFormat color, MTL
     }
 }
 
-id<MTLRenderPipelineState> BlitPipelines::FillPipeline(MTLPixelFormat format) {
-    const u64 key = (u64{9} << 40) | format;
+id<MTLRenderPipelineState> BlitPipelines::FillPipeline(MTLPixelFormat format, FillStep step) {
+    const u64 key = (u64{9} << 40) | (static_cast<u64>(step) << 32) | format;
     if (auto it = pipelines.find(key); it != pipelines.end()) {
         return it->second;
     }
     @autoreleasepool {
         MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
         desc.vertexFunction = [library newFunctionWithName:@"blit_vertex"];
-        desc.fragmentFunction = [library newFunctionWithName:@"fill_gaps"];
+        desc.fragmentFunction =
+            [library newFunctionWithName:step == FillStep::Gather ? @"gather_blocks"
+                                         : step == FillStep::Wide ? @"fill_wide"
+                                                                  : @"fill_gaps"];
         desc.colorAttachments[0].pixelFormat = format;
         NSError* error = nil;
         id<MTLRenderPipelineState> state =
@@ -629,70 +640,126 @@ void BlitHelper::DrawMarks(bool marks) {
 }
 
 void BlitHelper::LeftGaps(id<MTLTexture> color, u32 right, u32 bottom, u32 halvings) {
-    if (gap_color != color) {
-        gap_color = color; // Another one's were filled in when this one's pass began.
-        gap_right = gap_bottom = gap_halvings = 0;
+    auto gap = std::ranges::find(gaps, color, &Gaps::color);
+    if (gap == gaps.end()) {
+        gap = gaps.insert(gaps.end(), Gaps{.color = color});
     }
-    gap_halvings = std::max(gap_halvings, halvings);
-    gap_right = std::max(gap_right, right);
-    gap_bottom = std::max(gap_bottom, bottom);
+    gap->halvings = std::max(gap->halvings, halvings);
+    gap->right = std::max(gap->right, right);
+    gap->bottom = std::max(gap->bottom, bottom);
 }
 
-void BlitHelper::FillGaps() {
-    id<MTLTexture> color = gap_color;
-    gap_color = nil;
-    const u32 width = std::min(gap_right, static_cast<u32>(color.width));
-    const u32 height = std::min(gap_bottom, static_cast<u32>(color.height));
+void BlitHelper::FillIfRead(id<MTLTexture> texture) {
+    if (!texture || gaps.empty()) {
+        return;
+    }
+    while (texture.parentTexture) {
+        texture = texture.parentTexture;
+    }
+    if (const auto gap = std::ranges::find(gaps, texture, &Gaps::color); gap != gaps.end()) {
+        const Gaps now = *gap;
+        gaps.erase(gap); // Filling it in begins encoders, too.
+        Fill(now);
+    }
+}
+
+void BlitHelper::FillAllBut(id<MTLTexture> color) {
+    std::vector<Gaps> now;
+    now.swap(gaps);
+    for (const Gaps& gap : now) {
+        if (gap.color == color) {
+            gaps.push_back(gap);
+        }
+    }
+    for (const Gaps& gap : now) {
+        if (gap.color != color) {
+            Fill(gap);
+        }
+    }
+}
+
+void BlitHelper::MakeGapSource(__strong id<MTLTexture>& texture, MTLPixelFormat format, u32 width,
+                               u32 height, MTLTextureUsage usage) {
+    if (texture && texture.pixelFormat == format && texture.width >= width &&
+        texture.height >= height) {
+        return;
+    }
+    MTLTextureDescriptor* desc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                           width:width
+                                                          height:height
+                                                       mipmapped:NO];
+    desc.storageMode = MTLStorageModePrivate;
+    desc.usage = usage;
+    texture = [device.Get() newTextureWithDescriptor:desc];
+    texture.label = @"checkerboard";
+}
+
+void BlitHelper::Fill(const Gaps& gap) {
+    using FillStep = BlitPipelines::FillStep;
+    id<MTLTexture> color = gap.color;
+    const MTLPixelFormat format = color.pixelFormat;
+    const u32 width = std::min(gap.right, static_cast<u32>(color.width));
+    const u32 height = std::min(gap.bottom, static_cast<u32>(color.height));
     frames_without_gaps = 0;
     VideoCore::Bump(VideoCore::g_perf_counters.gap_fills);
     render_manager.EndRendering();
-    @autoreleasepool {
-        if (!gap_source || gap_source.pixelFormat != color.pixelFormat ||
-            gap_source.width < width || gap_source.height < height) {
-            MTLTextureDescriptor* desc =
-                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:color.pixelFormat
-                                                                   width:width
-                                                                  height:height
-                                                               mipmapped:NO];
-            desc.storageMode = MTLStorageModePrivate;
-            desc.usage = MTLTextureUsageShaderRead;
-            gap_source = [device.Get() newTextureWithDescriptor:desc];
-            gap_source.label = @"checkerboard";
-        }
-        [scheduler.BlitEncoder() copyFromTexture:color
-                                     sourceSlice:0
-                                     sourceLevel:0
-                                    sourceOrigin:MTLOriginMake(0, 0, 0)
-                                      sourceSize:MTLSizeMake(width, height, 1)
-                                       toTexture:gap_source
-                                destinationSlice:0
-                                destinationLevel:0
-                               destinationOrigin:MTLOriginMake(0, 0, 0)];
+    filling = true; // Its own encoders only read this one.
+    const auto draw = [&](id<MTLTexture> source, id<MTLTexture> dest, u32 dest_width,
+                          u32 dest_height, FillStep step, MTLLoadAction load) {
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = color;
-        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].texture = dest;
+        pass.colorAttachments[0].loadAction = load;
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        pass.renderTargetWidth = width;
-        pass.renderTargetHeight = height;
+        pass.renderTargetWidth = dest_width;
+        pass.renderTargetHeight = dest_height;
         id<MTLRenderCommandEncoder> encoder = scheduler.BeginRender(pass);
         constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-        const std::array<u32, 4> settings = {width, height, gap_halvings, 0};
-        [encoder setRenderPipelineState:made.FillPipeline(color.pixelFormat)];
+        const std::array<u32, 4> settings = {width, height, gap.halvings, 0};
+        [encoder setRenderPipelineState:made.FillPipeline(format, step)];
         [encoder setDepthStencilState:no_depth];
-        [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(width),
-                                         static_cast<double>(height), 0.0, 1.0}];
+        [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(dest_width),
+                                         static_cast<double>(dest_height), 0.0, 1.0}];
         [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
         [encoder setFragmentBytes:settings.data() length:sizeof(settings) atIndex:0];
-        [encoder setFragmentTexture:gap_source atIndex:0];
+        [encoder setFragmentTexture:source atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         scheduler.EndEncoding();
+    };
+    @autoreleasepool {
+        if (gap.halvings > 1) {
+            const u32 apart = 2u << (gap.halvings / 2); // The blocks, in pixels
+            const u32 blocks_width = (width + apart - 1) / apart;
+            const u32 blocks_height = (height + apart - 1) / apart;
+            MakeGapSource(gap_blocks, format, blocks_width, blocks_height,
+                          MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
+            draw(color, gap_blocks, blocks_width, blocks_height, FillStep::Gather,
+                 MTLLoadActionDontCare);
+            // Then every pixel is replaced. The pass only leaves whole tiles alone.
+            constexpr u32 Tile = 32;
+            const bool whole = gap.halvings >= 4 && (width % Tile == 0 || width == color.width) &&
+                               (height % Tile == 0 || height == color.height);
+            draw(gap_blocks, color, width, height, FillStep::Wide,
+                 whole ? MTLLoadActionDontCare : MTLLoadActionLoad);
+        } else {
+            MakeGapSource(gap_source, format, width, height, MTLTextureUsageShaderRead);
+            [scheduler.BlitEncoder() copyFromTexture:color
+                                         sourceSlice:0
+                                         sourceLevel:0
+                                        sourceOrigin:MTLOriginMake(0, 0, 0)
+                                          sourceSize:MTLSizeMake(width, height, 1)
+                                           toTexture:gap_source
+                                    destinationSlice:0
+                                    destinationLevel:0
+                                   destinationOrigin:MTLOriginMake(0, 0, 0)];
+            draw(gap_source, color, width, height, FillStep::Checkerboard, MTLLoadActionLoad);
+        }
     }
+    filling = false;
 }
 
 void BlitHelper::Overwritten(id<MTLTexture> texture) {
-    if (texture && texture == gap_color) {
-        FillGaps(); // What's written now has none.
-    }
+    FillIfRead(texture); // What's written now has none.
     if (texture && texture == marked_depth) {
         marked_depth = nil;
     }
@@ -706,7 +773,7 @@ void BlitHelper::TickFrame() {
     }
     constexpr u32 Kept = 60;
     if (++frames_without_gaps == Kept) {
-        gap_source = marked_depth = gap_depth = pass_marks = nil;
+        gap_source = gap_blocks = marked_depth = gap_depth = pass_marks = nil;
     }
 }
 
@@ -913,9 +980,9 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
                    std::max(rect.left, rect.right) >= right &&
                    std::max(rect.bottom, rect.top) >= bottom;
         };
-        if (texture == gap_color && covers(gap_right, gap_bottom)) {
-            gap_color = nil;
-        }
+        std::erase_if(gaps, [&](const Gaps& gap) {
+            return gap.color == texture && covers(gap.right, gap.bottom);
+        });
         if (texture == gap_depth && covers(gap_depth_right, gap_depth_bottom)) {
             gap_depth = nil;
         }
@@ -1332,7 +1399,7 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
     const u32 rect_height = rect.GetHeight();
     id<MTLBuffer> buffer = runtime->upload_buffer.Handle();
     @autoreleasepool {
-        id<MTLBlitCommandEncoder> blit = runtime->scheduler.BlitEncoder();
+        id<MTLBlitCommandEncoder> blit = runtime->scheduler.UploadEncoder();
         const MTLOrigin origin = MTLOriginMake(rect.left, std::min(rect.bottom, rect.top), 0);
         const MTLSize size = MTLSizeMake(rect_width, rect_height, 1);
         id<MTLTexture> base = Texture(TextureKind::Base);
@@ -1413,15 +1480,15 @@ void Surface::UploadCustom(const VideoCore::Material* mat, u32 level) {
                 compressed ? size / std::max<u32>((mat_height + 3) / 4, 1) : mat_width * 4;
             runtime->blit_helper.FlushIfTouches(Texture(kind));
             runtime->scheduler.MarkWritten(Texture(kind));
-            [runtime->scheduler.BlitEncoder() copyFromBuffer:runtime->upload_buffer.Handle()
-                                                sourceOffset:mapping.offset
-                                           sourceBytesPerRow:row
-                                         sourceBytesPerImage:size
-                                                  sourceSize:MTLSizeMake(mat_width, mat_height, 1)
-                                                   toTexture:Texture(kind)
-                                            destinationSlice:0
-                                            destinationLevel:level
-                                           destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [runtime->scheduler.UploadEncoder() copyFromBuffer:runtime->upload_buffer.Handle()
+                                                  sourceOffset:mapping.offset
+                                             sourceBytesPerRow:row
+                                           sourceBytesPerImage:size
+                                                    sourceSize:MTLSizeMake(mat_width, mat_height, 1)
+                                                     toTexture:Texture(kind)
+                                              destinationSlice:0
+                                              destinationLevel:level
+                                             destinationOrigin:MTLOriginMake(0, 0, 0)];
         }
     };
     upload(TextureKind::Base, mat->textures[0]);

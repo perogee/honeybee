@@ -279,6 +279,8 @@ private:
         u64 frame = 0;       ///< The last one that drew into it
         double now = 0.0;    ///< In that frame, so far
         double before = 0.0; ///< In the one before it that did
+        u32 fills = 0;       ///< How often left out blocks have to be filled in
+        u32 fills_before = 0;
     };
     std::unordered_map<const void*, TargetWork> target_works;
     TargetWork* target_work = nullptr;    ///< The last draw's

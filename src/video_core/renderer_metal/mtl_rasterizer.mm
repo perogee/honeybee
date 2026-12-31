@@ -1113,7 +1113,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
     halvings = CanLeaveOut() && pipeline_cache.UbershaderTestsFirst() ? wanted_halvings : 0;
     target_work = &target_works[(__bridge const void*)color_target];
     if (target_work->frame != frame_number) {
-        *target_work = {.frame = frame_number, .before = target_work->now};
+        *target_work = {.frame = frame_number,
+                        .before = target_work->now,
+                        .fills_before = target_work->fills};
     }
     if (halvings != 0 && use_shape_detail && !blit_helper.HasGaps(color_target)) {
         // Only if all that's drawn into it saves more than filling it in takes
@@ -1122,8 +1124,11 @@ bool RasterizerMetal::Draw(bool accelerate) {
         const double work = std::max(target_work->before,
                                      target_work->now + pixels * pipeline_cache.UbershaderShare());
         const double filled = Pixels(static_cast<double>(scissor_rect.right),
-                                     static_cast<double>(scissor_rect.top));
-        if (work * (1.0 - 1.0 / static_cast<double>(1u << halvings)) <= filled * FillShare) {
+                                     static_cast<double>(scissor_rect.top)) *
+                              FillShare;
+        // As often as in the last picture: each time something reads it in between
+        const u32 fills = std::max(target_work->fills_before, target_work->fills + 1);
+        if (work * (1.0 - 1.0 / static_cast<double>(1u << halvings)) <= filled * fills) {
             halvings = 0;
         }
     }
@@ -1180,6 +1185,13 @@ bool RasterizerMetal::Draw(bool accelerate) {
             break;
         }
     }
+    if (blit_helper.HasGaps()) {
+        for (id<MTLTexture> texture : textures) {
+            if (texture != color_target) {
+                blit_helper.FillIfRead(texture);
+            }
+        }
+    }
     const u32 fb_width = framebuffer->Width();
     const u32 fb_height = framebuffer->Height();
     const u32 scissor_left = std::min(scissor_rect.left, fb_width);
@@ -1210,6 +1222,13 @@ bool RasterizerMetal::Draw(bool accelerate) {
     const u32 gaps = std::max(
         halvings, ds_key.depth_test ? blit_helper.DepthGaps(depth_stencil_target) : 0u);
     if (color_target && gaps != 0) {
+        if (!blit_helper.HasGaps(color_target)) {
+            ++target_work->fills;
+            // Time that the pictures' other draws don't have
+            frame_uber_time += Pixels(static_cast<double>(scissor_right),
+                                      static_cast<double>(scissor_bottom)) *
+                               FillShare * pipeline_cache.UbershaderTime();
+        }
         blit_helper.LeftGaps(color_target, scissor_right, scissor_bottom, gaps);
     }
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();

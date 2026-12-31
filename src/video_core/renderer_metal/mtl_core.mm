@@ -486,10 +486,14 @@ std::vector<Scheduler::Clear> Scheduler::EncodePendingClears(MTLRenderPassDescri
 }
 
 id<MTLBlitCommandEncoder> Scheduler::BlitEncoder(const Where& where) {
+    if (before_encoder) {
+        before_encoder(nil);
+    }
+    return UploadEncoder(where);
+}
+
+id<MTLBlitCommandEncoder> Scheduler::UploadEncoder(const Where& where) {
     if (!blit_encoder) {
-        if (before_encoder) {
-            before_encoder(nil);
-        }
         EndEncoding();
         EncodePendingClears();
         @autoreleasepool {

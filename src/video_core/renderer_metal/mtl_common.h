@@ -109,6 +109,9 @@ public:
     /// A blit encoder in the current command buffer (ends a render or compute encoder).
     id<MTLBlitCommandEncoder> BlitEncoder(const Where& where = Where::current());
 
+    /// The same for copies from buffers: no picture is read, so none has to be complete.
+    id<MTLBlitCommandEncoder> UploadEncoder(const Where& where = Where::current());
+
     /// A compute encoder in the current command buffer.
     id<MTLComputeCommandEncoder> ComputeEncoder(const Where& where = Where::current());
 
@@ -129,7 +132,8 @@ public:
         on_end_render = std::move(callback);
     }
 
-    /// Called right before an encoder begins, with its pass if it draws.
+    /// Called right before an encoder begins, with its pass if it draws, and before one that may
+    /// read pictures goes on.
     void SetBeforeEncoder(std::function<void(MTLRenderPassDescriptor*)> callback) {
         before_encoder = std::move(callback);
     }

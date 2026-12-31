@@ -4,9 +4,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include <fmt/format.h>
 #include "video_core/rasterizer_cache/framebuffer_base.h"
 #include "video_core/rasterizer_cache/rasterizer_cache_base.h"
@@ -107,6 +109,11 @@ public:
     /// Runs as a new pass is about to begin (Swarm's delayed copies go out then).
     std::function<void()> before_new_pass;
 
+    /// Whether the pass that is about to begin is for a game's draws
+    bool BeginsDraws() const {
+        return begins_draws;
+    }
+
 private:
     struct Targets {
         void* color = nullptr; ///< The textures, as keys
@@ -122,7 +129,10 @@ private:
     void SetArea(MTLRenderPassDescriptor* pass, const Framebuffer* framebuffer, u32 right,
                  u32 bottom);
 
+    void BeginPass(MTLRenderPassDescriptor* pass);
+
     Scheduler& scheduler;
+    bool begins_draws = false;
     Targets current{};
     u32 width = 0; ///< Of the open pass's framebuffer
     u32 height = 0;
@@ -151,7 +161,9 @@ public:
     id<MTLRenderPipelineState> InPassClearPipeline(MTLPixelFormat color, MTLPixelFormat depth,
                                                    bool stencil, bool is_depth);
     id<MTLRenderPipelineState> MarkPipeline(MTLPixelFormat color, MTLPixelFormat depth);
-    id<MTLRenderPipelineState> FillPipeline(MTLPixelFormat format);
+    /// For filling in what was left out: BlitHelper::Fill's steps
+    enum class FillStep : u32 { Checkerboard, Gather, Wide };
+    id<MTLRenderPipelineState> FillPipeline(MTLPixelFormat format, FillStep step);
 
 private:
     BlitPipelines();
@@ -198,7 +210,8 @@ public:
      * mark those, so the GPU drops them before it shades anything (dropped by the shader, they
      * would cost as much as drawn). Whatever else is drawn may be wrong there too (what was left
      * out has no depth either), so all of them are filled in from the blocks around them, right
-     * before anything reads the picture.
+     * before anything reads the picture. The rasterizer says which pictures its draws read
+     * (FillIfRead); anything else but an upload may read all of them.
      */
     static constexpr u32 LeftOutBits = 0xFC;
     static constexpr u32 MostHalvings = 6;
@@ -219,10 +232,15 @@ public:
     void UnmarkBlocks(id<MTLTexture> depth);
     /// A draw left blocks out, or used the depth of one that did. It reaches to right and bottom.
     void LeftGaps(id<MTLTexture> color, u32 right, u32 bottom, u32 halvings);
+    bool HasGaps() const {
+        return !gaps.empty();
+    }
     /// Whether this texture is to be filled in anyway
     bool HasGaps(id<MTLTexture> color) const {
-        return color && gap_color == color;
+        return color && std::ranges::find(gaps, color, &Gaps::color) != gaps.end();
     }
+    /// A draw reads this one: if it has gaps, they're filled in (which ends the open pass).
+    void FillIfRead(id<MTLTexture> texture);
     /// A draw that left blocks out wrote this depth.
     void LeftDepthGaps(id<MTLTexture> depth, u32 right, u32 bottom, u32 halvings) {
         if (gap_depth != depth) {
@@ -253,7 +271,21 @@ private:
                    u32 width, u32 height, const Scheduler::Clear& clear);
 
     void DrawMarks(bool marks);
-    void FillGaps();
+    /// Where draws left blocks out: from the top left up to right and bottom
+    struct Gaps {
+        id<MTLTexture> color;
+        u32 right = 0;
+        u32 bottom = 0;
+        u32 halvings = 0;
+    };
+    std::vector<Gaps> gaps; ///< To be filled in
+    bool filling = false;
+    /// Fills in all but those of one texture.
+    void FillAllBut(id<MTLTexture> color);
+    void Fill(const Gaps& gap);
+    /// A texture to read the picture from while it's drawn to, at least this large
+    void MakeGapSource(__strong id<MTLTexture>& texture, MTLPixelFormat format, u32 width,
+                       u32 height, MTLTextureUsage usage);
     /// Something else is written to all or part of a texture.
     void Overwritten(id<MTLTexture> texture);
     id<MTLTexture> marked_depth = nil; ///< Its blocks are marked,
@@ -264,12 +296,9 @@ private:
     u32 gap_depth_bottom = 0;
     u32 gap_depth_halvings = 0;
     u32 gap_depth_frames = 0; ///< Since a draw left some
-    id<MTLTexture> gap_color = nil; ///< To be filled in
-    u32 gap_right = 0;
-    u32 gap_bottom = 0;
-    u32 gap_halvings = 0;
     id<MTLTexture> pass_marks = nil; ///< MarksFor
     id<MTLTexture> gap_source = nil; ///< The picture with its gaps, to fill them from
+    id<MTLTexture> gap_blocks = nil; ///< Only the blocks that were drawn, a pixel each
     u32 frames_without_gaps = 0;
     id<MTLDepthStencilState> write_marks;
 

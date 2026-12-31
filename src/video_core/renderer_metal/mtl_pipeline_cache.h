@@ -539,8 +539,21 @@ private:
     }
     /// Finishes ready shaders' open pipelines for the outputs most draws have.
     void FinishReadyPollen();
-    /// Open pipelines are finished one after another, apart from all other compiling.
-    void FinishInBackground(std::vector<PetalWaiter> waiters, bool are_first);
+    /// Open pipelines are finished one after another, apart from all other compiling: at the start,
+    /// for draws, and one of a kind each, in between, so that more like it take no time.
+    enum class Finishing { First, Draw, Ahead };
+    /// What a draw's was finished as
+    struct FinishedSoon {
+        id<MTLRenderPipelineState> state = nil;
+        dispatch_semaphore_t done = nil;
+    };
+    void FinishInBackground(std::vector<PetalWaiter> waiters, Finishing what,
+                            std::shared_ptr<FinishedSoon> soon = nullptr);
+    /// Finishes one for a draw, which takes microseconds if there was one like it. nil if it isn't
+    /// there almost at once: then it comes later.
+    id<MTLRenderPipelineState> FinishForDraw(const PetalWaiter& waiter);
+    double finish_waited = 0.0; ///< Milliseconds, in this frame
+    u64 finish_frame = 0;
     id<MTL4Compiler> finish_compiler;
     dispatch_queue_t finish_queue;
     bool ready_finished = false; ///< FinishReadyPollen's are here.

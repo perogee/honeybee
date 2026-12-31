@@ -709,6 +709,31 @@ void PipelineCache::FinishReadyPollen() {
         output(PixelFormat::RGB565, All),
         output(PixelFormat::RGB565, All, Factor::SourceAlpha, Factor::OneMinusSourceAlpha),
     };
+    // Rarer ones
+    const auto apart = [&](u8 write_mask, Factor src_color, Factor dst_color, Factor src_alpha,
+                           Factor dst_alpha) {
+        PipelineKey key = output(PixelFormat::RGBA8, write_mask, src_color, dst_color);
+        key.blend_enable = 1;
+        key.src_alpha = src_alpha;
+        key.dst_alpha = dst_alpha;
+        return key;
+    };
+    const std::vector<PipelineKey> rare{
+        output(PixelFormat::RGBA8, Colors, Factor::DestAlpha, Factor::Zero),
+        output(PixelFormat::RGBA8, Colors, Factor::SourceAlpha, Factor::One),
+        output(PixelFormat::RGB565, All, Factor::SourceAlpha, Factor::One),
+        apart(All, Factor::SourceAlpha, Factor::One, Factor::One, Factor::Zero),
+        apart(All, Factor::DestAlpha, Factor::One, Factor::Zero, Factor::One),
+        apart(All, Factor::One, Factor::SourceAlpha, Factor::Zero, Factor::Zero),
+        apart(All, Factor::One, Factor::One, Factor::One, Factor::Zero),
+        apart(All, Factor::Zero, Factor::SourceAlpha, Factor::One, Factor::Zero),
+        apart(All, Factor::OneMinusSourceAlpha, Factor::SourceAlpha, Factor::SourceAlpha,
+              Factor::OneMinusSourceAlpha),
+        apart(All, Factor::Zero, Factor::One, Factor::One, Factor::Zero),
+        apart(All, Factor::One, Factor::SourceAlpha, Factor::One, Factor::Zero),
+        apart(Colors, Factor::SourceAlpha, Factor::OneMinusSourceAlpha, Factor::One, Factor::Zero),
+        apart(Colors, Factor::SourceAlpha, Factor::One, Factor::One, Factor::Zero),
+    };
     constexpr std::size_t MostFrequent = 2;
     // Those that blend by themselves only need the format. With them, a draw can have any output.
     const std::vector<PipelineKey> formats{
@@ -747,10 +772,22 @@ void PipelineCache::FinishReadyPollen() {
             add(i, finish.simple ? std::span{outputs} : std::span{outputs}.first(MostFrequent));
         }
     }
-    FinishInBackground(std::move(waiters), true);
+    FinishInBackground(std::move(waiters), Finishing::First);
+    waiters.clear();
+    std::vector<bool> has_one(finishes.size());
+    for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
+        const u32 finish = minis[i].finish;
+        if (!finishes[finish].self_blend && minis[i].color && !has_one[finish]) {
+            has_one[finish] = true;
+            add(i, outputs);
+            add(i, rare);
+        }
+    }
+    FinishInBackground(std::move(waiters), Finishing::Ahead);
 }
 
-void PipelineCache::FinishInBackground(std::vector<PetalWaiter> waiters, bool are_first) {
+void PipelineCache::FinishInBackground(std::vector<PetalWaiter> waiters, Finishing what,
+                                       std::shared_ptr<FinishedSoon> soon) {
     struct Job {
         u64 hash;
         MTL4RenderPipelineDescriptor* desc;
@@ -767,6 +804,31 @@ void PipelineCache::FinishInBackground(std::vector<PetalWaiter> waiters, bool ar
     }
     std::shared_ptr<Finished> shared = finished;
     id<MTL4Compiler> compiler = finish_compiler;
+    if (what == Finishing::Ahead) {
+        // Those of draws go in between.
+        dispatch_queue_t queue = finish_queue;
+        dispatch_async(BackgroundQueue(), ^{
+          const auto start = std::chrono::steady_clock::now();
+          for (const Job& job : *jobs) {
+              dispatch_sync(queue, ^{
+                @autoreleasepool {
+                    id<MTLRenderPipelineState> state =
+                        [compiler newRenderPipelineStateBySpecializationWithDescriptor:job.desc
+                                                                              pipeline:job.open
+                                                                                 error:nil];
+                    std::scoped_lock lock{shared->mutex};
+                    shared->pipelines.emplace_back(job.hash, state);
+                }
+              });
+          }
+          const std::chrono::duration<double, std::milli> time =
+              std::chrono::steady_clock::now() - start;
+          LOG_INFO(Render, "Metal: {} outputs finished ahead for Pollen in {:.0f} ms", jobs->size(),
+                   time.count());
+        });
+        return;
+    }
+    const bool are_first = what == Finishing::First;
     dispatch_async(finish_queue, ^{
       const auto start = std::chrono::steady_clock::now();
       std::vector<std::pair<u64, id<MTLRenderPipelineState>>> states;
@@ -794,10 +856,47 @@ void PipelineCache::FinishInBackground(std::vector<PetalWaiter> waiters, bool ar
           LOG_INFO(Render, "Metal: finishing {} for a draw took {:.1f} ms", states.size(),
                    time.count());
       }
-      std::scoped_lock lock{shared->mutex};
-      shared->pipelines.insert(shared->pipelines.end(), states.begin(), states.end());
-      shared->ready_finished |= are_first;
+      {
+          std::scoped_lock lock{shared->mutex};
+          shared->pipelines.insert(shared->pipelines.end(), states.begin(), states.end());
+          shared->ready_finished |= are_first;
+      }
+      if (soon) {
+          soon->state = states.front().second;
+          dispatch_semaphore_signal(soon->done);
+      }
     });
+}
+
+id<MTLRenderPipelineState> PipelineCache::FinishForDraw(const PetalWaiter& waiter) {
+    // At most this many milliseconds for one, and for all of a frame's
+    constexpr double Longest = 0.4;
+    constexpr double PerFrame = 1.5;
+    const u64 frame = VideoCore::g_perf_counters.frames_presented.load();
+    if (finish_frame != frame) {
+        finish_frame = frame;
+        finish_waited = 0.0;
+    }
+    if (finish_waited + Longest > PerFrame) {
+        FinishInBackground({waiter}, Finishing::Draw);
+        return nil;
+    }
+    const auto soon = std::make_shared<FinishedSoon>();
+    soon->done = dispatch_semaphore_create(0);
+    const auto start = std::chrono::steady_clock::now();
+    FinishInBackground({waiter}, Finishing::Draw, soon);
+    const bool done =
+        dispatch_semaphore_wait(soon->done, dispatch_time(DISPATCH_TIME_NOW,
+                                                          static_cast<s64>(Longest * 1e6))) == 0;
+    const std::chrono::duration<double, std::milli> time = std::chrono::steady_clock::now() - start;
+    finish_waited += time.count();
+    if (!done) {
+        LOG_INFO(Render, "Metal: a draw's output isn't there at once: format {}, mask {}, blend {}",
+                 static_cast<u32>(waiter.key.color), waiter.key.write_mask,
+                 waiter.key.blend_enable != 0);
+        return nil;
+    }
+    return soon->state;
 }
 
 PipelineCache::PollenShader* PipelineCache::FindReadyPollen(const PipelineKey& key,
@@ -851,7 +950,9 @@ id<MTLRenderPipelineState> PipelineCache::GetReadyPollen(PipelineKey key, Pollen
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     const auto [it, is_new] = pipelines.try_emplace(hash, Pipeline{nil, true});
     if (is_new) {
-        FinishInBackground({{hash, key, shader.whole}}, false);
+        if (id<MTLRenderPipelineState> state = FinishForDraw({hash, key, shader.whole})) {
+            it->second = Pipeline{state, false};
+        }
     }
     return it->second.state;
 }

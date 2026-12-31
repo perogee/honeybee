@@ -1004,6 +1004,15 @@ const std::vector<Finish>& ReadyFinishes() {
     return finishes;
 }
 
+namespace {
+/// For draws without a color target: what's left of others' steps for their tests
+const std::vector<Mini>& TestingMinis() {
+    static const std::vector<Mini> minis = FromNames(
+        "V 0 1 V0 V0_P V0_VP 1_P V1_P 0_VP_P V0_P_P xV2_P 01_P_VP_P 0_x0P_xVBP_VP");
+    return minis;
+}
+} // Anonymous namespace
+
 const std::vector<ReadyMini>& ReadyMinis() {
     static const std::vector<ReadyMini> minis = [] {
         std::vector<ReadyMini> out;
@@ -1015,14 +1024,29 @@ const std::vector<ReadyMini>& ReadyMinis() {
                 !finish.opaque && !finish.self_blend && (!finish.lit || finish.light_tier == 0);
             for (const Mini& mini : FittingMinis(finish)) {
                 const bool fits_depth =
-                    finish.opaque ? mini == Mini{.count = 1}
-                                  : only_depth && (mini.count <= 2 ||
-                                                   std::ranges::none_of(mini.steps, &Step::wide));
+                    mini == Mini{.count = 1} ||
+                    (only_depth && !finish.simple &&
+                     (mini.count <= 2 || std::ranges::none_of(mini.steps, &Step::wide)));
                 out.push_back({.mini = mini,
                                .finish = i,
                                .color = !finish.shadow,
-                               .no_color = finish.shadow ||
-                                           (fits_depth && !finish.simple && !finish.lit)});
+                               .no_color = finish.shadow || (fits_depth && !finish.lit &&
+                                                             !finish.self_blend)});
+            }
+            if (only_depth && !finish.lit) {
+                const std::size_t end = out.size();
+                for (const Mini& mini : TestingMinis()) {
+                    const auto same = std::find_if(
+                        out.begin(), out.begin() + end, [&](const ReadyMini& ready) {
+                            return ready.finish == i && ready.mini == mini;
+                        });
+                    if (same != out.begin() + end) {
+                        same->no_color = true;
+                    } else {
+                        out.push_back(
+                            {.mini = mini, .finish = i, .color = false, .no_color = true});
+                    }
+                }
             }
             for (const Mini& mini : EvenMinis(finish)) {
                 out.push_back({.mini = mini,
