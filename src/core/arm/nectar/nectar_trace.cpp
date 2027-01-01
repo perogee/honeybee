@@ -1395,8 +1395,10 @@ Trace* TraceStore::Build(const CodeReader& code, u32 key, bool hot) {
     }
     Trace*& entry = (*page)[(key & NECTAR_PAGE_MASK) >> 1];
     if (entry) {
-        trace->direction = entry->direction;
-        trace->careful = entry->hot ? entry->careful : entry;
+        if (entry->key == key) { // If not, it's the other instruction set's.
+            trace->direction = entry->direction;
+            trace->careful = entry->hot ? entry->careful : entry;
+        }
         Kill(*entry);
     }
     (*page)[(key & NECTAR_PAGE_MASK) >> 1] = trace;
