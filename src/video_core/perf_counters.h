@@ -99,6 +99,14 @@ struct PerfCounters {
     std::atomic<u64> file_bytes{0};
     /// What the GPU did only to stay awake (Metal::GpuAwake). Not in gpu_us.
     std::atomic<u64> awake_us{0};
+    /// Pad readings played from a recording: added up, they're the position in it.
+    std::atomic<u64> movie_readings{0};
+    /// The game touched memory that the GPU's work uses: how often and how long it waited for that
+    /// work, how much of it only for work sent later, and how long getting the memory took then.
+    std::atomic<u64> access_waits{0};
+    std::atomic<u64> access_wait_us{0};
+    std::atomic<u64> access_later_us{0};
+    std::atomic<u64> access_flush_us{0};
     /// Emulation-thread time (us) spent in surface downloads, including the GPU wait.
     std::atomic<u64> download_us{0};
     /// Emulation-thread time (us) spent in display transfers / texture copies / fills.
@@ -255,6 +263,11 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(uploads_ahead);
     HONEYBEE_PERF_COUNTER(file_bytes);
     HONEYBEE_PERF_COUNTER(awake_us);
+    HONEYBEE_PERF_COUNTER(movie_readings);
+    HONEYBEE_PERF_COUNTER(access_waits);
+    HONEYBEE_PERF_COUNTER(access_wait_us);
+    HONEYBEE_PERF_COUNTER(access_later_us);
+    HONEYBEE_PERF_COUNTER(access_flush_us);
     HONEYBEE_PERF_COUNTER(download_us);
     HONEYBEE_PERF_COUNTER(transfer_us);
     HONEYBEE_PERF_COUNTER(gs_draws);

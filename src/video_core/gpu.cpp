@@ -3,12 +3,14 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <utility>
 #include "common/archives.h"
 #include "common/hash.h"
 #include "common/hacks/hack_manager.h"
 #include "common/microprofile.h"
+#include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/service/gsp/gsp_gpu.h"
@@ -108,6 +110,10 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
     if (const char* value = std::getenv("HONEYBEE_SMALL_WRITES"); value && *value == '0') {
         impl->small_writes_start = false;
     }
+    // For tests: with HONEYBEE_HOLD_BYTES=0 they wait for whatever uses the same page.
+    if (const char* value = std::getenv("HONEYBEE_HOLD_BYTES"); value && *value == '0') {
+        impl->hold_bytes = false;
+    }
     if (impl->pica_thread->IsOn()) {
         impl->memory.SetGpuThread(impl->pica_thread->Id());
         impl->renderer->SetFrameEndElsewhere(true);
@@ -144,10 +150,33 @@ constexpr u8 UseBit(Pica::RegionUse use) {
 /// What the GPU writes
 constexpr u8 HELD_OUTPUTS = UseBit(Pica::RegionUse::RenderTarget) | UseBit(Pica::RegionUse::Output);
 constexpr u32 PAGE_BITS = 12;
+
+/// The parts of a page that a range touches, a bit per 64 bytes. It has to touch the page.
+constexpr u64 PartsOf(u32 page, PAddr addr, u32 size) {
+    const PAddr start = page << PAGE_BITS;
+    const PAddr last_byte = std::min(addr + size - 1, start + (1u << PAGE_BITS) - 1);
+    const u32 from = (std::max(addr, start) - start) / 64;
+    const u32 to = (last_byte - start) / 64;
+    return (~u64{0} << from) & (~u64{0} >> (63 - to));
+}
+static_assert(PartsOf(1, 0x1000, 0x1000) == ~u64{0} && PartsOf(1, 0x1040, 1) == 2 &&
+              PartsOf(1, 0x0f00, 0x181) == 7 && PartsOf(1, 0x1fc0, 0x900) == u64{1} << 63);
 } // namespace
 
 void GPU::Hold(PAddr addr, u32 size, Pica::RegionUse use) {
-    if (addr == 0 || size == 0 || !impl->held_ranges.insert({addr, size, use}).second) {
+    if (addr == 0 || size == 0) {
+        return;
+    }
+    const u64 number = impl->pica_thread->NextNumber();
+    for (u32 page = addr >> PAGE_BITS; page <= (addr + size - 1) >> PAGE_BITS; ++page) {
+        auto& held = impl->held_pages[page];
+        held.used = number;
+        if (UseBit(use) & HELD_OUTPUTS) {
+            held.written = number;
+        }
+        held.parts |= PartsOf(page, addr, size);
+    }
+    if (!impl->held_ranges.insert({addr, size, use}).second) {
         return;
     }
     impl->memory.HoldForGpu(addr, size);
@@ -177,6 +206,7 @@ void GPU::WaitForPicaThread() {
     impl->memory.ApplyDeferredMarks();
     impl->memory.ReleaseGpuHolds();
     impl->held_kinds.clear();
+    impl->held_pages.clear();
     impl->held_ranges.clear();
 }
 
@@ -200,9 +230,15 @@ void GPU::CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only
     const u32 first = addr >> PAGE_BITS;
     const u32 last = (addr + std::max(size, 1u) - 1) >> PAGE_BITS;
     u8 kinds = 0;
+    u64 needed = 0; // The last work that has to be done first
     for (u32 page = first; page <= last; ++page) {
-        if (const auto it = impl->held_kinds.find(page); it != impl->held_kinds.end()) {
-            kinds |= it->second;
+        const auto held = impl->held_pages.find(page);
+        if (held != impl->held_pages.end() &&
+            (!impl->hold_bytes ||
+             (held->second.parts & PartsOf(page, addr, std::max(size, 1u))) != 0)) {
+            needed = std::max(needed, mode == Memory::FlushMode::Flush ? held->second.written
+                                                                       : held->second.used);
+            kinds |= impl->held_kinds[page];
         }
         // What the GPU wrote stays its own while the cache (or pending work) holds the page.
         const GPU::Impl::Interval page_range{page << PAGE_BITS, (page + 1) << PAGE_BITS};
@@ -246,7 +282,22 @@ void GPU::CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only
     default:
         break;
     }
+    const auto micros = [](auto from) {
+        return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now() - from)
+                                    .count());
+    };
+    auto& counters = VideoCore::g_perf_counters;
+    const auto wait_start = std::chrono::steady_clock::now();
+    if (!impl->pica_thread->InThread()) {
+        ReleaseHeldWork();
+        VideoCore::Bump(counters.access_later_us, impl->pica_thread->WaitIdleAfter(needed));
+    }
     WaitForPicaThread();
+    VideoCore::Bump(counters.access_waits);
+    VideoCore::Bump(counters.access_wait_us, micros(wait_start));
+    const auto flush_start = std::chrono::steady_clock::now();
+    SCOPE_EXIT({ VideoCore::Bump(counters.access_flush_us, micros(flush_start)); });
     if (mode != Memory::FlushMode::Flush) {
         // The CPU writes it now: the memory is its own again, as the cache will see it.
         impl->gpu_written.subtract(GPU::Impl::Interval{addr, addr + std::max(size, 1u)});

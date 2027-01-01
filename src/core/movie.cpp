@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -25,6 +26,7 @@
 #include "core/hle/service/ir/ir_rst.h"
 #include "core/loader/loader.h"
 #include "core/movie.h"
+#include "video_core/perf_counters.h"
 
 namespace Core {
 
@@ -346,8 +348,22 @@ void Movie::RecordKeyboardAnswer(const std::string& text, u8 button) {
     }
 }
 
+/// For tests: HONEYBEE_STOP_AT=<pad reading> leaves the file "reached" in the user folder once the
+/// recording is there, so that whoever started the app knows.
+static void ReportPosition(u64 reading) {
+    static const u64 wanted = [] {
+        const char* value = std::getenv("HONEYBEE_STOP_AT");
+        return value ? std::strtoull(value, nullptr, 10) : 0;
+    }();
+    if (wanted != 0 && reading == wanted) {
+        FileUtil::CreateEmptyFile(FileUtil::GetUserPath(FileUtil::UserPath::UserDir) + "reached");
+    }
+}
+
 void Movie::Play(Service::HID::PadState& pad_state, s16& circle_pad_x, s16& circle_pad_y) {
     current_input++;
+    VideoCore::Bump(VideoCore::g_perf_counters.movie_readings);
+    ReportPosition(current_input);
     ControllerState s{};
     if (!TakeInput(ControllerStateType::PadAndCircle, s)) {
         return;

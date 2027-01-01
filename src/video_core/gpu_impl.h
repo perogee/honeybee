@@ -63,6 +63,15 @@ struct GPU::Impl {
         }
     };
     std::unordered_map<u32, u8> held_kinds;
+    /// For each of them, the last work that uses it and the last that writes it, and which parts (a
+    /// bit per 64 bytes): games put other things on the same page as the end of a texture.
+    struct HeldPage {
+        u64 used = 0;
+        u64 written = 0;
+        u64 parts = 0;
+    };
+    std::unordered_map<u32, HeldPage> held_pages;
+    bool hold_bytes = true; ///< Writes next to what's held don't wait.
     std::unordered_set<HeldRange, HeldRangeHash> held_ranges;
     /// What the GPU wrote or will write (render targets, fill and copy outputs), to the byte. A
     /// page leaves when the CPU touches it while neither pending work nor the cache holds it.

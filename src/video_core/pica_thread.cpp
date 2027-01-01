@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #include <utility>
 #include "common/thread.h"
 #include "common/warm_up.h"
@@ -60,20 +61,21 @@ void PicaThread::Push(std::function<void()> work, JobKind kind,
         }
         return;
     }
+    const u64 number = ++last_number;
     const bool frame_end = kind == JobKind::FrameEnd;
     if (parked && !frame_end && kind != JobKind::Ahead) {
-        parked_work.push_back({std::move(work), false, std::move(list)});
+        parked_work.push_back({std::move(work), false, std::move(list), number});
         return;
     }
     if (kind == JobKind::Small || kind == JobKind::Ahead) {
-        pending.push_back({std::move(work), false});
+        pending.push_back({std::move(work), false, {}, number});
         return;
     }
     bool wake;
     {
         std::scoped_lock lock{mutex};
         TakePending();
-        queue.push_back({std::move(work), frame_end, std::move(list)});
+        queue.push_back({std::move(work), frame_end, std::move(list), number});
         if (frame_end) {
             ++frames_pushed;
         }
@@ -165,12 +167,17 @@ void PicaThread::Loop() {
         Work work = std::move(queue.front());
         queue.pop_front();
         busy = true;
+        running = work.number;
         lock.unlock();
         work.run();
         work.run = nullptr; // What it holds goes away outside the lock.
         work.list = nullptr;
         lock.lock();
         busy = false;
+        running = 0;
+        if (watched != 0 && work.number == watched) {
+            watched_done = std::chrono::steady_clock::now();
+        }
         if (work.frame_end) {
             ++frames_done;
         }
@@ -191,6 +198,29 @@ void PicaThread::WaitIdle() {
     }
     work_ready.notify_one();
     work_done.wait(lock, [this] { return queue.empty() && !busy; });
+}
+
+u64 PicaThread::WaitIdleAfter(u64 number) {
+    if (!on || InThread()) {
+        return 0;
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    {
+        std::scoped_lock lock{mutex};
+        TakePending();
+        const bool waits = number != 0 && (running == number ||
+                                           std::ranges::any_of(queue, [number](const Work& work) {
+                                               return work.number == number;
+                                           }));
+        watched = waits ? number : 0;
+        watched_done = start;
+    }
+    WaitIdle();
+    std::scoped_lock lock{mutex};
+    watched = 0;
+    return static_cast<u64>(
+        std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - watched_done).count());
 }
 
 bool PicaThread::IsIdle() {

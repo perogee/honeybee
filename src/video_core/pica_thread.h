@@ -71,6 +71,14 @@ public:
     /// Waits until everything pushed so far has run (with nothing kept back).
     void WaitIdle();
 
+    /// The number the next work pushed gets. They're in order, and none is 0.
+    u64 NextNumber() const {
+        return last_number + 1;
+    }
+    /// Like WaitIdle. Returns how many microseconds it still waited after the work with that
+    /// number was done.
+    u64 WaitIdleAfter(u64 number);
+
     /// True when everything pushed so far has run. Doesn't wait.
     bool IsIdle();
 
@@ -82,6 +90,7 @@ private:
         std::function<void()> run;
         bool frame_end;
         std::shared_ptr<const Pica::WaitingList> list{};
+        u64 number = 0;
     };
 
     void Loop();
@@ -96,6 +105,10 @@ private:
     bool parked = false; ///< Only for the pushing thread, as its work
     std::atomic<std::thread::id> parker{}; ///< That thread, while it's parked
     std::vector<Work> parked_work;
+    u64 last_number = 0;          ///< Only for the pushing thread
+    u64 running = 0;              ///< The number of the work that runs now
+    u64 watched = 0;              ///< WaitIdleAfter's
+    std::chrono::steady_clock::time_point watched_done{};
     bool busy = false;
     bool sleeping = false; ///< The PICA thread waits for work
     bool warm_up = false;  ///< It should warm up while it does (Common::WarmUp)
