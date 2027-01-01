@@ -18,7 +18,7 @@ void MiiSelector::Finalize(u32 return_code, Mii::MiiData mii) {
 std::vector<Mii::MiiData> LoadMiis() {
     std::vector<Mii::MiiData> miis;
 
-    std::string nand_directory{FileUtil::GetUserPath(FileUtil::UserPath::NANDDir)};
+    std::string nand_directory{FileUtil::GetConsolePath(FileUtil::UserPath::NANDDir)};
     FileSys::ArchiveFactory_ExtSaveData extdata_archive_factory(nand_directory,
                                                                 FileSys::ExtSaveDataType::Shared);
 

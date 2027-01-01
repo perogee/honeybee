@@ -47,5 +47,7 @@ void main() {
     if (layer >= 0) {
         alpha *= texture(masks, vec3(frag_place / size, float(layer))).r;
     }
-    color = vec4(texture(screen_textures[2], frag_tex_coord).rgb, alpha * o_resolution.x);
+    vec3 shown = screen_id_l == 0 ? texture(screen_textures[0], frag_tex_coord).rgb
+                                  : texture(screen_textures[2], frag_tex_coord).rgb;
+    color = vec4(shown, alpha * o_resolution.x);
 }

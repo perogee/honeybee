@@ -22,7 +22,7 @@ concurrency:
 jobs:
   iphone:
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -40,6 +40,10 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+
+      # First, as it only takes a moment.
+      - name: Check the shaders
+        run: python3 tools/metal-libraries/check.py 2>&1 | tee -a build.log
 
       - uses: actions/cache/restore@v5
         with:
@@ -84,9 +88,21 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: app-${{ github.run_id }}
 
-      # Ahead of time, so that the app doesn't compile them at its first start.
+      # Ahead of time, so that the app doesn't compile them at its first start. Finished shaders are
+      # kept for the next build.
+      - uses: actions/cache/restore@v5
+        with:
+          path: ${{ github.workspace }}/.finished
+          key: finished-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: finished-
       - name: Metal libraries
-        run: bash tools/metal-libraries/build.sh "$RUNNER_TEMP/metal"
+        run: bash tools/metal-libraries/build.sh "$RUNNER_TEMP/metal" "$GITHUB_WORKSPACE/.finished" 2>&1 | tee -a build.log
+      - uses: actions/cache/save@v5
+        if: always()
+        continue-on-error: true
+        with:
+          path: ${{ github.workspace }}/.finished
+          key: finished-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Package
         run: |

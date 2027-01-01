@@ -52,6 +52,9 @@ public:
     void DrawTriangles() override;
     void FlushAll() override;
     void FlushRegion(PAddr addr, u32 size) override;
+    bool IsRegionDirty(PAddr addr, u32 size) const override {
+        return res_cache.IsRegionDirty(addr, size);
+    }
     void InvalidateRegion(PAddr addr, u32 size) override;
     void FlushAndInvalidateRegion(PAddr addr, u32 size) override;
     void ClearAll(bool flush) override;
@@ -60,6 +63,12 @@ public:
     bool AccelerateFill(const Pica::MemoryFillConfig& config) override;
     bool AccelerateDisplay(const Pica::FramebufferConfig& config, PAddr framebuffer_addr,
                            u32 pixel_stride, ScreenInfo& screen_info);
+    void LimitRows(u32 first, u32 last) override {
+        res_cache.LimitRows(first, last);
+    }
+    void StretchTextureRow(u32 unit, u32 row, u32 to) override {
+        res_cache.StretchTextureRow(unit, row, to);
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
     bool AccelerateGeometryDraw(bool is_indexed) override;
 
@@ -106,8 +115,8 @@ private:
     /// Internal implementation for AccelerateDrawBatch
     bool AccelerateDrawBatchInternal(bool is_indexed);
 
-    /// Setup index array for AccelerateDrawBatch
-    void SetupIndexArray();
+    /// Puts the draw's indices into the stream buffer.
+    void UploadIndexArray();
 
     /// Setup vertex array for AccelerateDrawBatch
     void SetupVertexArray();
@@ -149,6 +158,8 @@ private:
 
     VertexLayout software_layout;
     std::array<u32, 16> binding_offsets{};
+    u32 index_offset{}; ///< Where UploadIndexArray put them, and how they're stored
+    vk::IndexType index_type{};
     u32 geometry_vertices{}; ///< While drawing for AccelerateGeometryDraw: what to draw
     std::unordered_map<u64, Pica::GeometryAnalysis> geometry_analyses;
     std::array<bool, 16> enable_attributes{};

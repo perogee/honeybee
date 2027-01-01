@@ -17,6 +17,7 @@
 #include <execinfo.h>
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <os/proc.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
 #include "honeybee/archive.h"
@@ -188,10 +189,11 @@ void StartDiagnostics(NSString* log_dir) {
 NSString* DescribeApp() {
     UIDevice* device = UIDevice.currentDevice;
     return [NSString
-        stringWithFormat:@"Version %@ on %@ %@, %llu MB of memory",
+        stringWithFormat:@"Version %@ on %@ %@, %llu MB of memory, "
+                         @"%u MB of it for the app",
                          [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
                          device.systemName, device.systemVersion,
-                         NSProcessInfo.processInfo.physicalMemory >> 20];
+                         NSProcessInfo.processInfo.physicalMemory >> 20, MemoryAllowed()];
 }
 
 namespace {
@@ -296,6 +298,11 @@ unsigned MemoryUsed() {
         return 0;
     }
     return static_cast<unsigned>(info.phys_footprint >> 20);
+}
+
+unsigned MemoryAllowed() {
+    const std::size_t left = os_proc_available_memory();
+    return left ? static_cast<unsigned>(left >> 20) + MemoryUsed() : 0;
 }
 
 NSString* HeatName() {

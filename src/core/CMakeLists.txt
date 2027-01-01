@@ -571,6 +571,8 @@ if (NOT MSVC)
     target_sources(honeybee_core PRIVATE
         arm/nectar/nectar.cpp
         arm/nectar/nectar.h
+        arm/nectar/nectar_busy.cpp
+        arm/nectar/nectar_busy.h
         arm/nectar/nectar_cache.h
         arm/nectar/nectar_decode.cpp
         arm/nectar/nectar_decode.h

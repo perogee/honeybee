@@ -25,6 +25,10 @@ constexpr double HoldTime = 0.4;
 constexpr double PulseTime = 0.08; ///< Long enough for games that look 30 times per second
 constexpr double MacroGap = 0.05;  ///< So that pressing the same button twice is seen as that
 
+constexpr double AnswerTime = 0.6; ///< How long a menu can take to go to the next place
+constexpr double SearchTime = 1;   ///< The same for finding out where it is
+constexpr int MostTries = 3;       ///< Before it's clear that a menu doesn't go there
+
 /// How far a finger has to go on a stick for a full push, as a part of the stick's width.
 constexpr float StickReach = 0.42f;
 
@@ -90,6 +94,13 @@ void CellInput::SetHoneycomb(const Honeycomb& new_honeycomb, const Sheet& sheet)
             triggers.push_back({i, trigger.on, resolve(trigger.hook), false});
         }
     }
+    squares.assign(cells.size(), {});
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        for (const Hook& square : cells[i].squares) {
+            squares[i].push_back({resolve(square), {}});
+        }
+    }
+    ResolveSquares();
     game_readings.assign(honeycomb.game_things.size(), {});
     Reset();
 }
@@ -140,8 +151,10 @@ void CellInput::LetGo() {
     last_update.reset();
     for (std::size_t i = 0; i < states.size(); ++i) {
         const bool on = memory[i].on;
+        const std::optional<std::size_t> selected = memory[i].walk.selected;
         memory[i] = {};
         memory[i].on = on;
+        memory[i].walk.selected = selected;
         // It goes on, so what only happens at the start shouldn't happen again.
         memory[i].active[static_cast<std::size_t>(InteractionKind::Toggle)] = on;
         State& state = states[i];
@@ -159,7 +172,8 @@ void CellInput::LetGo() {
 // ---------------------------------------------------------------------------------------------
 
 bool CellInput::IsIdle(std::size_t cell) const {
-    return honeycomb.cells[cell].interactions.empty();
+    return honeycomb.cells[cell].interactions.empty() &&
+           honeycomb.cells[cell].type != CellType::TouchMenu;
 }
 
 const Interaction* CellInput::Find(std::size_t cell, InteractionKind kind) const {
@@ -344,6 +358,9 @@ void CellInput::Down(std::uintptr_t id, float x, float y, double now) {
         const std::size_t cell = *finger.cell;
         Memory& mine = memory[cell];
         Remember(cell, finger);
+        if (honeycomb.cells[cell].type == CellType::TouchMenu) {
+            GoTo(cell, mine.finger_x, mine.finger_y);
+        }
         mine.speed_x = mine.speed_y = 0; // Touching the trackball stops it.
         mine.base_x = x;
         mine.base_y = y;
@@ -568,6 +585,169 @@ void CellInput::UpdateSticks(double passed) {
     }
 }
 
+// Touch menus ---------------------------------------------------------------------------------
+
+/// Finds out which squares can only be told apart by where something is, like a cursor.
+void CellInput::ResolveSquares() {
+    const auto look_the_same = [](const GameThing& a, const GameThing& b) {
+        return a.top == b.top && !a.parts.empty() &&
+               std::ranges::equal(a.parts, b.parts, {}, &GameThing::Part::piece,
+                                  &GameThing::Part::piece);
+    };
+    for (std::vector<ResolvedSquare>& menu : squares) {
+        for (ResolvedSquare& square : menu) {
+            for (const ResolvedCheck& check : square.hook.checks) {
+                if (!check.game_thing) {
+                    continue;
+                }
+                const GameThing& mine = honeycomb.game_things[*check.game_thing];
+                for (const ResolvedSquare& other : menu) {
+                    for (const ResolvedCheck& its : other.hook.checks) {
+                        if (&other == &square || !its.game_thing ||
+                            !look_the_same(mine, honeycomb.game_things[*its.game_thing])) {
+                            continue;
+                        }
+                        const Rect& a = mine.parts.front().place;
+                        const Rect& b =
+                            honeycomb.game_things[*its.game_thing].parts.front().place;
+                        const float half = std::hypot(a.x - b.x, a.y - b.y) / 2;
+                        square.reach = std::min(square.reach.value_or(half), half);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where the game's menu is now. Nothing if that isn't clear.
+std::optional<std::size_t> CellInput::FindSquare(std::size_t cell) const {
+    constexpr float other_look = 1000; ///< What isn't chosen often only has another color.
+    constexpr float clear = 1;
+    std::optional<std::size_t> best;
+    float least = 0;
+    bool is_clear = true;
+    for (std::size_t i = 0; i < squares[cell].size(); ++i) {
+        const ResolvedSquare& square = squares[cell][i];
+        if (square.hook.checks.empty() || !IsTrue(square.hook)) {
+            continue;
+        }
+        float away = 0;
+        bool too_far = false;
+        for (const ResolvedCheck& check : square.hook.checks) {
+            if (!check.game_thing || check.kind == CheckKind::IsNotThere) {
+                continue;
+            }
+            const GameReading& reading = game_readings[*check.game_thing];
+            if (square.reach && reading.away) {
+                too_far |= *reading.away > *square.reach;
+                away = std::max(away, *reading.away);
+            }
+            away += check.kind == CheckKind::IsThere && reading.same_look == false ? other_look : 0;
+        }
+        if (too_far) {
+            continue;
+        }
+        if (!best || away < least - clear) {
+            best = i;
+            least = away;
+            is_clear = true;
+        } else if (away <= least + clear) {
+            is_clear = false;
+        }
+    }
+    return is_clear ? best : std::nullopt;
+}
+
+/// The finger's place is from 0 to 1.
+void CellInput::GoTo(std::size_t cell, float x, float y) {
+    const Cell& menu = honeycomb.cells[cell];
+    const auto part = [](float place, int count) {
+        return std::clamp(static_cast<int>(place * static_cast<float>(count)), 0, count - 1);
+    };
+    const auto target =
+        static_cast<std::size_t>(part(y, menu.rows) * menu.columns + part(x, menu.columns));
+    Walk& walk = memory[cell].walk;
+    if (target >= menu.squares.size() || menu.squares[target].checks.empty()) {
+        return;
+    }
+    const Walk before = walk;
+    walk = {};
+    walk.selected = before.selected;
+    walk.target = target;
+    walk.press_until = before.press_until; // What's pressed can only be let go of.
+    walk.arrow = before.arrow;
+    walk.next = before.press_until > time ? before.next
+                                          : time + (before.selected ? 0 : SearchTime);
+}
+
+/// Presses the D-pad until menus are where they should go, one step after the other.
+void CellInput::WalkMenus() {
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        const Cell& menu = honeycomb.cells[i];
+        if (menu.type != CellType::TouchMenu) {
+            continue;
+        }
+        Walk& walk = memory[i].walk;
+        if (!states[i].there) {
+            walk = {};
+            continue;
+        }
+        const std::optional<std::size_t> selected = FindSquare(i);
+        if (selected && selected != walk.selected) {
+            const bool was_known = walk.selected.has_value();
+            walk.selected = selected;
+            walk.tries = 0;
+            walk.blocked = false;
+            // Games repeat a direction that's held.
+            walk.press_until = std::min(walk.press_until, time);
+            walk.next = was_known ? time + MacroGap : time;
+        }
+        if (!walk.target) {
+            continue;
+        }
+        if (walk.selected == walk.target) {
+            walk.target.reset();
+            walk.press_until = std::min(walk.press_until, time);
+            continue;
+        }
+        if (time < walk.next) {
+            continue;
+        }
+        if (!walk.selected) {
+            walk.target.reset();
+            continue;
+        }
+
+        const auto columns = static_cast<std::size_t>(menu.columns);
+        const std::size_t from_column = *walk.selected % columns;
+        const std::size_t to_column = *walk.target % columns;
+        const std::size_t from_row = *walk.selected / columns;
+        const std::size_t to_row = *walk.target / columns;
+        const bool across = from_column != to_column;
+        const bool down = from_row != to_row;
+        if (walk.tries >= MostTries) {
+            if (walk.blocked || !across || !down) {
+                walk.target.reset();
+                continue;
+            }
+            walk.blocked = true;
+            walk.tries = 0;
+        }
+        if (++walk.presses > 4 * menu.squares.size() + MostTries) {
+            walk.target.reset();
+            continue;
+        }
+        if (across && !(walk.blocked && down)) {
+            walk.arrow = to_column < from_column ? 2 : 3;
+        } else {
+            walk.arrow = to_row < from_row ? 0 : 1;
+        }
+        ++walk.tries;
+        walk.press_until = time + PulseTime;
+        walk.next = time + AnswerTime;
+    }
+}
+
 // What's pressed and what's there -------------------------------------------------------------
 
 void CellInput::FindPressed() {
@@ -575,6 +755,9 @@ void CellInput::FindPressed() {
         states[i].arrows.fill(false);
         Memory& mine = memory[i];
         mine.active.fill(false);
+        if (honeycomb.cells[i].type == CellType::TouchMenu && time < mine.walk.press_until) {
+            states[i].arrows[mine.walk.arrow] = true;
+        }
         for (const Interaction& interaction : honeycomb.cells[i].interactions) {
             const auto kind = static_cast<std::size_t>(interaction.kind);
             mine.active[kind] =
@@ -615,7 +798,7 @@ void CellInput::FindPressed() {
                 }
             } else if (finger.cell == i && finger.active) {
                 // A double or triple tap takes the place of pressing it.
-            } else if (Find(i, InteractionKind::Press)) {
+            } else if (Find(i, InteractionKind::Press) || type == CellType::TouchMenu) {
                 memory[i].active[static_cast<std::size_t>(InteractionKind::Press)] = true;
                 Remember(i, finger);
             }
@@ -838,6 +1021,7 @@ void CellInput::Update(double now) {
     UpdateSticks(time - last_update.value_or(time));
     last_update = time;
     RunMacros();
+    WalkMenus();
 
     // What begins can switch other cells on or off, and that can change what's there.
     for (int round = 0; round < 8; ++round) {

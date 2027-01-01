@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/mii_view.h"
 #import "honeybee/ios/own_keyboard.h"
@@ -413,14 +414,7 @@ NSString* NameOfRegion(GameRegion region) {
     if (Honeybee::SaveOwnMii(mii)) {
         return true;
     }
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:nil
-                                            message:@"The profile couldn't be saved."
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
-    [page presentViewController:alert animated:YES completion:nil];
+    ShowNotice(page.view.window, @"The profile couldn't be saved.", nil);
     return false;
 }
 

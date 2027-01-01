@@ -227,6 +227,14 @@ void FragmentModule::WriteDepth() {
 }
 
 void FragmentModule::WriteScissor() {
+    if (config.framebuffer.pixel_mask != RasterizerRegs::PixelMask::All) {
+        out += "ivec2 pixel = ivec2(gl_FragCoord.xy) / framebuffer_scale;\n"
+               "if ((pixel.x & 1) != 0";
+        if (config.framebuffer.pixel_mask == RasterizerRegs::PixelMask::EvenXOddY) {
+            out += " || (pixel.y & 1) == 0";
+        }
+        out += ") discard;\n";
+    }
     const auto scissor_mode = config.framebuffer.scissor_test_mode.Value();
     if (scissor_mode == RasterizerRegs::ScissorMode::Disabled) {
         return;

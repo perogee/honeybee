@@ -58,7 +58,14 @@ enum class CellType {
     Gestures,
     Image,
     Text,
+    AssetMirror, ///< Only to look at: something the game draws, wherever that is on its screen
+    TouchMenu,   ///< A grid. Touching a square lets the D-pad go to that place in a menu.
 };
+
+/// Whether the game's renderer draws it, below everything else
+constexpr bool IsMirror(CellType type) {
+    return type == CellType::Mirror || type == CellType::AssetMirror;
+}
 
 enum class InteractionKind {
     Press,     ///< From touching it to letting go
@@ -189,7 +196,9 @@ struct Cell {
     bool invisible = false;     ///< Only for buttons: only the editor shows where it is.
     bool no_background = false; ///< Only for buttons that can be seen: just the text or image
     std::string image;          ///< One of the honeycomb's images
-    Rect shows;                 ///< Only for mirrors, in the bottom screen's pixels
+    /// Only for mirrors, in the bottom screen's pixels. For asset mirrors it's where the asset was
+    /// on its screen when it was chosen.
+    Rect shows;
     // Only for mirrors
     float softness = 0; ///< How far in the edges fade and how round the corners get: 0 to 1 of
                         ///< half the shorter side
@@ -201,7 +210,15 @@ struct Cell {
     // Only for trackpad joysticks
     float sensitivity = 1;  ///< How fast the finger has to be for a full push, 1 = normal
     float bleed_off = 0.3f; ///< Seconds until the ball has about a third of its speed left
+    std::string asset;      ///< Only for asset mirrors: the game thing, or empty until it's chosen
+    // Only for touch menus
+    int columns = 1;
+    int rows = 1;
+    std::vector<Hook> squares; ///< Row by row, when the game's menu is at each. Can be unknown.
 };
+
+/// Gives a touch menu another size. The squares keep their column and row.
+void SetGrid(Cell& cell, int columns, int rows);
 
 /// A folder of cells with a hook of its own.
 struct Stack {
@@ -265,6 +282,13 @@ struct GameReading {
     int amount = 0;                ///< In how many places it is
     std::optional<int> number;     ///< Only if it's a number, and there
     std::optional<float> level;    ///< Of a bar, 0 to 1
+    /// How far it is from where it was chosen, in the 3DS's pixels. Only if it's there
+    std::optional<float> away;
+    /// Where it is on its screen, for asset mirrors. There's also one if only its number, its
+    /// length or its picture is another one now.
+    std::optional<Rect> place;
+    /// Whether it's known how it's drawn. If not, a mirror can only show that place of the screen.
+    bool has_look = false;
 
     bool operator==(const GameReading&) const = default;
 };
@@ -286,6 +310,9 @@ constexpr float TopScreenWidth = 400;
 constexpr float BottomScreenWidth = 320;
 constexpr float ScreenHeight = 240;
 
+/// Mirrors at the same time, without asset mirrors. If there are more, those on top are shown.
+constexpr std::size_t MaxShownMirrors = 16;
+
 /// More can't be saved.
 constexpr std::size_t MaxDescription = 300; ///< Characters
 constexpr std::size_t MaxCells = 500;
@@ -293,7 +320,8 @@ constexpr std::size_t MaxRoots = 16;    ///< Of one interaction, also checks of 
 constexpr std::size_t MaxTriggers = 16; ///< Of one cell
 constexpr std::size_t MaxStacks = 100;
 constexpr std::size_t MaxDepth = 8; ///< Of stacks in each other
-constexpr std::size_t MaxGameThings = 32;
+constexpr std::size_t MaxGameThings = MaxCells + 200; ///< Every asset mirror can have its own.
+constexpr int MaxSquares = 12; ///< Of a touch menu, in each direction
 constexpr std::size_t MaxParts = 40;       ///< Of one game thing
 constexpr std::size_t MaxKnownDigits = 60; ///< With what stands next to them
 constexpr std::size_t MaxValuePlaces = 24;
@@ -432,6 +460,12 @@ std::optional<std::size_t> StackOf(const Honeycomb& honeycomb, std::size_t cell)
 /// Whether something can only be there if something else is, or isn't. That's also true for itself.
 bool DependsOn(const Honeycomb& honeycomb, Thing thing, Thing other);
 
+/// The part of a screen that an asset mirror shows now. Nothing while the game doesn't draw it.
+std::optional<Rect> FindAsset(const Honeycomb& honeycomb, const Cell& cell,
+                              const std::vector<GameReading>& readings);
+/// The biggest place of that shape in the middle of another one
+Rect FitInside(const Rect& rect, float width, float height);
+
 /// Together with the stacks it's in
 float OpacityOf(const Honeycomb& honeycomb, std::size_t cell);
 
@@ -505,10 +539,11 @@ struct Surface {
 /**
  * @param density Pixels per point
  * @param is_shown Whether a mirror is there at the moment. The surface has room for all of them.
+ * @param readings Where asset mirrors find what they show
  * @param whole_area For the editor: the surface has to stay the same while mirrors are moved.
  */
 Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float density,
                      const std::function<bool(std::size_t cell)>& is_shown,
-                     bool whole_area = false);
+                     const std::vector<GameReading>& readings, bool whole_area = false);
 
 } // namespace Honeybee

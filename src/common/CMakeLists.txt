@@ -102,10 +102,13 @@ add_library(honeybee_common STATIC EXCLUDE_FROM_ALL
     vector_math.h
     web_util.cpp
     web_util.h
+    work_thread.h
     x64/cpu_detect.cpp
     x64/cpu_detect.h
     x64/xbyak_abi.h
     x64/xbyak_util.h
+    zeroed_memory.cpp
+    zeroed_memory.h
     zstd_compression.cpp
     warm_up.cpp
     warm_up.h

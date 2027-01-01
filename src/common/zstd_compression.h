@@ -57,6 +57,17 @@ namespace Common::Compression {
  */
 [[nodiscard]] std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed);
 
+/**
+ * The same for data that was compressed as a patch (zstd --patch-from).
+ *
+ * @param compressed the compressed source memory region.
+ * @param from what the patch was made from.
+ *
+ * @return the decompressed data.
+ */
+[[nodiscard]] std::vector<u8> DecompressPatchZSTD(std::span<const u8> compressed,
+                                                  std::span<const u8> from);
+
 } // namespace Common::Compression
 
 namespace FileUtil {

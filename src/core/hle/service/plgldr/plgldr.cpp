@@ -120,14 +120,14 @@ void PLG_LDR::OnProcessRun(Kernel::Process& process, Kernel::KernelSystem& kerne
         (low_title_Id == static_cast<u32>(process.codeset->program_id) ||
          low_title_Id == 0 /* Should load for any title */) &&
         plgldr_context.user_load_parameters.path[0]) {
-        std::string plugin_file = FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir) +
+        std::string plugin_file = FileUtil::GetConsolePath(FileUtil::UserPath::SDMCDir) +
                                   std::string(plgldr_context.user_load_parameters.path + 1);
         plgldr_context.is_default_path = false;
         plgldr_context.plugin_path = plugin_file;
         plugin_loader.Load(plgldr_context, process, kernel, *this);
     } else {
         const std::string plugin_root =
-            FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir) + "luma/plugins/";
+            FileUtil::GetConsolePath(FileUtil::UserPath::SDMCDir) + "luma/plugins/";
         const std::string plugin_tid =
             plugin_root + fmt::format("{:016X}", process.codeset->program_id);
         FileUtil::FSTEntry entry;
@@ -293,7 +293,7 @@ void PLG_LDR::GetPluginPath(Kernel::HLERequestContext& ctx) {
     auto path = rp.PopMappedBuffer();
 
     // Same behaviour as strncpy
-    std::string root_sd = FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir);
+    std::string root_sd = FileUtil::GetConsolePath(FileUtil::UserPath::SDMCDir);
     std::string plugin_path = plgldr_context.plugin_path;
     auto it = plugin_path.find(root_sd);
     if (it != plugin_path.npos)

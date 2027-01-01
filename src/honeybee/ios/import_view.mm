@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/import_view.h"
 #import "honeybee/ios/look.h"
 
@@ -78,18 +79,12 @@ void Tell(UIViewController* from, NSString* title, NSString* text, void (^then)(
         });
         return;
     }
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:title
-                                            message:text
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction*) {
-                                              if (then) {
-                                                  then();
-                                              }
-                                            }]];
-    [from presentViewController:alert animated:YES completion:nil];
+    ShowDialog(from.view.window, title ?: text, title ? text : nil, nil,
+               @[ [DialogButton title:@"OK" style:DialogMain] ], ^(NSInteger) {
+                 if (then) {
+                     then();
+                 }
+               });
 }
 
 void TellProblems(UIViewController* from, ImportResult* result, void (^then)(void)) {

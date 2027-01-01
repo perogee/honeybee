@@ -45,6 +45,8 @@ UILabel* MakeLabel(NSString* text, CGFloat size, LookWeight weight, UIColor* col
 @property(nonatomic, copy) NSString* detail;
 @property(nonatomic, copy) NSString* text; ///< The title
 @property(nonatomic) UIColor* textColor;
+/// Where a controller is
+@property(nonatomic) bool aimed;
 @property(nonatomic) MenuSound sound; ///< For a touch
 @end
 
@@ -60,6 +62,7 @@ UILabel* MakeLabel(NSString* text, CGFloat size, LookWeight weight, UIColor* col
 @property(nonatomic) CGFloat lineWidth;
 @property(nonatomic) UIColor* color;
 @property(nonatomic) bool toTheRight;
+@property(nonatomic) bool unsteady; ///< As the ring is
 @end
 
 /// The honeycomb behind the menus, which moves slowly, with a bee now and then

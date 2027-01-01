@@ -132,7 +132,7 @@ Result ArchiveFactory_SystemSaveData::FormatAsSysData(u32 high, u32 low, u32 tot
         // Construct the binary path to the archive first
         const FileSys::Path path = FileSys::ConstructSystemSaveDataBinaryPath(high, low);
 
-        const std::string& nand_directory = FileUtil::GetUserPath(FileUtil::UserPath::NANDDir);
+        const std::string& nand_directory = FileUtil::GetConsolePath(FileUtil::UserPath::NANDDir);
         const std::string base_path = FileSys::GetSystemSaveDataContainerPath(nand_directory);
         const std::string systemsavedata_path = FileSys::GetSystemSaveDataPath(base_path, path);
         if (!FileUtil::CreateFullPath(systemsavedata_path)) {

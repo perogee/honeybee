@@ -9,10 +9,12 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
 #include "common/common_types.h"
+#include "video_core/pica/waiting_list.h"
 
 namespace VideoCore {
 
@@ -21,6 +23,7 @@ enum class JobKind : u8 {
     Small,    ///< Waits, without waking it, for the next normal job or a wait (register writes)
     FrameEnd, ///< The swap that ends a frame; never held back
     Ahead,    ///< Small, but never held back: what the next swap shows
+    First,    ///< Runs before all others and is never held back: it only prepares something.
 };
 
 /**
@@ -46,7 +49,16 @@ public:
     }
 
     /// Queues work, to run in order. Only the emulation thread pushes.
-    void Push(std::function<void()> work, JobKind kind = JobKind::Normal);
+    /// @param list The command list it runs, if it does
+    void Push(std::function<void()> work, JobKind kind = JobKind::Normal,
+              std::shared_ptr<const Pica::WaitingList> list = {});
+
+    /// Lets the small jobs pushed so far run now.
+    void StartSmall();
+
+    /// The lists that wait to run before the end of the current frame. Returns whether that has
+    /// been pushed, too.
+    bool GetWaitingLists(Pica::WaitingLists& out);
 
     /// Keeps back everything pushed from now on, but for the swaps, until Unpark.
     void Park();
@@ -69,6 +81,7 @@ private:
     struct Work {
         std::function<void()> run;
         bool frame_end;
+        std::shared_ptr<const Pica::WaitingList> list{};
     };
 
     void Loop();
@@ -80,7 +93,7 @@ private:
     std::condition_variable work_done;
     std::deque<Work> queue;
     std::vector<Work> pending; ///< Small jobs, only for the pushing thread, until the next push
-    bool parked = false; ///< Only for the pushing thread, as its work
+    bool parked = false;       ///< Only for the pushing thread, as its work
     std::atomic<std::thread::id> parker{}; ///< That thread, while it's parked
     std::vector<Work> parked_work;
     bool busy = false;

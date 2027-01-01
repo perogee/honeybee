@@ -7,12 +7,14 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     custom_textures/custom_tex_manager.h
     custom_textures/material.cpp
     custom_textures/material.h
+    cover_all.h
     debug_utils/debug_utils.cpp
     debug_utils/debug_utils.h
     gpu.cpp
     gpu.h
     gpu_debugger.h
     gpu_impl.h
+    mirror_masks.h
     pica_thread.cpp
     pica_thread.h
     pica_types.h
@@ -23,13 +25,16 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     renderer_base.cpp
     renderer_base.h
     pica/dirty_regs.h
+    pica/draw_data_keeper.cpp
+    pica/draw_data_keeper.h
     pica/element_finder.cpp
     pica/element_finder.h
+    pica/element_look.h
+    pica/element_painter.cpp
+    pica/element_painter.h
     pixel_watch.h
     pica/geometry_analysis.cpp
     pica/geometry_analysis.h
-    pica/draw_data_keeper.cpp
-    pica/draw_data_keeper.h
     pica/geometry_pipeline.cpp
     pica/geometry_pipeline.h
     pica/pica_core.cpp
@@ -57,6 +62,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     pica/parallel_workers.h
     pica/vertex_loader.cpp
     pica/vertex_loader.h
+    pica/waiting_list.h
     rasterizer_cache/framebuffer_base.h
     rasterizer_cache/pixel_format.cpp
     rasterizer_cache/pixel_format.h
@@ -80,6 +86,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     renderer_software/sw_texturing.h
     right_eye_disabler.cpp
     right_eye_disabler.h
+    right_eye_flow.cpp
+    right_eye_flow.h
     shader/debug_data.h
     shader/generator/glsl_fs_shader_gen.cpp
     shader/generator/glsl_fs_shader_gen.h
@@ -89,7 +97,10 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     shader/generator/glsl_shader_decompiler.h
     shader/generator/glsl_shader_gen.cpp
     shader/generator/glsl_shader_gen.h
+    shader/generator/msl_color_recipe.h
     shader/generator/msl_fs_uber_shader_gen.cpp
+    shader/generator/msl_pollen.cpp
+    shader/generator/msl_pollen.h
     shader/generator/msl_shader_defs.h
     shader/generator/msl_shader_gen.cpp
     shader/generator/msl_shader_gen.h
@@ -111,6 +122,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     shader/shader_jit_a64_compiler.h
     shader/shader_jit_x64_compiler.cpp
     shader/shader_jit_x64_compiler.h
+    shader/stage_search.cpp
+    shader/stage_search.h
     swarm_hold.cpp
     swarm_hold.h
     texture/etc1.cpp
@@ -141,27 +154,44 @@ if (ENABLE_SOFTWARE_RENDERER)
 endif()
 if (ENABLE_METAL)
     target_sources(video_core PRIVATE
+        renderer_metal/mtl_ahead.h
+        renderer_metal/mtl_ahead.mm
+        renderer_metal/mtl_awake.h
+        renderer_metal/mtl_awake.mm
+        renderer_metal/mtl_blocks.h
+        renderer_metal/mtl_blocks.mm
         renderer_metal/mtl_common.h
         renderer_metal/mtl_core.mm
+        renderer_metal/mtl_helper_shaders.h
+        renderer_metal/mtl_libraries.h
+        renderer_metal/mtl_measure.mm
         renderer_metal/mtl_pipeline_cache.h
         renderer_metal/mtl_pipeline_cache.mm
         renderer_metal/mtl_rasterizer.h
         renderer_metal/mtl_rasterizer.mm
         renderer_metal/mtl_rasterizer_cache.mm
+        renderer_metal/mtl_screen_shaders.h
+        renderer_metal/mtl_shader_list.cpp
+        renderer_metal/mtl_shader_list.h
         renderer_metal/mtl_texture_runtime.h
         renderer_metal/mtl_texture_runtime.mm
         renderer_metal/renderer_metal.h
         renderer_metal/renderer_metal.mm
     )
     set_source_files_properties(
+        renderer_metal/mtl_ahead.mm
+        renderer_metal/mtl_awake.mm
+        renderer_metal/mtl_blocks.mm
         renderer_metal/mtl_core.mm
+        renderer_metal/mtl_measure.mm
         renderer_metal/mtl_pipeline_cache.mm
         renderer_metal/mtl_rasterizer.mm
         renderer_metal/mtl_rasterizer_cache.mm
         renderer_metal/mtl_texture_runtime.mm
         renderer_metal/renderer_metal.mm
         PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(video_core PRIVATE "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+    target_link_libraries(video_core PRIVATE "-framework Metal" "-framework QuartzCore"
+        "-framework Foundation")
 endif()
 if (ENABLE_OPENGL)
     target_sources(video_core PRIVATE

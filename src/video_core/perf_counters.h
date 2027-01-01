@@ -32,17 +32,8 @@ struct PerfCounters {
     std::atomic<u64> uber_uncovered_draws{0};
     /// Ubershader pipelines that had to be created on demand (not prewarmed).
     std::atomic<u64> uber_pipelines_on_demand{0};
-    /**
-     * PICA draw commands (DrawArrays + DrawImmediate). Replays of a movie that stay in sync issue
-     * the same ones, so comparing their running totals shows where two replays diverged.
-     */
+    /// PICA draw commands (DrawArrays + DrawImmediate).
     std::atomic<u64> pica_draws{0};
-    /**
-     * Sum of the hashes of all PICA command lists processed (only while the frame log is on, see
-     * PerfLogEnabled). The command lists carry every draw's state, so replays that stay in sync
-     * have identical per-frame values.
-     */
-    std::atomic<u64> cmdlist_hash{0};
     /// Fast links of graphics pipeline libraries, and their total time (us).
     std::atomic<u64> gpl_links{0};
     std::atomic<u64> gpl_link_us{0};
@@ -80,10 +71,18 @@ struct PerfCounters {
     std::atomic<u64> draws{0};
     /// Emulation-thread time (us) spent processing PICA command lists (includes draws).
     std::atomic<u64> cmdlist_us{0};
+    /// CPU time (us) of the whole app, on all threads (Apple only).
+    std::atomic<u64> cpu_us{0};
     /// Emulation-thread time (us) decoding + staging guest textures for upload.
     std::atomic<u64> upload_us{0};
     /// Number of surface uploads.
     std::atomic<u64> uploads{0};
+    /// Of those, the ones that went to the GPU before the drawing (Swarm)
+    std::atomic<u64> uploads_ahead{0};
+    /// Bytes the game read from its files.
+    std::atomic<u64> file_bytes{0};
+    /// What the GPU did only to stay awake (Metal::GpuAwake). Not in gpu_us.
+    std::atomic<u64> awake_us{0};
     /// Emulation-thread time (us) spent in surface downloads, including the GPU wait.
     std::atomic<u64> download_us{0};
     /// Emulation-thread time (us) spent in display transfers / texture copies / fills.
@@ -141,10 +140,15 @@ struct PerfCounters {
     std::atomic<u64> aot_adopted{0};
     std::atomic<u64> aot_dropped{0};
     std::atomic<u64> aot_adopt_us{0};
-    std::atomic<u64> aot_idle_adopt_us{0}; ///< Adoption in the frame limiter's idle time.
-    std::atomic<u64> nectar_lookups{0};    ///< Exits whose next trace had to be searched for.
-    std::atomic<u64> nectar_builds{0};     ///< Traces built while the game runs (not at boot)
-    std::atomic<u64> nectar_build_ns{0};   ///< Time for those, in nanoseconds
+    std::atomic<u64> aot_idle_adopt_us{0};  ///< Adoption in the frame limiter's idle time.
+    std::atomic<u64> nectar_lookups{0};     ///< Exits whose next trace had to be searched for.
+    std::atomic<u64> nectar_builds{0};      ///< Traces built while the game runs (not at boot)
+    std::atomic<u64> nectar_build_ns{0};    ///< Time for those, in nanoseconds
+    std::atomic<u64> nectar_put_off{0};     ///< Traces that were left to idle time at first
+    std::atomic<u64> nectar_idle_builds{0}; ///< Traces built in the frame limiter's idle time
+    std::atomic<u64> lists_ahead{0};        ///< Command lists read ahead for their work
+    std::atomic<u64> lists_ahead_us{0};     ///< Time for those
+    std::atomic<u64> lists_waiting{0}; ///< Later ones of the same picture that were read with them
     /// Time (us) spent blocked waiting for the Vulkan worker thread or the GPU.
     std::atomic<u64> vk_wait_us{0};
     /**
@@ -169,10 +173,25 @@ struct PerfCounters {
     std::atomic<u64> swarm_dropped_draws{0};
     std::atomic<u64> swarm_forced{0};
     std::atomic<u64> swarm_late{0};
+    /// Draws left out because only the right eye would get them
+    std::atomic<u64> eye_draws{0};
+    /// Draws of which only some rows were drawn, as the right eye would get the others
+    std::atomic<u64> eye_narrowed{0};
     /// Swarm: draws that kept the setup of the one before.
     std::atomic<u64> repeated_draws{0};
     /// Draws with their material's shader while their own was made
     std::atomic<u64> material_draws{0};
+    /// Metal: times a picture's work went to the GPU early, so newer shaders draw the rest
+    std::atomic<u64> uber_pieces{0};
+    /// Thousands of pixels that ubershader draws may cover, and the microseconds expected for them
+    std::atomic<u64> uber_kpixels{0};
+    std::atomic<u64> uber_expected_us{0};
+    std::atomic<u64> checkered_draws{0}; ///< Ubershader draws that left blocks of pixels out
+    std::atomic<u64> halvings{0};        ///< How often those halved the pixels, added up
+    std::atomic<u64> simple_draws{0};    ///< With the ubershader for a shape of layers
+    std::atomic<u64> pollen_draws{0};    ///< With a mini shader joined from pieces
+    std::atomic<u64> found_stages{0};    ///< Bloom: color stages found in the game's memory
+    std::atomic<u64> gap_fills{0};       ///< Pictures those were filled in for
     /// Frames finished by the renderer (thread-safe mirror of RendererBase::current_frame).
     std::atomic<u64> frames_presented{0};
 };
@@ -192,7 +211,6 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(uber_uncovered_draws);
     HONEYBEE_PERF_COUNTER(uber_pipelines_on_demand);
     HONEYBEE_PERF_COUNTER(pica_draws);
-    HONEYBEE_PERF_COUNTER(cmdlist_hash);
     HONEYBEE_PERF_COUNTER(gpl_links);
     HONEYBEE_PERF_COUNTER(gpl_link_us);
     HONEYBEE_PERF_COUNTER(gpl_draws);
@@ -210,8 +228,12 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(stride_copies);
     HONEYBEE_PERF_COUNTER(draws);
     HONEYBEE_PERF_COUNTER(cmdlist_us);
+    HONEYBEE_PERF_COUNTER(cpu_us);
     HONEYBEE_PERF_COUNTER(upload_us);
     HONEYBEE_PERF_COUNTER(uploads);
+    HONEYBEE_PERF_COUNTER(uploads_ahead);
+    HONEYBEE_PERF_COUNTER(file_bytes);
+    HONEYBEE_PERF_COUNTER(awake_us);
     HONEYBEE_PERF_COUNTER(download_us);
     HONEYBEE_PERF_COUNTER(transfer_us);
     HONEYBEE_PERF_COUNTER(gs_draws);
@@ -248,6 +270,11 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(nectar_lookups);
     HONEYBEE_PERF_COUNTER(nectar_builds);
     HONEYBEE_PERF_COUNTER(nectar_build_ns);
+    HONEYBEE_PERF_COUNTER(nectar_put_off);
+    HONEYBEE_PERF_COUNTER(nectar_idle_builds);
+    HONEYBEE_PERF_COUNTER(lists_ahead);
+    HONEYBEE_PERF_COUNTER(lists_ahead_us);
+    HONEYBEE_PERF_COUNTER(lists_waiting);
     HONEYBEE_PERF_COUNTER(vk_wait_us);
     HONEYBEE_PERF_COUNTER(gpu_us);
     HONEYBEE_PERF_COUNTER(worker_wait_us);
@@ -260,8 +287,19 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(swarm_dropped_draws);
     HONEYBEE_PERF_COUNTER(swarm_forced);
     HONEYBEE_PERF_COUNTER(swarm_late);
+    HONEYBEE_PERF_COUNTER(eye_draws);
+    HONEYBEE_PERF_COUNTER(eye_narrowed);
     HONEYBEE_PERF_COUNTER(repeated_draws);
     HONEYBEE_PERF_COUNTER(material_draws);
+    HONEYBEE_PERF_COUNTER(uber_pieces);
+    HONEYBEE_PERF_COUNTER(uber_kpixels);
+    HONEYBEE_PERF_COUNTER(uber_expected_us);
+    HONEYBEE_PERF_COUNTER(checkered_draws);
+    HONEYBEE_PERF_COUNTER(halvings);
+    HONEYBEE_PERF_COUNTER(simple_draws);
+    HONEYBEE_PERF_COUNTER(pollen_draws);
+    HONEYBEE_PERF_COUNTER(found_stages);
+    HONEYBEE_PERF_COUNTER(gap_fills);
     HONEYBEE_PERF_COUNTER(frames_presented);
 #undef HONEYBEE_PERF_COUNTER
 }

@@ -90,6 +90,8 @@
                        turned:(void (^)(void))turned
                          then:(void (^)(bool done))then;
 @property(nonatomic, readonly) bool showsGame;
+/// Only something the game draws can be chosen.
+@property(nonatomic) bool onlyPictures;
 /// A number that's on no screen is chosen. Then showsGame is true as well.
 @property(nonatomic, readonly) bool inMemory;
 /// The one that was chosen before, or empty for a new one

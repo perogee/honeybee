@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include "common/common_types.h"
+#include "video_core/pica/element_look.h"
 
 // Runs one game at a time, without knowing anything about iOS: the app draws the interface and
 // calls this. It builds on a PC too, so it can be tested there (see test_window.cpp).
@@ -61,12 +62,13 @@ struct Screens {
     std::optional<Box> top; ///< Not every layout shows both.
     std::optional<Box> bottom;
 
-    /// A piece of the bottom screen that's shown somewhere else.
+    /// A piece of a screen that's shown somewhere else.
     struct Mirror {
         Box box;
         float part[4]; ///< Left, top, right and bottom, from 0 to 1
         float opacity = 1;
         bool round = false;     ///< An oval in the box
+        bool top = false;       ///< It's a piece of the top screen, not of the bottom one.
         float radius = 0;       ///< Of the corners and soft edges, in pixels
         float fade = 0;         ///< How see-through the soft edges get, 0 to 1
         std::string mask_image; ///< The honeycomb's image for `mask`
@@ -74,7 +76,6 @@ struct Screens {
         std::shared_ptr<const std::vector<u8>> mask;
         bool operator==(const Mirror&) const = default;
     };
-    static constexpr std::size_t MaxMirrors = 16;
     std::vector<Mirror> mirrors;
 
     bool operator==(const Screens&) const = default;
@@ -85,7 +86,7 @@ struct Options {
     void* surface; ///< CAMetalLayer on iOS, HWND on Windows.
     Screens screens;
     unsigned resolution;  ///< Times the 3DS's own resolution.
-    bool use_jit = false; ///< Only for tests on a PC; iOS doesn't allow it.
+    bool use_jit = false; ///< iOS doesn't allow it.
     unsigned load_slot{}; ///< The save state to start from, or 0 for the game's beginning
 };
 
@@ -153,12 +154,15 @@ void Initialize(const std::string& user_dir);
 /// Writes a line to the log.
 void Log(const std::string& text);
 
-/// Writes the log and the frame times (frames.csv) to `dir` from now on. Only while no game runs.
+/// Writes the log to `dir` from now on, and the next game's frame times (frames.csv).
 void SetLogFolder(const std::string& dir);
 
 /// For crash reports: the game's registers r0-r15 on the running core. False if no game runs.
 /// Reads them without a lock; the PC can be a little behind.
 bool ReadGameRegisters(std::array<u32, 16>& regs);
+
+/// What every game runs with. Start does this itself.
+void ApplySettings(const Options& options);
 
 /// Starts a game on its own thread. `listener` has to live until OnStopped.
 void Start(const Options& options, Listener& listener);
@@ -196,8 +200,9 @@ void LoadState(unsigned slot);
  */
 struct TexturePiece {
     static constexpr unsigned NoTexture = 16;
+    static constexpr u64 Drawn = 1; ///< See Pica::TexturePiece
 
-    u64 texels = 0; ///< Hash of the colors
+    u64 texels = 0; ///< Hash of the colors, or Drawn
     unsigned format = 0;
     unsigned texture_width = 0;
     unsigned texture_height = 0;
@@ -219,6 +224,7 @@ struct Element {
     unsigned texture = 0;                 ///< Its address in the game's memory
     int texture_x = 0;                    ///< Where the piece is in there, from the bottom left
     int texture_y = 0;
+    Pica::ElementLook look{}; ///< Only if that's watched
 };
 
 struct GameScreen {
@@ -230,6 +236,7 @@ using GameScreens = std::array<GameScreen, 2>; ///< Top and bottom
 struct WatchedPiece {
     TexturePiece piece;
     bool any_length = false; ///< Also what's as wide or about as high
+    bool with_look = false;  ///< To draw it somewhere else
 
     bool operator==(const WatchedPiece&) const = default;
 };

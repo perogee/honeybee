@@ -134,6 +134,26 @@ void FragmentModule::WriteDepth() {
 }
 
 void FragmentModule::WriteScissor() {
+    if (config.framebuffer.pixel_mask != RasterizerRegs::PixelMask::All) {
+        const Id frag_coord{OpLoad(vec_ids.Get(4), gl_frag_coord_id)};
+        const Id scale{GetShaderDataMember(i32_id, ConstS32(0))};
+        const auto is_odd = [&](u32 axis) {
+            const Id place{OpConvertFToS(i32_id, OpCompositeExtract(f32_id, frag_coord, axis))};
+            const Id pixel{OpSDiv(i32_id, place, scale)};
+            return OpINotEqual(bool_id, OpBitwiseAnd(i32_id, pixel, ConstS32(1)), ConstS32(0));
+        };
+        Id masked{is_odd(0)};
+        if (config.framebuffer.pixel_mask == RasterizerRegs::PixelMask::EvenXOddY) {
+            masked = OpLogicalOr(bool_id, masked, OpLogicalNot(bool_id, is_odd(1)));
+        }
+        const Id drawn{OpLabel()};
+        const Id left_out{OpLabel()};
+        OpSelectionMerge(drawn, spv::SelectionControlMask::MaskNone);
+        OpBranchConditional(masked, left_out, drawn);
+        AddLabel(left_out);
+        OpKill();
+        AddLabel(drawn);
+    }
     if (config.framebuffer.scissor_test_mode == RasterizerRegs::ScissorMode::Disabled) {
         return;
     }

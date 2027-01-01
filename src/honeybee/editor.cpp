@@ -103,6 +103,9 @@ void ForEachName(Hook& hook, const Visit& visit) {
 template <typename Visit>
 void ForEachName(Cell& cell, const Visit& visit) {
     ForEachName(cell.hook, visit);
+    for (Hook& square : cell.squares) {
+        ForEachName(square, visit);
+    }
     for (Trigger& trigger : cell.triggers) {
         ForEachName(trigger.hook, visit);
     }
@@ -180,6 +183,15 @@ Cell MakeCell(CellType type) {
         cell.text = "Text";
         width = 100;
         height = 30;
+        break;
+    case CellType::AssetMirror:
+        cell.shows = {0, 0, 32, 32}; // Until something is chosen
+        width = height = 80;
+        break;
+    case CellType::TouchMenu:
+        SetGrid(cell, 4, 1);
+        width = 240;
+        height = 60;
         break;
     }
     cell.place.rect = {0, 0, width, height};
@@ -289,6 +301,20 @@ void MakeMacro(Cell& cell, InteractionKind kind) {
     SetPressed(cell, kind, {std::move(macro)});
 }
 
+void SetAsset(Cell& cell, const std::string& name, const Honeycomb& honeycomb) {
+    const GameThing* const thing = FindGameThing(honeycomb, name);
+    if (!thing || thing->parts.empty()) {
+        return;
+    }
+    cell.asset = name;
+    cell.shows = thing->parts.front().place;
+    for (const GameThing::Part& part : thing->parts) {
+        cell.shows = Around(cell.shows, part.place);
+    }
+    cell.shows.width = std::max(cell.shows.width, 1.0f);
+    cell.shows.height = std::max(cell.shows.height, 1.0f);
+}
+
 std::vector<Key> FindKeys(const Honeycomb& honeycomb, const Sheet& sheet) {
     std::vector<Key> keys;
     for (const Cell& cell : honeycomb.cells) {
@@ -339,7 +365,8 @@ std::vector<CheckKind> GetChecks(const Honeycomb& honeycomb, Thing owner, bool s
     if (!thing.is_stack && FindRoots(honeycomb.cells[thing.index], InteractionKind::Toggle)) {
         checks.push_back(CheckKind::IsOn);
         checks.push_back(CheckKind::IsOff);
-    } else if (thing.is_stack || !honeycomb.cells[thing.index].interactions.empty()) {
+    } else if (thing.is_stack || !honeycomb.cells[thing.index].interactions.empty() ||
+               honeycomb.cells[thing.index].type == CellType::TouchMenu) {
         checks.push_back(CheckKind::IsPressed);
     }
     return checks;
@@ -922,7 +949,7 @@ bool Editor::KeepsShape(Item item) const {
     }
     const Cell& cell = honeycomb.cells[item];
     return cell.round || cell.type == CellType::Stick || cell.type == CellType::DPad ||
-           cell.type == CellType::Mirror || cell.type == CellType::Image;
+           IsMirror(cell.type) || cell.type == CellType::Image;
 }
 
 std::vector<Editor::Item> Editor::GetMovables(bool only_selected) const {
@@ -2131,7 +2158,24 @@ Triggers Editor::GetTriggers() const {
     if (thing->is_stack) {
         return {honeycomb.stacks[thing->index].hook, {}};
     }
-    return {honeycomb.cells[thing->index].hook, honeycomb.cells[thing->index].triggers};
+    const Cell& cell = honeycomb.cells[thing->index];
+    Triggers triggers{cell.hook, cell.triggers};
+    if (!cell.squares.empty()) {
+        triggers.square = cell.squares[GetSquare()];
+    }
+    return triggers;
+}
+
+void Editor::ChooseSquare(std::size_t square_) {
+    square = square_;
+}
+
+std::size_t Editor::GetSquare() const {
+    const auto thing = GetSelectedThing();
+    if (!thing || thing->is_stack || honeycomb.cells[thing->index].squares.empty()) {
+        return 0;
+    }
+    return std::min(square, honeycomb.cells[thing->index].squares.size() - 1);
 }
 
 void Editor::ChangeTriggers(const Triggers& triggers) {
@@ -2144,22 +2188,23 @@ void Editor::ChangeTriggers(const Triggers& triggers) {
     if (thing->is_stack) {
         honeycomb.stacks[thing->index].hook = triggers.show;
     } else {
-        honeycomb.cells[thing->index].hook = triggers.show;
-        honeycomb.cells[thing->index].triggers = triggers.toggles;
+        Cell& cell = honeycomb.cells[thing->index];
+        cell.hook = triggers.show;
+        cell.triggers = triggers.toggles;
+        if (triggers.square && !cell.squares.empty()) {
+            cell.squares[GetSquare()] = *triggers.square;
+        }
     }
 }
 
 // Add, copy and delete ------------------------------------------------------------------------
 
-bool Editor::HasRoomFor(CellType type, std::size_t count) const {
-    const auto mirrors = static_cast<std::size_t>(
-        std::ranges::count(honeycomb.cells, CellType::Mirror, &Cell::type));
-    return honeycomb.cells.size() + count <= MaxCells &&
-           (type != CellType::Mirror || mirrors + count <= Screens::MaxMirrors);
+bool Editor::HasRoomFor(std::size_t count) const {
+    return honeycomb.cells.size() + count <= MaxCells;
 }
 
 void Editor::Add(CellType type, bool invisible) {
-    if (!HasRoomFor(type)) {
+    if (!HasRoomFor()) {
         return;
     }
     LetGo();
@@ -2191,7 +2236,7 @@ void Editor::AddFont(const std::string& name, const std::string& font) {
 }
 
 void Editor::AddImage(const std::string& image) {
-    if (HasRoomFor(CellType::Image)) {
+    if (HasRoomFor()) {
         Add(CellType::Image);
         honeycomb.cells[selection[0]].image = StoreImage(image);
     }
@@ -2223,19 +2268,16 @@ bool Editor::CanCopy() const {
         return false;
     }
     std::size_t cells = 0;
-    std::size_t mirrors = 0;
     std::size_t stacks = honeycomb.stacks.size();
     for (std::size_t i = 0; i < honeycomb.cells.size(); ++i) {
         if (IsSelectedWithStack({false, i})) {
             ++cells;
-            mirrors += honeycomb.cells[i].type == CellType::Mirror ? 1 : 0;
         }
     }
     for (std::size_t i = 0; i < honeycomb.stacks.size(); ++i) {
         stacks += IsSelectedWithStack({true, i}) ? 1 : 0;
     }
-    return HasRoomFor(CellType::Button, cells) && stacks <= MaxStacks &&
-           (mirrors == 0 || HasRoomFor(CellType::Mirror, mirrors));
+    return HasRoomFor(cells) && stacks <= MaxStacks;
 }
 
 void Editor::Copy() {
@@ -2383,6 +2425,7 @@ void Editor::RemoveReferences(const std::vector<std::string>& names) {
     }
     for (Cell& cell : honeycomb.cells) {
         clean(cell.hook);
+        std::ranges::for_each(cell.squares, clean);
         for (Trigger& trigger : cell.triggers) {
             clean(trigger.hook);
         }
@@ -2456,8 +2499,24 @@ void Editor::ChangeCell(const Cell& cell) {
         NameCell(selection[0], cell.named ? cell.name : std::string{});
     }
 
+    if (cell.type == CellType::TouchMenu &&
+        (cell.columns != old.columns || cell.rows != old.rows)) {
+        // Its squares stay as big as they are, if there's room.
+        const Rect area = sheet.GetArea();
+        const Rect rect = GetRect(selection[0]);
+        const auto part = [](int now, int before) {
+            return static_cast<float>(now) / static_cast<float>(before);
+        };
+        Rect grid{rect.x, rect.y,
+                  std::min(rect.width * part(cell.columns, old.columns), area.width),
+                  std::min(rect.height * part(cell.rows, old.rows), area.height)};
+        KeepOnPhone(grid);
+        MoveTo(selection[0], grid, false);
+        return;
+    }
+
     const bool new_shape =
-        cell.type == CellType::Mirror && cell.shows.height > 0 && old.shows.height > 0 &&
+        IsMirror(cell.type) && cell.shows.height > 0 && old.shows.height > 0 &&
         cell.shows.width / cell.shows.height != old.shows.width / old.shows.height;
     const bool new_round = cell.round && !old.round;
     if (!new_shape && !new_round) {

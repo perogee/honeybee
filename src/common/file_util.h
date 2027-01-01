@@ -214,6 +214,14 @@ void SetCurrentRomPath(const std::string& path);
 // directory. To be used in "multi-user" mode (that is, installed).
 [[nodiscard]] const std::string& GetUserPath(UserPath path);
 
+/// Where a running program finds the console's own data (NANDDir, SDMCDir and SysDataDir):
+/// GetUserPath, unless SetConsoleFolder was used. Installed titles are always in GetUserPath.
+[[nodiscard]] const std::string& GetConsolePath(UserPath path);
+
+/// Moves the console's data to `folder`, which ends in a slash, or back if it's empty. Only while
+/// no program runs.
+void SetConsoleFolder(const std::string& folder);
+
 // Returns a pointer to a string with the default Honeybee data dir in the user's home
 // directory.
 [[nodiscard]] const std::string& GetDefaultUserPath(UserPath path);

@@ -14,6 +14,7 @@
 #import "honeybee/ios/controller_input.h"
 #import "honeybee/ios/controls_view.h"
 #import "honeybee/ios/diagnostics.h"
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/editor_view.h"
 #import "honeybee/ios/font_list.h"
 #import "honeybee/ios/game_view_controller.h"
@@ -24,6 +25,7 @@
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/own_keyboard.h"
 #import "honeybee/ios/pause_menu.h"
+#import "honeybee/ios/scouting.h"
 #import "honeybee/ios/shared_list.h"
 #import "honeybee/ios/stack_settings.h"
 #include "honeybee/session.h"
@@ -226,15 +228,21 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     Honeybee::Arrangement _arrangement;
     std::optional<Honeybee::Screens> _placed;
     Honeybee::Sheet _sheet;
-    bool _turned; // iOS didn't turn the app, so this does it.
+    bool _turned;          // iOS didn't turn the app, so this does it.
+    bool _heldLandscape;   ///< How the device was held at the last check
+    bool _keepsLayout;     ///< "Keep Layout" was chosen, so it isn't asked again.
+    unsigned _turns;       ///< How often the device was turned
+    UIView* _heldHost;     ///< Upright for how the device is held, for questions about that
+    Dialog* _heldQuestion; ///< Only the first one
 
-    UIView* _content;       // Everything else is in here.
-    EditorView* _editor;    // Only while a honeycomb is edited
-    SectionView* _section;  // Only while a piece of the bottom screen is chosen
-    ButtonsView* _buttons;  // Only while buttons are chosen
-    PickerView* _picker;    // Only while something for a trigger is chosen
-    bool _pickedCell;       // The last time, so it starts with that view
-    std::string _newMemory; // Its settings ask what it is first.
+    UIView* _content;            // Everything else is in here.
+    EditorView* _editor;         // Only while a honeycomb is edited
+    SectionView* _section;       // Only while a piece of the bottom screen is chosen
+    ButtonsView* _buttons;       // Only while buttons are chosen
+    PickerView* _picker;         // Only while something in the game or the honeycomb is chosen
+    Honeybee::GameScreens _seen; // What it showed
+    bool _pickedCell;            // The last time, so it starts with that view
+    std::string _newMemory;      // Its settings ask what it is first.
     UIImage* _bottomScreen; // Of the paused game, once it was needed
     void (^_pickedImage)(const std::string& image);
     ScreensView* _screens;
@@ -272,6 +280,10 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     _controllerConnected = [ControllerInput anyConnected];
     MatchController(_honeycomb, _controllerConnected);
     return self;
+}
+
+- (void)dealloc {
+    [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
 }
 
 - (NSString*)gameFile {
@@ -343,6 +355,11 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     ]];
 
     NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+    [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
+    [center addObserver:self
+               selector:@selector(deviceTurned)
+                   name:UIDeviceOrientationDidChangeNotification
+                 object:nil];
     [center addObserver:self
                selector:@selector(leaveApp)
                    name:UIApplicationWillResignActiveNotification
@@ -509,7 +526,8 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     const Honeybee::Honeycomb& honeycomb = self.honeycomb;
     auto [rect, screens] = Honeybee::PlaceScreens(
         honeycomb, _sheet, static_cast<float>(scale),
-        [&](std::size_t cell) { return [_controls showsMirror:cell]; }, editing);
+        [&](std::size_t cell) { return [_controls showsMirror:cell]; }, _controls.readings,
+        editing);
     for (Honeybee::Screens::Mirror& mirror : screens.mirrors) {
         const auto image = honeycomb.images.find(mirror.mask_image);
         mirror.mask = image == honeycomb.images.end() ? nullptr : MirrorMaskOf(image->second);
@@ -563,6 +581,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     [audio setActive:YES error:nil];
 
     GetListener().controller = self;
+    DontScout(self.gameFile);
     StartGameLogs(self.gameFile);
     Honeybee::Options options{};
     options.path = _path.fileSystemRepresentation;
@@ -626,6 +645,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
         [self startEditing];
     }
     _editHoneycomb = false;
+    [self checkOrientation];
 }
 
 // Honeycombs ------------------------------------------------------------------------------------
@@ -683,12 +703,9 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-/// A copy of the default honeycomb that's open in the editor
+/// A copy of the default honeycomb that's shown
 - (void)createHoneycombNamed:(NSString*)name {
-    if (!_editor) {
-        return;
-    }
-    Honeybee::Honeycomb honeycomb = _editor.editor.Get();
+    Honeybee::Honeycomb honeycomb = self.honeycomb;
     honeycomb.name = name.UTF8String;
     honeycomb.game = Honeybee::GetGameId();
     NSString* identifier = SaveNewHoneycomb(honeycomb, self.gameFile);
@@ -699,8 +716,10 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     _honeycombId = identifier;
     _honeycomb = honeycomb;
     RememberHoneycomb(identifier, self.gameFile);
-    _editor.editor.SetSaved(honeycomb.name, honeycomb.game);
-    _editor.locked = NO;
+    if (_editor) {
+        _editor.editor.SetSaved(honeycomb.name, honeycomb.game);
+        _editor.locked = NO;
+    }
 }
 
 /// Returns whether that worked.
@@ -936,6 +955,262 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
            }];
 }
 
+// Turning the device ----------------------------------------------------------------------------
+
+/// The default honeycomb of each arrangement
+static Arrangements DefaultArrangements() {
+    Arrangements models{};
+    for (std::size_t i = 0; i < models.size(); ++i) {
+        std::string error;
+        auto model = LoadHoneycomb(DefaultHoneycomb(static_cast<Honeybee::Arrangement>(i)), error);
+        if (model) {
+            models[i] = std::move(*model);
+        }
+    }
+    return models;
+}
+
+/// Nothing while it lies flat
+static std::optional<UIInterfaceOrientation> HeldOrientation() {
+    switch (UIDevice.currentDevice.orientation) {
+    case UIDeviceOrientationPortrait:
+        return UIInterfaceOrientationPortrait;
+    case UIDeviceOrientationPortraitUpsideDown:
+        return UIInterfaceOrientationPortraitUpsideDown;
+    // These two are swapped between the device and the interface.
+    case UIDeviceOrientationLandscapeLeft:
+        return UIInterfaceOrientationLandscapeRight;
+    case UIDeviceOrientationLandscapeRight:
+        return UIInterfaceOrientationLandscapeLeft;
+    default:
+        return std::nullopt;
+    }
+}
+
+/// How far what's upright then is turned to the right on an upright device
+static CGFloat AngleOf(UIInterfaceOrientation orientation) {
+    switch (orientation) {
+    case UIInterfaceOrientationLandscapeRight:
+        return M_PI_2;
+    case UIInterfaceOrientationPortraitUpsideDown:
+        return M_PI;
+    case UIInterfaceOrientationLandscapeLeft:
+        return -M_PI_2;
+    default:
+        return 0;
+    }
+}
+
+- (void)deviceTurned {
+    // It has to be held that way for a moment.
+    constexpr int64_t Moment = NSEC_PER_SEC * 6 / 10;
+    const unsigned turn = ++_turns;
+    __weak GameViewController* const weak_self = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, Moment), dispatch_get_main_queue(), ^{
+      GameViewController* const strong = weak_self;
+      if (strong && strong->_turns == turn) {
+          [strong checkOrientation];
+      }
+    });
+}
+
+/// Goes on with the layout for how the device is held now, or asks for one. While something else
+/// is open, that waits.
+- (void)checkOrientation {
+    if (const auto held = HeldOrientation()) {
+        [self checkHeldAs:*held];
+    }
+}
+
+- (void)checkHeldAs:(UIInterfaceOrientation)held {
+    const bool landscape = UIInterfaceOrientationIsLandscape(held);
+    if (_heldQuestion) {
+        if (landscape == _honeycomb.landscape) {
+            _heldLandscape = landscape; // It's turned back already.
+            [_heldQuestion close];
+            [self endOrientationQuestions];
+        }
+        return;
+    }
+    if (landscape == _heldLandscape || !_running || _stopping || _paused || _menuOpen || _editor ||
+        self.presentedViewController) {
+        return;
+    }
+    _heldLandscape = landscape;
+    if (landscape == _honeycomb.landscape) {
+        return;
+    }
+    if (const auto arrangement = [self layoutHeld:landscape]) {
+        [self showLayout:*arrangement import:false];
+    } else if (!_keepsLayout) {
+        [self askAboutOrientation:held];
+    }
+}
+
+NSString* const LandscapeKey = @"landscape layouts";
+
+/// Of the ways to show the screens in landscape, the last one comes back.
+- (void)rememberLandscape {
+    if (!self.honeycomb.landscape || IsDefaultHoneycomb(_honeycombId)) {
+        return;
+    }
+    NSUserDefaults* const defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary* const all = [NSMutableDictionary
+        dictionaryWithDictionary:[defaults dictionaryForKey:LandscapeKey] ?: @{}];
+    all[_honeycombId] = @(static_cast<int>(Honeybee::ArrangementOf(self.honeycomb)));
+    [defaults setObject:all forKey:LandscapeKey];
+}
+
+/// The honeycomb's own layout for that way to hold the device, if it has one
+- (std::optional<Honeybee::Arrangement>)layoutHeld:(bool)landscape {
+    NSNumber* const last =
+        [NSUserDefaults.standardUserDefaults dictionaryForKey:LandscapeKey][_honeycombId];
+    std::optional<Honeybee::Arrangement> found;
+    for (const auto& [arrangement, layout] : _honeycomb.layouts) {
+        if (layout.landscape == landscape &&
+            (!found || (last && last.intValue == static_cast<int>(arrangement)))) {
+            found = arrangement;
+        }
+    }
+    return found;
+}
+
+/// While nothing is edited
+- (void)showLayout:(Honeybee::Arrangement)arrangement import:(bool)import {
+    std::string error;
+    const auto model = LoadHoneycomb(DefaultHoneycomb(arrangement), error);
+    if (!model) {
+        [self tell:@(error.c_str()) title:@"The screens couldn't be changed"];
+        return;
+    }
+    [self rememberLandscape];
+    Honeybee::SwitchLayout(_honeycomb, *model, import);
+    [_controls forgetSwitches];
+    [self honeycombChanged:true];
+    if (!IsDefaultHoneycomb(_honeycombId) && !SaveHoneycomb(_honeycomb, _honeycombId)) {
+        [self tellAboutSaving];
+    }
+}
+
+- (void)askAboutOrientation:(UIInterfaceOrientation)held {
+    _menuOpen = true;
+    [self setGamePaused:true];
+    // The app is still turned the other way.
+    const CGFloat angle =
+        AngleOf(held) - AngleOf(self.view.window.windowScene.interfaceOrientation);
+    CGSize size = self.view.bounds.size;
+    if (std::abs(std::sin(angle)) > 0.5) {
+        std::swap(size.width, size.height);
+    }
+    _heldHost = [[UIView alloc] init];
+    _heldHost.bounds = CGRectMake(0, 0, size.width, size.height);
+    _heldHost.center =
+        CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
+    _heldHost.transform = CGAffineTransformMakeRotation(angle);
+    [self.view addSubview:_heldHost];
+    __weak GameViewController* const weak_self = self;
+    enum : NSInteger { Keep, Switch };
+    _heldQuestion =
+        ShowDialog(_heldHost, @"Orientation Switch Detected",
+                   @"Would you like to set a layout for this new orientation?",
+                   @"Your previous layout will remain the same, which you can return to by simply "
+                   @"reorienting your device",
+                   @[
+                       [DialogButton title:@"Keep Layout" style:DialogPlain],
+                       [DialogButton title:@"Switch Layout" style:DialogMain],
+                   ],
+                   ^(NSInteger button) {
+                     GameViewController* const strong = weak_self;
+                     if (!strong) {
+                         return;
+                     }
+                     strong->_heldQuestion = nil;
+                     if (button == Switch) {
+                         [strong askForOwnHoneycomb];
+                     } else {
+                         strong->_keepsLayout = true;
+                         [strong endOrientationQuestions];
+                     }
+                   });
+    _heldQuestion.cancelButton = Keep;
+}
+
+/// The default honeycombs don't change, so a game needs one of its own first.
+- (void)askForOwnHoneycomb {
+    if (!IsDefaultHoneycomb(_honeycombId)) {
+        [self askForHeldLayout];
+        return;
+    }
+    __weak GameViewController* const weak_self = self;
+    NSString* const suggested = NewHoneycombName(self.gameFile);
+    AskWithOwnKeyboard(
+        _heldHost, @"New Honeycomb", nil, suggested, suggested, nil, OwnKeyboardText, @"Create",
+        ^(NSString* text) {
+          NSString* const typed =
+              [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+          GameViewController* const strong = weak_self;
+          [strong createHoneycombNamed:typed.length > 0 ? typed : suggested];
+          if (strong && IsDefaultHoneycomb(strong->_honeycombId)) {
+              [strong endOrientationQuestions];
+          } else {
+              [strong askForHeldLayout];
+          }
+        },
+        ^{
+          [weak_self endOrientationQuestions];
+        });
+}
+
+- (void)askForHeldLayout {
+    __weak GameViewController* const weak_self = self;
+    AskForArrangement(_heldHost, DefaultArrangements(), !_honeycomb.landscape,
+                      ^(std::optional<Honeybee::Arrangement> arrangement) {
+                        if (arrangement) {
+                            [weak_self beginHeldLayout:*arrangement];
+                        } else {
+                            [weak_self endOrientationQuestions];
+                        }
+                      });
+}
+
+- (void)beginHeldLayout:(Honeybee::Arrangement)arrangement {
+    std::string error;
+    const auto shown_model =
+        LoadHoneycomb(DefaultHoneycomb(Honeybee::ArrangementOf(_honeycomb)), error);
+    if (!shown_model || !Honeybee::HasOwnCells(_honeycomb, *shown_model)) {
+        [self endOrientationQuestions];
+        [self showLayout:arrangement import:false];
+        return;
+    }
+    __weak GameViewController* const weak_self = self;
+    ShowDialog(_heldHost, @"New Layout", nil, nil,
+               @[
+                   [DialogButton title:@"Start from Default" style:DialogPlain],
+                   [DialogButton title:@"Import Current Layout" style:DialogPlain],
+                   [DialogButton title:@"Cancel" style:DialogPlain],
+               ],
+               ^(NSInteger button) {
+                 [weak_self endOrientationQuestions];
+                 if (button < 2) {
+                     [weak_self showLayout:arrangement import:button == 1];
+                 }
+               });
+}
+
+- (void)endOrientationQuestions {
+    _heldQuestion = nil;
+    UIView* const host = _heldHost;
+    _heldHost = nil;
+    host.userInteractionEnabled = NO;
+    // The last question fades out in it.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+      [host removeFromSuperview];
+    });
+    if (!_telling) {
+        [self closeMenu];
+    }
+}
+
 // Settings of a cell ----------------------------------------------------------------------------
 
 - (void)openSettings {
@@ -978,6 +1253,21 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
                 [weak_self askForButtons:chosen title:title then:then];
               }];
             };
+        settings.square = editor.GetSquare();
+        settings.squareChosen = ^(std::size_t square) {
+          if (GameViewController* const controller = weak_self) {
+              controller->_editor.editor.ChooseSquare(square);
+          }
+        };
+        settings.assetPicture = ^UIImage*(const std::string& name) {
+          GameViewController* const controller = weak_self;
+          return controller ? [controller->_controls pictureOfAsset:name] : nil;
+        };
+        settings.pickAsset = ^{
+          [weak_self closeSettings:^{
+            [weak_self askForAsset];
+          }];
+        };
         settings.pickImage = ^{
           [weak_self pickImageForCell];
         };
@@ -1166,28 +1456,84 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     if (!current.empty()) {
         _pickedCell = Honeybee::FindThing(view.editor.Get(), current).has_value();
     }
+    [self showPicker:current
+           showsGame:!_pickedCell
+             allowed:^bool(Honeybee::Thing thing) {
+               return !Honeybee::GetChecks(view.editor.Get(), owner, show, thing).empty();
+             }
+                then:^(bool done) {
+                  [weak_self answeredThing:done owner:owner show:show then:then];
+                }];
+}
+
+/// Only for what the game draws
+- (void)askForAsset {
+    if (!_editor || self.isAsking) {
+        return;
+    }
+    const Honeybee::Editor& editor = _editor.editor;
+    const Honeybee::Editor::Item item = editor.GetSelection().empty()
+                                            ? editor.Get().cells.size()
+                                            : editor.GetSelection()[0];
+    if (item >= editor.Get().cells.size()) {
+        return;
+    }
+    __weak GameViewController* weak_self = self;
+    [self showPicker:editor.Get().cells[item].asset
+           showsGame:true
+             allowed:^bool(Honeybee::Thing) {
+               return false;
+             }
+                then:^(bool done) {
+                  [weak_self answeredAsset:done];
+                }];
+    _picker.onlyPictures = true;
+}
+
+- (void)answeredAsset:(bool)done {
+    Honeybee::Editor& editor = _editor.editor;
+    auto asset = done ? _picker.gameThing : std::nullopt;
+    [self closeQuestion];
+    std::string name;
+    if (asset && editor.HasSettings() && editor.GetSelection()[0] < editor.Get().cells.size()) {
+        name = editor.AddGameThing(std::move(*asset));
+    }
+    if (!name.empty()) {
+        Honeybee::Cell cell = editor.Get().cells[editor.GetSelection()[0]];
+        Honeybee::SetAsset(cell, name, editor.Get());
+        editor.ChangeCell(cell);
+        [_editor finishChange];
+        [_controls lookAt:_seen];
+    }
+    [self showHoneycomb];
+    [self openSettings];
+}
+
+- (void)showPicker:(const std::string&)current
+         showsGame:(bool)shows_game
+           allowed:(bool (^)(Honeybee::Thing thing))allowed
+              then:(void (^)(bool done))then {
+    __weak GameViewController* weak_self = self;
+    EditorView* const view = _editor;
     std::optional<Honeybee::Look> look = Honeybee::LookAtGame();
     if (!look) {
         Honeybee::Log("There's no picture of the game to choose from");
         look.emplace();
     }
-    [_controls lookAt:look->screens];
+    _seen = look->screens;
+    [_controls lookAt:_seen];
     view.editor.FindTextures(look->screens);
     _picker = [[PickerView alloc] initWithFrame:_content.bounds
         editor:&view.editor
         area:_sheet.GetArea()
         look:std::move(*look)
         chosen:current
-        showsGame:!_pickedCell
-        allowed:^bool(Honeybee::Thing thing) {
-          return !Honeybee::GetChecks(view.editor.Get(), owner, show, thing).empty();
-        }
+        showsGame:shows_game
+        allowed:allowed
         turned:^{
           [weak_self pickerTurned];
         }
-        then:^(bool done) {
-          [weak_self answeredThing:done owner:owner show:show then:then];
-        }];
+        then:then];
     [self showQuestion:_picker];
 }
 
@@ -1400,20 +1746,12 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     if (!_editor || self.presentedViewController) {
         return;
     }
-    Arrangements models{};
-    for (std::size_t i = 0; i < models.size(); ++i) {
-        std::string error;
-        auto model = LoadHoneycomb(DefaultHoneycomb(static_cast<Honeybee::Arrangement>(i)), error);
-        if (model) {
-            models[i] = std::move(*model);
-        }
-    }
     bool can_switch = false;
     for (HoneycombEntry* entry in HoneycombsFor(Honeybee::GetGameId())) {
         can_switch |= ![entry.identifier isEqualToString:_honeycombId];
     }
     HoneycombOptions* const options =
-        [[HoneycombOptions alloc] initWithModels:models
+        [[HoneycombOptions alloc] initWithModels:DefaultArrangements()
                                           chosen:Honeybee::ArrangementOf(self.honeycomb)
                                        canSwitch:can_switch
                                           locked:_editor.locked];
@@ -1499,6 +1837,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     if (!_editor) {
         return;
     }
+    [self rememberLandscape];
     _editor.editor.SwitchLayout(model, import);
     [_controls forgetSwitches];
     [_editor finishChange];
@@ -1918,6 +2257,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     AudioCore::RestartCoreAudio();
     if (!_menuOpen) {
         [self setGamePaused:false];
+        [self checkOrientation];
     }
 }
 
@@ -1965,6 +2305,7 @@ void MatchController(Honeybee::Honeycomb& honeycomb, bool connected) {
     [self removePauseMenu];
     _menuOpen = false;
     [self setGamePaused:false];
+    [self checkOrientation];
 }
 
 // Save states ------------------------------------------------------------------------------------

@@ -63,8 +63,9 @@ union DirtyRegs {
 
     bool CheckDepth() const {
         // Checks if GPUREG_DEPTHMAP_SCALE or GPUREG_DEPTHMAP_OFFSET are dirty
-        static constexpr u64 DepthMask =
-            M(rasterizer.viewport_depth_range) | M(rasterizer.viewport_depth_near_plane);
+        static constexpr u64 DepthMask = M(rasterizer.depth_transform_enable) |
+                                         M(rasterizer.viewport_depth_range) |
+                                         M(rasterizer.viewport_depth_near_plane);
         return rasterizer & DepthMask;
     }
 
@@ -85,7 +86,8 @@ union DirtyRegs {
             M(texturing.texture0.border_color) | M(texturing.texture0.lod) |
             M(texturing.texture1.border_color) | M(texturing.texture1.lod) |
             M(texturing.texture2.border_color) | M(texturing.texture2.lod);
-        return tex_units & TexUnitMask;
+        static constexpr u64 LevelsMask = M(rasterizer.texture_levels_enable);
+        return (tex_units & TexUnitMask) || (rasterizer & LevelsMask);
     }
 
     bool CheckProctex() const {

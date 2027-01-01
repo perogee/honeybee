@@ -1051,6 +1051,26 @@ const std::string& GetDefaultUserPath(UserPath path) {
     return g_default_paths[path];
 }
 
+std::unordered_map<UserPath, std::string> g_console_paths;
+
+const std::string& GetConsolePath(UserPath path) {
+    const auto it = g_console_paths.find(path);
+    return it != g_console_paths.end() ? it->second : GetUserPath(path);
+}
+
+void SetConsoleFolder(const std::string& folder) {
+    g_console_paths.clear();
+    if (folder.empty()) {
+        return;
+    }
+    g_console_paths.emplace(UserPath::SDMCDir, folder + SDMC_DIR DIR_SEP);
+    g_console_paths.emplace(UserPath::NANDDir, folder + NAND_DIR DIR_SEP);
+    g_console_paths.emplace(UserPath::SysDataDir, folder + SYSDATA_DIR DIR_SEP);
+    for (const auto& [path, name] : g_console_paths) {
+        CreateFullPath(name);
+    }
+}
+
 void UpdateUserPath(UserPath path, const std::string& filename) {
     if (filename.empty()) {
         return;

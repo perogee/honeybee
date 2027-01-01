@@ -4,11 +4,20 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_metal/mtl_pipeline_cache.h"
 #include "video_core/renderer_metal/mtl_texture_runtime.h"
+#include "video_core/shader/stage_search.h"
 
 namespace VideoCore {
 class CustomTexManager;
@@ -44,12 +53,35 @@ public:
     void TickFrame();
 
     void DrawTriangles() override;
+    void LimitRows(u32 first, u32 last) override {
+        if (res_cache.LimitRows(first, last)) {
+            repeat.valid = false;
+        }
+    }
+    void StretchTextureRow(u32 unit, u32 row, u32 to) override {
+        repeat.valid = false;
+        res_cache.StretchTextureRow(unit, row, to);
+    }
+    void ReadsInPlace(bool in_place) override {
+        reads_in_place = in_place;
+    }
+    bool SeeSent(const Pica::RegsInternal& from, bool arrays) override;
+    void PrepareSent() override {
+        PrepareSent(~std::size_t{0});
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
-    void FinishStartupWork(const std::atomic_bool& stop_loading) override;
+    void FinishStartupWork(const std::atomic_bool& stop_loading,
+                           const VideoCore::DiskResourceLoadCallback& callback) override;
+    void StartShaderList() override;
+    void SaveShaderList(const std::string& path, const std::atomic_bool& stop) override;
+    void LoadShaderList(const std::string& path) override;
     /// Sends Swarm's waiting copies (before the frame is shown).
     void FlushSwarm();
     void FlushAll() override;
     void FlushRegion(PAddr addr, u32 size) override;
+    bool IsRegionDirty(PAddr addr, u32 size) const override {
+        return res_cache.IsRegionDirty(addr, size);
+    }
     void InvalidateRegion(PAddr addr, u32 size) override;
     void FlushAndInvalidateRegion(PAddr addr, u32 size) override;
     void ClearAll(bool flush) override;
@@ -77,7 +109,25 @@ private:
     };
 
     void SyncDrawState();
-    void SyncTextureUnits(const Framebuffer* framebuffer);
+    /// How a draw writes its color, for its pipeline
+    static void SetOutput(PipelineKey& key, const Pica::RegsInternal& from);
+
+    /// Draws that were sent with a configuration that none had before
+    struct Sent {
+        std::unique_ptr<Pica::RegsInternal> regs;
+        bool arrays;
+    };
+    static constexpr std::size_t MostSentAtOnce = 4; ///< Before a draw
+    /// Prepares that many of them at most.
+    void PrepareSent(std::size_t most);
+    std::unordered_set<u64> sent_known; ///< Only for the thread that sends, as the next
+    u64 sent_last = 0;
+    std::mutex sent_mutex;
+    std::deque<Sent> sent;
+    std::atomic_bool any_sent = false;
+
+    /// @param in_place Unit 0 is what's drawn to, and the shader reads it there.
+    void SyncTextureUnits(const Framebuffer* framebuffer, bool in_place);
     void SyncAndUploadLUTs();
     void SyncAndUploadLUTsLF();
     /// Copies the vertex data of a GPU-path draw and describes it; false if it can't be done.
@@ -112,10 +162,10 @@ private:
 
     bool Draw(bool accelerate);
 
-    Device& device;
     Scheduler& scheduler;
     RenderManager& render_manager;
-    PipelineCache pipeline_cache;
+    std::unique_ptr<PipelineCache> own_pipeline_cache;
+    PipelineCache& pipeline_cache;
     TextureRuntime runtime;
     RasterizerCache res_cache;
 
@@ -170,10 +220,155 @@ private:
     u64 frame_number = 0;
     Pica::Shader::Generator::VSPicaUniformData vs_pica_data{};
 
+    /// Bloom: makes shaders for color stages found in the game's memory.
+    void PrepareFoundStages();
+    void AddFoundStages(const Pica::Shader::StageSearch::Stages& stages,
+                        const Pica::Shader::LightConfig& lighting);
+    Pica::Shader::StageSearch stage_search;
+    /// The lighting settings the game drew with, for stages that use the light
+    std::vector<Pica::Shader::LightConfig> known_lighting;
+    std::vector<Pica::Shader::StageSearch::Stages> lit_stages; ///< Found, for those yet to come
+    std::deque<Pica::Shader::FSConfig> found_configs;          ///< To be prepared
+    bool uses_w_buffer = false; ///< The game does, so what's found may be drawn with it.
+
+    /**
+     * While ubershaders draw more than the GPU keeps up with, a picture's work goes to it in
+     * pieces, each drawn once little is left ahead of it, with the shaders that are ready by then.
+     */
+    void CountWork();     ///< A draw was encoded.
+    void HandOverPiece(); ///< After a draw: hands over what there is and waits, if it's worth it.
+    void LearnPieces();   ///< Learns the ubershaders' speed from the pieces the GPU finished.
+    /// Learns how much longer the ubershaders make a frame, for HalvingsFor.
+    void MeasureFrames();
+    double TimeForFrame() const; ///< That the GPU has for this frame's picture (milliseconds)
+    double TimeAhead() const;    ///< Of the ubershader work the GPU still has (milliseconds)
+
+    /**
+     * How often a stand-in's draw halves its pixels (see BlitHelper) for the GPU to be done in
+     * time, with what the frame's stand-ins still to come may need.
+     * @param pixels Millions of pixels the draw may cover
+     */
+    u32 HalvingsFor(const Framebuffer& framebuffer, double pixels);
+    /// Picks the blocks that suit most of the picture's work, as long as none were left out yet.
+    void ChooseBlocks(u32 scale, double pixels);
+    /// The shaders' configuration for registers, without what the depth buffer decides
+    Pica::Shader::FSConfig MakeConfig(const Pica::RegsInternal& from, bool no_depth_output) const;
+
+    /// What stand-ins have to draw in the rest of a picture's command lists, as far as they're
+    /// there, read before it's drawn
+    struct Ahead {
+        /// Milliseconds with all pixels
+        struct Work {
+            double divisible = 0.0; ///< By leaving out blocks
+            double by_itself = 0.0; ///< If those are large (PipelineCache::LeavesOutItself)
+            double fixed = 0.0;
+        };
+        u64 list = 0;                           ///< PicaCore::ListNumber where it was read,
+        u64 last = 0;                           ///< and of the last one that was.
+        bool complete = false;                  ///< No others follow in the same picture.
+        u64 first = 0;                          ///< PicaCore::DrawNumber of the first one
+        std::vector<Work> rest;                 ///< From each draw to the last
+        std::unordered_map<PAddr, double> into; ///< Millions of wide pixels for each color target
+    };
+    Ahead ahead;
+    double usual_share = 0.3; ///< PipelineCache::UbershaderShare, of the last stand-ins
+    /// Reads the current list to its end, and those after it, if that hasn't happened yet.
+    void LookAhead(u32 scale);
+    /// Whether the current draw is one of those that were read.
+    bool KnowsAhead() const;
+    /// From the current draw on
+    Ahead::Work WorkAhead() const;
+
+    /// Whether the last pipeline is one whose draws may be drawn with fewer pixels: never one with
+    /// the game's own shader.
+    bool CanLeaveOut() const;
+    /// Millions of pixels a rectangle has
+    static double Pixels(double width, double height) {
+        return width * height / 1e6;
+    }
+
+    /// The color and depth targets of the last draw that used both, and its pass's textures.
+    struct DepthTarget {
+        std::array<void*, 2> textures{};
+        u32 color_address{};
+        u32 depth_address{};
+        u32 color_format{};
+        u32 depth_format{};
+        u32 width{};
+        u32 height{};
+
+        bool operator==(const DepthTarget&) const = default;
+    };
+    DepthTarget depth_target{};
+
+    struct Piece {
+        u64 tick;
+        double uber_pixels; ///< Millions of pixels the ubershader draws may cover
+        double other_pixels;
+    };
+    std::deque<Piece> pieces; ///< Handed over, not known to be finished
+    double uber_pixels = 0.0; ///< Not handed over yet
+    double other_pixels = 0.0;
+    double uber_time = 0.0; ///< Milliseconds per million pixels, as measured (0: not yet)
+    /// The same before any picture showed it, from the test when the app or the game starts
+    double FirstUberTime() const;
+    /// The same for draws of a scene that no picture was measured with yet
+    double NewUberTime() const;
+    /// Takes a measured time for some of their pixels into account. That includes how much draws
+    /// cover and how fast the GPU is now, as a hot one slows down.
+    void Learn(double time, double pixels);
+    /// After pictures without any, the last ones say little about these.
+    void BeginStandIns();
+    double learned_time = 0.0;
+    double learned_pixels = 0.0;
+    std::chrono::steady_clock::time_point front_since{}; ///< When the GPU could begin the first one
+    double frame_uber_pixels = 0.0;                      ///< Of this frame, with what was left out
+    double frame_drawn_pixels = 0.0;                     ///< The same without that
+    double frame_uber_time = 0.0; ///< What this frame's take by draw_time, without what's left out
+    double frame_new_time = 0.0;  ///< Of new configurations, with what was left out
+    double draw_time = 0.0;       ///< uber_time for the current draw
+    bool draw_is_new = false;     ///< See PipelineCache::IsNew
+    double frame_itself_time = 0.0; ///< Of draws that leave out pixels by themselves, with those
+    double last_itself_time = 0.0;  ///< In the last frame that drew something
+    double last_uber_pixels = 0.0;  ///< Of the last frame that drew something
+    bool begins_stand_ins = true;   ///< It had none.
+    /// What the ubershaders have to draw into a texture, in millions of the wide ones' pixels
+    struct TargetWork {
+        u64 frame = 0;       ///< The last one that drew into it
+        double now = 0.0;    ///< In that frame, so far
+        double before = 0.0; ///< In the one before it that did
+        double ahead = 0.0;  ///< With what the command list still has, once that's known
+        u32 fills = 0;       ///< How often left out blocks have to be filled in
+        u32 fills_before = 0;
+    };
+    std::unordered_map<const void*, TargetWork> target_works;
+    TargetWork* target_work = nullptr; ///< The last draw's
+    u64 stencil_frame = 0;             ///< When the game used the stencil buffer last
+    u32 light_frames = 0;              ///< In a row, with little for the ubershaders
+    struct FrameTime {
+        u64 begin; ///< Its first tick
+        u64 end;
+        double available;   ///< TimeForFrame
+        bool ubershaders;   ///< Or materials' shaders
+        u32 halvings;       ///< The most a draw had
+        bool could_halve;   ///< Ubershaders had a good part in it.
+        double uber_pixels; ///< Of those, without what was left out
+    };
+    std::deque<FrameTime> frame_times; ///< Frames with draws the GPU isn't known to have finished
+    u64 frame_tick = 0;                ///< This frame's first
+    u64 last_drawn_frame = 0;
+    bool frame_draws = false;
+    bool frame_ubershaders = false;
+    double plain_time = 0.0; ///< Of the last frame with only its own shaders, in milliseconds
+    u32 least_halvings = 0;  ///< The least they need, until the ubershaders have little to do
+    u32 frame_halvings = 0; ///< The most so far: the blocks left out later are left out before too.
+    u32 halvings = 0;       ///< The last draw's
+
     /// What a draw binds to the fragment stage (see MSL::Binding).
     std::array<id<MTLTexture>, 12> textures{};
     std::array<id<MTLSamplerState>, 3> samplers{};
-    bool reads_target = false; ///< One of the textures is what it draws to
+    bool reads_target = false;   ///< One of the textures is what it draws to
+    bool reads_in_place = false; ///< That's unit 0, and each pixel reads its own place
 
     /// What is bound to the render encoder, so a new one gets everything bound again.
     u64 bound_pass = ~0ULL;
@@ -194,6 +389,10 @@ private:
         bool vs_pica = false;
         bool fs = false;
         bool uber = false;
+        std::optional<u32> uber_shape; ///< The shape of layers its numbers are for
+        u64 uber_pollen = 0;           ///< Or the mini shader
+        u32 uber_halvings = 0;         ///< For a shader that leaves out pixels by itself
+        const void* blocks = nullptr;  ///< Its table of blocks
         bool luts = false;
         bool vertex_data = false; ///< The interpreter's
         u32 vertex_buffers = 0; ///< One bit for each that is bound

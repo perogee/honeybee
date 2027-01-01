@@ -13,6 +13,7 @@
 #include "core/file_sys/romfs_reader.h"
 #include "core/hle/service/fs/fs_user.h"
 #include "core/loader/loader.h"
+#include "video_core/perf_counters.h"
 
 SERIALIZE_EXPORT_IMPL(FileSys::DirectRomFSReader)
 
@@ -20,6 +21,7 @@ namespace FileSys {
 
 std::size_t DirectRomFSReader::ReadFile(std::size_t offset, std::size_t length, u8* buffer) {
     length = std::min(length, GetSize() - offset);
+    VideoCore::Bump(VideoCore::g_perf_counters.file_bytes, length);
     if (length == 0)
         return 0; // Crypto++ does not like zero size buffer
 

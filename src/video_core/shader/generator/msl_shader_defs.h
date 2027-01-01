@@ -93,17 +93,49 @@ struct UberCfg {
     int4 fb2;
 };
 
-/// The ubershader's lights in slot order (Metal::UberLight): everything about a light in one
+/// The ubershader's lights in slot order (MSL::UberLight): everything about a light in one
 /// place, so the light loop reads it without first looking up the light's number.
 struct UberLight {
-    float4 position;
-    float4 spot_direction;
+    float4 position;       // w: how much of the view is added, 1 unless it's directional
+    float4 spot_direction; // w: 1 for two-sided diffuse light
     float4 specular_0;
     float4 specular_1;
-    float4 diffuse;
+    float4 diffuse;        // w: 1 for two-sided tables
     float4 ambient;
     float4 atten; // x: distance attenuation bias, y: scale
-    int4 info;    // x: spot table place, y: distance table place, z: the tables' two-sided flag
+    int4 info;    // x: spot table place, y: distance table place, z: the tables' two-sided flag,
+                  // w: flags (PrepareUberDraw)
+};
+
+/// A color stage worked out once per draw (MSL::UberStage, RunReadyStage).
+struct UberStage {
+    float4 start;
+    float4 x;
+    float4 y;
+    float4 z;
+    float4 w;
+    float4 xy;
+    float4 xz;
+    float4 yz;
+    float4 scale; // From steps_of to what the stage hands on
+    float4 shift;
+    uint4 how; // Each source and which of its parts; x: flags (PrepareUberDraw)
+};
+
+/// How a lighting table is read (MSL::UberTable, TableValue).
+struct UberTable {
+    float scale;
+    float steps;  // Entries for 1
+    float offset; // The entry for 0
+    float sided;  // -1: negative inputs have entries of their own. 0: they count as 0 or, for
+                  // two-sided lights, as positive ones.
+    float4 usual_input; // How much of n_h, v_h, n_v and l_n it takes (USUAL_INPUTS)
+};
+
+struct UberDraw {
+    UberLight lights[8];
+    UberStage stages[6];
+    UberTable tables[7];
 };
 
 /// What the GLSL shader has as globals: the uniforms, the tables and the inputs.
@@ -111,6 +143,8 @@ struct Ctx {
     constant FSData* fs;
     constant UberCfg* u;          // Ubershader only
     constant UberLight* lights;   // Ubershader only, without function constants
+    constant UberStage* stages;   // The same
+    constant UberTable* tables;   // The same
     const device float2* lut_lf;
     const device float2* lut_rg;
     const device float4* lut_rgba;
@@ -121,6 +155,7 @@ struct Ctx {
     float2 m_texcoord2;
     float m_texcoord0_w;
     float4 m_normquat;
+    float4 m_first_quat; // Of the triangle's first corner
     float3 m_view;
     float3 m_bary;
 };
@@ -182,20 +217,56 @@ vec3 quaternion_rotate(vec4 q, vec3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
-float byteround(float x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+// Where that puts (0, 0, 1), for a quaternion of any length
+vec3 quaternion_normal(vec4 q) {
+    vec3 n = vec3(fma(q.x, q.z, q.w * q.y), fma(q.y, q.z, -(q.x * q.w)),
+                  0.5 * (q.z * q.z + q.w * q.w - q.x * q.x - q.y * q.y));
+    return n * (2.0 / dot(q, q));
 }
 
-vec2 byteround(vec2 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+// Hive: colors in whole steps from 0 to 255, as the PICA200 has them. A half has no room for parts
+// of a step once 1024 is added, so converting to one rounds for free. The little more that's added
+// makes x.5 go up.
+#define HALF_STEPS 1024.0
+#define ROUNDING 1024.000244140625
+
+// 1024 more than a color from 0 to 1 has steps
+half steps_of(float x) {
+    return half(fma(x, 255.0, ROUNDING));
+}
+
+half3 steps_of(vec3 x) {
+    return half3(fma(x, vec3(255.0), vec3(ROUNDING)));
+}
+
+half4 steps_of(vec4 x) {
+    return half4(fma(x, vec4(255.0), vec4(ROUNDING)));
+}
+
+// Colors from 0 to 1, rounded to whole steps
+float byteround(float x) {
+    return fma(float(steps_of(x)), 1.0 / 255.0, -HALF_STEPS * (1.0 / 255.0));
 }
 
 vec3 byteround(vec3 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return fma(vec3(steps_of(x)), vec3(1.0 / 255.0), vec3(-HALF_STEPS * (1.0 / 255.0)));
 }
 
 vec4 byteround(vec4 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return fma(vec4(steps_of(x)), vec4(1.0 / 255.0), vec4(-HALF_STEPS * (1.0 / 255.0)));
+}
+
+// The same for colors that count in steps already
+float whole_step(float x) {
+    return float(half(x + ROUNDING)) - HALF_STEPS;
+}
+
+vec3 whole_step(vec3 x) {
+    return vec3(half3(x + ROUNDING)) - HALF_STEPS;
+}
+
+vec4 whole_steps(vec4 x) {
+    return vec4(steps_of(x)) - HALF_STEPS;
 }
 
 float getLod(vec2 coord) {
@@ -229,6 +300,30 @@ vec4 CorrectQuaternion(vec4 quat, vec3 bary) {
         corrected -= 2.0 * bary.z * quat_2;
     }
     return corrected;
+}
+
+// Whether a corner's quaternion points away from the first corner's. Only its sign matters, so one
+// number per corner does, without dividing.
+bool HasTurnedCorner(vec4 quat, vec4 first, vec3 bary) {
+    float s = dot(quat, first);
+    float s_dx = dfdx(s);
+    float s_dy = dfdy(s);
+    vec2 bary_dx = dfdx(bary.xy);
+    vec2 bary_dy = dfdy(bary.xy);
+    float det = bary_dx.x * bary_dy.y - bary_dx.y * bary_dy.x;
+    float edge_0 = s_dx * bary_dy.y - s_dy * bary_dx.y;
+    float edge_1 = s_dy * bary_dx.x - s_dx * bary_dy.x;
+    float s_2 = s * det - bary.x * edge_0 - bary.y * edge_1;
+    vec3 corners = vec3(s_2 + edge_0, s_2 + edge_1, s_2) * sign(det);
+    return min(corners.x, min(corners.y, corners.z)) < 0.0;
+}
+
+// Few triangles have one, so the others skip working out all corners.
+vec4 LightingQuaternion(vec4 quat, vec4 first, vec3 bary) {
+    if (HasTurnedCorner(quat, first, bary)) {
+        return CorrectQuaternion(quat, bary);
+    }
+    return quat;
 }
 )";
 

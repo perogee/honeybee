@@ -34,15 +34,18 @@ namespace Core::Nectar {
 /// What the trace engine does. Without `enabled`, basic blocks run instead.
 struct TraceOptions {
     bool enabled = true;
-    bool predecode = true; ///< Decode the game's code during the loading screen.
-    bool link = true;      ///< Exits remember the trace they led to.
-    bool traces = true;    ///< Hot code continues through branches, calls and returns.
-    bool special = true;   ///< Handlers specialized by operand form and branch condition.
-    bool memory = true;    ///< Transfers that share a page lookup, faster block transfers.
-    bool lean = true;      ///< Ticks, PC and conditions handled per segment, not per instruction.
-    bool flags = true;     ///< Flag liveness across blocks.
-    bool conds = true;     ///< Conditions and kept flags by what is known about the flags.
-    bool pieces = true;    ///< Common sequences run as one (needs lean).
+    bool predecode = true;  ///< Decode the game's code during the loading screen.
+    bool link = true;       ///< Exits remember the trace they led to.
+    bool traces = true;     ///< Hot code continues through branches, calls and returns.
+    bool special = true;    ///< Handlers specialized by operand form and branch condition.
+    bool memory = true;     ///< Transfers that share a page lookup, faster block transfers.
+    bool lean = true;       ///< Ticks, PC and conditions handled per segment, not per instruction.
+    bool flags = true;      ///< Flag liveness across blocks.
+    bool conds = true;      ///< Conditions and kept flags by what is known about the flags.
+    bool pieces = true;     ///< Common sequences run as one (needs lean).
+    bool put_off = true;    ///< Hot traces are built in idle time if they can wait.
+    bool look_ahead = true; ///< Traces that hot ones lead to are also built in idle time.
+    bool remember = true;   ///< Code that was hot the last time is built as the game loads.
 
     static const TraceOptions& Get();
 };
@@ -70,7 +73,8 @@ struct Trace {
     u16 link_count;
     u16 range_count;
     bool hot;
-    bool dead; ///< Replaced or invalidated: ops[0] is TStale.
+    bool dead;    ///< Replaced or invalidated: ops[0] is TStale.
+    bool put_off; ///< To be rebuilt in idle time, unless it's so busy that it can't wait
     Link* links;
     Range* ranges;
 
@@ -203,6 +207,11 @@ private:
     bool clear_requested = false;
 };
 
+/// Entries of a short trace until it's rebuilt as a hot one
+constexpr u32 HotEntryCount = 64;
+/// Further entries of one that was put off until it's rebuilt at once
+constexpr u32 PutOffEntryCount = 512;
+
 /// Decoding the game's code before it runs.
 struct TraceBootBuild {
     TraceStore& store;
@@ -211,6 +220,8 @@ struct TraceBootBuild {
     u32 code_end;
     std::vector<u32> queue; ///< Keys to build, found by scanning the code and following exits.
     std::size_t next = 0;
+    std::size_t next_busy = 0; ///< Of the code remembered as busy, built after everything else
+    std::size_t busy_count = 0;
     std::chrono::steady_clock::duration spent{};
 };
 

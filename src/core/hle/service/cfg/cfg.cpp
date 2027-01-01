@@ -969,7 +969,7 @@ Result Module::LoadConfigNANDSaveFile() {
 
     cfg_system_save_data_archive.reset();
 
-    const std::string& nand_directory = FileUtil::GetUserPath(FileUtil::UserPath::NANDDir);
+    const std::string& nand_directory = FileUtil::GetConsolePath(FileUtil::UserPath::NANDDir);
     FileSys::ArchiveFactory_SystemSaveData systemsavedata_factory(nand_directory);
 
     // Open the SystemSaveData archive 0x00010017
@@ -1024,7 +1024,7 @@ Result Module::LoadConfigNANDSaveFile() {
 
 void Module::LoadMCUConfig() {
     FileUtil::IOFile mcu_data_file(
-        fmt::format("{}/mcu.dat", FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir)), "rb");
+        fmt::format("{}/mcu.dat", FileUtil::GetConsolePath(FileUtil::UserPath::SysDataDir)), "rb");
 
     if (mcu_data_file.IsOpen() && mcu_data_file.GetSize() >= sizeof(MCUData) &&
         mcu_data_file.ReadBytes(&mcu_data, sizeof(MCUData)) == sizeof(MCUData)) {
@@ -1039,7 +1039,7 @@ void Module::LoadMCUConfig() {
 
 void Module::SaveMCUConfig() {
     FileUtil::IOFile mcu_data_file(
-        fmt::format("{}/mcu.dat", FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir)), "wb");
+        fmt::format("{}/mcu.dat", FileUtil::GetConsolePath(FileUtil::UserPath::SysDataDir)), "wb");
 
     if (mcu_data_file.IsOpen()) {
         mcu_data_file.WriteBytes(&mcu_data, sizeof(MCUData));
@@ -1105,7 +1105,7 @@ std::string& Module::GetMacAddress() {
     }
 
     FileUtil::IOFile mac_address_file(
-        fmt::format("{}/mac.txt", FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir)), "rb");
+        fmt::format("{}/mac.txt", FileUtil::GetConsolePath(FileUtil::UserPath::SysDataDir)), "rb");
     if (!mac_address_file.IsOpen() || mac_address_file.GetSize() > 100) {
         LOG_INFO(Service_CFG, "Cannot open mac address file for read, generating a new one");
         mac_address = GenerateRandomMAC();
@@ -1128,7 +1128,7 @@ std::string& Module::GetMacAddress() {
 
 void Module::SaveMacAddress() {
     FileUtil::IOFile mac_address_file(
-        fmt::format("{}/mac.txt", FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir)), "wb");
+        fmt::format("{}/mac.txt", FileUtil::GetConsolePath(FileUtil::UserPath::SysDataDir)), "wb");
 
     if (!mac_address_file.IsOpen()) {
         LOG_ERROR(Service_CFG, "Cannot open mac address file for write");

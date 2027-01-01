@@ -2,18 +2,27 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
+#import "honeybee/ios/cheat_list.h"
 #import "honeybee/ios/diagnostics.h"
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/game_options.h"
 #import "honeybee/ios/honeycomb_options.h"
 #import "honeybee/ios/honeycomb_store.h"
 #import "honeybee/ios/importer.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/online.h"
+#import "honeybee/ios/scouting.h"
 #import "honeybee/ios/shared_list.h"
 #import "honeybee/ios/sounds.h"
+#include "core/arm/nectar/nectar_busy.h"
+#include "honeybee/saved_data.h"
+#include "honeybee/scout.h"
 #include "honeybee/session.h"
 
 namespace {
@@ -35,11 +44,20 @@ enum HoneycombRow : NSInteger {
 enum Section : NSInteger {
     HoneycombSection,
     ResolutionSection,
+    CheatSection,
     LogSection,
+    SavesSection,
     DeleteSection,
     NumSections
 };
+enum SavesRow : NSInteger {
+    DeleteSavesRow,
+    DeleteStatesRow,
+    NumSavesRows
+};
 NSString* const ResolutionsKey = @"resolutions";
+/// The games whose player knows that cheats can break them
+NSString* const CheatsKey = @"cheats on";
 
 void SetResolution(NSString* game, NSInteger resolution) {
     NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
@@ -56,34 +74,112 @@ NSString* NameOfResolution(NSInteger resolution) {
 
 } // Anonymous namespace
 
-NSInteger ResolutionOf(NSString* game) {
-    NSNumber* chosen = [NSUserDefaults.standardUserDefaults dictionaryForKey:ResolutionsKey][game];
-    return [chosen isKindOfClass:NSNumber.class] ? MAX(0, MIN(chosen.integerValue, MaxResolution))
-                                                 : 0;
+NSInteger MostResolution() {
+    // In MB, for 4x and up. The ones below fit everywhere.
+    constexpr NSInteger AlwaysFits = 3;
+    constexpr std::array<unsigned, MaxResolution - AlwaysFits> Needed = {1600, 1800, 2000, 2400,
+                                                                         2800, 3200, 3700};
+    const unsigned allowed = MemoryAllowed();
+    if (allowed == 0) {
+        return MaxResolution;
+    }
+    return AlwaysFits + (std::ranges::upper_bound(Needed, allowed) - Needed.begin());
 }
 
+NSInteger ResolutionOf(NSString* game) {
+    NSNumber* chosen = [NSUserDefaults.standardUserDefaults dictionaryForKey:ResolutionsKey][game];
+    return [chosen isKindOfClass:NSNumber.class]
+               ? std::clamp<NSInteger>(chosen.integerValue, 0, MostResolution())
+               : 0;
+}
+
+namespace {
+
+std::string PathOf(NSString* game) {
+    return [GamesFolder() stringByAppendingPathComponent:game].fileSystemRepresentation;
+}
+
+/// Whether another file in Games is the same game
+bool HasTwin(NSString* game, u64 identifier) {
+    for (NSString* name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:GamesFolder()
+                                                                             error:nil]) {
+        if (identifier != 0 && IsGame(name) && ![name isEqualToString:game] &&
+            Honeybee::ReadGameId(PathOf(name)) == identifier) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// What the game saved by itself
+void DeleteSaves(NSString* game) {
+    std::vector<std::string> others;
+    for (NSString* name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:GamesFolder()
+                                                                             error:nil]) {
+        if (IsGame(name) && ![name isEqualToString:game]) {
+            others.push_back(PathOf(name));
+        }
+    }
+    Honeybee::DeleteSaveData(PathOf(game), others);
+}
+
+void DeleteStates(u64 game) {
+    if (game == 0) {
+        return;
+    }
+    for (const Honeybee::SavedState& state : Honeybee::ListStates(game, false)) {
+        Honeybee::DeleteState(game, state.slot);
+    }
+}
+
+bool CheatsOn(NSString* game) {
+    return [[NSUserDefaults.standardUserDefaults arrayForKey:CheatsKey] containsObject:game];
+}
+
+void TurnCheatsOn(NSString* game) {
+    NSUserDefaults* const defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:[[defaults arrayForKey:CheatsKey] ?: @[] arrayByAddingObject:game]
+                 forKey:CheatsKey];
+}
+
+} // Anonymous namespace
+
 void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(void)) {
-    UIAlertController* const question = [UIAlertController
-        alertControllerWithTitle:@"Delete this game?"
-                         message:[game stringByAppendingString:
-                                           @"\n\nIts saves stay. This can't be undone."]
-                  preferredStyle:UIAlertControllerStyleAlert];
-    [question addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                                 style:UIAlertActionStyleCancel
-                                               handler:nil]];
-    [question
-        addAction:[UIAlertAction actionWithTitle:@"Delete"
-                                           style:UIAlertActionStyleDestructive
-                                         handler:^(UIAlertAction*) {
-                                           [NSFileManager.defaultManager
-                                               removeItemAtPath:[GamesFolder()
-                                                                    stringByAppendingPathComponent:
-                                                                        game]
-                                                          error:nil];
-                                           DeleteGameLogs(game);
-                                           deleted();
-                                         }]];
-    [from presentViewController:question animated:YES completion:nil];
+    enum : NSInteger { Everything, KeepSaves };
+    ShowDialog(from.view.window, @"Delete Game?", @"This action will also remove any save data",
+               nil,
+               @[
+                   [DialogButton title:@"Delete" style:DialogRed],
+                   [DialogButton title:@"Keep Save Data" style:DialogPlain],
+                   [DialogButton title:@"Cancel" style:DialogPlain],
+               ],
+               ^(NSInteger button) {
+                 if (button != Everything && button != KeepSaves) {
+                     return;
+                 }
+                 // What belongs to the game is read from its file, so that goes last.
+                 const u64 identifier = Honeybee::ReadGameId(PathOf(game));
+                 const bool has_twin = HasTwin(game, identifier); // It keeps what both use.
+                 if (button == Everything && !has_twin) {
+                     DeleteSaves(game);
+                     DeleteStates(identifier);
+                     if (identifier != 0) {
+                         Honeybee::DeleteCheats(identifier);
+                     }
+                 }
+                 [NSFileManager.defaultManager
+                     removeItemAtPath:[GamesFolder() stringByAppendingPathComponent:game]
+                                error:nil];
+                 DeleteGameLogs(game);
+                 DontScout(game);
+                 if (!has_twin) {
+                     for (const std::string& path : {Honeybee::GetShaderListPath(identifier),
+                                                     Core::Nectar::BusyCodePath(identifier)}) {
+                         [NSFileManager.defaultManager removeItemAtPath:@(path.c_str()) error:nil];
+                     }
+                 }
+                 deleted();
+               });
 }
 
 @interface GameOptions () <UIPickerViewDataSource, UIPickerViewDelegate>
@@ -93,8 +189,10 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
     NSString* _game;
     void (^_edit)(void);
     void (^_deleted)(void);
-    bool _picking;          // The resolution
-    u64 _gameId;            // 0 if it isn't known
+    bool _picking; // The resolution
+    u64 _gameId;   // 0 if it isn't known
+    bool _hasSaves;
+    bool _hasStates;
     NSString* _honeycombId; // The one the game starts with
     NSString* _honeycombName;
 }
@@ -135,8 +233,12 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self findHoneycomb];
-    [self.tableView reloadData];
+    [self refresh];
+}
+
+- (void)findSaves {
+    _hasSaves = Honeybee::HasSaveData(PathOf(_game));
+    _hasStates = _gameId != 0 && !Honeybee::ListStates(_gameId, false).empty();
 }
 
 /// The one the game starts with, if it's still there
@@ -163,50 +265,65 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
 }
 
 - (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == HoneycombSection             ? NumRows
-           : section == ResolutionSection && _picking ? 2
-                                                      : 1;
+    switch (section) {
+    case HoneycombSection:
+        return NumRows;
+    case ResolutionSection:
+        return _picking ? 2 : 1;
+    case SavesSection:
+        return NumSavesRows;
+    default:
+        return 1;
+    }
+}
+
+/// Red deletes something. Gray can't be chosen.
+- (UITableViewCell*)cellWithText:(NSString*)text possible:(bool)possible red:(bool)red {
+    UITableViewCell* const cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                         reuseIdentifier:nil];
+    cell.textLabel.text = text;
+    if (!possible) {
+        cell.textLabel.textColor = UIColor.secondaryLabelColor;
+    } else if (red) {
+        cell.textLabel.textColor = UIColor.systemRedColor;
+    }
+    cell.selectionStyle =
+        possible ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    return cell;
 }
 
 - (UITableViewCell*)tableView:(UITableView*)tableView
         cellForRowAtIndexPath:(NSIndexPath*)indexPath {
     if (indexPath.section == HoneycombSection) {
-        UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
-                                                       reuseIdentifier:nil];
         static NSString* const texts[NumRows] = {@"Edit Honeycomb",   @"Browse Honeycombs Online",
                                                  @"Import Honeycomb", @"Share Honeycomb",
                                                  @"Export Honeycomb", @"Rename Honeycomb",
                                                  @"Description",      @"Delete Honeycomb"};
-        cell.textLabel.text = texts[indexPath.row];
         const bool own = !IsDefaultHoneycomb(_honeycombId);
-        const bool possible = indexPath.row <= ImportRow || own;
-        if (!possible) {
-            cell.textLabel.textColor = UIColor.secondaryLabelColor;
-        } else if (indexPath.row == DeleteRow) {
-            cell.textLabel.textColor = UIColor.systemRedColor;
-        }
-        cell.selectionStyle =
-            possible ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+        return [self cellWithText:texts[indexPath.row]
+                         possible:indexPath.row <= ImportRow || own
+                              red:indexPath.row == DeleteRow];
+    }
+    if (indexPath.section == CheatSection) {
+        const bool on = CheatsOn(_game);
+        UITableViewCell* const cell = [self cellWithText:on ? @"Cheats" : @"Enable Cheats"
+                                                possible:_gameId != 0
+                                                     red:false];
+        cell.accessoryType =
+            on ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
         return cell;
+    }
+    if (indexPath.section == SavesSection) {
+        const bool saves = indexPath.row == DeleteSavesRow;
+        return [self cellWithText:saves ? @"Delete Save Data" : @"Delete All Save States"
+                         possible:saves ? _hasSaves : _hasStates
+                              red:true];
     }
     if (indexPath.section == LogSection) {
-        UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
-                                                       reuseIdentifier:nil];
-        cell.textLabel.text = @"Send Log";
-        const bool possible = HasGameLogs(_game);
-        if (!possible) {
-            cell.textLabel.textColor = UIColor.secondaryLabelColor;
-        }
-        cell.selectionStyle =
-            possible ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
-        return cell;
+        return [self cellWithText:@"Send Log" possible:HasGameLogs(_game) red:false];
     }
     if (indexPath.section == DeleteSection) {
-        UITableViewCell* const cell =
-            [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.text = @"Delete Game";
-        cell.textLabel.textColor = UIColor.systemRedColor;
-        return cell;
+        return [self cellWithText:@"Delete Game" possible:true red:true];
     }
     if (indexPath.row == 0) {
         UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1
@@ -286,7 +403,23 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
         return;
     }
     if (indexPath.section == DeleteSection) {
+        PlaySound(SoundTap);
         AskToDeleteGame(self, _game, _deleted);
+        return;
+    }
+    if (indexPath.section == CheatSection) {
+        if (_gameId != 0) {
+            PlaySound(SoundTap);
+            [self openCheats];
+        }
+        return;
+    }
+    if (indexPath.section == SavesSection) {
+        const bool saves = indexPath.row == DeleteSavesRow;
+        if (saves ? _hasSaves : _hasStates) {
+            PlaySound(SoundTap);
+            [self askToDeleteSaves:saves];
+        }
         return;
     }
     if (indexPath.row == 0) {
@@ -308,20 +441,58 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
     }
 }
 
+- (void)askToDeleteSaves:(bool)saves {
+    __weak GameOptions* const weak_self = self;
+    NSString* const game = _game;
+    const u64 identifier = _gameId;
+    ShowDialog(self.view.window, @"Are you sure?", nil, nil,
+               @[
+                   [DialogButton title:@"Yes" style:DialogRed],
+                   [DialogButton title:@"No" style:DialogPlain],
+               ],
+               ^(NSInteger button) {
+                 if (button != 0) {
+                     return;
+                 }
+                 if (saves) {
+                     DeleteSaves(game);
+                 } else {
+                     DeleteStates(identifier);
+                 }
+                 [weak_self refresh];
+               });
+}
+
+- (void)openCheats {
+    if (CheatsOn(_game)) {
+        [self.navigationController pushViewController:[[CheatList alloc] initWithGame:_gameId]
+                                             animated:YES];
+        return;
+    }
+    __weak GameOptions* const weak_self = self;
+    NSString* const game = _game;
+    ShowDialog(self.view.window, @"Enabling cheats can potentially break the game!",
+               @"Support isn't guaranteed!", nil,
+               @[
+                   [DialogButton title:@"Continue" style:DialogMain],
+                   [DialogButton title:@"Cancel" style:DialogPlain],
+               ],
+               ^(NSInteger button) {
+                 if (button == 0) {
+                     TurnCheatsOn(game);
+                     [weak_self openCheats];
+                 }
+               });
+}
+
 - (void)refresh {
+    [self findSaves];
     [self findHoneycomb];
     [self.tableView reloadData];
 }
 
 - (void)tell:(NSString*)message title:(NSString*)title {
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:title
-                                            message:message
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                              style:UIAlertActionStyleDefault
-                                            handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    ShowNotice(self.view.window, title, message);
 }
 
 - (void)importHoneycomb {
@@ -483,16 +654,23 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
     return MaxResolution + 1;
 }
 
-- (NSString*)pickerView:(UIPickerView*)pickerView
-            titleForRow:(NSInteger)row
-           forComponent:(NSInteger)component {
-    return NameOfResolution(row);
+- (NSAttributedString*)pickerView:(UIPickerView*)pickerView
+            attributedTitleForRow:(NSInteger)row
+                     forComponent:(NSInteger)component {
+    UIColor* const color =
+        row > MostResolution() ? UIColor.tertiaryLabelColor : UIColor.labelColor;
+    return [[NSAttributedString alloc] initWithString:NameOfResolution(row)
+                                           attributes:@{NSForegroundColorAttributeName : color}];
 }
 
 - (void)pickerView:(UIPickerView*)pickerView
       didSelectRow:(NSInteger)row
        inComponent:(NSInteger)component {
     PlaySound(SoundDial);
+    if (const NSInteger most = MostResolution(); row > most) {
+        row = most;
+        [pickerView selectRow:row inComponent:component animated:YES];
+    }
     SetResolution(_game, row);
     NSIndexPath* const place = [NSIndexPath indexPathForRow:0 inSection:ResolutionSection];
     [self.tableView reloadRowsAtIndexPaths:@[ place ]

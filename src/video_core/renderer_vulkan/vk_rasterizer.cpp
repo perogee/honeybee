@@ -255,11 +255,11 @@ void RasterizerVulkan::SyncDrawState() {
     using StencilAction = Pica::FramebufferRegs::StencilAction;
     const bool has_stencil_buffer =
         regs.framebuffer.framebuffer.depth_format == Pica::FramebufferRegs::DepthFormat::D24S8;
-    const bool changes_stencil =
-        regs.framebuffer.framebuffer.allow_depth_stencil_write != 0 && stencil_test.write_mask != 0 &&
-        (stencil_test.action_stencil_fail != StencilAction::Keep ||
-         stencil_test.action_depth_fail != StencilAction::Keep ||
-         stencil_test.action_depth_pass != StencilAction::Keep);
+    const bool changes_stencil = regs.framebuffer.framebuffer.allow_stencil_write != 0 &&
+                                 stencil_test.write_mask != 0 &&
+                                 (stencil_test.action_stencil_fail != StencilAction::Keep ||
+                                  stencil_test.action_depth_fail != StencilAction::Keep ||
+                                  stencil_test.action_depth_pass != StencilAction::Keep);
     const bool test_enable = has_stencil_buffer && (stencil_test.enable || changes_stencil);
 
     pipeline_info.state.depth_stencil.stencil_test_enable.Assign(test_enable);
@@ -272,7 +272,7 @@ void RasterizerVulkan::SyncDrawState() {
     pipeline_info.dynamic_info.stencil_compare_mask = stencil_test.input_mask;
     // SyncStencilWriteMask();
     pipeline_info.dynamic_info.stencil_write_mask =
-        (regs.framebuffer.framebuffer.allow_depth_stencil_write != 0)
+        (regs.framebuffer.framebuffer.allow_stencil_write != 0)
             ? static_cast<u32>(regs.framebuffer.output_merger.stencil_test.write_mask)
             : 0;
     // SyncDepthTest();
@@ -285,7 +285,7 @@ void RasterizerVulkan::SyncDrawState() {
     pipeline_info.state.depth_stencil.depth_test_enable.Assign(test_enabled);
     pipeline_info.state.depth_stencil.depth_compare_op.Assign(compare_op);
     // SyncDepthWriteMask();
-    const bool write_enable = (regs.framebuffer.framebuffer.allow_depth_stencil_write != 0 &&
+    const bool write_enable = (regs.framebuffer.framebuffer.allow_depth_write != 0 &&
                                regs.framebuffer.output_merger.depth_write_enable);
     pipeline_info.state.depth_stencil.depth_write_enable.Assign(write_enable);
 }
@@ -486,6 +486,9 @@ bool RasterizerVulkan::SetupGeometryShader() {
 }
 
 bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
+    if (regs.rasterizer.flat_shading != 0) {
+        return false; // Whole triangles are needed for that.
+    }
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
             return false;
@@ -711,10 +714,6 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         return true;
     }
 
-    if (is_indexed) {
-        SetupIndexArray();
-    }
-
     // With ubershaders, never wait here: an unready pipeline falls back to the software path.
     const bool wait_built =
         (!async_shaders || regs.pipeline.num_vertices <= 6) && !pipeline_cache.UsesUbershaders();
@@ -736,12 +735,14 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         .bindings = binding_offsets,
         .is_indexed = is_indexed,
     };
-    scheduler.Record([this, params](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([this, params, index_offset = index_offset,
+                      index_type = index_type](vk::CommandBuffer cmdbuf) {
         std::array<vk::DeviceSize, 16> offsets;
         std::transform(params.bindings.begin(), params.bindings.end(), offsets.begin(),
                        [](u32 offset) { return static_cast<vk::DeviceSize>(offset); });
         cmdbuf.bindVertexBuffers(0, params.binding_count, vertex_buffers.data(), offsets.data());
         if (params.is_indexed) {
+            cmdbuf.bindIndexBuffer(stream_buffer.Handle(), index_offset, index_type);
             cmdbuf.drawIndexed(params.vertex_count, 1, 0, params.vertex_offset, 0);
         } else {
             cmdbuf.draw(params.vertex_count, 1, 0, 0);
@@ -751,17 +752,18 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     return true;
 }
 
-void RasterizerVulkan::SetupIndexArray() {
+void RasterizerVulkan::UploadIndexArray() {
     const bool index_u8 = regs.pipeline.index_array.format == 0;
     const bool native_u8 = index_u8 && instance.IsIndexTypeUint8Supported();
     const u32 index_buffer_size = regs.pipeline.num_vertices * (native_u8 ? 1 : 2);
-    const vk::IndexType index_type = native_u8 ? vk::IndexType::eUint8EXT : vk::IndexType::eUint16;
+    index_type = native_u8 ? vk::IndexType::eUint8EXT : vk::IndexType::eUint16;
 
     const u8* index_data =
         memory.GetPhysicalPointer(regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() +
                                   regs.pipeline.index_array.offset);
 
-    auto [index_ptr, index_offset, _] = stream_buffer.Map(index_buffer_size, 2);
+    const auto [index_ptr, offset, _] = stream_buffer.Map(index_buffer_size, 2);
+    index_offset = offset;
 
     if (index_u8 && !native_u8) {
         u16* index_ptr_u16 = reinterpret_cast<u16*>(index_ptr);
@@ -773,11 +775,6 @@ void RasterizerVulkan::SetupIndexArray() {
     }
 
     stream_buffer.Commit(index_buffer_size);
-
-    scheduler.Record(
-        [this, index_offset = index_offset, index_type = index_type](vk::CommandBuffer cmdbuf) {
-            cmdbuf.bindIndexBuffer(stream_buffer.Handle(), index_offset, index_type);
-        });
 }
 
 void RasterizerVulkan::DrawTriangles() {
@@ -792,6 +789,7 @@ void RasterizerVulkan::DrawTriangles() {
     pipeline_cache.UseTrivialGeometryShader();
 
     Draw(false, false);
+    vertex_batch.clear();
 }
 
 bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
@@ -851,7 +849,6 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
             std::max(draw.left, box.left), std::min(draw.top, box.top),
             std::min(draw.right, box.right), std::max(draw.bottom, box.bottom)};
         if (both.left >= both.right || both.bottom >= both.top) {
-            vertex_batch.clear();
             return true; // Nothing is inside of it.
         }
         scissor_rect = both;
@@ -863,13 +860,28 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     // Update scissor uniforms
     const auto [scissor_x1, scissor_y2, scissor_x2, scissor_y1] = fb_helper.Scissor();
     if (fs_data.scissor_x1 != scissor_x1 || fs_data.scissor_x2 != scissor_x2 ||
-        fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2) {
+        fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2 ||
+        fs_data.framebuffer_scale != static_cast<int>(framebuffer->Scale())) {
 
+        fs_data.framebuffer_scale = static_cast<int>(framebuffer->Scale());
         fs_data.scissor_x1 = scissor_x1;
         fs_data.scissor_x2 = scissor_x2;
         fs_data.scissor_y1 = scissor_y1;
         fs_data.scissor_y2 = scissor_y2;
         fs_data_dirty = true;
+    }
+
+    // Finding room in the stream buffer may submit the commands so far, which ends the render pass
+    // and forgets the bound pipeline. So all of the draw's data goes in before either is set.
+    u32 batch_offset = 0;
+    if (!accelerate) {
+        const u32 size = static_cast<u32>(vertex_batch.size() * sizeof(HardwareVertex));
+        const auto [buffer, offset, _] = stream_buffer.Map(size, sizeof(HardwareVertex));
+        std::memcpy(buffer, vertex_batch.data(), size);
+        stream_buffer.Commit(size);
+        batch_offset = offset;
+    } else if (is_indexed && geometry_vertices == 0) {
+        UploadIndexArray();
     }
 
     // Sync and bind the texture surfaces
@@ -907,20 +919,13 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     } else {
         if (pipeline_cache.BindPipeline(pipeline_info, true)) {
             const u32 vertex_count = static_cast<u32>(vertex_batch.size());
-            const u32 vertex_size = vertex_count * sizeof(HardwareVertex);
-            const auto [buffer, offset, _] = stream_buffer.Map(vertex_size, sizeof(HardwareVertex));
-
-            std::memcpy(buffer, vertex_batch.data(), vertex_size);
-            stream_buffer.Commit(vertex_size);
-
-            scheduler.Record([this, offset = offset, vertex_count](vk::CommandBuffer cmdbuf) {
-                cmdbuf.bindVertexBuffers(0, stream_buffer.Handle(), offset);
+            scheduler.Record([this, batch_offset, vertex_count](vk::CommandBuffer cmdbuf) {
+                cmdbuf.bindVertexBuffers(0, stream_buffer.Handle(), batch_offset);
                 cmdbuf.draw(vertex_count, 1, 0, 0);
             });
         }
     }
 
-    vertex_batch.clear();
     return succeeded;
 }
 
@@ -1250,9 +1255,7 @@ void RasterizerVulkan::SyncAndUploadLUTsLF() {
     // Sync the fog lut
     if (pica.fog.lut_dirty) {
         Common::Vec2f* new_data = reinterpret_cast<Common::Vec2f*>(buffer + bytes_used);
-        for (u32 i = 0; i < pica.fog.lut.size(); i++) {
-            new_data[i] = {pica.fog.lut[i].ToFloat(), pica.fog.lut[i].DiffToFloat()};
-        }
+        FillFogTable(new_data);
         fs_data.fog_lut_offset = static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
         fs_data_dirty = true;
         bytes_used += pica.fog.lut.size() * sizeof(Common::Vec2f);

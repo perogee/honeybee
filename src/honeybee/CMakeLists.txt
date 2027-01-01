@@ -2,6 +2,8 @@
 add_library(honeybee_session STATIC
     archive.cpp
     archive.h
+    asset_painter.cpp
+    asset_painter.h
     banner.cpp
     banner.h
     cell_input.cpp
@@ -24,6 +26,10 @@ add_library(honeybee_session STATIC
     mii_parts.h
     own_mii.cpp
     own_mii.h
+    saved_data.cpp
+    saved_data.h
+    scout.cpp
+    scout.h
     session.cpp
     session.h
     value_finder.cpp

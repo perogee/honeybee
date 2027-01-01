@@ -34,6 +34,13 @@
 @property(nonatomic, copy) void (^pickButtons)
     (NSString* title, const std::vector<Honeybee::Button>& current,
      void (^then)(Honeybee::Cell& cell, const std::vector<Honeybee::Button>& buttons));
+/// What an asset mirror shows. Can be nil.
+@property(nonatomic, copy) UIImage* (^assetPicture)(const std::string& name);
+/// Asks for something the game draws, for an asset mirror.
+@property(nonatomic, copy) void (^pickAsset)(void);
+/// The square of a touch menu whose trigger is shown
+@property(nonatomic) std::size_t square;
+@property(nonatomic, copy) void (^squareChosen)(std::size_t square);
 /// Asks for a picture for this cell.
 @property(nonatomic, copy) void (^pickImage)(void);
 /// Shows a list of fonts, over these settings. `chosen` gets the new one.

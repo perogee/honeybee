@@ -48,5 +48,13 @@ void AskToDeleteHoneycomb(UIViewController* from, NSString* name, void (^then)(v
 /// At most Honeybee::MaxDescription characters. `then` only gets it if it was saved.
 void EditHoneycombDescription(UIViewController* from, UIView* turned, NSString* current,
                               void (^then)(NSString* description));
+/**
+ * Asks how the screens are shown.
+ * @param models As for the options
+ * @param landscape The arrangements for the other way to hold the device can't be chosen.
+ * @param then Gets nothing if none was chosen.
+ */
+void AskForArrangement(UIView* host, const Arrangements& models, bool landscape,
+                       void (^then)(std::optional<Honeybee::Arrangement> arrangement));
 /// For a honeycomb that was made for another game. `then` is only called for yes.
 void AskToUseForThisGame(UIViewController* from, void (^then)(void));

@@ -37,6 +37,13 @@
                from:(float)smallest
                  to:(float)biggest
             changed:(void (^)(float value))changed;
+/// Whole numbers, one more or less at a time
+- (void)addStepperTo:(RowsSection*)section
+                text:(NSString*)text
+               value:(int)value
+                from:(int)smallest
+                  to:(int)biggest
+             changed:(void (^)(int value))changed;
 - (void)addSwitchTo:(RowsSection*)section
                text:(NSString*)text
                  on:(bool)on

@@ -18,8 +18,6 @@ namespace {
 
 constexpr u8 Always = 0xE;
 
-/// Entries after which a short trace is rebuilt as a hot one.
-constexpr u32 HotEntryCount = 64;
 /// Limits of hot traces.
 constexpr std::size_t MaxSegments = 10;
 constexpr std::size_t MaxItems = 112;
@@ -1194,8 +1192,7 @@ void TraceStore::Kill(Trace& trace) {
     }
     trace.dead = true;
     trace.Ops()[0] = MakeOp(Opcode::TStale);
-    Trace*& entry =
-        (*pages[trace.key >> NECTAR_PAGE_BITS])[(trace.key & NECTAR_PAGE_MASK) >> 1];
+    Trace*& entry = (*pages[trace.key >> NECTAR_PAGE_BITS])[(trace.key & NECTAR_PAGE_MASK) >> 1];
     if (entry == &trace) {
         entry = nullptr;
     }

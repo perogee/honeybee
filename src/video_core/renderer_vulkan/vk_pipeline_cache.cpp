@@ -533,6 +533,13 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
         logic_op != LogicOp::NoOp && logic_op != LogicOp::CopyInverted;
 
     GraphicsPipeline* pipeline = nullptr;
+    const auto build = [&] {
+        if (wait_built && curr_disk_cache->FindFragmentShader()) {
+            info.state.shader_ids[ProgramType::FS] = shader_hashes[ProgramType::FS];
+            pipeline = curr_disk_cache->GetPipeline(info);
+        }
+        return pipeline->IsDone() || pipeline->TryBuild(wait_built);
+    };
     if (shader_hashes[ProgramType::VS] == INTERP_GEOMETRY_ID) {
         // The programs run on the geometry interpreter; only the fragment shader is specialized.
         pipeline = curr_disk_cache->GetPipeline(info);
@@ -540,6 +547,8 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
         if (use_uber && fs_uber_compatible) {
             pipeline = GetFastestUberPipeline(info, current_shaders);
             CountUberDraw();
+        } else if (use_uber && !build()) {
+            return false;
         }
     } else if (shader_hashes[ProgramType::VS] == INTERP_VS_ID) {
         // The vertex program runs on the interpreter (with the fragment ubershader).
@@ -613,7 +622,7 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
         if (fallback && (fallback->IsDone() || fallback->TryBuild(false))) {
             CountUberDraw();
             pipeline = fallback;
-        } else if (pipeline->TryBuild(wait_built)) {
+        } else if (build()) {
             VideoCore::Bump(VideoCore::g_perf_counters.pipeline_waits);
             if (!fs_uber_compatible) {
                 VideoCore::Bump(VideoCore::g_perf_counters.uber_uncovered_draws);

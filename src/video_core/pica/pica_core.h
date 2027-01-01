@@ -4,12 +4,14 @@
 
 #pragma once
 
+#include <array>
 #include <deque>
 #include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <boost/container/static_vector.hpp>
 #include "common/common_types.h"
 #include "core/hle/service/gsp/gsp_interrupt.h"
 #include "core/memory.h"
@@ -17,6 +19,7 @@
 #include "video_core/pica/draw_data_keeper.h"
 #include "video_core/pica/element_finder.h"
 #include "video_core/pica/geometry_pipeline.h"
+#include "video_core/pica/output_vertex.h"
 #include "video_core/pica/packed_attribute.h"
 #include "video_core/pica/parallel_workers.h"
 #include "video_core/pica/primitive_assembly.h"
@@ -25,6 +28,7 @@
 #include "video_core/pica/regs_lcd.h"
 #include "video_core/pica/shader_setup.h"
 #include "video_core/pica/shader_unit.h"
+#include "video_core/pica/waiting_list.h"
 
 namespace Memory {
 class MemorySystem;
@@ -33,7 +37,7 @@ class MemorySystem;
 namespace VideoCore {
 class RasterizerInterface;
 class RightEyeDisabler;
-}
+} // namespace VideoCore
 
 namespace Pica {
 
@@ -130,6 +134,47 @@ enum class RegionUse : u32 {
     Output,       ///< Written by a fill or a copy
 };
 
+/// How much of the color buffer a draw surely replaces, whatever was there
+enum class ColorCover : u8 {
+    None,
+    Pixels, ///< Every pixel of the console's, but not quite up to the edge
+    Whole,
+};
+
+/// What becomes of a draw
+enum class DrawFate : u8 {
+    Draw,
+    LeaveOut,
+    FillEdges, ///< It's drawn over something that was left out, and doesn't quite reach the edge.
+};
+
+struct DrawPlan {
+    DrawFate fate = DrawFate::Draw;
+    bool arrays = true; ///< Rather than vertices given one by one
+    /// The rows of the framebuffer (as in the viewport) to draw, others aren't used.
+    u32 first_row = 0;
+    u32 last_row = ~0u;
+    /// Rows of its textures (in memory order) to copy over another one before it
+    struct Stretch {
+        u32 unit;
+        u32 row;
+        u32 to;
+    };
+    boost::container::static_vector<Stretch, 4> stretches;
+};
+
+/// The rows of a texture that a draw reads, in the order they have in memory
+struct TextureRows {
+    PAddr address = 0;
+    u32 row = 0; ///< Bytes of a row. 0 if it isn't known.
+    double first = 0;
+    double last = 0;
+    /// If not 0, a row of the framebuffer (in that order too) reads row * scale + offset.
+    double scale = 0;
+    double offset = 0;
+    bool smooth = false; ///< Pixels are mixed with the ones next to them.
+};
+
 class PicaCore {
 public:
     /// parse_only: a copy that only follows the registers and never draws.
@@ -139,9 +184,38 @@ public:
 
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
+    /// Puts what the GPU has drawn there into the memory, if it isn't yet.
+    void FlushTexture(PAddr address, u32 size);
+
+    /// Whether that would have to do something
+    bool IsTextureDirty(PAddr address, u32 size) const;
+
     void SetInterruptHandler(Service::GSP::InterruptHandler& signal_interrupt);
 
     void ProcessCmdList(PAddr list, u32 size, bool ignore_list);
+
+    /// Counts the command lists.
+    u64 ListNumber() const {
+        return list_number;
+    }
+    /// Counts the draws of vertex arrays. During one it's that one's number.
+    u64 DrawNumber() const {
+        return draw_number;
+    }
+    /// The lists that wait after this one for the same picture. Returns whether there won't be more
+    /// of them.
+    std::function<bool(WaitingLists&)> waiting_lists;
+
+    struct ReadAhead {
+        u32 waiting = 0;       ///< How many lists it has read after the current one
+        bool complete = false; ///< They were the rest of the picture.
+    };
+    /**
+     * Reads the rest of the current command list and those that wait after it, without running
+     * them, for how much is still to be drawn. Takes the registers of each draw of vertex arrays,
+     * in order, and whether it will be drawn at all.
+     */
+    ReadAhead LookAhead(const std::function<void(const RegsInternal&, bool)>& draw) const;
 
     /// The registers and the rest of the GPU state, to bring another copy up to the same state
     std::string SaveState();
@@ -415,13 +489,40 @@ public:
     /// When set, gets every piece of memory the next draw reads or writes, so the draw can run
     /// later without the game changing them first.
     std::function<void(PAddr, u32, RegionUse)> region_sink;
+    /// When set, gets every draw that will be drawn, with its registers as they are now.
+    std::function<void(bool arrays)> sent_draw;
     /// Tells the right-eye skip which textures the draws read (on the copy that sends them).
     bool reports_textures{};
     void PredictDrawRegions(bool arrays, bool is_indexed);
+    /// When set, decides about every draw once its regions are known.
+    std::function<DrawPlan(ColorCover, bool arrays, bool is_indexed)> plan_draw;
+    /// What was decided for each draw of the list, for the PICA copy
+    std::vector<DrawPlan>* draw_plans{};
+    const std::vector<DrawPlan>* draw_plans_in{};
+    std::size_t draw_plan_next{};
+    DrawPlan NextPlan() {
+        return draw_plans_in && draw_plan_next < draw_plans_in->size()
+                   ? (*draw_plans_in)[draw_plan_next++]
+                   : DrawPlan{};
+    }
+    /// How much of the color buffer a draw surely replaces
+    ColorCover GetColorCover(bool is_indexed);
+    /// The rectangles that the last draw surely replaces, from -1 to 1 across the color buffer
+    boost::container::static_vector<Common::Rectangle<float>, 4> cover_boxes;
+    /// They replace the color, but the alpha that was there stays.
+    bool cover_keeps_alpha{};
+    /// Which rows of its textures it reads, for draws of a few corners
+    std::array<TextureRows, 3> GetTextureRows(bool is_indexed);
+    /// Runs the vertex shader for a draw of a few corners. Returns whether it is one.
+    bool ShadeCorners(bool is_indexed);
+
+    /// Whether a draw is a rectangle of which every pixel reads its own place in the picture it's
+    /// drawn to, as texture unit 0.
+    bool ReadsInPlace(bool is_indexed);
+    boost::container::static_vector<OutputVertex, 24> shaded;
     /// Told which textures draws read, to know which pictures are used
     VideoCore::RightEyeDisabler* eye_watch{};
-    /// Lists as they were when they ran, to run them again later (the game rewrites them)
-    using ListCopies = std::vector<std::pair<PAddr, std::vector<u8>>>;
+    using ListCopies = Pica::ListCopies;
     ListCopies* list_capture{};
     const ListCopies* list_source{};
     /// Each draw's vertex and index data, copied by the front copy (draw_copies) and read by the
@@ -482,6 +583,8 @@ private:
     GeometryPipeline geometry_pipeline;
     PrimitiveAssembler primitive_assembler;
     CommandList cmd_list;
+    u64 list_number{};
+    u64 draw_number{};
     std::unique_ptr<ShaderEngine> shader_engine;
 
     // Parallel software vertex shading. Null when disabled.

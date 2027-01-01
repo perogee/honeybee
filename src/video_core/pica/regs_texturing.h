@@ -401,6 +401,7 @@ struct TexturingRegs {
 
     enum class FogMode : u32 {
         None = 0,
+        Linear = 1, ///< Without a table
         Fog = 5,
         Gas = 7,
     };
@@ -432,7 +433,10 @@ struct TexturingRegs {
         BitField<16, 8, u32> b;
     } fog_color;
 
-    INSERT_PADDING_WORDS(0x4);
+    BitField<0, 16, s32> fog_linear_slope;  // fixed1.4.11
+    BitField<0, 16, s32> fog_linear_offset; // fixed1.4.11
+
+    INSERT_PADDING_WORDS(0x2);
 
     BitField<0, 16, u32> fog_lut_offset;
 

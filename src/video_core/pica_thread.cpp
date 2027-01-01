@@ -42,14 +42,27 @@ void PicaThread::TakePending() {
     pending.clear();
 }
 
-void PicaThread::Push(std::function<void()> work, JobKind kind) {
+void PicaThread::Push(std::function<void()> work, JobKind kind,
+                      std::shared_ptr<const Pica::WaitingList> list) {
     if (!on) {
         work();
         return;
     }
+    if (kind == JobKind::First) {
+        bool wake_first;
+        {
+            std::scoped_lock lock{mutex};
+            queue.push_front({std::move(work), false});
+            wake_first = sleeping;
+        }
+        if (wake_first) {
+            work_ready.notify_one();
+        }
+        return;
+    }
     const bool frame_end = kind == JobKind::FrameEnd;
     if (parked && !frame_end && kind != JobKind::Ahead) {
-        parked_work.push_back({std::move(work), false});
+        parked_work.push_back({std::move(work), false, std::move(list)});
         return;
     }
     if (kind == JobKind::Small || kind == JobKind::Ahead) {
@@ -60,7 +73,7 @@ void PicaThread::Push(std::function<void()> work, JobKind kind) {
     {
         std::scoped_lock lock{mutex};
         TakePending();
-        queue.push_back({std::move(work), frame_end});
+        queue.push_back({std::move(work), frame_end, std::move(list)});
         if (frame_end) {
             ++frames_pushed;
         }
@@ -69,6 +82,34 @@ void PicaThread::Push(std::function<void()> work, JobKind kind) {
     if (wake) {
         work_ready.notify_one();
     }
+}
+
+void PicaThread::StartSmall() {
+    if (pending.empty()) {
+        return;
+    }
+    bool wake;
+    {
+        std::scoped_lock lock{mutex};
+        TakePending();
+        wake = sleeping;
+    }
+    if (wake) {
+        work_ready.notify_one();
+    }
+}
+
+bool PicaThread::GetWaitingLists(Pica::WaitingLists& out) {
+    std::scoped_lock lock{mutex};
+    for (const Work& work : queue) {
+        if (work.frame_end) {
+            return true;
+        }
+        if (work.list) {
+            out.push_back(work.list);
+        }
+    }
+    return false;
 }
 
 void PicaThread::Park() {
@@ -127,6 +168,7 @@ void PicaThread::Loop() {
         lock.unlock();
         work.run();
         work.run = nullptr; // What it holds goes away outside the lock.
+        work.list = nullptr;
         lock.lock();
         busy = false;
         if (work.frame_end) {

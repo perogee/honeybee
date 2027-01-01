@@ -22,6 +22,7 @@ void PrepareMiis();
 - (void)placeChin:(CGPoint)chin unit:(CGFloat)unit;
 /// Comes up from below the view, spinning, as soon as the Mii is there
 - (void)spinIn;
+- (void)turnBy:(float)radians;
 @end
 
 /// A photo of a Mii's head and shoulders

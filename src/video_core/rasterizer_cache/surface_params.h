@@ -35,6 +35,9 @@ public:
     /// Returns the unscaled rectangle referenced by sub_surface
     Common::Rectangle<u32> GetSubRect(const SurfaceParams& sub_surface) const;
 
+    /// Returns the rectangle as large as the scaled texture has it
+    Common::Rectangle<u32> ScaleRect(const Common::Rectangle<u32>& rect) const;
+
     /// Returns the scaled rectangle referenced by sub_surface
     Common::Rectangle<u32> GetScaledSubRect(const SurfaceParams& sub_surface) const;
 
@@ -64,7 +67,12 @@ public:
     }
 
     [[nodiscard]] u32 GetScaledWidth() const noexcept {
-        return width * res_scale;
+        return width * res_scale >> (half_width ? 1 : 0);
+    }
+
+    /// The console's columns in as many of the scaled texture's
+    [[nodiscard]] u32 UnscaledColumns(u32 columns) const noexcept {
+        return half_width ? (columns * 2 + res_scale - 1) / res_scale : columns / res_scale;
     }
 
     [[nodiscard]] u32 GetScaledHeight() const noexcept {
@@ -104,6 +112,9 @@ public:
     u32 stride = 0;
     u32 levels = 1;
     u32 res_scale = 1;
+
+    /// The scaled texture has half the columns: all that reads it averages pairs of them.
+    bool half_width = false;
 
     bool is_tiled = false;
     TextureType texture_type = TextureType::Texture2D;

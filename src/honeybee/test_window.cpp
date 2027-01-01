@@ -80,7 +80,7 @@ Honeybee::Screens PlaceOnPhone(const Honeybee::Honeycomb& honeycomb,
                                const Honeybee::CellInput& input) {
     auto [rect, screens] =
         Honeybee::PlaceScreens(honeycomb, FitToPhone(honeycomb), 1,
-                               [&](std::size_t cell) { return input.GetStates()[cell].there; });
+                               [&](std::size_t cell) { return input.GetStates()[cell].there; }, {});
     const auto move = [x = static_cast<unsigned>(rect.x),
                        y = static_cast<unsigned>(rect.y)](Honeybee::Screens::Box& box) {
         box.x += x;

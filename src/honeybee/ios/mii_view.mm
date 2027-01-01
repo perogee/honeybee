@@ -14,6 +14,8 @@
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/mii_view.h"
 #include "honeybee/mii_head.h"
+#include "honeybee/ios/mii_shaders.h"
+#include "video_core/renderer_metal/mtl_common.h"
 
 using Honeybee::MiiFace;
 using Honeybee::MiiLook;
@@ -36,49 +38,6 @@ constexpr float Tilt = 0.056f; ///< Seen from slightly above
 /// 24 times at its full width and 12 times at half of it.
 constexpr NSUInteger RingCopies = 24;
 constexpr NSUInteger OutlineCopies = 36;
-
-NSString* const ShaderSource = @R"(
-#include <metal_stdlib>
-using namespace metal;
-
-struct Corner {
-    packed_float3 at;
-    packed_float2 uv;
-};
-struct Place {
-    float4x4 to_screen;
-    float4 color;
-    float2 spread;
-    float back;
-};
-struct Shown {
-    float4 at [[position]];
-    float2 uv;
-};
-
-vertex Shown Put(uint i [[vertex_id]], uint copy [[instance_id]],
-                 const device Corner* points [[buffer(0)]], constant Place& place [[buffer(1)]]) {
-    Shown shown;
-    shown.at = place.to_screen * float4(float3(points[i].at), 1.0);
-    const bool outer = copy < 24;
-    const float turn = float(copy) * 2.0 * M_PI_F / (outer ? 24.0 : 12.0);
-    shown.at.xy += place.spread * (outer ? 1.0 : 0.5) * float2(cos(turn), sin(turn));
-    shown.at.z += place.back;
-    shown.uv = float2(points[i].uv);
-    return shown;
-}
-
-fragment float4 Plain(constant Place& place [[buffer(1)]]) {
-    return place.color;
-}
-
-fragment float4 Pictured(Shown shown [[stage_in]], texture2d<float> picture [[texture(0)]]) {
-    // Pictures are half of something symmetric, mirrored at their right edge.
-    constexpr sampler smooth(filter::linear, mip_filter::linear, s_address::mirrored_repeat,
-                             t_address::clamp_to_edge);
-    return picture.sample(smooth, float2(shown.uv.x, 1.0 - shown.uv.y));
-}
-)";
 
 struct Corner {
     float at[3];
@@ -124,12 +83,8 @@ const Tools* GetTools() {
         auto made = std::make_unique<Tools>();
         made->device = MTLCreateSystemDefaultDevice();
         made->queue = [made->device newCommandQueue];
-        NSError* error = nil;
-        id<MTLLibrary> const library = [made->device newLibraryWithSource:ShaderSource
-                                                                  options:nil
-                                                                    error:&error];
+        id<MTLLibrary> const library = Metal::MakeLibrary(made->device, "miis", MiiShaderSource);
         if (!library) {
-            NSLog(@"Mii shaders: %@", error);
             return nullptr;
         }
         const auto pipeline = [&](NSString* fragment, bool blend) {
@@ -733,6 +688,11 @@ void PrepareMiis() {
 - (void)spinIn {
     _spin_wanted = true;
     _spin_began = 0;
+}
+
+- (void)turnBy:(float)radians {
+    _turning = 0;
+    _turn += radians;
 }
 
 - (void)drag:(UIPanGestureRecognizer*)drag {

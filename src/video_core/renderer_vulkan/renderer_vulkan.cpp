@@ -453,6 +453,11 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
 
 void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                                     bool flipped) {
+    const auto& window_info = render_window.GetWindowInfo();
+    if (!window_info.render_surface &&
+        window_info.type != Frontend::WindowSystemType::LibRetro) {
+        return; // Nobody sees it.
+    }
     if (!Settings::values.use_skip_duplicate_frames.GetValue() ||
         Core::PerfStats::game_frames_updated) {
         Frame* frame = window.GetRenderFrame();
@@ -1677,14 +1682,8 @@ void RendererVulkan::UpscaleScreen(u32 screen_id, u32 width, u32 height) {
     });
 }
 
-/// Of each side of a mask, as Honeybee::MirrorMaskSize
-constexpr u32 MaskSize = 256;
-constexpr vk::DeviceSize MaskBytes = MaskSize * MaskSize;
-
-/// The mask that a mirror can use, if it has one
-static bool HasMask(const Layout::FramebufferLayout::Mirror& mirror) {
-    return mirror.mask && mirror.mask->size() == MaskBytes;
-}
+constexpr u32 MaskSize = VideoCore::MirrorMasks::Size;
+constexpr vk::DeviceSize MaskBytes = VideoCore::MirrorMasks::Bytes;
 
 void RendererVulkan::UploadMirrorMasks(const Layout::FramebufferLayout& layout) {
     const bool first = !mask_image;
@@ -1742,13 +1741,7 @@ void RendererVulkan::UploadMirrorMasks(const Layout::FramebufferLayout& layout) 
         mask_data = static_cast<u8*>(info.pMappedData);
     }
 
-    std::vector<u32> layers;
-    for (u32 i = 0; i < layout.num_mirrors && i < MaskLayers; ++i) {
-        const auto& mirror = layout.mirrors[i];
-        if (HasMask(mirror) && mirror.mask != uploaded_masks[i]) {
-            layers.push_back(i);
-        }
-    }
+    std::vector<u32> layers = mirror_masks.Update(layout);
     if (!first && layers.empty()) {
         return;
     }
@@ -1760,8 +1753,7 @@ void RendererVulkan::UploadMirrorMasks(const Layout::FramebufferLayout& layout) 
         std::memset(mask_data, 0xFF, MaskBytes * MaskLayers);
     }
     for (const u32 i : layers) {
-        std::memcpy(mask_data + MaskBytes * i, layout.mirrors[i].mask->data(), MaskBytes);
-        uploaded_masks[i] = layout.mirrors[i].mask;
+        std::memcpy(mask_data + MaskBytes * i, mirror_masks.Get(i).data(), MaskBytes);
     }
     vmaFlushAllocation(instance.GetAllocator(), mask_buffer_allocation, 0, VK_WHOLE_SIZE);
     if (first) {
@@ -1829,17 +1821,16 @@ void RendererVulkan::UploadMirrorMasks(const Layout::FramebufferLayout& layout) 
 }
 
 void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
-    if (layout.num_mirrors == 0) {
+    if (layout.mirrors.empty()) {
         return;
     }
     // A round one is drawn as a strip of rows, like the usual rectangles. Its ends are half
     // circles.
     static constexpr u32 RoundRows = 24; ///< Of each end
-    const ScreenInfo& screen_info = screen_infos[2];
-    // The 3DS's screens are stored on their side, so left to right is top to bottom there.
-    const auto& all = screen_info.texcoords;
-    for (u32 i = 0; i < layout.num_mirrors; ++i) {
-        const auto& mirror = layout.mirrors[i];
+    for (const auto& mirror : layout.mirrors) {
+        const u32 screen = mirror.top ? 0 : 2;
+        // The 3DS's screens are stored on their side, so left to right is top to bottom there.
+        const auto& all = screen_infos[screen].texcoords;
         ApplySecondLayerOpacity(std::clamp(mirror.opacity, 0.0f, 1.0f));
         const float x = static_cast<float>(mirror.place.left);
         const float y = static_cast<float>(mirror.place.top);
@@ -1852,8 +1843,8 @@ void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
                                     std::lerp(all.bottom, all.top, part_y),
                                     std::lerp(all.left, all.right, part_x));
         };
-        const bool masked = i < MaskLayers && HasMask(mirror) && uploaded_masks[i] == mirror.mask;
-        if (mirror.radius > 0.0f || masked) {
+        const std::optional<u32> mask = mirror_masks.Find(mirror);
+        if (mirror.radius > 0.0f || mask) {
             // Soft edges or a mask: the shader works out how much is seen of each pixel.
             const std::array quad = {vertex(0, 0), vertex(w, 0), vertex(0, h), vertex(w, h)};
             const u64 size = sizeof(quad);
@@ -1864,9 +1855,9 @@ void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
             info.i_resolution = Common::MakeVec(w, h, mirror.radius, mirror.fade);
             info.o_resolution =
                 Common::MakeVec(std::clamp(mirror.opacity, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
-            info.screen_id_l = 2;
+            info.screen_id_l = static_cast<int>(screen);
             info.screen_id_r = mirror.round ? 1 : 0;
-            info.layer = masked ? static_cast<int>(i) : -1;
+            info.layer = mask ? static_cast<int>(*mask) : -1;
             scheduler.Record(
                 [this, offset = offset, info,
                  present = present_pipelines[current_pipeline]](vk::CommandBuffer cmdbuf) {
@@ -1910,7 +1901,7 @@ void RendererVulkan::DrawMirrors(const Layout::FramebufferLayout& layout) {
         vertex_buffer.Commit(size);
         draw_info.i_resolution = ScreenPart(all);
         draw_info.o_resolution = Common::MakeVec(h, w, 1.0f / h, 1.0f / w);
-        draw_info.screen_id_l = 2;
+        draw_info.screen_id_l = static_cast<int>(screen);
         scheduler.Record(
             [this, offset = offset, info = draw_info, count](vk::CommandBuffer cmdbuf) {
                 const u32 first_vertex = static_cast<u32>(offset) / sizeof(ScreenRectVertex);

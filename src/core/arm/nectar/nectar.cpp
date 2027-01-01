@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -18,6 +19,7 @@
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"
 #include "core/memory.h"
+#include "core/perf_stats.h"
 #include "video_core/perf_counters.h"
 
 namespace Core::Nectar {
@@ -34,7 +36,7 @@ static u8* empty_page_table[1 << (32 - NECTAR_PAGE_BITS)];
 #endif
 
 ARM_Nectar::ARM_Nectar(Core::System& system, Memory::MemorySystem& memory, u32 id,
-                               std::shared_ptr<Core::Timing::Timer> timer)
+                       std::shared_ptr<Core::Timing::Timer> timer)
     : ARM_Interface(id, timer), memory_(memory), trace_options_(TraceOptions::Get()),
       system_(system), svc_context_(std::make_unique<Kernel::SVCContext>(system)) {
     LOG_INFO(Core_ARM11, "Nectar ARM interpreter created for core {}", id);
@@ -43,9 +45,23 @@ ARM_Nectar::ARM_Nectar(Core::System& system, Memory::MemorySystem& memory, u32 i
     state_.fpexc = 0;
     state_.thumb_mode = false;
     state_.page_pointers = empty_page_table; // Never null
+    if (trace_options_.put_off && id == 0) {
+        system_.frame_limiter.SetIdleTask([this](std::chrono::microseconds budget) {
+            const auto end = std::chrono::steady_clock::now() + budget;
+            for (u32 core = 0; core < system_.GetNumCores(); ++core) {
+                const auto left = std::chrono::duration_cast<std::chrono::microseconds>(
+                    end - std::chrono::steady_clock::now());
+                system_.GetCore(core).WorkAhead(left);
+            }
+        });
+    }
 }
 
-ARM_Nectar::~ARM_Nectar() = default;
+ARM_Nectar::~ARM_Nectar() {
+    if (busy_code_ || (trace_options_.put_off && GetID() == 0)) {
+        system_.frame_limiter.SetIdleTask({});
+    }
+}
 
 // Log each unique unhandled encoding once: a bad decode in a loop would
 // otherwise flood the log on every block entry.

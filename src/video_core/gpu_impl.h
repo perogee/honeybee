@@ -62,7 +62,11 @@ struct GPU::Impl {
                                     static_cast<u64>(range.use) << 29);
         }
     };
-    std::unordered_map<u32, u8> held_kinds;
+    struct HeldPage {
+        u8 kinds = 0;
+        u64 parts = 0; ///< A bit per 64 bytes. Games put other data next to the end of a texture.
+    };
+    std::unordered_map<u32, HeldPage> held_pages;
     std::unordered_set<HeldRange, HeldRangeHash> held_ranges;
     /// What the GPU wrote or will write (render targets, fill and copy outputs), to the byte. A
     /// page leaves when the CPU touches it while neither pending work nor the cache holds it.
@@ -71,8 +75,11 @@ struct GPU::Impl {
 
     /// Leaves out pictures that never reach the screen (null without a PICA thread, like the next).
     std::unique_ptr<SwarmHold> swarm_hold;
+    u32 small_writes = 0; ///< To memory the texture cache has something of
     /// Shares the copies of vertices and indices that stay the same.
     std::unique_ptr<Pica::DrawDataKeeper> data_keeper;
+    /// What the draw being read uses, while the pictures' contents are followed
+    std::vector<RightEyeFlow::Texture> draw_textures;
     /// The top screen's pictures at the last refresh: the left and the right eye's
     std::array<SwarmHold::Range, 2> shown_top{};
 

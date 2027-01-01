@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <utility>
 #include "common/alignment.h"
 #include "common/hash.h"
 #include "common/literals.h"
 #include "common/logging/log.h"
 #include "common/math_util.h"
+#include "common/scope_exit.h"
+#include "common/settings.h"
 #include "core/memory.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
@@ -27,46 +30,15 @@ using VideoCore::PixelFormat;
 using VideoCore::SurfaceType;
 namespace Binding = Pica::Shader::Generator::MSL::Binding;
 
-/// One light for the ubershader, in slot order: UberLight in msl_shader_defs.h.
-struct UberLight {
-    std::array<f32, 4> position;
-    std::array<f32, 4> spot_direction;
-    std::array<f32, 4> specular_0;
-    std::array<f32, 4> specular_1;
-    std::array<f32, 4> diffuse;
-    std::array<f32, 4> ambient;
-    std::array<f32, 4> atten;
-    std::array<s32, 4> info;
-};
-static_assert(sizeof(UberLight) == 128);
-
-/// The draw's lights as the ubershader's light loop reads them: slot i holds the light the
-/// configuration puts in slot i, with its two table places and the tables' two-sided flag (taken,
-/// as the shaders do, from the slot numbered like the light).
-std::array<UberLight, 8> SlotLights(const Pica::Shader::Generator::FSUniformData& fs,
-                                    const Pica::Shader::Generator::GLSL::UberFSConfigData& uber) {
-    std::array<UberLight, 8> out{};
-    const auto vec = [](const Common::Vec3f& v) { return std::array<f32, 4>{v.x, v.y, v.z, 0.0f}; };
-    const auto place = [&](u32 sampler) {
-        return fs.lighting_lut_offset[sampler / 4][sampler % 4];
-    };
-    for (u32 slot = 0; slot < out.size(); ++slot) {
-        const u32 num = static_cast<u32>(uber.lights[slot][0]) & 7;
-        const auto& src = fs.light_src[num];
-        out[slot] = {vec(src.position),
-                     vec(src.spot_direction),
-                     vec(src.specular_0),
-                     vec(src.specular_1),
-                     vec(src.diffuse),
-                     vec(src.ambient),
-                     {src.dist_atten_bias, src.dist_atten_scale, 0.0f, 0.0f},
-                     {place(8 + num), place(16 + num), uber.lights[num][2], 0}};
-    }
-    return out;
-}
-
-constexpr u32 VertexBufferSize = 64_MiB;
-constexpr u32 TextureBufferSize = 16_MiB;
+constexpr u32 VertexBufferSize = 32_MiB;
+constexpr u32 TextureBufferSize = 4_MiB;
+constexpr u32 LightingBufferSize = 8_MiB;
+/// Milliseconds of ubershader work in a frame that aren't worth leaving pixels out for
+constexpr double LittleTime = 4.0;
+/// Pixels of the smallest picture that detail is lowered in
+constexpr double SmallestPicture = 1e6;
+/// What filling in a pixel costs, as a share of the wide ubershaders' time for one
+constexpr double FillShare = 0.4;
 
 /// Registers that only choose vertices, start something, or load data that is compared by itself:
 /// the rest is a draw's setup.
@@ -122,19 +94,33 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
                                  VideoCore::CustomTexManager& custom_tex_manager,
                                  VideoCore::RendererBase& renderer, Device& device_,
                                  Scheduler& scheduler_, RenderManager& render_manager_)
-    : RasterizerAccelerated{memory, pica}, device{device_}, scheduler{scheduler_},
-      render_manager{render_manager_}, pipeline_cache{device_},
+    : RasterizerAccelerated{memory, pica}, scheduler{scheduler_}, render_manager{render_manager_},
+      own_pipeline_cache{TakePipelineCache()}, pipeline_cache{*own_pipeline_cache},
       runtime{device_, scheduler_, render_manager_},
       res_cache{memory, custom_tex_manager, runtime, regs, renderer},
       vertex_buffer{device_, scheduler_, VertexBufferSize, "Vertices"},
       texture_buffer{device_, scheduler_, TextureBufferSize, "Proctex tables"},
-      texture_lf_buffer{device_, scheduler_, TextureBufferSize, "Lighting tables"} {
+      texture_lf_buffer{device_, scheduler_, LightingBufferSize, "Lighting tables"},
+      stage_search{{memory.GetFCRAMPointer(0), Settings::values.is_new_3ds.GetValue()
+                                                   ? Memory::FCRAM_N3DS_SIZE
+                                                   : Memory::FCRAM_SIZE}} {
+    uber_time = FirstUberTime();
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
-    scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) { bound_pass = ~0ULL; });
+    scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) {
+        bound_pass = ~0ULL;
+        if (uber_pixels > 0.0) {
+            if (pieces.empty()) {
+                front_since = std::chrono::steady_clock::now();
+            }
+            pieces.push_back({scheduler.CurrentTick(), uber_pixels, other_pixels});
+        }
+        uber_pixels = other_pixels = 0.0;
+    });
 }
 
 RasterizerMetal::~RasterizerMetal() {
     scheduler.Finish();
+    KeepPipelineCache(std::move(own_pipeline_cache));
 }
 
 void RasterizerMetal::FlushSwarm() {
@@ -142,8 +128,418 @@ void RasterizerMetal::FlushSwarm() {
     runtime.GetBlitHelper().FlushPending();
 }
 
+void RasterizerMetal::CountWork() {
+    // The same draw covers less than its rectangle, but the measured speed goes by that too.
+    frame_draws = true;
+    frame_ubershaders |= pipeline_cache.UsingUberConfig();
+    const double pixels =
+        Pixels(static_cast<double>(bound.scissor.width), static_cast<double>(bound.scissor.height));
+    const double share = CanLeaveOut() ? pipeline_cache.UbershaderShare() : 0.0;
+    if (share > 0.0) {
+        constexpr double Newest = 0.1;
+        usual_share += (share - usual_share) * Newest;
+        const bool by_itself = pipeline_cache.LeavesOutItself();
+        const double work = pixels * share;
+        const double drawn = work * pipeline_cache.ShareLeft(halvings, by_itself);
+        frame_uber_pixels += work;
+        frame_drawn_pixels += drawn;
+        frame_uber_time += drawn * draw_time;
+        if (draw_is_new) {
+            frame_new_time += work * draw_time;
+        }
+        uber_pixels += drawn;
+        if (by_itself) {
+            frame_itself_time += work * draw_time;
+        }
+        if (target_work && (by_itself || pipeline_cache.UbershaderTestsFirst())) {
+            target_work->now += work;
+        }
+    } else {
+        other_pixels += pixels;
+    }
+}
+
+bool RasterizerMetal::CanLeaveOut() const {
+    u64 pollen_id = 0;
+    return pipeline_cache.UsingPollen(pollen_id) || pipeline_cache.UsingShape() ||
+           pipeline_cache.UsingUbershader();
+}
+
+Pica::Shader::FSConfig RasterizerMetal::MakeConfig(const Pica::RegsInternal& from,
+                                                   bool no_depth_output) const {
+    Pica::Shader::FSConfig config{from};
+    config.lighting.LeaveOutUnused(from.lighting);
+    config.texture.FindOneSizeUnits(from);
+    if (no_depth_output) {
+        config.framebuffer.no_depth_output.Assign(1);
+    }
+    config.LeaveOutUnused(pipeline_cache.GetProfile());
+    return config;
+}
+
+void RasterizerMetal::LookAhead(u32 scale) {
+    const u64 list = pica.ListNumber();
+    if (ahead.list == list || (ahead.complete && KnowsAhead())) {
+        return;
+    }
+    const VideoCore::ScopedPerfTimer timer{VideoCore::g_perf_counters.lists_ahead_us};
+    ahead.list = list;
+    ahead.first = pica.DrawNumber();
+    ahead.rest.clear();
+    ahead.into.clear();
+    const double new_time = std::max(uber_time, NewUberTime());
+    const auto add = [&](const Pica::RegsInternal& draw, bool drawn) {
+        ahead.rest.push_back({});
+        const auto& target = draw.framebuffer.framebuffer;
+        const auto& merger = draw.framebuffer.output_merger;
+        if (!drawn || draw.framebuffer.IsShadowRendering()) {
+            return;
+        }
+        const s32 width = static_cast<s32>(target.GetWidth());
+        const s32 height = static_cast<s32>(target.GetHeight());
+        const Common::Rectangle<s32> view = draw.rasterizer.GetViewportRect();
+        s32 left = std::max(view.left, 0);
+        s32 right = std::min(view.right, width);
+        s32 bottom = std::max(view.bottom, 0);
+        s32 top = std::min(view.top, height);
+        const auto& scissor = draw.rasterizer.scissor_test;
+        if (scissor.mode == Pica::RasterizerRegs::ScissorMode::Include) {
+            left = std::max(left, static_cast<s32>(scissor.x1));
+            right = std::min(right, static_cast<s32>(scissor.x2) + 1);
+            bottom = std::max(bottom, static_cast<s32>(scissor.y1));
+            top = std::min(top, static_cast<s32>(scissor.y2) + 1);
+        }
+        if (left >= right || bottom >= top) {
+            return;
+        }
+        // As for the draw itself, except that there may be no depth buffer.
+        const bool writes_depth = target.allow_depth_write != 0 && merger.depth_write_enable;
+        const bool uses_depth =
+            writes_depth || (merger.depth_test_enable &&
+                             merger.depth_test_func != Pica::FramebufferRegs::CompareFunc::Always);
+        Pica::Shader::FSConfig config = MakeConfig(draw, !uses_depth);
+        auto known = pipeline_cache.LastShare(config, frame_number);
+        if (!known && config.framebuffer.no_depth_output == 0) {
+            config.framebuffer.no_depth_output.Assign(1);
+            known = pipeline_cache.LastShare(config, frame_number);
+        }
+        const auto& texture = draw.texturing.texture0;
+        if (draw.texturing.main_config.texture0_enable &&
+            texture.GetPhysicalAddress() == target.GetColorBufferPhysicalAddress()) {
+            // Its own shader may be the one that reads the target.
+            config.framebuffer.texture0_in_place.Assign(1);
+            if (const auto own = pipeline_cache.LastShare(config, frame_number)) {
+                known = own;
+            }
+        }
+        // Its target may have half the columns.
+        const double columns = res_cache.TargetHasHalfWidth(draw.framebuffer) ? scale / 2.0 : scale;
+        // One that was never drawn has a stand-in for sure.
+        const double share =
+            known ? known->share
+                  : pipeline_cache.ExpectedShare(config, uses_depth).value_or(usual_share);
+        const double work = Pixels(static_cast<double>(right - left) * columns,
+                                   static_cast<double>(top - bottom) * scale) *
+                            share;
+        const double time = work * (!known || known->is_new ? new_time : uber_time);
+        const bool can_discard =
+            merger.alpha_test.enable &&
+            merger.alpha_test.func != Pica::FramebufferRegs::CompareFunc::Always;
+        const bool outputs_depth =
+            uses_depth &&
+            draw.rasterizer.depthmap_enable == Pica::RasterizerRegs::DepthBuffering::WBuffering;
+        const bool by_itself = (can_discard || outputs_depth) && pipeline_cache.UsesPollen();
+        const bool can_leave_out =
+            (by_itself || (!can_discard && !outputs_depth && !merger.stencil_test.enable)) &&
+            width * columns * height * scale >= SmallestPicture;
+        if (can_leave_out) {
+            (by_itself ? ahead.rest.back().by_itself : ahead.rest.back().divisible) = time;
+            ahead.into[target.GetColorBufferPhysicalAddress()] += work;
+        } else {
+            ahead.rest.back().fixed = time;
+        }
+    };
+    add(regs, true);
+    const auto read = pica.LookAhead(add);
+    ahead.last = list + read.waiting;
+    ahead.complete = read.complete;
+    for (std::size_t i = ahead.rest.size() - 1; i-- > 0;) {
+        ahead.rest[i].divisible += ahead.rest[i + 1].divisible;
+        ahead.rest[i].by_itself += ahead.rest[i + 1].by_itself;
+        ahead.rest[i].fixed += ahead.rest[i + 1].fixed;
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.lists_ahead);
+    VideoCore::Bump(VideoCore::g_perf_counters.lists_waiting, read.waiting);
+}
+
+bool RasterizerMetal::KnowsAhead() const {
+    const u64 list = pica.ListNumber();
+    return ahead.list <= list && list <= ahead.last &&
+           pica.DrawNumber() - ahead.first < ahead.rest.size();
+}
+
+RasterizerMetal::Ahead::Work RasterizerMetal::WorkAhead() const {
+    return KnowsAhead() ? ahead.rest[pica.DrawNumber() - ahead.first] : Ahead::Work{};
+}
+
+void RasterizerMetal::ChooseBlocks(u32 scale, double pixels) {
+    // Two of the console's pixels are the most that may lie between large ones.
+    constexpr u32 LeastScale = 6;
+    const Ahead::Work work = WorkAhead();
+    const double now = pixels * draw_time;
+    const double all = last_uber_pixels * uber_time;
+    double by_itself = std::max(work.by_itself, last_itself_time - frame_itself_time);
+    const double done = frame_uber_pixels * uber_time;
+    double others = std::max(work.divisible, all - last_itself_time - (done - frame_itself_time));
+    double& mine = pipeline_cache.LeavesOutItself() ? by_itself : others;
+    mine = std::max(mine, now);
+    const bool large = scale >= LeastScale && by_itself > others;
+    runtime.GetBlitHelper().UseBlocks(large ? BlitHelper::LargeBlocks : BlitHelper::SmallBlocks);
+}
+
+u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) {
+    using VideoCore::SurfaceType;
+    // Blocks have to be finer than the console's pixels, and filling them in costs something too.
+    if (framebuffer.shadow_rendering || framebuffer.Scale() < 2 || framebuffer.color_level != 0 ||
+        framebuffer.depth_level != 0 || !framebuffer.Attachment(SurfaceType::Color) ||
+        static_cast<double>(framebuffer.Width()) * framebuffer.Height() < SmallestPicture) {
+        return 0;
+    }
+    const u32 scale = framebuffer.Scale();
+    ChooseBlocks(scale, pixels);
+    const bool large = runtime.GetBlitHelper().HasLargeBlocks();
+    const bool by_itself = pipeline_cache.LeavesOutItself();
+    if (by_itself && !large) {
+        return 0;
+    }
+    // As many pixels as the console has are always left.
+    constexpr u32 LargePixels = BlitHelper::LargeBlocks * BlitHelper::LargeBlocks;
+    const u32 blocks = large ? scale * scale * 4 / LargePixels : scale * scale;
+    const u32 most = std::min(BlitHelper::MostHalvings,
+                              static_cast<u32>(std::bit_width(std::max(blocks, 1u))) - 1);
+    // By the ubershaders' measured speed and the command lists still to come. Until the picture's
+    // last one is known, as much may follow as in the last picture, or as in a new scene so far.
+    const Ahead::Work work = WorkAhead();
+    const bool knows_all = ahead.complete && KnowsAhead();
+    const double others =
+        knows_all ? 0.0
+                  : std::max((last_uber_pixels - frame_uber_pixels) * uber_time - work.fixed,
+                             frame_new_time);
+    const double now = pixels * draw_time;
+    const double rest = std::max({others, now, work.divisible + work.by_itself});
+    const double itself =
+        std::min(rest, std::max({work.by_itself, by_itself ? now : 0.0,
+                                 knows_all ? 0.0 : last_itself_time - frame_itself_time}));
+    const double left = std::max(TimeForFrame() - plain_time - frame_uber_time - work.fixed, 0.0);
+    u32 wanted = std::max(least_halvings, frame_halvings);
+    if (frame_uber_time + work.fixed + rest > LittleTime) {
+        const auto after = [&](u32 halved) {
+            return (rest - itself) * pipeline_cache.ShareLeft(halved, false) +
+                   itself * (large ? pipeline_cache.ShareLeft(halved, true) : 1.0);
+        };
+        while (wanted < most && after(wanted) > left) {
+            ++wanted;
+        }
+    }
+    return std::min(wanted, most);
+}
+
+void RasterizerMetal::LearnPieces() {
+    while (!pieces.empty() && scheduler.IsFree(pieces.front().tick)) {
+        const Piece& piece = pieces.front();
+        const double time = scheduler.GpuTime(piece.tick);
+        // Only from pieces that are mostly ubershaders: the time is that of all of it. Older ones
+        // count less, and small ones too: much of their time goes to beginning and ending.
+        if (time > 0.0 && piece.uber_pixels >= piece.other_pixels) {
+            Learn(time, piece.uber_pixels);
+        }
+        pieces.pop_front();
+        front_since = std::chrono::steady_clock::now();
+    }
+}
+
+void RasterizerMetal::Learn(double time, double pixels) {
+    constexpr double Kept = 0.7;
+    learned_time = learned_time * Kept + time;
+    learned_pixels = learned_pixels * Kept + pixels;
+    uber_time = learned_time / learned_pixels;
+}
+
+void RasterizerMetal::BeginStandIns() {
+    if (std::exchange(begins_stand_ins, false)) {
+        uber_time = std::max(uber_time, FirstUberTime());
+    }
+}
+
+double RasterizerMetal::TimeForFrame() const {
+    // Some of it is left for showing the picture, and for what else uses the GPU.
+    constexpr double PerFrame = 13.0; // Milliseconds
+    // Games draw every frame or every other one. More between two is only a pause.
+    return PerFrame * static_cast<double>(std::clamp<u64>(frame_number - last_drawn_frame, 1, 2));
+}
+
+void RasterizerMetal::MeasureFrames() {
+    // The next pictures are left alone once there's been little to do for a while.
+    constexpr u32 Enough = 30;
+    if (frame_draws) {
+        frame_times.push_back({frame_tick, scheduler.CurrentTick(), TimeForFrame(),
+                               frame_ubershaders, frame_halvings,
+                               frame_uber_pixels * uber_time > LittleTime, frame_drawn_pixels});
+        last_drawn_frame = frame_number;
+        last_uber_pixels = frame_uber_pixels;
+        last_itself_time = frame_itself_time;
+        begins_stand_ins = frame_uber_pixels == 0.0;
+    }
+    frame_draws = frame_ubershaders = false;
+    frame_tick = scheduler.CurrentTick();
+    while (!frame_times.empty() && scheduler.IsFree(frame_times.front().end - 1)) {
+        const FrameTime& frame = frame_times.front();
+        double time = 0.0;
+        for (u64 tick = frame.begin; tick < frame.end; ++tick) {
+            time += scheduler.GpuTime(tick);
+        }
+        if (!frame.ubershaders) {
+            plain_time = time;
+        }
+        // What a picture takes longer than the last one with only its own shaders
+        const double longer = time - plain_time;
+        constexpr double FewPixels = 5.0; // Their part in it would be lost in the rest.
+        if (plain_time > 0.0 && frame.uber_pixels > FewPixels &&
+            pipeline_cache.UbershaderTime() > 0.0) {
+            // Drawing all their rectangles whole on a hot GPU is the most it can be.
+            constexpr double Slowest = 2.5;
+            Learn(std::clamp(longer, 0.0,
+                             frame.uber_pixels * pipeline_cache.UbershaderTime() * Slowest),
+                  frame.uber_pixels);
+        }
+        if (frame.could_halve && time > frame.available && longer > LittleTime) {
+            least_halvings =
+                std::clamp(frame.halvings + 1, least_halvings, BlitHelper::MostHalvings);
+        }
+        light_frames = longer < LittleTime ? light_frames + 1 : 0;
+        if (light_frames >= Enough) {
+            least_halvings = 0;
+        }
+        frame_times.pop_front();
+    }
+}
+
+double RasterizerMetal::TimeAhead() const {
+    if (pieces.empty()) {
+        return 0.0;
+    }
+    double pixels = 0.0;
+    for (const Piece& piece : pieces) {
+        pixels += piece.uber_pixels;
+    }
+    // Without what the GPU did of the first one since it began with it.
+    const std::chrono::duration<double, std::milli> done =
+        std::chrono::steady_clock::now() - front_since;
+    return pixels * uber_time - std::min(done.count(), pieces.front().uber_pixels * uber_time);
+}
+
+void RasterizerMetal::HandOverPiece() {
+    // Smaller pieces would cost more in passes, that begin again, than newer shaders save.
+    constexpr double SmallestPiece = 8.0;
+    // With more than this ahead of it, the GPU can't show pictures in time.
+    constexpr double MostAhead = 25.0;
+    if (uber_pixels * uber_time < SmallestPiece) {
+        return;
+    }
+    LearnPieces();
+    const double time = uber_pixels * uber_time;
+    if (time < SmallestPiece || TimeAhead() + time <= MostAhead) {
+        return;
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.uber_pieces);
+    FlushSwarm();
+    render_manager.EndRendering();
+    scheduler.Flush();
+    while (!pieces.empty() && TimeAhead() > MostAhead) {
+        scheduler.WaitWhile(pieces.front().tick, [this] { pipeline_cache.CollectWhileWaiting(); });
+        LearnPieces();
+    }
+}
+
+void RasterizerMetal::AddFoundStages(const Pica::Shader::StageSearch::Stages& stages,
+                                     const Pica::Shader::LightConfig& lighting) {
+    // Only what decides the material matters: the rest is as a game starts, or as it is now.
+    static constexpr std::array<u32, 6> Registers = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
+    auto found = std::make_unique<Pica::RegsInternal>();
+    for (std::size_t stage = 0; stage < stages.size(); ++stage) {
+        found->reg_array[Registers[stage]] = stages[stage][0];
+        found->reg_array[Registers[stage] + 1] = stages[stage][1];
+        found->reg_array[Registers[stage] + 2] = stages[stage][2];
+        found->reg_array[Registers[stage] + 4] = stages[stage][3];
+    }
+    found->texturing.tev_combiner_buffer_input.update_mask_rgb.Assign(
+        regs.texturing.tev_combiner_buffer_input.update_mask_rgb.Value());
+    found->texturing.tev_combiner_buffer_input.update_mask_a.Assign(
+        regs.texturing.tev_combiner_buffer_input.update_mask_a.Value());
+    found->rasterizer.depthmap_enable.Assign(Pica::RasterizerRegs::DepthBuffering::ZBuffering);
+    Pica::Shader::FSConfig config{*found};
+    config.lighting = lighting;
+    config.LeaveOutUnused(pipeline_cache.GetProfile());
+    found_configs.push_back(config);
+    if (uses_w_buffer) {
+        // The game's draws may have either, and shaders that write the depth are others.
+        config.framebuffer.depthmap_enable.Assign(Pica::RasterizerRegs::DepthBuffering::WBuffering);
+        found_configs.push_back(config);
+    }
+}
+
+void RasterizerMetal::PrepareFoundStages() {
+    if (!pipeline_cache.IsReady()) {
+        return;
+    }
+    stage_search.Continue();
+    // At most one with each frame, so none of them takes noticeably longer
+    if (!found_configs.empty()) {
+        if (pipeline_cache.HasRoomForLater() && !pipeline_cache.IsPreparingPollen()) {
+            pipeline_cache.PrepareMaterial(found_configs.front());
+            pipeline_cache.PreparePollen(found_configs.front());
+            found_configs.pop_front();
+        }
+        return;
+    }
+    const auto stages = stage_search.Take();
+    if (!stages) {
+        return;
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.found_stages);
+    const bool lit = std::ranges::any_of(*stages, [](const auto& stage) {
+        const auto uses_light = [&stage](u32 offset) {
+            const u32 source = (stage[0] >> offset) & 0xF;
+            return source == 1 || source == 2;
+        };
+        return uses_light(0) || uses_light(4) || uses_light(8) || uses_light(16) ||
+               uses_light(20) || uses_light(24);
+    });
+    if (!lit) {
+        Pica::LightingRegs unlit{};
+        unlit.disable.Assign(1);
+        AddFoundStages(*stages, Pica::Shader::LightConfig{unlit});
+        return;
+    }
+    lit_stages.push_back(*stages);
+    for (const auto& lighting : known_lighting) {
+        AddFoundStages(*stages, lighting);
+    }
+}
+
 void RasterizerMetal::TickFrame() {
+    PrepareFoundStages();
     repeat.valid = false;
+    LearnPieces();
+    MeasureFrames();
+    VideoCore::Bump(VideoCore::g_perf_counters.uber_kpixels,
+                    static_cast<u64>(frame_uber_pixels * 1000.0));
+    VideoCore::Bump(VideoCore::g_perf_counters.uber_expected_us,
+                    static_cast<u64>(frame_uber_pixels * uber_time * 1000.0));
+    frame_uber_pixels = frame_drawn_pixels = frame_uber_time = frame_new_time = 0.0;
+    frame_itself_time = 0.0;
+    frame_halvings = 0;
+    runtime.GetBlitHelper().TickFrame();
     res_cache.TickFrame();
     // What no draw used for a while
     constexpr u64 Unused = 64;
@@ -151,18 +547,16 @@ void RasterizerMetal::TickFrame() {
         for (auto it = kept_data.begin(); it != kept_data.end();) {
             it = it->second.frame + Unused < frame_number ? kept_data.erase(it) : std::next(it);
         }
+        target_work = nullptr;
+        std::erase_if(target_works, [this](const auto& work) {
+            return work.second.frame + Unused < frame_number;
+        });
     }
 }
 
-void RasterizerMetal::SyncDrawState() {
-    SyncDrawUniforms();
-
-    const auto& output_merger = regs.framebuffer.output_merger;
-    const auto& framebuffer = regs.framebuffer.framebuffer;
-    state.cull_mode = regs.rasterizer.cull_mode;
-    state.flip_viewport = framebuffer.IsFlipped();
-
-    PipelineKey& key = state.pipeline;
+void RasterizerMetal::SetOutput(PipelineKey& key, const Pica::RegsInternal& from) {
+    const auto& output_merger = from.framebuffer.output_merger;
+    const auto& framebuffer = from.framebuffer.framebuffer;
     key.blend_enable = output_merger.alphablend_enable;
     key.color_eq = output_merger.alpha_blending.blend_equation_rgb;
     key.alpha_eq = output_merger.alpha_blending.blend_equation_a;
@@ -170,7 +564,6 @@ void RasterizerMetal::SyncDrawState() {
     key.dst_color = output_merger.alpha_blending.factor_dest_rgb;
     key.src_alpha = output_merger.alpha_blending.factor_source_a;
     key.dst_alpha = output_merger.alpha_blending.factor_dest_a;
-    state.blend_color = output_merger.blend_const.raw;
     const bool plain_copy = IsPlainCopy(key);
     if (!key.blend_enable || plain_copy) {
         key.blend_enable = 0;
@@ -187,6 +580,76 @@ void RasterizerMetal::SyncDrawState() {
         color_mask = 0;
     }
     key.write_mask = color_mask;
+}
+
+bool RasterizerMetal::SeeSent(const Pica::RegsInternal& from, bool arrays) {
+    const u64 hash = Pica::Shader::FSConfig{from}.Hash();
+    if (hash == sent_last) {
+        return false;
+    }
+    sent_last = hash;
+    if (!sent_known.insert(hash).second) {
+        return false;
+    }
+    Sent draw{std::make_unique<Pica::RegsInternal>(from), arrays};
+    std::scoped_lock lock{sent_mutex};
+    sent.push_back(std::move(draw));
+    any_sent = true;
+    return true;
+}
+
+void RasterizerMetal::PrepareSent(std::size_t most) {
+    if (!any_sent.load(std::memory_order_relaxed) || !pipeline_cache.IsReady()) {
+        return;
+    }
+    repeat.valid = false; // The pipeline cache no longer has the last draw's shaders.
+    SCOPE_EXIT({ pipeline_cache.ReleaseQueen(); });
+    for (std::size_t i = 0; i < most; ++i) {
+        Sent draw;
+        {
+            std::scoped_lock lock{sent_mutex};
+            if (sent.empty()) {
+                any_sent = false;
+                return;
+            }
+            draw = std::move(sent.front());
+            sent.pop_front();
+        }
+        const Pica::RegsInternal& from = *draw.regs;
+        const auto& target = from.framebuffer.framebuffer;
+        const auto& merger = from.framebuffer.output_merger;
+        PipelineKey key{};
+        SetOutput(key, from);
+        key.shadow = from.framebuffer.IsShadowRendering();
+        if (key.write_mask != 0 && !key.shadow) {
+            key.color = VideoCore::PixelFormatFromColorFormat(target.color_format);
+        }
+        const bool writes_depth = target.allow_depth_write != 0 && merger.depth_write_enable;
+        const bool uses_depth =
+            writes_depth || (merger.depth_test_enable &&
+                             merger.depth_test_func != Pica::FramebufferRegs::CompareFunc::Always);
+        if (writes_depth || merger.depth_test_enable) {
+            key.depth = VideoCore::PixelFormatFromDepthFormat(target.depth_format);
+        }
+        const auto config = MakeConfig(from, !uses_depth && !key.shadow);
+        pipeline_cache.PrepareDraw(config, key,
+                                   merger.alphablend_enable ? Pica::FramebufferRegs::LogicOp::Copy
+                                                            : merger.logic_op.Value(),
+                                   draw.arrays &&
+                                       from.pipeline.use_gs == Pica::PipelineRegs::UseGS::No &&
+                                       from.rasterizer.flat_shading == 0);
+    }
+}
+
+void RasterizerMetal::SyncDrawState() {
+    SyncDrawUniforms();
+
+    const auto& output_merger = regs.framebuffer.output_merger;
+    const auto& framebuffer = regs.framebuffer.framebuffer;
+    state.cull_mode = regs.rasterizer.cull_mode;
+    state.flip_viewport = framebuffer.IsFlipped();
+    state.blend_color = output_merger.blend_const.raw;
+    SetOutput(state.pipeline, regs);
 
     // Like the depth test, a disabled stencil test still runs its operations as if it always
     // passed (games stamp IDs into it that way).
@@ -194,7 +657,7 @@ void RasterizerMetal::SyncDrawState() {
     using StencilAction = Pica::FramebufferRegs::StencilAction;
     const bool has_stencil_buffer =
         framebuffer.depth_format == Pica::FramebufferRegs::DepthFormat::D24S8;
-    const bool changes_stencil = framebuffer.allow_depth_stencil_write != 0 &&
+    const bool changes_stencil = framebuffer.allow_stencil_write != 0 &&
                                  stencil_test.write_mask != 0 &&
                                  (stencil_test.action_stencil_fail != StencilAction::Keep ||
                                   stencil_test.action_depth_fail != StencilAction::Keep ||
@@ -208,23 +671,25 @@ void RasterizerMetal::SyncDrawState() {
                                           : Pica::FramebufferRegs::CompareFunc::Always;
     ds.read_mask = stencil_test.input_mask;
     ds.write_mask =
-        framebuffer.allow_depth_stencil_write != 0 ? static_cast<u8>(stencil_test.write_mask) : 0;
+        framebuffer.allow_stencil_write != 0 ? static_cast<u8>(stencil_test.write_mask) : 0;
     state.stencil_reference = stencil_test.reference_value;
 
     ds.depth_test = output_merger.depth_test_enable == 1 || output_merger.depth_write_enable == 1;
     ds.depth_func = output_merger.depth_test_enable == 1
                         ? output_merger.depth_test_func.Value()
                         : Pica::FramebufferRegs::CompareFunc::Always;
-    ds.depth_write = framebuffer.allow_depth_stencil_write != 0 && output_merger.depth_write_enable;
+    ds.depth_write = framebuffer.allow_depth_write != 0 && output_merger.depth_write_enable;
 }
 
 void RasterizerMetal::DrawTriangles() {
     if (vertex_batch.empty()) {
         return;
     }
+    PrepareSent(MostSentAtOnce);
     pipeline_cache.UseTrivialVertexShader();
     Draw(false);
     vertex_batch.clear();
+    HandOverPiece();
 }
 
 bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
@@ -233,6 +698,10 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         return false;
     }
+    if (regs.rasterizer.flat_shading != 0) {
+        return false; // Whole triangles are needed for that.
+    }
+    PrepareSent(MostSentAtOnce);
     const VertexArrayInfo info = AnalyzeVertexArray(is_indexed, 4);
     if (info.Invalid()) {
         return true; // Nothing to draw
@@ -247,6 +716,7 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     SyncProgramUniforms();
     if (RepeatsLast()) {
         RepeatDraw();
+        HandOverPiece();
         return true;
     }
     // One that arrives from here on may not be this draw's.
@@ -273,6 +743,9 @@ bool RasterizerMetal::AccelerateDrawBatch(bool is_indexed) {
     // What a draw writes may be kept in another texture too, which the next has to make new.
     if (drawn && repeat.possible && res_cache.others_changed == others_changed) {
         KeepForRepeats(arrivals);
+    }
+    if (drawn) {
+        HandOverPiece();
     }
     return drawn;
 }
@@ -326,6 +799,7 @@ void RasterizerMetal::RepeatDraw() {
         BindProgramUniforms(encoder);
     }
     EncodeDraw(encoder);
+    CountWork();
 }
 
 void RasterizerMetal::BindVertexBuffer(id<MTLRenderCommandEncoder> encoder, u32 index,
@@ -668,10 +1142,43 @@ bool RasterizerMetal::Draw(bool accelerate) {
         (write_depth_fb || regs.framebuffer.output_merger.depth_test_enable != 0 ||
          (has_stencil && ds.stencil_test));
 
-    const auto fb_helper = res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb);
+    // A draw that leaves depth alone would get a framebuffer without it, which ends the pass. Keep
+    // the depth buffer of the pass that's going on instead, if it has the same targets. (One that
+    // reads its own target ends the pass anyway.)
+    const auto& config = regs.framebuffer.framebuffer;
+    DepthTarget targets = {
+        .textures = render_manager.OpenTargets(),
+        .color_address = config.GetColorBufferPhysicalAddress(),
+        .depth_address = config.GetDepthBufferPhysicalAddress(),
+        .color_format = static_cast<u32>(config.color_format.Value()),
+        .depth_format = static_cast<u32>(config.depth_format.Value()),
+        .width = config.GetWidth(),
+        .height = config.GetHeight(),
+    };
+    // The shader can read its own place in the target without a copy.
+    const bool may_read_in_place =
+        std::exchange(reads_in_place, false) && using_color_fb && !shadow_rendering;
+    const auto draw_textures = regs.texturing.GetTextures();
+    const bool keep_depth = !using_depth_fb && using_color_fb && !shadow_rendering &&
+                            targets.depth_address != 0 && targets.textures[0] &&
+                            targets == depth_target &&
+                            (may_read_in_place ||
+                             std::ranges::none_of(draw_textures, [&](const auto& texture) {
+                                 return texture.enabled && texture.config.GetPhysicalAddress() ==
+                                                               targets.color_address;
+                             }));
+
+    const auto fb_helper =
+        res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb || keep_depth);
     const Framebuffer* framebuffer = fb_helper.Framebuffer();
     if (!framebuffer->IsValid()) {
         return true;
+    }
+    if (framebuffer->Attachment(SurfaceType::Color) &&
+        framebuffer->Attachment(SurfaceType::DepthStencil)) {
+        targets.textures = {(__bridge void*)framebuffer->Attachment(SurfaceType::Color),
+                            (__bridge void*)framebuffer->Attachment(SurfaceType::DepthStencil)};
+        depth_target = targets;
     }
 
     const auto draw_rect = fb_helper.DrawRect();
@@ -691,6 +1198,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         scissor_rect = both;
     }
 
+    fs_data.framebuffer_scale = static_cast<int>(framebuffer->Scale());
     const auto [scissor_x1, scissor_y2, scissor_x2, scissor_y1] = fb_helper.Scissor();
     if (fs_data.scissor_x1 != scissor_x1 || fs_data.scissor_x2 != scissor_x2 ||
         fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2) {
@@ -700,15 +1208,35 @@ bool RasterizerMetal::Draw(bool accelerate) {
         fs_data.scissor_y2 = scissor_y2;
     }
 
-    SyncTextureUnits(framebuffer);
-
-    Pica::Shader::FSConfig fs_config{regs};
-    if (!framebuffer->Attachment(VideoCore::SurfaceType::DepthStencil)) {
-        fs_config.framebuffer.no_depth_output.Assign(1);
+    // Without a depth test or write, nothing uses the depth the shader works out.
+    const bool uses_depth =
+        ds.depth_test &&
+        (ds.depth_write || ds.depth_func != Pica::FramebufferRegs::CompareFunc::Always);
+    const Pica::Shader::FSConfig fs_config =
+        MakeConfig(regs, !framebuffer->Attachment(VideoCore::SurfaceType::DepthStencil) ||
+                             (!uses_depth && !shadow_rendering));
+    uses_w_buffer |= uses_depth && regs.rasterizer.depthmap_enable ==
+                                       Pica::RasterizerRegs::DepthBuffering::WBuffering;
+    if (fs_config.lighting.enable) {
+        // The lights themselves aren't part of a material.
+        const auto material_part = [](Pica::Shader::LightConfig lighting) {
+            lighting.src_num.Assign(0);
+            lighting.lights = {};
+            return lighting;
+        };
+        const auto lighting = material_part(fs_config.lighting);
+        const auto same = [&](const auto& known) {
+            const auto other = material_part(known);
+            return std::memcmp(&other, &lighting, sizeof(other)) == 0;
+        };
+        constexpr std::size_t MostLighting = 8;
+        if (known_lighting.size() < MostLighting && std::ranges::none_of(known_lighting, same)) {
+            known_lighting.push_back(fs_config.lighting);
+            for (const auto& stages : lit_stages) {
+                AddFoundStages(stages, fs_config.lighting);
+            }
+        }
     }
-    pipeline_cache.UseFragmentShader(fs_config);
-    SyncAndUploadLUTs();
-    SyncAndUploadLUTsLF();
 
     PipelineKey pipeline_key = key;
     pipeline_key.color = framebuffer->Format(SurfaceType::Color);
@@ -720,6 +1248,24 @@ bool RasterizerMetal::Draw(bool accelerate) {
     pipeline_cache.SetBlendState(pipeline_key, merger.alphablend_enable
                                                    ? Pica::FramebufferRegs::LogicOp::Copy
                                                    : merger.logic_op.Value());
+    bool in_place = false;
+    if (may_read_in_place) {
+        Surface& surface = res_cache.GetTextureSurface(draw_textures[0]);
+        id<MTLTexture> target = framebuffer->Attachment(SurfaceType::Color);
+        if (target && surface.Texture() == target) {
+            // Until its own shader is there, it reads a copy.
+            auto in_place_config = fs_config;
+            in_place_config.framebuffer.texture0_in_place.Assign(1);
+            pipeline_cache.UseFragmentShader(in_place_config);
+            in_place = pipeline_cache.HasOwnPipeline(pipeline_key);
+        }
+    }
+    SyncTextureUnits(framebuffer, in_place);
+    if (!in_place) {
+        pipeline_cache.UseFragmentShader(fs_config);
+    }
+    SyncAndUploadLUTs();
+    SyncAndUploadLUTsLF();
     // A depth-only draw kept in the open color and depth pass: color writes off.
     const bool merged = !shadow_rendering && !pipeline_cache.CurrentReadsDestination() &&
                         render_manager.MergesDepthOnly(framebuffer);
@@ -733,11 +1279,31 @@ bool RasterizerMetal::Draw(bool accelerate) {
         pipeline_key.dst_color = {};
         pipeline_key.src_alpha = {};
         pipeline_key.dst_alpha = {};
+        pipeline_cache.SetBlendState(pipeline_key, Pica::FramebufferRegs::LogicOp::Copy);
     }
+    // If an ubershader draws this one. The marks need bits that the game doesn't use.
+    constexpr u64 StencilUnused = 300;
+    draw_is_new = pipeline_cache.IsNew(frame_number);
+    if (begins_stand_ins && !pipeline_cache.HasOwnPipeline(pipeline_key)) {
+        BeginStandIns();
+    }
+    draw_time = draw_is_new ? std::max(uber_time, NewUberTime()) : uber_time;
+    const bool stencil_test =
+        ds.stencil_test && !shadow_rendering && framebuffer->Attachment(SurfaceType::DepthStencil);
+    if (pipeline_key.write_mask != 0 &&
+        static_cast<double>(framebuffer->Width()) * framebuffer->Height() >= SmallestPicture &&
+        !pipeline_cache.HasOwnPipeline(pipeline_key)) {
+        LookAhead(framebuffer->Scale());
+    }
+    const bool can_mark = framebuffer->Attachment(SurfaceType::DepthStencil) &&
+                          framebuffer->HasStencil() && !merged &&
+                          frame_number >= stencil_frame + StencilUnused;
+    const bool own_marks = !framebuffer->Attachment(SurfaceType::DepthStencil);
     id<MTLRenderPipelineState> pipeline = pipeline_cache.GetPipeline(pipeline_key);
     if (!pipeline) {
         return false;
     }
+    pipeline_cache.NoteShare();
     DepthStencilKey ds_key = ds;
     if (pipeline_key.depth == PixelFormat::Invalid || shadow_rendering) {
         ds_key = {};
@@ -753,6 +1319,75 @@ bool RasterizerMetal::Draw(bool accelerate) {
         ds_key.stencil_func = {};
         ds_key.stencil_fail = ds_key.depth_fail = ds_key.depth_pass = {};
     }
+    BlitHelper& blit_helper = runtime.GetBlitHelper();
+    id<MTLTexture> color_target = framebuffer->Attachment(SurfaceType::Color);
+    id<MTLTexture> depth_stencil_target = framebuffer->Attachment(SurfaceType::DepthStencil);
+    if (ds_key.stencil_test) {
+        stencil_frame = frame_number;
+    }
+    // Such a shader needs no marks, so the game can have the stencil buffer.
+    const bool by_itself = pipeline_cache.LeavesOutItself();
+    const bool can_halve = CanLeaveOut() && pipeline_key.write_mask != 0 &&
+                           (by_itself || (pipeline_cache.UbershaderTestsFirst() && !stencil_test &&
+                                          (can_mark || own_marks)));
+    halvings = 0;
+    if (can_halve) {
+        halvings = HalvingsFor(*framebuffer, Pixels(static_cast<double>(scissor_rect.GetWidth()),
+                                                    static_cast<double>(scissor_rect.GetHeight())));
+    }
+    target_work = &target_works[(__bridge const void*)color_target];
+    if (target_work->frame != frame_number) {
+        *target_work = {
+            .frame = frame_number, .before = target_work->now, .fills_before = target_work->fills};
+    }
+    if (ahead.list == pica.ListNumber() && ahead.first == pica.DrawNumber()) {
+        // This is the draw the list was read at.
+        ahead.into[regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress()] +=
+            target_work->now;
+    }
+    if (KnowsAhead()) {
+        const auto into =
+            ahead.into.find(regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress());
+        target_work->ahead = into != ahead.into.end() ? into->second : 0.0;
+    }
+    if (halvings != 0 && !blit_helper.HasGaps(color_target)) {
+        // Only if all that's drawn into it saves more than filling it in takes
+        const double pixels = Pixels(static_cast<double>(scissor_rect.GetWidth()),
+                                     static_cast<double>(scissor_rect.GetHeight()));
+        const double now = target_work->now + pixels * pipeline_cache.UbershaderShare();
+        const double work = std::max({target_work->before, target_work->ahead, now});
+        const double filled =
+            Pixels(static_cast<double>(scissor_rect.right), static_cast<double>(scissor_rect.top)) *
+            FillShare;
+        // As often as in the last picture: each time something reads it in between
+        const u32 fills = std::max(target_work->fills_before, target_work->fills + 1);
+        if (work * (1.0 - pipeline_cache.ShareLeft(halvings, by_itself)) <= filled * fills) {
+            halvings = 0;
+        }
+    }
+    id<MTLTexture> marks = nil;
+    if (halvings != 0 && !can_mark && !by_itself) {
+        id<MTLRenderPipelineState> marked = pipeline_cache.GetMarkedPipeline(pipeline_key);
+        if (marked && pipeline_cache.UbershaderTestsFirst()) {
+            pipeline = marked;
+            marks = blit_helper.MarksFor(color_target);
+        } else {
+            halvings = 0;
+        }
+    }
+    frame_halvings = std::max(frame_halvings, halvings);
+    u8 stencil_reference = state.stencil_reference;
+    const bool uses_marks = halvings != 0 && !by_itself;
+    if (uses_marks) {
+        ds_key.stencil_test = 1;
+        ds_key.read_mask = static_cast<u8>(BlitHelper::LeftOutBit(halvings));
+        ds_key.stencil_func = Pica::FramebufferRegs::CompareFunc::Equal;
+        stencil_reference = 0;
+    }
+    if (halvings != 0) {
+        VideoCore::Bump(VideoCore::g_perf_counters.checkered_draws);
+        VideoCore::Bump(VideoCore::g_perf_counters.halvings, halvings);
+    }
     id<MTLDepthStencilState> depth_stencil = pipeline_cache.GetDepthStencil(ds_key);
 
     u32 vertex_count = 0;
@@ -767,13 +1402,11 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
 
     // Swarm: copies waiting on this draw's targets or textures go out first.
-    BlitHelper& swarm = runtime.GetBlitHelper();
-    if (swarm.HasPending()) {
-        swarm.FlushIfTouches(framebuffer->Attachment(SurfaceType::Color),
-                             framebuffer->Attachment(SurfaceType::DepthStencil));
-        swarm.FlushIfTouches(framebuffer->ShadowTexture());
+    if (blit_helper.HasPending()) {
+        blit_helper.FlushIfTouches(color_target, depth_stencil_target);
+        blit_helper.FlushIfTouches(framebuffer->ShadowTexture());
         for (id<MTLTexture> texture : textures) {
-            swarm.FlushIfTouches(texture);
+            blit_helper.FlushIfTouches(texture);
         }
     }
     // A clear waits for the next pass that draws to its texture; one this draw reads must be done
@@ -788,7 +1421,52 @@ bool RasterizerMetal::Draw(bool accelerate) {
             break;
         }
     }
-    render_manager.BeginRendering(framebuffer, merged);
+    if (blit_helper.HasGaps()) {
+        for (id<MTLTexture> texture : textures) {
+            if (texture != color_target) {
+                blit_helper.FillIfRead(texture);
+            }
+        }
+    }
+    const u32 fb_width = framebuffer->Width();
+    const u32 fb_height = framebuffer->Height();
+    const u32 scissor_left = std::min(scissor_rect.left, fb_width);
+    const u32 scissor_top = std::min(scissor_rect.bottom, fb_height);
+    const u32 scissor_right = std::min(scissor_rect.right, fb_width);
+    const u32 scissor_bottom = std::min(scissor_rect.top, fb_height);
+    if (scissor_right <= scissor_left || scissor_bottom <= scissor_top) {
+        return true;
+    }
+    if (marks) {
+        id<MTLRenderCommandEncoder> before = render_manager.Encoder();
+        render_manager.BeginRendering(framebuffer, scissor_right, scissor_bottom, marks);
+        if (render_manager.Encoder() != before) {
+            blit_helper.ForgetMarks();
+        }
+    } else {
+        render_manager.BeginRendering(framebuffer, scissor_right, scissor_bottom, merged);
+    }
+    if (uses_marks) {
+        blit_helper.MarkBlocks(marks ? marks : depth_stencil_target);
+    } else if (ds_key.stencil_test && color_target) {
+        blit_helper.UnmarkBlocks(depth_stencil_target);
+    }
+    if (halvings != 0 && (ds_key.depth_write || (by_itself && ds_key.stencil_test))) {
+        blit_helper.LeftDepthGaps(depth_stencil_target, scissor_right, scissor_bottom, halvings);
+    }
+    const u32 gaps = std::max(halvings, ds_key.depth_test || ds_key.stencil_test
+                                            ? blit_helper.DepthGaps(depth_stencil_target)
+                                            : 0u);
+    if (color_target && gaps != 0) {
+        if (!blit_helper.HasGaps(color_target)) {
+            ++target_work->fills;
+            // Time that the pictures' other draws don't have
+            frame_uber_time +=
+                Pixels(static_cast<double>(scissor_right), static_cast<double>(scissor_bottom)) *
+                FillShare * pipeline_cache.UbershaderTime();
+        }
+        blit_helper.LeftGaps(color_target, scissor_right, scissor_bottom, gaps);
+    }
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
     const bool new_pass = bound_pass != render_manager.PassNumber();
     if (new_pass) {
@@ -799,15 +1477,6 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setDepthClipMode:MTLDepthClipModeClamp];
     }
 
-    const u32 fb_width = framebuffer->Width();
-    const u32 fb_height = framebuffer->Height();
-    const u32 scissor_left = std::min(scissor_rect.left, fb_width);
-    const u32 scissor_top = std::min(scissor_rect.bottom, fb_height);
-    const u32 scissor_right = std::min(scissor_rect.right, fb_width);
-    const u32 scissor_bottom = std::min(scissor_rect.top, fb_height);
-    if (scissor_right <= scissor_left || scissor_bottom <= scissor_top) {
-        return true;
-    }
     if (accelerate && accelerated.count == 0) {
         return true;
     }
@@ -874,9 +1543,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setBlendColorRed:blend.r() green:blend.g() blue:blend.b() alpha:blend.a()];
         bound.blend_color = state.blend_color;
     }
-    if (!bound.output || state.stencil_reference != bound.stencil_reference) {
-        [encoder setStencilReferenceValue:state.stencil_reference];
-        bound.stencil_reference = state.stencil_reference;
+    if (!bound.output || stencil_reference != bound.stencil_reference) {
+        [encoder setStencilReferenceValue:stencil_reference];
+        bound.stencil_reference = stencil_reference;
     }
     bound.output = true;
 
@@ -908,7 +1577,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setFragmentBytes:&fs_data length:sizeof(fs_data) atIndex:Binding::FSUniforms];
         bound.fs_data = fs_data;
         bound.fs = true;
-        bound.uber = false; // Its lights are made from them too.
+        bound.uber = false; // Its lights and color stages are made from them too.
     }
     if (!bound.luts) {
         [encoder setFragmentBuffer:texture_lf_buffer.Handle() offset:0 atIndex:Binding::LutLF];
@@ -916,17 +1585,60 @@ bool RasterizerMetal::Draw(bool accelerate) {
         [encoder setFragmentBuffer:texture_buffer.Handle() offset:0 atIndex:Binding::LutRGBA];
         bound.luts = true;
     }
-    if (uses_uber && (!bound.uber || !same_bytes(uber, bound.uber_data))) {
-        [encoder setFragmentBytes:&uber length:sizeof(uber) atIndex:Binding::UberConfig];
-        const auto lights = SlotLights(fs_data, uber);
-        [encoder setFragmentBytes:lights.data() length:sizeof(lights) atIndex:Binding::UberLights];
+    const std::optional<u32> shape = pipeline_cache.UsingShape();
+    u64 pollen_id = 0;
+    const auto* const mini = pipeline_cache.UsingPollen(pollen_id);
+    const u32 own_halvings = by_itself ? halvings : 0;
+    if (uses_uber && (!bound.uber || bound.uber_shape != shape || bound.uber_pollen != pollen_id ||
+                      bound.uber_halvings != own_halvings || !same_bytes(uber, bound.uber_data))) {
+        auto prepared = uber;
+        prepared.proctex_lod[2] = static_cast<f32>(own_halvings);
+        auto draw = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data, shape);
+        if (mini) {
+            const auto numbers =
+                Pica::Shader::Generator::MSL::Pollen::Numbers(*mini, uber, fs_data);
+            if (numbers) {
+                draw.stages = numbers->stages;
+            } else {
+                LOG_ERROR(Render, "Metal: no numbers for {}", mini->Name());
+            }
+            constexpr std::size_t MostBytes = 4096; // What setFragmentBytes takes
+            const std::size_t size =
+                numbers ? numbers->slots.size() * sizeof(numbers->slots[0]) : 0;
+            if (size > MostBytes) {
+                // Not from a stream buffer: making room there can end the encoder.
+                id<MTLBuffer> slots =
+                    [encoder.device newBufferWithBytes:numbers->slots.data()
+                                                length:size
+                                               options:MTLResourceStorageModeShared];
+                [encoder setFragmentBuffer:slots offset:0 atIndex:Binding::WideSlots];
+            } else if (size != 0) {
+                [encoder setFragmentBytes:numbers->slots.data()
+                                   length:size
+                                  atIndex:Binding::WideSlots];
+            }
+        }
+        bound.uber_shape = shape;
+        bound.uber_pollen = pollen_id;
+        bound.uber_halvings = own_halvings;
+        [encoder setFragmentBytes:&prepared length:sizeof(prepared) atIndex:Binding::UberConfig];
+        [encoder setFragmentBytes:&draw length:sizeof(draw) atIndex:Binding::UberDraw];
         bound.uber_data = uber;
         bound.uber = true;
+    }
+    if (const auto* called = pipeline_cache.UsingCalled();
+        called && bound.blocks != (__bridge const void*)called->table) {
+        bound.blocks = (__bridge const void*)called->table;
+        [encoder setFragmentBytes:&called->calls
+                           length:sizeof(called->calls)
+                          atIndex:Binding::BlockCalls];
+        [encoder setFragmentVisibleFunctionTable:called->table atBufferIndex:Binding::Blocks];
     }
     CountUbershader(uses_uber);
     for (u32 i = 0; i < textures.size(); ++i) {
         if (textures[i] && textures[i] != bound.textures[i]) {
             [encoder setFragmentTexture:textures[i] atIndex:i];
+            scheduler.MarkUsed(textures[i]);
             bound.textures[i] = textures[i];
         }
     }
@@ -938,6 +1650,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     }
     vs_data_dirty = false;
     fs_data_dirty = false;
+    CountWork();
 
     if (!accelerate) {
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertex_count];
@@ -957,6 +1670,14 @@ void RasterizerMetal::CountUbershader(bool uses_uber) const {
         VideoCore::Bump(counters.material_draws);
         return;
     }
+    if (bound.uber_pollen != 0) {
+        VideoCore::Bump(counters.pollen_draws);
+        return;
+    }
+    if (pipeline_cache.UsingShape()) {
+        VideoCore::Bump(counters.simple_draws);
+        return;
+    }
     VideoCore::Bump(counters.uber_draws);
     if (uber.light[0][0] != 0) {
         VideoCore::Bump(counters.uber_lit_draws);
@@ -969,11 +1690,44 @@ void RasterizerMetal::CountUbershader(bool uses_uber) const {
     }
 }
 
-void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading) {
-    pipeline_cache.FinishStartupWork(stop_loading);
+void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading,
+                                        const VideoCore::DiskResourceLoadCallback& callback) {
+    pipeline_cache.FinishStartupWork(
+        stop_loading, [&callback](std::size_t value, std::size_t total) {
+            if (callback) {
+                callback(VideoCore::LoadCallbackStage::Build, value, total, {});
+            }
+        });
+    if (uber_time == 0.0) {
+        uber_time = FirstUberTime();
+    }
 }
 
-void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
+double RasterizerMetal::FirstUberTime() const {
+    // That test fills everything, while draws cover little of the rectangles that are counted.
+    constexpr double Covered = 0.1;
+    return pipeline_cache.UbershaderTime() * Covered;
+}
+
+double RasterizerMetal::NewUberTime() const {
+    // The last scene's speed says little about a new one, which can cover far more, even all of its
+    // rectangles more than once. Expecting too much only takes detail from its first pictures.
+    return pipeline_cache.UbershaderTime();
+}
+
+void RasterizerMetal::StartShaderList() {
+    pipeline_cache.StartShaderList();
+}
+
+void RasterizerMetal::SaveShaderList(const std::string& path, const std::atomic_bool& stop) {
+    pipeline_cache.SaveShaderList(path, stop);
+}
+
+void RasterizerMetal::LoadShaderList(const std::string& path) {
+    pipeline_cache.LoadShaderList(path);
+}
+
+void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer, bool in_place) {
     using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
     textures.fill(nil);
     reads_target = false;
@@ -992,12 +1746,17 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
         if (!texture.enabled) {
             continue;
         }
+        if (index == 0 && in_place) {
+            reads_target = true;
+            continue;
+        }
         if (index == 0) {
             switch (texture.config.type.Value()) {
             case TextureType::Shadow2D: {
                 Surface& surface = res_cache.GetTextureSurface(texture);
                 surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
                 textures[Binding::ShadowTexture] = surface.StorageView();
+                color_attachment = framebuffer->Attachment(SurfaceType::Color); // Made anew?
                 continue;
             }
             case TextureType::ShadowCube: {
@@ -1016,6 +1775,7 @@ void RasterizerMetal::SyncTextureUnits(const Framebuffer* framebuffer) {
                     textures[Binding::ShadowCubeFaces + static_cast<u32>(face)] =
                         surface.StorageView();
                 }
+                color_attachment = framebuffer->Attachment(SurfaceType::Color); // Made anew?
                 continue;
             }
             case TextureType::TextureCube: {
@@ -1093,9 +1853,7 @@ void RasterizerMetal::SyncAndUploadLUTsLF() {
 
     if (pica.fog.lut_dirty) {
         Common::Vec2f* new_data = reinterpret_cast<Common::Vec2f*>(buffer + bytes_used);
-        for (u32 i = 0; i < pica.fog.lut.size(); i++) {
-            new_data[i] = {pica.fog.lut[i].ToFloat(), pica.fog.lut[i].DiffToFloat()};
-        }
+        FillFogTable(new_data);
         fs_data.fog_lut_offset = static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
         bytes_used += pica.fog.lut.size() * sizeof(Common::Vec2f);
         pica.fog.lut_dirty = false;

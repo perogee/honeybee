@@ -373,9 +373,9 @@ Result ArchiveFactory_ExtSaveData::DeleteExtData(Service::FS::MediaType media_ty
 
         std::string media_type_directory;
         if (media_type == Service::FS::MediaType::NAND) {
-            media_type_directory = FileUtil::GetUserPath(FileUtil::UserPath::NANDDir);
+            media_type_directory = FileUtil::GetConsolePath(FileUtil::UserPath::NANDDir);
         } else if (media_type == Service::FS::MediaType::SDMC) {
-            media_type_directory = FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir);
+            media_type_directory = FileUtil::GetConsolePath(FileUtil::UserPath::SDMCDir);
         } else {
             LOG_ERROR(Service_FS, "Unsupported media type {}", media_type);
             return ResultUnknown; // TODO(Subv): Find the right error code

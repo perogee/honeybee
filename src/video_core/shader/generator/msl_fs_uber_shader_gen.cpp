@@ -4,14 +4,20 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <vector>
 #include <fmt/format.h>
 #include "common/assert.h"
+#include "video_core/shader/generator/msl_color_recipe.h"
 #include "video_core/shader/generator/msl_shader_defs.h"
 #include "video_core/shader/generator/msl_shader_gen.h"
 
 namespace Pica::Shader::Generator::MSL {
 
 using namespace Defs;
+using namespace Recipes;
 
 bool IsUberShaderCompatible(const FSConfig& config, const UserConfig& user,
                             const Profile& profile) {
@@ -52,7 +58,7 @@ constexpr std::string_view UberBody = R"(
 
 /// What GLSL keeps in globals.
 struct St {
-    vec4 rounded_primary_color;
+    vec4 primary; // The vertex color
     vec4 primary_fragment_color;
     vec4 secondary_fragment_color;
     vec4 combiner_buffer;
@@ -71,7 +77,8 @@ struct Lv {
     vec3 light_vector;
     vec3 spot_dir;
     vec3 view_direction;
-    vec3 half_direction;
+    float half_square; // The length of the viewer's and the light's directions together, squared
+    float n_t;         // Between the normal and the tangent
     // The six lookup-table inputs, worked out once per light rather than once per table
     float n_h, v_h, n_v, l_n, l_s, t_h;
     int input_mask;
@@ -213,19 +220,31 @@ vec4 shadowTextureCube(thread const Ctx& c, texture2d<uint> face0, texture2d<uin
 }
 #endif
 
+vec2 TexCoordChange(vec2 uv) {
+    return max(abs(dfdx(uv)), abs(dfdy(uv)));
+}
+
+// How far a texture is scaled down, in halvings. The settings say when that makes no difference
+// (TextureConfig::one_size_units).
+float SizeStep(thread const Ctx& c, int unit, vec2 uv, ivec2 size) {
+    if ((u_tex2.y & (64 << unit)) != 0) {
+        return 0.0;
+    }
+    return LodFromDerivatives(TexCoordChange(uv), size) + tex_lod_bias[unit];
+}
+
 vec4 SampleTexUnit0(thread const Ctx& c, texture2d<float> tex0, sampler tex0_s,
-                    texturecube<float> tex0_cube, texture2d<uint> shadow_texture_px,
+                    texturecube<float> tex0_cube, texture2d<uint> shadow_texture_px
 #ifndef LEAN
-                    texture2d<uint> face0, texture2d<uint> face1, texture2d<uint> face2,
-                    texture2d<uint> face3, texture2d<uint> face4, texture2d<uint> face5,
+                    , texture2d<uint> face0, texture2d<uint> face1, texture2d<uint> face2,
+                    texture2d<uint> face3, texture2d<uint> face4, texture2d<uint> face5
 #endif
-                    vec2 duv) {
+                    ) {
     int type = u_tex.x;
     vec4 result;
     if (type == TEX_2D) {
-        result = tex0.sample(tex0_s, texcoord0,
-                             level(LodFromDerivatives(duv, ivec2(tex0.get_width(), tex0.get_height())) +
-                                   tex_lod_bias[0]));
+        const ivec2 size = ivec2(tex0.get_width(), tex0.get_height());
+        result = tex0.sample(tex0_s, texcoord0, level(SizeStep(c, 0, texcoord0, size)));
     } else if (type == TEX_PROJECTION_2D) {
         result = tex0.sample(tex0_s, texcoord0 / texcoord0_w);
     } else if (type == TEX_CUBE) {
@@ -243,17 +262,16 @@ vec4 SampleTexUnit0(thread const Ctx& c, texture2d<float> tex0, sampler tex0_s,
     return OutsideBorder(c, 0, texcoord0) ? tex_border_color[0] : result;
 }
 
-vec4 SampleTexUnit1(thread const Ctx& c, texture2d<float> tex1, sampler tex1_s, vec2 duv) {
-    vec4 result = tex1.sample(tex1_s, texcoord1,
-                              level(LodFromDerivatives(duv, ivec2(tex1.get_width(), tex1.get_height())) +
-                                    tex_lod_bias[1]));
+vec4 SampleTexUnit1(thread const Ctx& c, texture2d<float> tex1, sampler tex1_s) {
+    const ivec2 size = ivec2(tex1.get_width(), tex1.get_height());
+    vec4 result = tex1.sample(tex1_s, texcoord1, level(SizeStep(c, 1, texcoord1, size)));
     return OutsideBorder(c, 1, texcoord1) ? tex_border_color[1] : result;
 }
 
-vec4 SampleTexUnit2(thread const Ctx& c, texture2d<float> tex2, sampler tex2_s, vec2 uv, vec2 duv) {
-    vec4 result = tex2.sample(tex2_s, uv,
-                              level(LodFromDerivatives(duv, ivec2(tex2.get_width(), tex2.get_height())) +
-                                    tex_lod_bias[2]));
+vec4 SampleTexUnit2(thread const Ctx& c, texture2d<float> tex2, sampler tex2_s) {
+    vec2 uv = u_tex.y != 0 ? texcoord1 : texcoord2;
+    const ivec2 size = ivec2(tex2.get_width(), tex2.get_height());
+    vec4 result = tex2.sample(tex2_s, uv, level(SizeStep(c, 2, uv, size)));
     return OutsideBorder(c, 2, uv) ? tex_border_color[2] : result;
 }
 
@@ -414,6 +432,61 @@ vec4 ProcTex(thread const Ctx& c) {
 // ---------------------------------------------------------------------------------------------
 
 #ifndef UNLIT
+// What a draw's lights use. Pollen's blocks for each kind of lights know it (LIGHT_BLOCKS,
+// Pollen::LightPart), and shaders that have only one kind (LIGHT_ONLY). Others ask.
+#define LIGHT_GREEN (u_lut[LUT_RG].x != 0)
+#define LIGHT_BLUE (u_lut[LUT_RB].x != 0)
+#define LIGHT_TANGENT (u_light[1].z == LIGHTING_CONFIG7)
+#define LIGHT_GEO(flags) (((flags) & 12) != 0)
+#define FOR_KINDS
+#define OF_KIND
+#define OF_ONLY_KIND
+#ifdef LIGHT_BLOCKS
+#undef LIGHT_GREEN
+#undef LIGHT_BLUE
+#undef LIGHT_TANGENT
+#undef LIGHT_GEO
+#undef FOR_KINDS
+#undef OF_KIND
+#define FOR_KINDS template <uint Kind>
+#define OF_KIND <Kind>
+#define LIGHT_ASKS ((Kind & 0x100u) != 0u)
+#define LIGHT_PART(part, asked) (LIGHT_ASKS ? (asked) : (Kind & (part)) != 0u)
+// (Lights without them have numbers that make these 1.)
+#define LIGHT_DISTANCE(flags) LIGHT_PART(1u, ((flags) & 1) != 0)
+#define LIGHT_SPOT(flags) LIGHT_PART(2u, ((flags) & 2) != 0 && u_lut[LUT_SP].x != 0)
+#define LIGHT_FRESNEL LIGHT_PART(4u, u_lut[LUT_FR].x != 0)
+#define LIGHT_SPECULAR(flags) LIGHT_PART(8u, ((flags) & 0x100) != 0)
+#define LIGHT_D0 LIGHT_PART(0x10u, u_lut[LUT_D0].x != 0)
+#define LIGHT_D1 LIGHT_PART(0x20u, u_lut[LUT_D1].x != 0)
+#define LIGHT_COLORS LIGHT_PART(0x80u, true)
+#define LIGHT_RED (LIGHT_COLORS ? u_lut[LUT_RR].x != 0 : (Kind & 0x40u) != 0u)
+#define LIGHT_GREEN (LIGHT_COLORS && u_lut[LUT_RG].x != 0)
+#define LIGHT_BLUE (LIGHT_COLORS && u_lut[LUT_RB].x != 0)
+#define LIGHT_TANGENT (LIGHT_ASKS && u_light[1].z == LIGHTING_CONFIG7)
+#define LIGHT_CLAMP (u_light[1].y != 0)
+#define LIGHT_GEO(flags) LIGHT_PART(0x200u, ((flags) & 12) != 0)
+#define LIGHT_GEO0(flags) (LIGHT_PART(0x200u, true) && ((flags) & 4) != 0)
+#define LIGHT_GEO1(flags) (LIGHT_PART(0x200u, true) && ((flags) & 8) != 0)
+#define LIGHT_DIFFUSE(flags) (!LIGHT_ASKS || ((flags) & 0x80) != 0) // (Without, it adds 0.)
+#ifdef LIGHT_ONLY
+#undef OF_ONLY_KIND
+#define OF_ONLY_KIND <LIGHT_ONLY>
+#endif
+#else
+#define LIGHT_D0 (u_lut[LUT_D0].x != 0)
+#define LIGHT_D1 (u_lut[LUT_D1].x != 0)
+#define LIGHT_RED (u_lut[LUT_RR].x != 0)
+#define LIGHT_FRESNEL (u_lut[LUT_FR].x != 0)
+#define LIGHT_CLAMP (u_light[1].y != 0)
+#define LIGHT_DISTANCE(flags) (((flags) & 1) != 0)
+#define LIGHT_SPOT(flags) (((flags) & 2) != 0 && u_lut[LUT_SP].x != 0)
+#define LIGHT_GEO0(flags) (((flags) & 4) != 0)
+#define LIGHT_GEO1(flags) (((flags) & 8) != 0)
+#define LIGHT_DIFFUSE(flags) (((flags) & 0x80) != 0)
+#define LIGHT_SPECULAR(flags) (((flags) & 0x100) != 0)
+#endif
+
 /// Where a lighting table starts in the table buffer.
 int LutPlace(thread const Ctx& c, int sampler) {
     // Read as one array: picking a vector's component by a changing index costs far more.
@@ -422,20 +495,20 @@ int LutPlace(thread const Ctx& c, int sampler) {
 
 float LookupLightingLUT(thread const Ctx& c, int place, int index, float delta) {
     vec2 entry = texelFetch(texture_buffer_lut_lf, place + index).rg;
-    return entry.r + entry.g * delta;
+    return fma(entry.g, delta, entry.r);
 }
 
 float LookupLightingLUTUnsigned(thread const Ctx& c, int place, float pos) {
-    int index = int(clamp(floor(pos * 256.0), 0.f, 255.f));
-    float delta = pos * 256.0 - float(index);
+    // (Never negative. Whole numbers are cut off by the conversion, which limits them to 0 too.)
+    int index = int(min(uint(pos * 256.0), 255u));
+    float delta = fma(pos, 256.0, -float(index));
     return LookupLightingLUT(c, place, index, delta);
 }
 
 float LookupLightingLUTSigned(thread const Ctx& c, int place, float pos) {
-    int index = int(clamp(floor(pos * 128.0), -128.f, 127.f));
-    float delta = pos * 128.0 - float(index);
-    if (index < 0) index += 256;
-    return LookupLightingLUT(c, place, index, delta);
+    int index = int(min(uint(fma(pos, 128.0, 128.0)), 255u));
+    float delta = fma(pos, 128.0, 128.0 - float(index));
+    return LookupLightingLUT(c, place, index ^ 128, delta); // The negative half comes second.
 }
 
 // Only the inputs the draw's tables use: bit n for input n, from every table that's on (the same
@@ -449,40 +522,37 @@ int LightingInputMask(thread const Ctx& c) {
     }
     return mask;
 }
+#ifdef LIGHT_BLOCKS
+#define NEEDS_INPUT(n) LIGHT_PART(2u, (l.input_mask & (1 << (n))) != 0)
+#else
 #define NEEDS_INPUT(n) ((l.input_mask & (1 << (n))) != 0)
+#endif
 
-// The inputs that only need the light's own direction.
+// The inputs that only need the light's own direction. The one between the viewer and the normal is
+// the same for every light (ComputeLighting).
+FOR_KINDS
 void LightInputs(thread const Ctx& c, thread Lv& l) {
-    l.n_v = 0.0;
-    l.l_n = 0.0;
+    l.l_n = dot(l.light_vector, l.normal);
     l.l_s = 0.0;
-    if (NEEDS_INPUT(2)) {
-        l.n_v = dot(l.normal, l.view_direction);
-    }
-    if (NEEDS_INPUT(3)) {
-        l.l_n = dot(l.light_vector, l.normal);
-    }
     if (NEEDS_INPUT(4)) {
         l.l_s = dot(l.light_vector, l.spot_dir);
     }
 }
 
-// The inputs from the direction halfway between the light and the viewer.
-void HalfwayInputs(thread const Ctx& c, thread Lv& l, vec3 half_vector) {
-    l.half_direction = normalize(half_vector);
-    l.n_h = 0.0;
-    l.v_h = 0.0;
-    if (NEEDS_INPUT(0)) {
-        l.n_h = dot(l.normal, l.half_direction);
-    }
-    if (NEEDS_INPUT(1)) {
-        l.v_h = dot(l.view_direction, l.half_direction);
-    }
+// The inputs from the direction halfway between the light and the viewer. Both have length 1, so
+// the viewer's part of their sum is half of its square.
+FOR_KINDS
+void HalfwayInputs(thread const Ctx& c, thread Lv& l) {
+    const vec3 sum = l.view_direction + l.light_vector;
+    l.half_square = dot(sum, sum);
+    const float to_unit = rsqrt(max(l.half_square, 1e-20));
+    l.n_h = dot(l.normal, sum) * to_unit;
+    l.v_h = 0.5 * l.half_square * to_unit;
     l.t_h = 0.0;
 #ifndef LIGHT_NO_BUMP // (No tangent frame there)
-    if (u_light[1].z == LIGHTING_CONFIG7) {
-        vec3 half_angle_proj = l.half_direction - l.normal * dot(l.normal, l.half_direction);
-        l.t_h = dot(half_angle_proj, l.tangent);
+    if (LIGHT_TANGENT) {
+        // Of its projection on the surface
+        l.t_h = fma(dot(sum, l.tangent), to_unit, -l.n_h * l.n_t);
     }
 #endif
 }
@@ -520,17 +590,56 @@ float LutScale(thread const Ctx& c, int lut) {
 #endif
 }
 
+#ifndef USE_CONSTANTS
+// What a table gives, with how it's read as numbers instead of choices
+float TableValue(thread const Ctx& c, int place, float pos, constant UberTable& table,
+                 float two_sided) {
+    // Negative inputs: the same with 1, 0 with 0, and as they are with -1
+    const float sides = fma(table.sided + 1.0, two_sided, table.sided);
+    pos = max(pos, -pos * sides);
+    const int index = int(min(uint(fma(pos, table.steps, table.offset)), 255u));
+    const float delta = fma(pos, table.steps, table.offset - float(index));
+    return table.scale * LookupLightingLUT(c, place, index ^ int(table.offset), delta);
+}
+
+FOR_KINDS
+float TableInput(thread const Ctx& c, thread const Lv& l, int lut) {
+#ifdef USUAL_INPUTS
+    if (lut == LUT_SP) {
+        return l.l_s;
+    }
+    if (lut == LUT_RR) {
+        return l.n_h;
+    }
+    return dot(vec4(l.n_h, l.v_h, l.n_v, l.l_n), c.tables[lut].usual_input);
+#elif defined(LIGHT_BLOCKS)
+    if (LIGHT_ASKS) {
+        return LightingLutInput(c, l, u_lut[lut].z);
+    }
+    if (lut == LUT_SP) {
+        return l.l_s;
+    }
+    return dot(vec4(l.n_h, l.v_h, l.n_v, l.l_n), c.tables[lut].usual_input);
+#else
+    return LightingLutInput(c, l, u_lut[lut].z);
+#endif
+}
+#endif
+
 // One light's share of the lighting, for the light in slot light_index.
+FOR_KINDS
 void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num, vec4 shadow,
                 thread vec4& diffuse_sum, thread vec4& specular_sum,
                 thread float& clamp_highlights, thread float& geo_factor) {
     float light_distance = 0.0;
     vec3 refl_value = vec3(0.0);
     float dot_product = 0.0;
+#if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
     ivec4 light = u_lights[light_index];
     int num = light.x & 7;
     int flags = light.w;
-#if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
+    const bool directional = light.y != 0;
+    const bool two_sided_diffuse = light.z != 0;
     // The light's number is a constant here, so these read the uniforms directly.
 #define LIGHT_VEC(field) vec3(light_src[num].field)
 #define LIGHT_ATTEN_BIAS light_src[num].dist_atten_bias
@@ -547,10 +656,20 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #define LIGHT_SP_PLACE slot.info.x
 #define LIGHT_DA_PLACE slot.info.y
 #define LIGHT_TWO_SIDED slot.info.z
+#define LIGHT_BY_NUMBERS
+    // Worked out once per draw, by PrepareUberDraw: lights that add nothing aren't there.
+    const int flags = slot.info.w;
 #endif
-#define TABLE(lut, sampler) \
-    (LutScale(c, lut) * LightingLutValue(c, l, lut, LutPlace(c, sampler), LIGHT_TWO_SIDED))
+#ifdef USE_CONSTANTS
+#define TABLE_AT(lut, place) \
+    (LutScale(c, lut) * LightingLutValue(c, l, lut, place, LIGHT_TWO_SIDED))
+#else
+#define TABLE_AT(lut, place) \
+    TableValue(c, place, TableInput OF_KIND(c, l, lut), c.tables[lut], slot.diffuse.w)
+#endif
+#define TABLE(lut, sampler) TABLE_AT(lut, LutPlace(c, sampler))
 
+#if defined(USE_CONSTANTS) && !defined(MATERIAL_ONLY)
     // Zero colors make a part add exactly nothing: its table reads are left out.
     bool has_specular = any(LIGHT_VEC(specular_0) != vec3(0.0)) ||
                         any(LIGHT_VEC(specular_1) != vec3(0.0));
@@ -565,34 +684,70 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     if (!has_specular && !has_diffuse && !has_fresnel) {
         return;
     }
+#else
+#ifndef LIGHT_DIFFUSE_ONLY
+    bool has_specular = LIGHT_SPECULAR(flags);
+#else
+    bool has_specular = false;
+#endif
+    const bool has_diffuse = LIGHT_DIFFUSE(flags);
+#ifndef LIGHT_NO_FRESNEL
+    const bool has_fresnel = (flags & 0x200) != 0 && LIGHT_FRESNEL;
+#else
+    const bool has_fresnel = false;
+#endif
+#endif
 
+#ifdef LIGHT_BY_NUMBERS
+    const vec3 light_vector = fma(view, vec3(slot.position.w), LIGHT_VEC(position));
+#else
     vec3 light_vector = LIGHT_VEC(position);
-    if (light.y == 0) {
+    if (!directional) {
         light_vector += view;
     }
-    light_distance = length(light_vector);
+#endif
+    const float square = max(dot(light_vector, light_vector), 1e-20);
+    const float to_unit = rsqrt(square);
+    light_distance = square * to_unit;
 
     // Everything below is multiplied by both attenuations: a pixel the light doesn't reach is done
     // as soon as one of them is 0, before the other tables are read.
     float dist_atten = 1.0;
-    if ((flags & 1) != 0) {
+    if (LIGHT_DISTANCE(flags)) {
         float index = clamp(LIGHT_ATTEN_SCALE * light_distance + LIGHT_ATTEN_BIAS, 0.0, 1.0);
         dist_atten = LookupLightingLUTUnsigned(c, LIGHT_DA_PLACE, index);
+#ifdef LIGHT_BLOCKS
+        dist_atten = fma(dist_atten, slot.atten.z, slot.atten.w);
+#endif
         if (dist_atten == 0.0 && !has_fresnel) {
             return;
         }
     }
 
-    l.light_vector = vec3(normalize(light_vector));
+    l.light_vector = light_vector * to_unit;
     l.spot_dir = vec3(LIGHT_VEC(spot_direction));
-    vec3 half_vector = l.view_direction + l.light_vector;
-    LightInputs(c, l);
+    LightInputs OF_KIND(c, l);
 
-    const bool has_spot = (flags & 2) != 0 && u_lut[LUT_SP].x != 0;
+#ifndef LIGHT_DIFFUSE_ONLY
+    const bool has_spot = LIGHT_SPOT(flags);
+#else
+    const bool has_spot = false;
+#endif
+#ifdef LIGHT_BLOCKS
+    const bool spot_first =
+        has_spot && (!LIGHT_ASKS || (u_lut[LUT_SP].z >= 2 && u_lut[LUT_SP].z <= 4));
+#elif !defined(USUAL_INPUTS)
     // Its table can also be read by one of the halfway inputs, which come later.
     const bool spot_first = has_spot && u_lut[LUT_SP].z >= 2 && u_lut[LUT_SP].z <= 4;
-#define SPOT_ATTEN                                                                                \
-    (LutScale(c, LUT_SP) * LightingLutValue(c, l, LUT_SP, LIGHT_SP_PLACE, LIGHT_TWO_SIDED))
+#else
+    const bool spot_first = has_spot;
+#endif
+#ifdef LIGHT_BLOCKS
+#define SPOT_ATTEN \
+    fma(TABLE_AT(LUT_SP, LIGHT_SP_PLACE), slot.specular_0.w, slot.specular_1.w)
+#else
+#define SPOT_ATTEN TABLE_AT(LUT_SP, LIGHT_SP_PLACE)
+#endif
     float spot_atten = 1.0;
     if (spot_first) {
         spot_atten = SPOT_ATTEN;
@@ -601,19 +756,23 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
         }
     }
 
-    HalfwayInputs(c, l, half_vector);
+    HalfwayInputs OF_KIND(c, l);
     if (has_spot && !spot_first) {
         spot_atten = SPOT_ATTEN;
     }
 #undef SPOT_ATTEN
 
-    if (light.z != 0) {
-        dot_product = abs(float(dot(l.light_vector, l.normal)));
+#ifdef LIGHT_BY_NUMBERS
+    dot_product = max(l.l_n, -l.l_n * slot.spot_direction.w); // Two-sided with 1
+#else
+    if (two_sided_diffuse) {
+        dot_product = abs(l.l_n);
     } else {
-        dot_product = max(float(dot(l.light_vector, l.normal)), 0.0);
+        dot_product = max(l.l_n, 0.0);
     }
+#endif
 
-    if (u_light[1].y != 0) {
+    if (LIGHT_CLAMP) {
         clamp_highlights = sign(dot_product);
     }
 
@@ -634,9 +793,8 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
     }
     has_specular = has_specular && clamp_highlights != 0.0; // Facing away from the light
 
-    if ((flags & 12) != 0) {
-        geo_factor = dot(half_vector, half_vector);
-        geo_factor = geo_factor == 0.0 ? 0.0 : min(dot_product / geo_factor, 1.0);
+    if (LIGHT_GEO(flags)) {
+        geo_factor = l.half_square == 0.0 ? 0.0 : min(dot_product / l.half_square, 1.0);
     }
 
 #ifndef LIGHT_NO_SHADOW // (Shadow is 1 there)
@@ -655,36 +813,36 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 
     if (has_specular) {
         float d0_lut_value = 1.0;
-        if (u_lut[LUT_D0].x != 0) {
+        if (LIGHT_D0) {
             d0_lut_value = TABLE(LUT_D0, SAMPLER_D0);
         }
         vec3 specular_0 = d0_lut_value * LIGHT_VEC(specular_0);
-        if ((flags & 4) != 0) {
+        if (LIGHT_GEO0(flags)) {
             specular_0 *= geo_factor;
         }
 
         // Branches, not selects: a select may do both sides' table reads.
         refl_value.r = 1.0;
-        if (u_lut[LUT_RR].x != 0) {
+        if (LIGHT_RED) {
             refl_value.r = TABLE(LUT_RR, SAMPLER_RR);
         }
         refl_value.g = refl_value.r;
         refl_value.b = refl_value.r;
 #ifndef LIGHT_NO_RGB // (Only the red table there, which stands for all three)
-        if (u_lut[LUT_RG].x != 0) {
+        if (LIGHT_GREEN) {
             refl_value.g = TABLE(LUT_RG, SAMPLER_RG);
         }
-        if (u_lut[LUT_RB].x != 0) {
+        if (LIGHT_BLUE) {
             refl_value.b = TABLE(LUT_RB, SAMPLER_RB);
         }
 #endif
 
         float d1_lut_value = 1.0;
-        if (u_lut[LUT_D1].x != 0) {
+        if (LIGHT_D1) {
             d1_lut_value = TABLE(LUT_D1, SAMPLER_D1);
         }
         vec3 specular_1 = d1_lut_value * refl_value * LIGHT_VEC(specular_1);
-        if ((flags & 8) != 0) {
+        if (LIGHT_GEO1(flags)) {
             specular_1 *= geo_factor;
         }
         specular_sum.rgb += (specular_0 + specular_1) * clamp_highlights * dist_atten *
@@ -696,23 +854,81 @@ void ApplyLight(thread const Ctx& c, thread Lv& l, int light_index, int src_num,
 #undef LIGHT_SP_PLACE
 #undef LIGHT_DA_PLACE
 #undef LIGHT_TWO_SIDED
+#undef LIGHT_BY_NUMBERS
 #undef TABLE
+#undef TABLE_AT
 }
 
-void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel) {
+#ifdef LIGHT_BLOCKS
+struct LightSums {
+    vec4 diffuse;
+    vec4 specular;
+};
+
+// A draw's lights as a function of its own, called from any shader. All of them in one, as calls
+// are expensive.
+#define LIGHT_ARGUMENTS \
+    vec3 normal, vec3 tangent, vec3 to_view, vec3 shadow, constant UberDraw* draw, \
+        constant UberCfg* settings, constant FSData* uniforms, const device float2* table_entries
+using LightBlock = LightSums(LIGHT_ARGUMENTS);
+
+template <uint Kind>
+LightSums AllLights(LIGHT_ARGUMENTS) {
+    Ctx c;
+    c.fs = uniforms;
+    c.u = settings;
+    c.lights = draw->lights;
+    c.tables = draw->tables;
+    c.lut_lf = table_entries;
+    c.m_view = to_view;
+    Lv l;
+    l.input_mask = u_light_count >> 8;
+    l.normal = normal;
+    l.tangent = tangent;
+    l.view_direction = vec3(normalize(to_view));
+    l.n_v = dot(normal, l.view_direction);
+    l.n_t = dot(normal, tangent);
+    LightSums sums = {vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0)};
+    float clamp_highlights = 1.0;
+    float geo_factor = 1.0;
+    const int count = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
+    for (int i = 0; i < count; ++i) {
+        ApplyLight<Kind>(c, l, i, count, vec4(shadow, 1.0), sums.diffuse, sums.specular,
+                         clamp_highlights, geo_factor);
+    }
+    return sums;
+}
+#endif
+
+#ifdef LIGHT_LINKED // The block for their kind becomes part of the shader.
+extern LightSums linked_lights(LIGHT_ARGUMENTS);
+#endif
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) && !defined(LIGHT_LINKED)
+#define LIGHT_TABLE , visible_function_table<LightBlock> light_blocks
+#define PASS_LIGHT_TABLE , light_blocks
+#else
+#define LIGHT_TABLE
+#define PASS_LIGHT_TABLE
+#endif
+
+void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 shadow_texel
+                     LIGHT_TABLE) {
     vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
     vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
     float clamp_highlights = 1.0;
     float geo_factor = 1.0;
     Lv l;
+#ifdef USE_CONSTANTS
     l.input_mask = LightingInputMask(c);
+#else
+    l.input_mask = u_light_count >> 8; // From PrepareUberDraw
+#endif
     l.light_vector = vec3(0.0);
     l.spot_dir = vec3(0.0);
-    l.half_direction = vec3(0.0);
 
+#ifndef LIGHT_NO_BUMP
     vec3 surface_normal = vec3(0.0, 0.0, 1.0);
     vec3 surface_tangent = vec3(1.0, 0.0, 0.0);
-#ifndef LIGHT_NO_BUMP
     int bump_mode = u_light[0].z;
     if (bump_mode == 1) {
         surface_normal = 2.0 * bump_texel.rgb - 1.0;
@@ -728,11 +944,13 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 
     // As the specialized shaders: the quaternions of the triangle's corners, corrected from the
     // pixel's place in it.
-    vec4 normalized_normquat = normalize(CorrectQuaternion(normquat, c.m_bary));
-    l.normal = vec3(quaternion_rotate(normalized_normquat, surface_normal));
+    const vec4 quaternion = LightingQuaternion(normquat, c.m_first_quat, c.m_bary);
 #ifndef LIGHT_NO_BUMP
+    const vec4 normalized_normquat = normalize(quaternion);
+    l.normal = vec3(quaternion_rotate(normalized_normquat, surface_normal));
     l.tangent = vec3(quaternion_rotate(normalized_normquat, surface_tangent));
 #else
+    l.normal = quaternion_normal(quaternion);
     l.tangent = vec3(0.0);
 #endif
 
@@ -747,13 +965,41 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 #endif
 
     l.view_direction = vec3(normalize(view));
+    l.n_v = dot(l.normal, l.view_direction);
+#ifndef LIGHT_NO_BUMP
+    l.n_t = dot(l.normal, l.tangent);
+#else
+    l.n_t = 0.0;
+#endif
 
     // Clamped so that garbage uniform data can never produce a runaway loop (GPU hang).
-    int src_num = clamp(u_light_count, 0, NUM_LIGHTS);
-    for (int light_index = 0; light_index < src_num; ++light_index) {
-        ApplyLight(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
+    int src_num = clamp(u_light_count & 0xFF, 0, NUM_LIGHTS);
+    int first = 0;
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) // In a block for their kind
+    // (Its lights start the draw's numbers.)
+#ifdef LIGHT_LINKED
+#define LIGHT_BLOCK linked_lights
+#else
+#define LIGHT_BLOCK light_blocks[u_light[3].w]
+#endif
+    const LightSums sums = LIGHT_BLOCK(
+        l.normal, l.tangent, view, shadow.rgb, (constant UberDraw*)c.lights, c.u, c.fs, c.lut_lf);
+    diffuse_sum = sums.diffuse;
+    specular_sum = sums.specular;
+#else
+#if defined(LIGHT_DIFFUSE_ONLY) && !defined(LIGHT_ONLY)
+    // The first one is known by number: what its settings choose is worked out once per draw.
+    if (src_num > 0) {
+        ApplyLight(c, l, 0, src_num, shadow, diffuse_sum, specular_sum, clamp_highlights,
                    geo_factor);
     }
+    first = 1;
+#endif
+    for (int light_index = first; light_index < src_num; ++light_index) {
+        ApplyLight OF_ONLY_KIND(c, l, light_index, src_num, shadow, diffuse_sum, specular_sum,
+                                clamp_highlights, geo_factor);
+    }
+#endif
 
 #ifndef LIGHT_NO_SHADOW
     if (u_light[3].y != 0) {
@@ -773,12 +1019,12 @@ void ComputeLighting(thread const Ctx& c, thread St& s, vec4 bump_texel, vec4 sh
 #endif
 
 // ---------------------------------------------------------------------------------------------
-// Texture combiners
+// Texture combiners, from 0 to 1 in whole steps of 1/255 (Hive): limiting colors to that is free
 // ---------------------------------------------------------------------------------------------
 
 vec4 GetSource(thread const Ctx& c, thread const St& s, uint source, int stage) {
     switch (source) {
-    case 0u: return s.rounded_primary_color;
+    case 0u: return s.primary;
     case 1u: return s.primary_fragment_color;
     case 2u: return s.secondary_fragment_color;
     case 3u: return s.texel0;
@@ -786,7 +1032,7 @@ vec4 GetSource(thread const Ctx& c, thread const St& s, uint source, int stage) 
     case 5u: return s.texel2;
     case 6u: return s.texel3;
     case 13u: return s.combiner_buffer;
-    case 14u: return const_color[stage];
+    case 14u: return byteround(const_color[stage]);
     case 15u: return s.combiner_output;
     default: return vec4(0.0);
     }
@@ -829,14 +1075,14 @@ vec3 ColorCombine(uint op, vec3 r1, vec3 r2, vec3 r3) {
     case 2u: return r1 + r2;
 #ifndef SIMPLE_COMBINERS // (Only replace, modulate and add there)
     case 3u: return r1 + r2 - vec3(0.5);
-    case 4u: return mix(r2, r1, r3);
+    case 4u: return fma(r1 - r2, r3, r2);
     case 5u: return r1 - r2;
 #ifndef NO_DOT3
     case 6u:
     case 7u: return vec3(dot(r1 - vec3(0.5), r2 - vec3(0.5)) * 4.0);
 #endif
     case 8u: return fma(r1, r2, r3);
-    case 9u: return min(r1 + r2, vec3(1.0)) * r3;
+    case 9u: return saturate(r1 + r2) * r3;
 #endif
     default: return vec3(0.0);
     }
@@ -849,21 +1095,154 @@ float AlphaCombine(uint op, float r1, float r2, float r3) {
     case 2u: return r1 + r2;
 #ifndef SIMPLE_COMBINERS
     case 3u: return r1 + r2 - 0.5;
-    case 4u: return mix(r2, r1, r3);
+    case 4u: return fma(r1 - r2, r3, r2);
     case 5u: return r1 - r2;
     case 8u: return fma(r1, r2, r3);
-    case 9u: return min(r1 + r2, 1.0) * r3;
+    case 9u: return saturate(r1 + r2) * r3;
 #endif
     default: return 0.0;
     }
+}
+
+// Whether an operation can give parts of a step: all but textures and light have whole ones.
+bool GivesParts(uint op, uint source1, uint source2) {
+#ifdef USE_CONSTANTS
+    const bool whole1 = source1 == 0u || source1 > 6u;
+    const bool whole2 = source2 == 0u || source2 > 6u;
+    return !(whole1 && (op == 0u || ((op == 2u || op == 5u) && whole2)));
+#else
+    return true; // Asking costs more than rounding.
+#endif
+}
+
+// What a stage hands on: limited, rounded, multiplied and limited again
+vec3 FinishStage(vec3 x, uint scale, bool rounds) {
+    x = saturate(x);
+    if (rounds) {
+        const float step = float(scale) * (1.0 / 255.0);
+        return saturate(fma(vec3(steps_of(x)), vec3(step), vec3(-HALF_STEPS * step)));
+    }
+    return scale == 1u ? x : saturate(x * float(scale));
+}
+
+float FinishStage(float x, uint scale, bool rounds) {
+    x = saturate(x);
+    if (rounds) {
+        const float step = float(scale) * (1.0 / 255.0);
+        return saturate(fma(float(steps_of(x)), step, -HALF_STEPS * step));
+    }
+    return scale == 1u ? x : saturate(x * float(scale));
 }
 
 uint Multiplier(uint scale) {
     return scale < 3u ? (1u << scale) : 1u;
 }
 
-void RunTevStage(thread const Ctx& c, thread St& s, int index) {
-    uvec4 stage = u_tev[index];
+#ifndef USE_CONSTANTS
+// One of a source's parts for all of the color, or its own three, and one for the alpha
+vec4 TakeParts(vec4 v, uint how) {
+    const uint color = extract_bits(how, 4, 3);
+    const uint alpha = extract_bits(how, 7, 2);
+    vec3 rgb = v.rgb;
+    rgb = color == 1u ? v.aaa : rgb;
+    rgb = color == 2u ? v.rrr : rgb;
+    rgb = color == 3u ? v.ggg : rgb;
+    rgb = color == 4u ? v.bbb : rgb;
+    float a = v.a;
+    a = alpha == 1u ? v.r : a;
+    a = alpha == 2u ? v.g : a;
+    a = alpha == 3u ? v.b : a;
+    return vec4(rgb, a);
+}
+
+// Stages that PrepareUberDraw could write as sums and products of up to four of their sources,
+// with all the rest worked out once per draw
+vec4 WithX(vec4 x, constant UberStage& stage) {
+    return fma(x, stage.x, stage.start);
+}
+
+vec4 WithY(vec4 color, vec4 x, vec4 y, constant UberStage& stage) {
+    return fma(y, fma(x, stage.xy, stage.y), color);
+}
+
+vec4 WithZ(vec4 color, vec4 x, vec4 y, vec4 z, constant UberStage& stage) {
+    return fma(z, fma(y, stage.yz, fma(x, stage.xz, stage.z)), color);
+}
+
+vec4 Finished(vec4 color, constant UberStage& stage) {
+    return saturate(fma(vec4(steps_of(saturate(color))), stage.scale, stage.shift));
+}
+
+// Two curves of a color added up, each two steps of numbers. The first only adds or takes away
+// whole steps, so rounding the color once will do.
+vec3 Curve(vec3 whole, constant UberStage& first, constant UberStage& then) {
+    const vec3 x = saturate(fma(saturate(fma(whole, first.x.rgb, first.start.rgb)), first.y.rgb,
+                                first.w.rgb));
+    return saturate(fma(vec3(steps_of(saturate(fma(x, then.x.rgb, then.start.rgb)))),
+                        then.scale.rgb, then.shift.rgb));
+}
+
+vec4 TwoCurves(vec3 color, constant UberStage* stages) {
+    const vec3 whole = byteround(color);
+    const vec3 sum = Curve(whole, stages[0], stages[1]) + Curve(whole, stages[2], stages[3]);
+    return vec4(saturate(fma(sum, stages[4].x.rgb, stages[4].start.rgb)), stages[4].start.a);
+}
+
+#ifndef LAYER_SHAPE
+vec4 ReadySource(thread const St& s, uint how) {
+    vec4 v;
+    switch (how & 0xFu) {
+    case 0u: v = s.primary; break;
+#ifndef UNLIT
+    case 1u: v = s.primary_fragment_color; break;
+    case 2u: v = s.secondary_fragment_color; break;
+#endif
+    case 3u: v = s.texel0; break;
+    case 4u: v = s.texel1; break;
+    case 5u: v = s.texel2; break;
+#ifndef LEAN
+    case 6u: v = s.texel3; break;
+#endif
+    case 13u: v = s.combiner_buffer; break;
+    default: v = s.combiner_output; break;
+    }
+    if ((how & 0x200u) != 0u) {
+        v = TakeParts(v, how);
+    }
+    return v;
+}
+
+// X is what the stage gets (the first one gets nothing, so there it's the vertices' color): nearly
+// all stages use that, and only the others have to be picked.
+void RunReadyStage(thread St& s, constant UberStage& stage, int index) {
+    const uint how = stage.how.x;
+    vec4 x = index == 0 ? s.primary : s.combiner_output;
+    if ((how & 0x200u) != 0u) {
+        x = TakeParts(x, how);
+    }
+    vec4 y = vec4(0.0);
+    vec4 color = WithX(x, stage);
+    if ((how & 0x400u) != 0u) {
+        y = ReadySource(s, stage.how.y);
+        color = WithY(color, x, y, stage);
+        if ((how & 0x20000u) != 0u) {
+            color = fma(ReadySource(s, stage.how.w), stage.w, color);
+        }
+    }
+    if ((how & 0x10000u) != 0u) {
+        const vec4 z = ReadySource(s, stage.how.z);
+        if ((how & 0x40000u) != 0u) {
+            color = saturate(color) * fma(z, stage.z, stage.xz);
+        } else {
+            color = WithZ(color, x, y, z, stage);
+        }
+    }
+    s.combiner_output = Finished(color, stage);
+}
+#endif
+#endif
+
+void RunAnyStage(thread const Ctx& c, thread St& s, uvec4 stage, int index) {
     uint cs1 = extract_bits(stage.x, 0, 4);
     uint cs2 = extract_bits(stage.x, 4, 4);
     uint cs3 = extract_bits(stage.x, 8, 4);
@@ -885,49 +1264,58 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
                         cm1 == 0u && am1 == 0u && color_mul == 1u && alpha_mul == 1u;
     if (!pass_through) {
         // On the first stage, "previous" means the third source (see AppendColorModifier).
-        bool first = index == 0;
-        vec3 color_results_1 = ColorModifier(cm1, GetSource(c, s, first && cs1 == 15u ? cs3 : cs1, index));
+        const bool first = index == 0;
+        cs1 = first && cs1 == 15u ? cs3 : cs1;
+        cs2 = first && cs2 == 15u ? cs3 : cs2;
+        as1 = first && as1 == 15u ? as3 : as1;
+        as2 = first && as2 == 15u ? as3 : as2;
         // Only a few operations use all three sources, so don't pay for the others.
-        vec3 color_results_2 = vec3(0.0);
-        vec3 color_results_3 = vec3(0.0);
+        vec3 color_1 = ColorModifier(cm1, GetSource(c, s, cs1, index));
+        vec3 color_2 = vec3(0.0);
+        vec3 color_3 = vec3(0.0);
         if (color_op != 0u) {
-            color_results_2 = ColorModifier(cm2, GetSource(c, s, first && cs2 == 15u ? cs3 : cs2, index));
+            color_2 = ColorModifier(cm2, GetSource(c, s, cs2, index));
         }
 #ifndef SIMPLE_COMBINERS
         if (color_op == 4u || color_op >= 8u) {
-            color_results_3 = ColorModifier(cm3, GetSource(c, s, cs3, index));
+            color_3 = ColorModifier(cm3, GetSource(c, s, cs3, index));
         }
 #endif
-        vec3 color_output = byteround(clamp(
-            ColorCombine(color_op, color_results_1, color_results_2, color_results_3),
-            vec3(0.0), vec3(1.0)));
+        const vec3 color = ColorCombine(color_op, color_1, color_2, color_3);
+        const bool color_parts = GivesParts(color_op, cs1, cs2);
 
-        float alpha_output;
+        float alpha;
+        bool alpha_parts;
 #if !defined(NO_DOT3) && !defined(SIMPLE_COMBINERS)
         if (color_op == 7u) {
-            alpha_output = color_output[0];
+            alpha = color.r;
+            alpha_parts = true;
         } else
 #endif
         {
-            float alpha_results_1 = AlphaModifier(am1, GetSource(c, s, first && as1 == 15u ? as3 : as1, index));
-            float alpha_results_2 = 0.0;
-            float alpha_results_3 = 0.0;
+            float alpha_1 = AlphaModifier(am1, GetSource(c, s, as1, index));
+            float alpha_2 = 0.0;
+            float alpha_3 = 0.0;
             if (alpha_op != 0u) {
-                alpha_results_2 = AlphaModifier(am2, GetSource(c, s, first && as2 == 15u ? as3 : as2, index));
+                alpha_2 = AlphaModifier(am2, GetSource(c, s, as2, index));
             }
 #ifndef SIMPLE_COMBINERS
             if (alpha_op == 4u || alpha_op >= 8u) {
-                alpha_results_3 = AlphaModifier(am3, GetSource(c, s, as3, index));
+                alpha_3 = AlphaModifier(am3, GetSource(c, s, as3, index));
             }
 #endif
-            alpha_output = byteround(clamp(
-                AlphaCombine(alpha_op, alpha_results_1, alpha_results_2, alpha_results_3),
-                0.0, 1.0));
+            alpha = AlphaCombine(alpha_op, alpha_1, alpha_2, alpha_3);
+            alpha_parts = GivesParts(alpha_op, as1, as2);
         }
-
-        s.combiner_output = vec4(clamp(color_output * float(color_mul), vec3(0.0), vec3(1.0)),
-                                 clamp(alpha_output * float(alpha_mul), 0.0, 1.0));
+        s.combiner_output = vec4(FinishStage(color, color_mul, color_parts),
+                                 FinishStage(alpha, alpha_mul, alpha_parts));
     }
+}
+
+#ifndef LAYER_SHAPE
+void RunTevStage(thread const Ctx& c, thread St& s, int index) {
+#ifdef USE_CONSTANTS
+    RunAnyStage(c, s, u_tev[index], index);
 
     s.combiner_buffer = s.next_combiner_buffer;
     if (index < 4) {
@@ -939,10 +1327,31 @@ void RunTevStage(thread const Ctx& c, thread St& s, int index) {
             s.next_combiner_buffer.a = s.combiner_output.a;
         }
     }
+#else
+    const uint how = c.stages[index].how.x;
+    if ((how & 0x800u) != 0u) {
+        RunReadyStage(s, c.stages[index], index);
+    }
+#ifndef READY_STAGES // It has only those
+    else if ((how & 0x1000u) != 0u) {
+        RunAnyStage(c, s, u_tev[index], index);
+    }
+#endif
+    if ((how & 0x2000u) != 0u) { // A later stage reads the buffer.
+        s.combiner_buffer = s.next_combiner_buffer;
+        if ((how & 0x4000u) != 0u) {
+            s.next_combiner_buffer.rgb = s.combiner_output.rgb;
+        }
+        if ((how & 0x8000u) != 0u) {
+            s.next_combiner_buffer.a = s.combiner_output.a;
+        }
+    }
+#endif
 }
+#endif
 
 bool AlphaTestFails(thread const Ctx& c, thread const St& s, int func) {
-    int alpha = int(s.combiner_output.a * 255.0);
+    int alpha = int(s.combiner_output.a * 255.0 + 0.5);
     switch (func) {
     case 0: return true;
     case 2: return alpha != alphatest_ref;
@@ -956,84 +1365,71 @@ bool AlphaTestFails(thread const Ctx& c, thread const St& s, int func) {
 }
 
 #ifdef SELF_BLEND
-vec4 GetBlendFactor(thread const Ctx& c, uint factor, vec4 src, vec4 dst) {
-    switch (factor) {
-    case 0u: return vec4(0.0);
-    case 1u: return vec4(1.0);
-    case 2u: return src;
-    case 3u: return vec4(1.0) - src;
-    case 4u: return dst;
-    case 5u: return vec4(1.0) - dst;
-    case 6u: return src.aaaa;
-    case 7u: return vec4(1.0) - src.aaaa;
-    case 8u: return dst.aaaa;
-    case 9u: return vec4(1.0) - dst.aaaa;
-    case 10u: return blend_color;
-    case 11u: return vec4(1.0) - blend_color;
-    case 12u: return blend_color.aaaa;
-    case 13u: return vec4(1.0) - blend_color.aaaa;
-    case 14u: return vec4(vec3(min(src.a, 1.0 - dst.a)), 1.0);
-    default: return vec4(1.0);
-    }
+// A factor is a number plus so much of the colors there are. Those shares only depend on the draw,
+// so no pixel has to ask which factor it is.
+struct BlendFactors {
+    vec4 number;
+    vec4 src;
+    vec4 src_alpha;
+    vec4 dst;
+    vec4 dst_alpha;
+    vec4 saturated;
+};
+
+BlendFactors GetBlendFactors(thread const Ctx& c, uint rgb, uint alpha) {
+    const uvec4 factor = uvec4(uvec3(rgb), alpha);
+    const uvec4 kind = factor >> 1u; // Of a color, or one minus that
+    const vec4 one = vec4(factor & 1u);
+    const vec4 share = select(vec4(0.0), 1.0 - 2.0 * one, kind >= 1u && kind <= 6u);
+    BlendFactors out;
+    out.src = select(vec4(0.0), share, kind == 1u);
+    out.dst = select(vec4(0.0), share, kind == 2u);
+    out.src_alpha = select(vec4(0.0), share, kind == 3u);
+    out.dst_alpha = select(vec4(0.0), share, kind == 4u);
+    out.saturated = vec4(vec3(rgb == 14u ? 1.0 : 0.0), 0.0);
+    out.number = one + select(vec4(0.0), share, kind == 5u) * blend_color +
+                 select(vec4(0.0), share, kind == 6u) * blend_color.a;
+    out.number.a += alpha == 14u ? 1.0 : 0.0;
+    return out;
 }
 
-// Like the fixed-function blending of the specialized pipelines, min and max ignore the factors.
-vec4 BlendEquation(uint equation, vec4 src, vec4 src_factor, vec4 dst, vec4 dst_factor) {
-    switch (equation) {
-    case 1u: return src * src_factor - dst * dst_factor;
-    case 2u: return dst * dst_factor - src * src_factor;
-    case 3u: return min(src, dst);
-    case 4u: return max(src, dst);
-    default: return src * src_factor + dst * dst_factor;
-    }
-}
-
-uvec4 ApplyLogicOp(uint op, uvec4 s, uvec4 d) {
-    switch (op) {
-    case 0u: return uvec4(0u);
-    case 1u: return s & d;
-    case 2u: return s & ~d;
-    case 3u: return s;
-    case 4u: return uvec4(0xFFu);
-    case 5u: return ~s;
-    case 6u: return d;
-    case 7u: return ~d;
-    case 8u: return ~(s & d);
-    case 9u: return s | d;
-    case 10u: return ~(s | d);
-    case 11u: return s ^ d;
-    case 12u: return ~(s ^ d);
-    case 13u: return ~s & d;
-    case 14u: return s | ~d;
-    default: return ~s | d;
-    }
+vec4 Weigh(BlendFactors f, vec4 color, vec4 src, vec4 dst) {
+    return color * (f.number + src * f.src + src.a * f.src_alpha + dst * f.dst +
+                    dst.a * f.dst_alpha + min(src.a, 1.0 - dst.a) * f.saturated);
 }
 
 // Does the output merger's work on the color. See GLSL::PackSelfBlendState for the layout.
 vec4 ApplyBlendState(thread const Ctx& c, vec4 color, vec4 dst) {
-    uint state = uint(u_fb2.z);
-    uint write_mask = (state >> 26) & 0xFu;
-    uint logic_op = (state >> 22) & 0xFu;
-    bool blend_enable = (state & (1u << 30)) != 0u;
-    if (!blend_enable && logic_op == 3u && write_mask == 0xFu) {
-        return color;
-    }
-    vec4 src = color;
-    vec4 result = src;
-    if (blend_enable) {
-        vec4 src_rgb = GetBlendFactor(c, state & 0xFu, src, dst);
-        vec4 dst_rgb = GetBlendFactor(c, (state >> 4) & 0xFu, src, dst);
-        vec4 src_a = GetBlendFactor(c, (state >> 11) & 0xFu, src, dst);
-        vec4 dst_a = GetBlendFactor(c, (state >> 15) & 0xFu, src, dst);
-        result.rgb = BlendEquation((state >> 8) & 7u, src, src_rgb, dst, dst_rgb).rgb;
-        result.a = BlendEquation((state >> 19) & 7u, src, src_a, dst, dst_a).a;
+    const uint state = uint(u_fb2.z);
+    const uint logic_op = (state >> 22) & 0xFu;
+    vec4 result = color;
+    if ((state & (1u << 30)) != 0u) {
+        const uvec4 equation = uvec4(uvec3((state >> 8) & 7u), (state >> 19) & 7u);
+        // Added, subtracted either way, or the larger one. The smaller is minus the larger of
+        // both negated.
+        const vec4 src_sign = select(vec4(1.0), vec4(-1.0), equation == 2u || equation == 3u);
+        const vec4 dst_sign = select(vec4(1.0), vec4(-1.0), equation == 1u || equation == 3u);
+        const vec4 src_part =
+            Weigh(GetBlendFactors(c, state & 0xFu, (state >> 11) & 0xFu), color, color, dst) *
+            src_sign;
+        const vec4 dst_part = Weigh(GetBlendFactors(c, (state >> 4) & 0xFu, (state >> 15) & 0xFu),
+                                    dst, color, dst) *
+                              dst_sign;
+        result = select(src_part + dst_part, max(src_part, dst_part) * src_sign,
+                        equation == 3u || equation == 4u);
     } else if (logic_op != 3u) {
-        uvec4 s = uvec4(round(src * 255.0));
-        uvec4 d = uvec4(round(dst * 255.0));
-        result = vec4(ApplyLogicOp(logic_op, s, d) & 0xFFu) / 255.0;
+        // Four bits for each: whether it takes what's set in both, only in the new color, only in
+        // the old one, or in neither
+        const uint table = (logic_op < 8u ? 0xA5CF3210u : 0xDB49687Eu) >> ((logic_op & 7u) * 4u);
+        const uvec4 takes = select(uvec4(0u), uvec4(0xFFu),
+                                   (uvec4(table) & uvec4(1u, 2u, 4u, 8u)) != 0u);
+        const uvec4 s = uvec4(color * 255.0 + 0.5);
+        const uvec4 d = uvec4(dst * 255.0 + 0.5);
+        result = vec4((s & d & takes.x) | (s & ~d & takes.y) | (~s & d & takes.z) |
+                      (~s & ~d & takes.w)) /
+                 255.0;
     }
-    bool4 mask = bool4((write_mask & 1u) != 0u, (write_mask & 2u) != 0u,
-                       (write_mask & 4u) != 0u, (write_mask & 8u) != 0u);
+    const bool4 mask = (uvec4(state >> 26) & uvec4(1u, 2u, 4u, 8u)) != 0u;
     return select(dst, clamp(result, vec4(0.0), vec4(1.0)), mask);
 }
 #endif
@@ -1046,6 +1442,7 @@ struct FragIn {
     float2 i_texcoord2 [[user(tc2)]];
     float i_texcoord0_w [[user(tc0w)]];
     float4 i_normquat [[user(nq)]];
+    half4 i_first_quat [[user(nqf), flat]];
     float3 i_view [[user(vw)]];
 };
 
@@ -1073,7 +1470,13 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     , const device float4* lut_rgba [[buffer(BINDING_LUT_RGBA)]]
 #if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     , constant UberCfg& uber_cfg [[buffer(BINDING_UBER_CONFIG)]]
-    , constant UberLight* uber_lights [[buffer(BINDING_UBER_LIGHTS)]]
+    , constant UberDraw& uber_draw [[buffer(BINDING_UBER_DRAW)]]
+#ifdef WIDE_SLOTS
+    , constant WideSlot* wide_slots [[buffer(WIDE_SLOTS)]]
+#endif
+#endif
+#if defined(LIGHT_BLOCKS) && !defined(LIGHT_ONLY) && !defined(LIGHT_LINKED)
+    , visible_function_table<LightBlock> light_blocks [[buffer(BINDING_LIGHT_BLOCKS)]]
 #endif
     , texture2d<float> tex0 [[texture(0)]], sampler tex0_s [[sampler(0)]]
     , texture2d<float> tex1 [[texture(1)]], sampler tex1_s [[sampler(1)]]
@@ -1100,7 +1503,9 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     c.fs = &fs_data;
 #if !defined(USE_CONSTANTS) || defined(MATERIAL_ONLY)
     c.u = &uber_cfg;
-    c.lights = uber_lights;
+    c.lights = uber_draw.lights;
+    c.stages = uber_draw.stages;
+    c.tables = uber_draw.tables;
 #endif
     c.lut_lf = lut_lf;
     c.lut_rg = lut_rg;
@@ -1112,6 +1517,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     c.m_texcoord2 = in.i_texcoord2;
     c.m_texcoord0_w = in.i_texcoord0_w;
     c.m_normquat = in.i_normquat;
+    c.m_first_quat = float4(in.i_first_quat);
     c.m_view = in.i_view;
 #ifndef UNLIT
     c.m_bary = bary;
@@ -1121,7 +1527,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     FragOut frag_out;
 
     St s;
-    s.rounded_primary_color = byteround(primary_color);
+    s.primary = byteround(primary_color);
     s.primary_fragment_color = vec4(0.0);
     s.secondary_fragment_color = vec4(0.0);
     s.combiner_buffer = vec4(0.0);
@@ -1133,11 +1539,18 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         discard_fragment();
     }
 
-    int scissor_mode = u_fb.y;
+    int scissor_mode = u_fb.y & 3;
     if (scissor_mode != 0) {
         bool inside = gl_FragCoord.x >= float(scissor_x1) && gl_FragCoord.y >= float(scissor_y1) &&
                       gl_FragCoord.x < float(scissor_x2) && gl_FragCoord.y < float(scissor_y2);
         if (scissor_mode == 3 ? !inside : inside) {
+            discard_fragment();
+        }
+    }
+    int pixel_mask = u_fb.y >> 2;
+    if (pixel_mask != 0) {
+        ivec2 pixel = ivec2(gl_FragCoord.xy) / framebuffer_scale;
+        if ((pixel.x & 1) != 0 || (pixel_mask == 2 && (pixel.y & 1) == 0)) {
             discard_fragment();
         }
     }
@@ -1148,71 +1561,117 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #else
     float depth = -gl_FragCoord.z * depth_scale + depth_offset;
 #endif
+#ifndef PLAIN_LAYER
     if (u_fb.z != 0) { // W-buffer (fog reads the depth too)
         depth = (-gl_FragCoord.z * depth_scale + depth_offset) / gl_FragCoord.w;
     }
+#endif
 
     // Every texture unit the configuration uses, in uniform control flow.
     int texel_mask = u_tex2.w;
-    // Worked out where they're used, so they aren't held through the light loop either.
-#define TEXCOORD_DERIVATIVES \
-    vec2 duv0 = max(abs(dfdx(texcoord0)), abs(dfdy(texcoord0))); \
-    vec2 duv1 = max(abs(dfdx(texcoord1)), abs(dfdy(texcoord1))); \
-    vec2 uv2 = u_tex.y != 0 ? texcoord1 : texcoord2; \
-    vec2 duv2 = max(abs(dfdx(uv2)), abs(dfdy(uv2)));
 #ifdef LEAN
-#define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, duv0)
+#define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px)
 #define SAMPLE_UNIT3 vec4(0.0)
 #else
 #define SAMPLE_UNIT0 SampleTexUnit0(c, tex0, tex0_s, tex0_cube, shadow_texture_px, \
-                                    face0, face1, face2, face3, face4, face5, duv0)
+                                    face0, face1, face2, face3, face4, face5)
 #define SAMPLE_UNIT3 (u_tex2.z != 0 ? ProcTex(c) : vec4(0.0))
 #endif
 #define SAMPLE_UNIT(unit) \
     ((unit) == 0 ? ((texel_mask & 1) != 0 ? SAMPLE_UNIT0 : vec4(0.0)) : \
-     (unit) == 1 ? ((texel_mask & 2) != 0 ? SampleTexUnit1(c, tex1, tex1_s, duv1) : vec4(0.0)) : \
-     (unit) == 2 ? ((texel_mask & 4) != 0 ? SampleTexUnit2(c, tex2, tex2_s, uv2, duv2) : vec4(0.0)) : \
+     (unit) == 1 ? ((texel_mask & 2) != 0 ? SampleTexUnit1(c, tex1, tex1_s) : vec4(0.0)) : \
+     (unit) == 2 ? ((texel_mask & 4) != 0 ? SampleTexUnit2(c, tex2, tex2_s) : vec4(0.0)) : \
                    ((texel_mask & 8) != 0 ? SAMPLE_UNIT3 : vec4(0.0)))
 
-    // Lighting first, with only the bump map's and shadow's texels: texture colors held through
-    // the light loop left the GPU fewer pixels in flight (a fifth of a lit draw's time).
+    // Lighting first, with only the bump map's and shadow's texels: holding the texture colors
+    // through the light loop leaves the GPU fewer pixels in flight.
 #ifndef UNLIT
     if (u_light[0].x != 0) {
         vec4 bump_texel = vec4(0.0);
         vec4 shadow_texel = vec4(0.0);
 #ifndef LIGHT_NO_BUMP
         if (u_light[0].z != 0) {
-            TEXCOORD_DERIVATIVES
             const int unit = u_light[0].w & 3;
             bump_texel = SAMPLE_UNIT(unit);
         }
 #endif
 #ifndef LIGHT_NO_SHADOW
         if (u_light[2].y != 0) {
-            TEXCOORD_DERIVATIVES
             const int unit = u_light[3].z & 3;
             shadow_texel = SAMPLE_UNIT(unit);
         }
 #endif
-        ComputeLighting(c, s, bump_texel, shadow_texel);
+        ComputeLighting(c, s, bump_texel, shadow_texel PASS_LIGHT_TABLE);
     }
 #endif
 
-    TEXCOORD_DERIVATIVES
+#ifdef SIMPLE_LAYER
+    s.texel0 = vec4(0.0);
+    if ((texel_mask & 1) != 0) {
+        const ivec2 size = ivec2(tex0.get_width(), tex0.get_height());
+        s.texel0 = tex0.sample(tex0_s, texcoord0, level(SizeStep(c, 0, texcoord0, size)));
+    }
+#else
     s.texel0 = SAMPLE_UNIT(0);
+#endif
+#ifdef LAYER_SHAPE
+#ifdef SHAPE_TEXTURE1
+    const vec4 texel1 = SAMPLE_UNIT(1);
+#endif
+#ifdef SHAPE_TEXTURE2
+    const vec4 texel2 = SAMPLE_UNIT(2);
+#endif
+#ifdef SHAPE_TEXTURE3
+    const vec4 texel3 = clamp(SAMPLE_UNIT(3), vec4(0.0), vec4(1.0));
+#endif
+#ifdef SHAPE_LIGHT
+    const vec4 diffuse_light = s.primary_fragment_color;
+    const vec4 specular_light = s.secondary_fragment_color;
+#endif
+    const vec4 texel0 = s.texel0;
+    const vec4 vertex_color = s.primary;
+    vec4 previous = vec4(0.0);
+#ifdef SHAPE_FIRST_BUFFER
+    vec4 buffer_color = byteround(tev_combiner_buffer_color);
+#else
+    vec4 buffer_color = vec4(0.0); // (Its first color is a number to the stages.)
+#endif
+    LAYER_SHAPE
+    s.combiner_output = previous;
+#else
     s.texel1 = SAMPLE_UNIT(1);
     s.texel2 = SAMPLE_UNIT(2);
-    s.texel3 = SAMPLE_UNIT(3);
-#undef SAMPLE_UNIT
-#undef TEXCOORD_DERIVATIVES
-#undef SAMPLE_UNIT0
-#undef SAMPLE_UNIT3
+    s.texel3 = clamp(SAMPLE_UNIT(3), vec4(0.0), vec4(1.0));
 
-    s.next_combiner_buffer = tev_combiner_buffer_color;
+    s.next_combiner_buffer = byteround(tev_combiner_buffer_color);
     int num_stages = min(u_fb2.w, NUM_TEV_STAGES);
+#ifdef USE_CONSTANTS
     for (int i = 0; i < num_stages; ++i) {
         RunTevStage(c, s, i);
     }
+#else
+    // Each known by number: more of what its settings choose is worked out once per draw. One in
+    // the other, so that draws with few stages don't ask about the rest.
+    if (num_stages > 0) {
+        RunTevStage(c, s, 0);
+        if (num_stages > 1) {
+            RunTevStage(c, s, 1);
+            if (num_stages > 2) {
+                RunTevStage(c, s, 2);
+                if (num_stages > 3) {
+                    RunTevStage(c, s, 3);
+                    if (num_stages > 4) {
+                        RunTevStage(c, s, 4);
+                        if (num_stages > 5) {
+                            RunTevStage(c, s, 5);
+                        }
+                    }
+                }
+            }
+        }
+    }
+#endif
+#endif // LAYER_SHAPE
 
 #ifndef OPAQUE
     if (AlphaTestFails(c, s, alpha_test_func)) {
@@ -1220,15 +1679,18 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
     }
 #endif
 
+#ifndef SIMPLE_LAYER
     int fog_mode = u_tex.w;
     if (fog_mode == FOG_FOG) {
         float fog_index = u_tex2.x != 0 ? (1.0 - float(depth)) * 128.0 : depth * 128.0;
-        float fog_i = clamp(floor(fog_index), 0.0, 127.0);
-        float fog_f = fog_index - fog_i;
-        vec2 fog_lut_entry = texelFetch(texture_buffer_lut_lf, int(fog_i) + fog_lut_offset).rg;
-        float fog_factor = clamp(fog_lut_entry.r + fog_lut_entry.g * fog_f, 0.0, 1.0);
-        s.combiner_output.rgb = mix(fog_color.rgb, s.combiner_output.rgb, fog_factor);
+        int fog_i = int(min(uint(max(fog_index, 0.0)), 127u));
+        float fog_f = fog_index - float(fog_i);
+        vec2 fog_lut_entry = texelFetch(texture_buffer_lut_lf, fog_i + fog_lut_offset).rg;
+        float fog_factor = clamp(fma(fog_lut_entry.g, fog_f, fog_lut_entry.r), 0.0, 1.0);
+        vec3 fog = fog_color.rgb;
+        s.combiner_output.rgb = byteround(fma(s.combiner_output.rgb - fog, vec3(fog_factor), fog));
     }
+#endif
 #ifndef LEAN
     else if (fog_mode == FOG_GAS) {
         // Unimplemented gas mode: transparent pixel, fixed-function depth.
@@ -1242,7 +1704,7 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #ifdef SHADOW_RENDERING
     {
         uint d = uint(clamp(depth, 0.0, 1.0) * float(0xFFFFFF));
-        uint sv = uint(s.combiner_output.g * float(0xFF));
+        uint sv = uint(s.combiner_output.g * float(0xFF) + 0.5);
         uint2 image_coord = uint2(gl_FragCoord.xy);
         uint old_shadow = shadow_buffer.read(image_coord).x;
         shadow_buffer.write(uint4(UpdateShadow(c, old_shadow, d, sv)), image_coord);
@@ -1255,7 +1717,6 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
 #elif defined(DEPTH_OUTPUT)
     frag_out.depth = depth; // A lean one for the W-buffer
 #endif
-    s.combiner_output = byteround(s.combiner_output);
     vec4 color = s.combiner_output;
 
 #ifdef SELF_BLEND
@@ -1266,6 +1727,8 @@ fragment FragOut fs_uber(FragIn in [[stage_in]]
         color = vec4(0);
     } else if (logic_op == 4) {
         color = vec4(1);
+    } else if (logic_op == 5) {
+        color = 1.0 - color;
     }
 #endif
     frag_out.color = color;
@@ -1325,12 +1788,23 @@ std::string ConstantConfig(bool material_only) {
             out += "#define u_lights (c.u->lights)\n";
             continue;
         }
+        if (material_only && name == "u_fb") {
+            out += fmt::format("#define u_fb (int4(c.u->fb.xy, {}.z, c.u->fb.w))\n",
+                               next_vector(type));
+            continue;
+        }
         if (material_only && name == "u_tex") {
-            out += fmt::format("#define u_tex (int4({}.xyz, c.u->tex.w))\n", next_vector(type));
+            out += fmt::format("#define u_tex (int4(c.u->tex.xy, {}.z, c.u->tex.w))\n",
+                               next_vector(type));
             continue;
         }
         if (material_only && name == "u_tex2") {
-            out += fmt::format("#define u_tex2 (int4(c.u->tex2.x, {}.yzw))\n", next_vector(type));
+            out += fmt::format("#define u_tex2 (int4(c.u->tex2.xy, {}.zw))\n", next_vector(type));
+            continue;
+        }
+        if (material_only && name == "u_fb2") {
+            const std::string value = next_vector(type);
+            out += fmt::format("#define u_fb2 (int4({0}.x, c.u->fb2.y, {0}.zw))\n", value);
             continue;
         }
         if (count == 0) {
@@ -1360,12 +1834,6 @@ std::string ConstantConfig(bool material_only) {
     return out;
 }
 
-} // Anonymous namespace
-
-namespace {
-u32 ActiveStages(const GLSL::UberFSConfigData& config) {
-    return static_cast<u32>(std::clamp(config.fb2[3], 0, 6));
-}
 } // Anonymous namespace
 
 bool UsesDot3(const GLSL::UberFSConfigData& config) {
@@ -1402,11 +1870,26 @@ bool ClearSceneSettings(GLSL::UberFSConfigData& config) {
     return true;
 }
 
+void ClearDrawSettings(GLSL::UberFSConfigData& config) {
+    config.fb[0] = static_cast<s32>(FramebufferRegs::CompareFunc::Always);
+    config.fb[1] = 0; // Scissor and pixel mask
+    config.fb[3] = static_cast<s32>(FramebufferRegs::LogicOp::Copy);
+    config.tex[0] = static_cast<s32>(TexturingRegs::TextureConfig::Texture2D);
+    config.tex[1] = 0;  // Which coordinates texture 2 has
+    config.tex2[1] = 0; // Borders, textures of one size
+    config.fb2[1] = 0;  // How shadow textures are projected
+}
+
+namespace {
+bool HasUsualLights(const GLSL::UberFSConfigData& config) {
+    return config.light[0][0] != 0 && config.light[0][2] == 0 &&
+           config.light[1][2] != 8 &&                      // Bump/tangent map, tangent frame
+           config.lut[5][0] == 0 && config.lut[6][0] == 0; // Green or blue reflection table
+}
+} // Anonymous namespace
+
 u32 LightingTier(const GLSL::UberFSConfigData& config) {
-    if (config.light[0][0] == 0 ||                            // Unlit
-        config.light[0][2] != 0 || config.light[1][2] == 8 || // Bump/tangent map, tangent frame
-        config.lut[5][0] != 0 || config.lut[6][0] != 0 ||     // Green or blue reflection table
-        UsesDot3(config)) {
+    if (!HasUsualLights(config) || UsesDot3(config)) {
         return 0;
     }
     if (config.light[2][1] != 0 || config.lut[3][0] != 0) { // Shadow or fresnel
@@ -1415,21 +1898,567 @@ u32 LightingTier(const GLSL::UberFSConfigData& config) {
     return 1;
 }
 
+namespace {
+constexpr u32 HasY = 0x400;
+constexpr u32 IsReady = 0x800;
+constexpr u32 HasZ = 0x10000;
+constexpr u32 HasW = 0x20000;
+constexpr u32 Multiplies = 0x40000;
+
+/// The numbers of a stage for RunReadyStage. False if it can't be written like that.
+bool ReadyStage(const StageForm& form, bool first, UberStage& out) {
+    constexpr u32 None = StageForm::NoSlot;
+    const u32 always_x = first ? PrimaryColor : Previous;
+    const auto write = [&](u32 multiplier, bool multiply) {
+        // X is what the stage gets, if it uses that: best in the parts it has already.
+        u32 x = None;
+        for (u32 slot = 0; slot < form.used.size(); ++slot) {
+            if (slot != multiplier && form.used[slot].source == always_x &&
+                (x == None || form.used[slot].Parts() == 0)) {
+                x = slot;
+            }
+        }
+        std::array<u32, 3> others = {None, None, None};
+        u32 count = 0;
+        for (u32 slot = 0; slot < form.used.size(); ++slot) {
+            if (form.used[slot].source == NoSource || slot == x || slot == multiplier) {
+                continue;
+            }
+            if (count == others.size()) {
+                return false;
+            }
+            others[count++] = slot;
+        }
+        if (count > (multiply ? 2u : 3u)) {
+            return false;
+        }
+        // W is only added, so it matters which one that is.
+        for (u32 turn = 0; turn < std::max(count, 1u); ++turn) {
+            std::array<u32, 4> order = {x, None, multiplier, None};
+            const auto other = [&](u32 index) {
+                return index < count ? others[(index + turn) % count] : None;
+            };
+            order[1] = other(0);
+            order[multiply ? 3 : 2] = other(1);
+            if (!multiply) {
+                order[3] = other(2);
+            }
+            if (!form.Write(order, multiply, out)) {
+                continue;
+            }
+            out.how = {};
+            for (u32 place = 0; place < order.size(); ++place) {
+                if (order[place] != None) {
+                    const auto& used = form.used[order[place]];
+                    out.how[place] = used.source | used.Parts();
+                } else {
+                    out.how[place] = always_x;
+                }
+            }
+            out.how[0] |= IsReady | (order[1] != None ? HasY : 0) |
+                          (order[2] != None || multiply ? HasZ : 0) |
+                          (order[3] != None ? HasW : 0) | (multiply ? Multiplies : 0);
+            return true;
+        }
+        return false;
+    };
+    if (!form.HasMultiplier() && write(None, false)) {
+        return true;
+    }
+    for (u32 slot = 0; slot < form.used.size(); ++slot) {
+        if (form.used[slot].source != NoSource && write(slot, true)) {
+            return true;
+        }
+    }
+    return write(None, true);
+}
+
+/// The sources the stages read, a bit each.
+u32 ReadSources(const GLSL::UberFSConfigData& config) {
+    u32 out = 0;
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        const auto& stage = config.tev[i];
+        for (u32 offset = 0; offset < 32 && !PassesOn(stage); offset += 16) {
+            const u32 op = Bits(stage[2], offset, 4);
+            for (u32 k = 0; k < 3; ++k) {
+                // (The first stage's third source stands in for "previous".)
+                if (TakesSource(op, k) || (i == 0 && k == 2)) {
+                    out |= 1u << Bits(stage[0], offset + k * 4, 4);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+/// Whether a stage reads the combiner buffer.
+bool ReadsBuffer(const std::array<u32, 4>& stage) {
+    for (const u32 offset : {0u, 16u}) {
+        const u32 op = Bits(stage[2], offset, 4);
+        for (u32 i = 0; i < 3; ++i) {
+            const u32 source = Bits(stage[0], offset + i * 4, 4);
+            // (The first stage's third source stands in for "previous".)
+            if (source == PreviousBuffer && (TakesSource(op, i) || i == 2)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// This shape's stages can take any parts of their sources.
+constexpr u32 PartsShape = 3;
+/// This one isn't made of stages, see RecipeMaker::MakeCurves.
+constexpr u32 CurvesShape = 5;
+
+/// The stages of a ready-made shader: the sources that each can take, with X first
+struct LayerShape {
+    std::vector<std::array<u32, 3>> stages;
+};
+
+/// Ready-made shaders for color stages that games use again and again: which sources they take is
+/// fixed, and everything else is numbers. A stage a layer doesn't need hands on what it gets.
+const std::array<LayerShape, NumLayerShapes>& Shapes() {
+    constexpr u32 V = PrimaryColor;
+    constexpr u32 T0 = Texture0;
+    constexpr u32 T1 = Texture1;
+    constexpr u32 T2 = Texture2;
+    constexpr u32 B = PreviousBuffer;
+    constexpr u32 P = Previous;
+    constexpr u32 N = NoSource;
+    static const std::array<LayerShape, NumLayerShapes> shapes{{
+        // A texture, a color, or both; then those with any of their parts
+        {{{T0, N, N}}},
+        {{{V, N, N}}},
+        {{{V, T0, N}}},
+        {{{V, T0, N}}},
+        // Then another color
+        {{{V, T0, N}, {P, N, N}}},
+        // (CurvesShape)
+        {},
+        // Two more colors
+        {{{V, T0, N}, {P, N, N}, {P, N, N}}},
+        // A texture that's used twice, or two at once
+        {{{V, T0, N}, {P, T0, N}, {P, V, N}}},
+        {{{T0, T1, N}, {P, N, N}, {P, V, N}, {P, N, N}}},
+        // Several, one by one or together
+        {{{V, T0, N}, {P, T1, N}, {P, T2, N}, {P, V, N}}},
+        {{{T0, T1, T2}, {P, T1, T2}, {P, T0, N}, {P, V, N}}},
+        // Effects over what was drawn already
+        {{{V, T0, N}, {P, N, N}, {P, B, N}, {P, T0, B}, {P, N, N}, {P, B, N}}},
+    }};
+    return shapes;
+}
+
+constexpr u32 SaveColor = 0x4000;
+constexpr u32 SaveAlpha = 0x8000;
+
+/// Fits a recipe's steps into a shape's stages and gives their numbers. False if they don't fit.
+bool FitShape(const Recipe& recipe, u32 index, std::array<UberStage, 6>& out) {
+    const LayerShape& shape = Shapes()[index];
+    const bool any_parts = index == PartsShape;
+    out = {};
+    // What a stage of the shape does that nothing needs
+    const auto hand_on = [&](u32 at) {
+        UberStage& stage = out[at] = {};
+        const auto& sources = shape.stages[at];
+        for (u32 k = 0; k < 4; ++k) {
+            stage.x[k] = sources[0] == Previous ? 1.0f : 0.0f;
+            stage.scale[k] = 1.0f / 255.0f;
+            stage.shift[k] = stage.scale[k] * -1024.0f;
+        }
+        return sources[0] == Previous;
+    };
+    s32 last = -1;
+    for (u32 i = 0; i < recipe.steps.size(); ++i) {
+        const StageForm& form = recipe.steps[i];
+        bool found = false;
+        for (u32 at = static_cast<u32>(last + 1); at < shape.stages.size() && !found; ++at) {
+            const auto& sources = shape.stages[at];
+            constexpr u32 None = StageForm::NoSlot;
+            std::array<u32, 4> order = {None, None, None, None};
+            u32 placed = 0, count = 0;
+            for (u32 slot = 0; slot < form.used.size(); ++slot) {
+                const auto& used = form.used[slot];
+                if (used.source == NoSource) {
+                    continue;
+                }
+                ++count;
+                for (u32 k = 0; k < 3; ++k) {
+                    if (order[k] == None && sources[k] == used.source &&
+                        (used.Parts() == 0 || any_parts)) {
+                        order[k] = slot;
+                        ++placed;
+                        break;
+                    }
+                }
+            }
+            if (placed == count) {
+                found = form.Write(order, false, out[at]);
+                for (u32 k = 0; found && k < 3; ++k) {
+                    out[at].how[k] = order[k] == None ? 0 : form.used[order[k]].Parts();
+                }
+            }
+            if (found) {
+                last = static_cast<s32>(at);
+                out[at].how[0] |=
+                    (recipe.saves[i][0] ? SaveColor : 0) | (recipe.saves[i][1] ? SaveAlpha : 0);
+            } else if (!hand_on(at) && last >= 0) {
+                return false;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    for (u32 at = static_cast<u32>(last + 1); at < shape.stages.size(); ++at) {
+        if (!hand_on(at)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The numbers of a recipe's steps for RunReadyStage. False if they can't be written like that.
+bool ReadyRecipe(const Recipe& recipe, std::array<UberStage, 6>& out) {
+    out = {};
+    for (u32 i = 0; i < recipe.steps.size(); ++i) {
+        if (!ReadyStage(recipe.steps[i], i == 0, out[i])) {
+            return false;
+        }
+        if (i < recipe.last_read) {
+            out[i].how[0] |= 0x2000 | (recipe.saves[i][0] ? SaveColor : 0) |
+                             (recipe.saves[i][1] ? SaveAlpha : 0);
+        }
+    }
+    return true;
+}
+
+/// A stage as its settings have it
+std::optional<StageForm> FormOf(const GLSL::UberFSConfigData& config, u32 index, bool no_previous,
+                                const Common::Vec4f& constant) {
+    std::array<Combine, 2> stage;
+    for (const bool alpha : {false, true}) {
+        stage[alpha ? 1 : 0] =
+            ReadCombine(config.tev[index], alpha, index == 0, config.light[0][0] != 0, constant);
+        for (Operand& operand : stage[alpha ? 1 : 0].operands) {
+            if (no_previous && operand.kind == Operand::Kind::Source &&
+                operand.source == Previous) {
+                const f32 number = operand.inverted ? 1.0f : 0.0f;
+                operand = {.numbers = {number, number, number}};
+            }
+        }
+    }
+    return FormOf(stage);
+}
+
+/// The part of a shape's shader that runs its stages
+std::string ShapeCode(u32 index) {
+    if (index == CurvesShape) {
+        return "#define LAYER_SHAPE previous = TwoCurves(texel0.rgb, uber_draw.stages);\n";
+    }
+    const LayerShape& shape = Shapes()[index];
+    const auto name = [](u32 source) -> std::string_view {
+        switch (source) {
+        case PrimaryColor:
+            return "vertex_color";
+        case Texture0:
+            return "texel0";
+        case Texture1:
+            return "texel1";
+        case Texture2:
+            return "texel2";
+        case PreviousBuffer:
+            return "buffer_color";
+        default:
+            return "previous";
+        }
+    };
+    const auto takes = [&](u32 source) {
+        return std::ranges::any_of(shape.stages, [source](const auto& sources) {
+            return std::ranges::find(sources, source) != sources.end();
+        });
+    };
+    std::string out;
+    if (takes(Texture1)) {
+        out += "#define SHAPE_TEXTURE1\n";
+    }
+    if (takes(Texture2)) {
+        out += "#define SHAPE_TEXTURE2\n";
+    }
+    out += "#define LAYER_SHAPE";
+    for (u32 at = 0; at < shape.stages.size(); ++at) {
+        const auto& sources = shape.stages[at];
+        const std::string stage = fmt::format("uber_draw.stages[{}]", at);
+        std::array<std::string, 3> values;
+        out += " { ";
+        for (u32 k = 0; k < 3 && sources[k] != NoSource; ++k) {
+            values[k] = fmt::format("s{}", k);
+            out += fmt::format("vec4 s{} = {}; ", k, name(sources[k]));
+            if (index == PartsShape) {
+                out += fmt::format("if (({0}.how[{1}] & 0x200u) != 0u) {{ s{1} = TakeParts(s{1}, "
+                                   "{0}.how[{1}]); }} ",
+                                   stage, k);
+            }
+        }
+        out += fmt::format("vec4 color = WithX(s0, {}); ", stage);
+        if (!values[1].empty()) {
+            out += fmt::format("color = WithY(color, s0, s1, {}); ", stage);
+        }
+        if (!values[2].empty()) {
+            out += fmt::format("color = WithZ(color, s0, s1, s2, {}); ", stage);
+        }
+        out += fmt::format("previous = Finished(color, {}); ", stage);
+        const bool read_later =
+            std::any_of(shape.stages.begin() + at + 1, shape.stages.end(), [](const auto& later) {
+                return std::ranges::find(later, PreviousBuffer) != later.end();
+            });
+        if (read_later) {
+            out +=
+                fmt::format("if (({0}.how.x & {1}u) != 0u) {{ buffer_color.rgb = previous.rgb; }} "
+                            "if (({0}.how.x & {2}u) != 0u) {{ buffer_color.a = previous.a; }} ",
+                            stage, SaveColor, SaveAlpha);
+        }
+        out += "}";
+    }
+    return out + "\n";
+}
+} // Anonymous namespace
+
+bool StagesReady(const GLSL::UberFSConfigData& config) {
+    std::array<UberStage, 6> stages;
+    if (const auto recipe = RecipeMaker::Make(config, nullptr);
+        recipe && ReadyRecipe(*recipe, stages)) {
+        return true;
+    }
+    bool any_before = false;
+    for (u32 i = 0; i < ActiveStages(config); ++i) {
+        if (PassesOn(config.tev[i])) {
+            continue;
+        }
+        // Any constant color would do whose parts differ, so that none of the terms cancel out.
+        const auto form = FormOf(config, i, !any_before, {0.41f, 0.32f, 0.23f, 0.17f});
+        UberStage stage{};
+        if (!form || !ReadyStage(*form, i == 0, stage)) {
+            return false;
+        }
+        any_before = true;
+    }
+    return true;
+}
+
+u32 UberLightingTier(const GLSL::UberFSConfigData& config) {
+    return StagesReady(config) && !UsesDot3(config) ? LightsTier(config) : 0;
+}
+
+u32 LightsTier(const GLSL::UberFSConfigData& config) {
+    if (!HasUsualLights(config)) {
+        return 0;
+    }
+    const bool specular = (ReadSources(config) & (1 << SecondaryFragmentColor)) != 0;
+    bool spot = false;
+    for (s32 slot = 0; slot < std::clamp(config.light[0][1], 0, 8); ++slot) {
+        spot |= (config.lights[slot][3] & 2) != 0;
+    }
+    spot &= config.lut[2][0] != 0;
+    const bool fresnel = config.lut[3][0] != 0;
+    // The usual inputs: 0 n_h, 1 v_h, 2 n_v, 3 l_n, 4 l_s
+    const auto usual = [&config](u32 lut, std::initializer_list<s32> inputs) {
+        return config.lut[lut][0] == 0 ||
+               std::ranges::find(inputs, config.lut[lut][2]) != inputs.end();
+    };
+    if ((specular && (!usual(0, {0, 1, 2, 3}) || !usual(1, {0, 1, 2, 3}) || !usual(4, {0}))) ||
+        (spot && !usual(2, {4})) || !usual(3, {0, 1, 2, 3})) {
+        return 0;
+    }
+    if (config.light[2][1] != 0 || fresnel) {
+        return 3;
+    }
+    return specular || spot ? 2 : 1;
+}
+
+bool IsSimpleLayer(const GLSL::UberFSConfigData& config) {
+    constexpr s32 NoFog = static_cast<s32>(TexturingRegs::FogMode::None);
+    constexpr s32 Texture2D = static_cast<s32>(TexturingRegs::TextureConfig::Texture2D);
+    constexpr s32 Border0 = 3; // Outside of texture 0 there's a border color.
+    constexpr s32 ProcTex = 8;
+    return config.fb[2] == 0 && config.fb2[0] == 0 && config.tex[3] == NoFog &&
+           config.light[0][0] == 0 && (config.tex2[3] & ProcTex) == 0 &&
+           ((config.tex2[3] & 1) == 0 ||
+            (config.tex[0] == Texture2D && (config.tex2[1] & Border0) == 0));
+}
+
+Layer GetLayer(const GLSL::UberFSConfigData& config) {
+    constexpr s32 Always = static_cast<s32>(FramebufferRegs::CompareFunc::Always);
+    Layer out;
+    if (!IsSimpleLayer(config)) {
+        return out;
+    }
+    out.opaque = config.fb[0] == Always && config.fb[1] == 0;
+    if (!StagesReady(config)) {
+        return Layer{};
+    }
+    out.plain = out.opaque;
+    out.kind = out.plain ? LayerKind::Plain : LayerKind::Any;
+    std::array<UberStage, 6> stages;
+    const auto recipe = RecipeMaker::Make(config, nullptr);
+    for (u32 i = 0; i < NumLayerShapes && recipe; ++i) {
+        if (i == CurvesShape ? RecipeMaker::MakeCurves(config, nullptr, stages)
+                             : FitShape(*recipe, i, stages)) {
+            out.kind = LayerKind::Shape;
+            out.shape = i;
+            break;
+        }
+    }
+    return out;
+}
+
+UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs,
+                         std::optional<u32> shape) {
+    UberDraw out{};
+    if (shape == CurvesShape) {
+        RecipeMaker::MakeCurves(config, &fs, out.stages);
+        config.tex2[3] &= 1;
+        return out;
+    }
+    const auto recipe = RecipeMaker::Make(config, &fs);
+    const auto leave_out_textures = [&] {
+        if (config.light[0][0] == 0) { // (Lighting has its own.)
+            config.tex2[3] &= static_cast<s32>(recipe->sources >> Texture0 & 0xF);
+        }
+    };
+    if (shape) {
+        if (recipe && FitShape(*recipe, *shape, out.stages)) {
+            leave_out_textures();
+        }
+        return out;
+    }
+    const u32 read = ReadSources(config);
+    if (recipe && ReadyRecipe(*recipe, out.stages)) {
+        leave_out_textures();
+        config.fb2[3] = static_cast<s32>(recipe->steps.size());
+    } else {
+        out.stages = {};
+        u32 last_read = 0;
+        for (u32 i = 0; i < ActiveStages(config); ++i) {
+            if (!PassesOn(config.tev[i]) && ReadsBuffer(config.tev[i])) {
+                last_read = i;
+            }
+        }
+        bool any_before = false;
+        for (u32 i = 0; i < ActiveStages(config); ++i) {
+            UberStage& stage = out.stages[i];
+            if (!PassesOn(config.tev[i])) {
+                const auto form = FormOf(config, i, !any_before, fs.const_color[i]);
+                if (!form || !ReadyStage(*form, i == 0, stage)) {
+                    stage = {};
+                    stage.how[0] = 0x1000; // As its settings say (RunAnyStage)
+                }
+                any_before = true;
+            }
+            if (i < last_read) {
+                stage.how[0] |= 0x2000;
+                if (i < 4) {
+                    stage.how[0] |= ((config.tex[2] >> i) & 1) != 0 ? SaveColor : 0;
+                    stage.how[0] |= ((config.tex[2] >> (i + 4)) & 1) != 0 ? SaveAlpha : 0;
+                }
+            }
+        }
+    }
+    if (config.light[0][0] == 0) {
+        return out;
+    }
+    const auto vec = [](const Common::Vec3f& v, bool w = false) {
+        return std::array<f32, 4>{v.x, v.y, v.z, w ? 1.0f : 0.0f};
+    };
+    const auto any = [](const Common::Vec3f& v) {
+        return v.x != 0.0f || v.y != 0.0f || v.z != 0.0f;
+    };
+    const auto place = [&](u32 sampler) {
+        return fs.lighting_lut_offset[sampler / 4][sampler % 4];
+    };
+    const u32 slots = static_cast<u32>(std::clamp(config.light[0][1], 0, 8));
+    u32 count = 0;
+    for (u32 slot = 0; slot < slots; ++slot) {
+        const auto& light = config.lights[slot];
+        const u32 num = static_cast<u32>(light[0]) & 7;
+        const auto& src = fs.light_src[num];
+        const bool diffuse =
+            (read & (1 << PrimaryFragmentColor)) != 0 && (any(src.diffuse) || any(src.ambient));
+        const bool specular = (read & (1 << SecondaryFragmentColor)) != 0 &&
+                              (any(src.specular_0) || any(src.specular_1));
+        const bool last = slot == slots - 1; // Its fresnel counts whatever its colors are.
+        if (!diffuse && !specular && !(last && config.lut[3][0] != 0)) {
+            continue; // Adds exactly nothing.
+        }
+        const s32 flags = (light[3] & 0x1F) | (light[1] != 0 ? 0x20 : 0) |
+                          (light[2] != 0 ? 0x40 : 0) | (diffuse ? 0x80 : 0) |
+                          (specular ? 0x100 : 0) | (last ? 0x200 : 0);
+        // What a table gives times the first, plus the second: 1 for a light that doesn't use it
+        const bool distance = (flags & 1) != 0;
+        const bool spot = (flags & 2) != 0;
+        out.lights[count++] = {vec(src.position, light[1] == 0),
+                               vec(src.spot_direction, light[2] != 0),
+                               vec(src.specular_0, spot),
+                               vec(src.specular_1, !spot),
+                               vec(src.diffuse, config.lights[num][2] != 0),
+                               vec(src.ambient),
+                               {distance ? src.dist_atten_bias : 0.0f,
+                                distance ? src.dist_atten_scale : 0.0f, distance ? 1.0f : 0.0f,
+                                distance ? 0.0f : 1.0f},
+                               {place(8 + num), place(16 + num), config.lights[num][2], flags}};
+    }
+    s32 inputs = 0;
+    for (const auto& lut : config.lut) {
+        if (lut[0] != 0) {
+            inputs |= 1 << (lut[2] & 7);
+        }
+    }
+    config.light[0][1] = static_cast<s32>(count) | inputs << 8;
+    for (u32 i = 0; i < out.tables.size(); ++i) {
+        const auto& lut = config.lut[i];
+        const bool sides = lut[1] == 0; // Negative inputs have entries of their own.
+        out.tables[i] = {.scale = config.lut_scale[i / 4][i % 4],
+                         .steps = sides ? 128.0f : 256.0f,
+                         .offset = sides ? 128.0f : 0.0f,
+                         .sided = sides ? -1.0f : 0.0f,
+                         .usual_input = {lut[2] == 0 ? 1.0f : 0.0f, lut[2] == 1 ? 1.0f : 0.0f,
+                                         lut[2] == 2 ? 1.0f : 0.0f, lut[2] == 3 ? 1.0f : 0.0f}};
+    }
+    return out;
+}
+
+/// Leaves out a draw's blocks of 8x8 pixels before anything is worked out for them, by the pattern
+/// in left_out (mtl_helper_shaders.h). The GPU shades pixels in groups of a few quads, and a group
+/// only ends early if all of it does.
+constexpr std::string_view LeaveOut = R"(
+    const uint halvings = uint(u_proctex_lod.z);
+    if (halvings != 0u) {
+        const uint2 block = uint2(in.i_position.xy) / 8u;
+        const uint apart = halvings / 2u;
+        if (((block.x | block.y) & ((1u << apart) - 1u)) != 0u ||
+            ((halvings & 1u) != 0u && (((block.x + block.y) >> apart) & 1u) != 0u)) {
+            discard_fragment();
+            RETURN_OUT;
+        }
+    }
+)";
+
 std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant variant,
                                        bool self_blend, bool use_constants, bool depth_output,
                                        bool shadow, u32 light_tier, bool simple_combiners,
-                                       bool material_only) {
+                                       bool material_only, const Layer& layer) {
     using GLSL::UberVariant;
     std::string out;
     out.reserve(64 * 1024);
     out += Prelude;
     out += fmt::format("#define BINDING_FS_UNIFORMS {}\n#define BINDING_LUT_LF {}\n"
                        "#define BINDING_LUT_RG {}\n#define BINDING_LUT_RGBA {}\n"
-                       "#define BINDING_UBER_CONFIG {}\n#define BINDING_UBER_LIGHTS {}\n"
+                       "#define BINDING_UBER_CONFIG {}\n#define BINDING_UBER_DRAW {}\n"
                        "#define BINDING_TEXTURE_CUBE {}\n#define BINDING_SHADOW_TEXTURE {}\n"
                        "#define BINDING_SHADOW_CUBE_FACES {}\n",
                        Binding::FSUniforms, Binding::LutLF, Binding::LutRG, Binding::LutRGBA,
-                       Binding::UberConfig, Binding::UberLights, Binding::TextureCube,
+                       Binding::UberConfig, Binding::UberDraw, Binding::TextureCube,
                        Binding::ShadowTexture, Binding::ShadowCubeFaces);
     if (shadow) {
         out += fmt::format("#define SHADOW_RENDERING\n#define BINDING_SHADOW_BUFFER {}\n",
@@ -1450,14 +2479,23 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     if (depth_output) {
         out += "#define DEPTH_OUTPUT\n";
     }
+    const bool pollen = layer.kind == LayerKind::Pollen;
     if (light_tier != 0) {
-        out += "#define LIGHT_NO_BUMP\n#define LIGHT_NO_RGB\n#define NO_DOT3\n";
+        out += "#define LIGHT_NO_BUMP\n#define LIGHT_NO_RGB\n";
+        out += pollen ? "" : "#define NO_DOT3\n";
     }
-    if (light_tier == 1) {
+    if (light_tier != 0 && !use_constants) {
+        out += "#define READY_STAGES\n#define USUAL_INPUTS\n";
+    }
+    if (light_tier == 1 && !use_constants) {
+        out += "#define LIGHT_DIFFUSE_ONLY\n";
+    }
+    if (light_tier == 1 || (light_tier == 2 && !use_constants)) {
         out += "#define LIGHT_NO_SHADOW\n#define LIGHT_NO_FRESNEL\n";
     }
     if (simple_combiners) {
-        out += "#define SIMPLE_COMBINERS\n#define NO_DOT3\n";
+        out += use_constants ? "#define SIMPLE_COMBINERS\n#define NO_DOT3\n"
+                             : "#define READY_STAGES\n#define NO_DOT3\n";
     }
     if (variant == UberVariant::LeanUnlit || variant == UberVariant::OpaqueUnlit) {
         out += "#define UNLIT\n";
@@ -1471,11 +2509,28 @@ std::string GenerateUberFragmentShader(const Profile& profile, GLSL::UberVariant
     if (material_only) {
         out += "#define MATERIAL_ONLY\n";
     }
+    if (layer.kind == LayerKind::Shape) {
+        out += ShapeCode(layer.shape);
+    } else if (layer.kind == LayerKind::Plain) {
+        out += "#define PLAIN_LAYER\n#define READY_STAGES\n";
+    } else if (pollen) {
+        out += "#define LAYER_SHAPE\n";
+    }
+    if (layer.kind != LayerKind::Any && layer.simple) {
+        out += "#define SIMPLE_LAYER\n";
+        out += layer.opaque ? "#define OPAQUE\n" : "";
+    }
     out += FSUniformsDef;
     out += HelpersDef;
     out += QuaternionDerivativesDef;
     out += use_constants ? ConstantConfig(material_only) : std::string{BufferConfig};
     out += UberBody;
+    // Those that test first need nothing for it: the stencil buffer's marks (BlitHelper) keep them
+    // from pixels that are left out. For the others that would be too late.
+    const bool tests_first = layer.opaque && !depth_output && variant != UberVariant::General;
+    if (pollen && !shadow && !tests_first) {
+        out.insert(out.find('\n', out.find("FragOut frag_out;")) + 1, LeaveOut);
+    }
     return out;
 }
 

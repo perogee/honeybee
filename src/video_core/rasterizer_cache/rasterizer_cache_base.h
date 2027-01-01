@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <boost/icl/interval_map.hpp>
 #include <tsl/robin_map.h>
@@ -123,11 +124,26 @@ public:
     /// Get the color and depth surfaces based on the framebuffer configuration
     FramebufferHelper<T> GetFramebufferSurfaces(bool using_color_fb, bool using_depth_fb);
 
+    /// Only these rows of the framebuffer are drawn to from now on. Returns whether that's new.
+    bool LimitRows(u32 first, u32 last) {
+        const RowLimit limit{first, last};
+        return std::exchange(row_limit, limit) != limit;
+    }
+
+    /// Whether the draw's color target has half the columns, see SurfaceParams
+    bool TargetHasHalfWidth(const Pica::FramebufferRegs& framebuffer) const;
+
+    /// Copies a row of a texture over another one next to it, see RasterizerInterface.
+    void StretchTextureRow(u32 unit, u32 row, u32 to);
+
     /// Get a surface that matches a "texture copy" display transfer config
     SurfaceRect_Tuple GetTexCopySurface(const SurfaceParams& params);
 
     /// Write any cached resources overlapping the region back to memory (if dirty)
     void FlushRegion(PAddr addr, u32 size, SurfaceId flush_surface = {});
+
+    /// Whether FlushRegion would have something to write back
+    bool IsRegionDirty(PAddr addr, u32 size) const;
 
     /// Mark region as being invalidated by region_owner (nullptr if 3DS memory)
     void InvalidateRegion(PAddr addr, u32 size, SurfaceId region_owner = {});
@@ -219,6 +235,15 @@ private:
     /// Unregisters all surfaces from the cache
     void UnregisterAll();
 
+    /// The place of a target among those that were read by halving copies
+    static u64 TargetKey(const SurfaceParams& params);
+
+    /// A copy that averages pairs of columns read this target.
+    void OnHalvingCopy(const SurfaceParams& target);
+
+    /// Something else read it, so it needs all of its columns.
+    void OnOtherRead(const SurfaceParams& target);
+
     /// Increase/decrease the number of surface in pages touching the specified region
     void UpdatePagesCachedCount(PAddr addr, u32 size, int delta);
 
@@ -227,6 +252,7 @@ private:
     CustomTexManager& custom_tex_manager;
     Runtime& runtime;
     Pica::RegsInternal& regs;
+    RowLimit row_limit;
     RendererBase& renderer;
     std::unordered_map<TextureCubeConfig, TextureCube> texture_cube_cache;
     tsl::robin_pg_map<u64, std::vector<SurfaceId>, Common::IdentityHash<u64>> page_table;
@@ -239,6 +265,8 @@ private:
     SurfaceMap dirty_regions;
     PageMap cached_pages;
     u32 resolution_scale_factor;
+    /// Targets read by halving copies: how many more it takes until they have half the columns
+    std::unordered_map<u64, u32> halved_targets;
     FramebufferParams fb_params;
     Settings::TextureFilter filter;
     bool dump_textures;

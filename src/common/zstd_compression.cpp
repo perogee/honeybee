@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <zstd.h>
@@ -85,6 +86,27 @@ std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed) {
     }
 
     return decompressed;
+}
+
+std::vector<u8> DecompressPatchZSTD(std::span<const u8> compressed, std::span<const u8> from) {
+    const std::size_t size = GetDecompressedSize(compressed);
+    if (size == ZSTD_CONTENTSIZE_UNKNOWN || size == ZSTD_CONTENTSIZE_ERROR) {
+        LOG_ERROR(Common, "ZSTD patch has no size");
+        return {};
+    }
+    const std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> context{ZSTD_createDCtx(),
+                                                                       &ZSTD_freeDCtx};
+    std::vector<u8> out(size);
+    ZSTD_DCtx_setParameter(context.get(), ZSTD_d_windowLogMax, sizeof(void*) == 8 ? 31 : 30);
+    ZSTD_DCtx_refPrefix(context.get(), from.data(), from.size());
+    const std::size_t made = ZSTD_decompressDCtx(context.get(), out.data(), out.size(),
+                                                 compressed.data(), compressed.size());
+    if (made != size) {
+        LOG_ERROR(Common, "ZSTD patch: expected {} bytes, got {}", size,
+                  ZSTD_isError(made) ? ZSTD_getErrorName(made) : std::to_string(made));
+        return {};
+    }
+    return out;
 }
 
 } // namespace Common::Compression

@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <memory>
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/look.h"
 #import "honeybee/ios/online.h"
 #import "honeybee/ios/shared_list.h"
@@ -13,14 +14,7 @@ void Tell(UIViewController* from, NSString* title, NSString* message) {
     if ([message isEqualToString:ServerUnavailable]) {
         title = @"Error!";
     }
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:title
-                                            message:message
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                              style:UIAlertActionStyleDefault
-                                            handler:nil]];
-    [from presentViewController:alert animated:YES completion:nil];
+    ShowNotice(from.view.window, title, message);
 }
 
 /// Shown while something is sent. `close` takes it away, then runs `then`.
@@ -253,20 +247,17 @@ NSString* DownloadsText(NSInteger downloads) {
 }
 
 - (void)askToReport:(SharedHoneycomb*)shared {
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:@"Report this honeycomb?"
-                                            message:shared.name
-                                     preferredStyle:UIAlertControllerStyleAlert];
     __weak SharedList* weak_self = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Report"
-                                              style:UIAlertActionStyleDestructive
-                                            handler:^(UIAlertAction*) {
-                                              [weak_self report:shared];
-                                            }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    ShowDialog(self.view.window, @"Report this honeycomb?", shared.name, nil,
+               @[
+                   [DialogButton title:@"Report" style:DialogRed],
+                   [DialogButton title:@"Cancel" style:DialogPlain],
+               ],
+               ^(NSInteger button) {
+                 if (button == 0) {
+                     [weak_self report:shared];
+                 }
+               });
 }
 
 /// It leaves this phone's list once the report is in.
@@ -408,44 +399,32 @@ void OfferSharing(UIViewController* from, const Honeybee::Honeycomb& honeycomb,
       if (!strong) {
           return;
       }
-      UIAlertController* alert = nil;
       if (SharedCopyOf(identifier)) {
-          alert = [UIAlertController alertControllerWithTitle:name
-                                                      message:nil
-                                               preferredStyle:UIAlertControllerStyleAlert];
-          [alert addAction:[UIAlertAction actionWithTitle:@"Update Shared Copy"
-                                                    style:UIAlertActionStyleDefault
-                                                  handler:^(UIAlertAction*) {
-                                                    if (weak_from) {
-                                                        Share(weak_from, copy, identifier, true);
-                                                    }
-                                                  }]];
-          [alert addAction:[UIAlertAction actionWithTitle:@"Stop Sharing"
-                                                    style:UIAlertActionStyleDestructive
-                                                  handler:^(UIAlertAction*) {
-                                                    if (weak_from) {
-                                                        Remove(weak_from, identifier);
-                                                    }
-                                                  }]];
-      } else {
-          alert = [UIAlertController
-              alertControllerWithTitle:[NSString stringWithFormat:@"Share \u201C%@\u201D?", name]
-                               message:@"Anyone with Honeybee can download it."
-                        preferredStyle:UIAlertControllerStyleAlert];
-          UIAlertAction* const share =
-              [UIAlertAction actionWithTitle:@"Share"
-                                       style:UIAlertActionStyleDefault
-                                     handler:^(UIAlertAction*) {
-                                       if (weak_from) {
-                                           Share(weak_from, copy, identifier, false);
-                                       }
-                                     }];
-          [alert addAction:share];
-          alert.preferredAction = share;
+          ShowDialog(strong.view.window, name, nil, nil,
+                     @[
+                         [DialogButton title:@"Update Shared Copy" style:DialogMain],
+                         [DialogButton title:@"Stop Sharing" style:DialogRed],
+                         [DialogButton title:@"Cancel" style:DialogPlain],
+                     ],
+                     ^(NSInteger button) {
+                       if (weak_from && button == 0) {
+                           Share(weak_from, copy, identifier, true);
+                       } else if (weak_from && button == 1) {
+                           Remove(weak_from, identifier);
+                       }
+                     });
+          return;
       }
-      [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                                style:UIAlertActionStyleCancel
-                                              handler:nil]];
-      [strong presentViewController:alert animated:YES completion:nil];
+      ShowDialog(strong.view.window, [NSString stringWithFormat:@"Share \u201C%@\u201D?", name],
+                 @"Anyone with Honeybee can download it.", nil,
+                 @[
+                     [DialogButton title:@"Share" style:DialogMain],
+                     [DialogButton title:@"Cancel" style:DialogPlain],
+                 ],
+                 ^(NSInteger button) {
+                   if (weak_from && button == 0) {
+                       Share(weak_from, copy, identifier, false);
+                   }
+                 });
     });
 }

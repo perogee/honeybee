@@ -45,6 +45,7 @@
 #include "core/movie.h"
 #include "core/savestate.h"
 #include "honeybee/own_mii.h"
+#include "honeybee/scout.h"
 #include "honeybee/session.h"
 #include "honeybee/value_finder.h"
 #include "video_core/gpu.h"
@@ -54,6 +55,9 @@
 #include "video_core/pixel_watch.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
+#ifdef ENABLE_METAL
+#include "video_core/renderer_metal/mtl_ahead.h"
+#endif
 
 namespace Honeybee {
 namespace {
@@ -174,15 +178,13 @@ public:
         place(screens.top, layout.top_screen_enabled, layout.top_screen);
         place(screens.bottom, layout.bottom_screen_enabled, layout.bottom_screen);
         for (const Screens::Mirror& mirror : screens.mirrors) {
-            if (layout.num_mirrors == layout.mirrors.size()) {
-                break;
-            }
-            auto& added = layout.mirrors[layout.num_mirrors++];
+            auto& added = layout.mirrors.emplace_back();
             bool enabled{};
             place(mirror.box, enabled, added.place);
             added.part = {mirror.part[0], mirror.part[1], mirror.part[2], mirror.part[3]};
             added.opacity = mirror.opacity;
             added.round = mirror.round;
+            added.top = mirror.top;
             added.radius = mirror.radius;
             added.fade = mirror.fade;
             added.mask = mirror.mask;
@@ -246,6 +248,7 @@ private:
 
 std::atomic_bool g_stop{};
 std::atomic_bool g_running{};
+std::string g_perf_log; // For the next game, which starts later
 
 std::mutex g_pause_mutex;
 std::condition_variable g_pause_changed;
@@ -402,8 +405,8 @@ Pica::TexturePiece ToPica(const TexturePiece& piece) {
 
 void WatchPieces() {
     std::vector<Pica::WantedPiece> wanted;
-    for (const auto& [piece, any_length] : g_watched_pieces) {
-        wanted.push_back({ToPica(piece), any_length});
+    for (const auto& [piece, any_length, with_look] : g_watched_pieces) {
+        wanted.push_back({ToPica(piece), any_length, with_look});
     }
     g_known_pictures = {};
     GetElementFinder().Watch(std::move(wanted));
@@ -429,6 +432,7 @@ GameScreens GetScreensWithElements() {
                 .texture = from.texture,
                 .texture_x = from.texture_x,
                 .texture_y = from.texture_y,
+                .look = from.look,
             });
         }
     }
@@ -506,7 +510,10 @@ std::optional<Look> TakeLook() {
             break;
         }
     }
-    return Look{GetScreensWithElements(), {ReadScreen(0), ReadScreen(1)}};
+    Look look{GetScreensWithElements(), {ReadScreen(0), ReadScreen(1)}};
+    std::scoped_lock lock{g_elements_mutex};
+    WatchPieces();
+    return look;
 }
 
 std::string Describe(Core::System::ResultStatus status) {
@@ -527,44 +534,6 @@ std::string Describe(Core::System::ResultStatus status) {
     default:
         return fmt::format("The game stopped with error {}. {}", static_cast<u32>(status), details);
     }
-}
-
-void ApplySettings(const Options& options) {
-    auto& values = Settings::values;
-    values.use_cpu_jit = options.use_jit;
-    values.use_shader_jit = options.use_jit;
-#ifdef ENABLE_METAL
-    values.graphics_api = Settings::GraphicsAPI::Metal;
-#else
-    values.graphics_api = Settings::GraphicsAPI::Vulkan;
-#endif
-#ifdef __APPLE__
-    // Run at the screen's 60 Hz rather than the 3DS's 59.83 Hz, 0.3% faster, which audio stretching
-    // absorbs. At two slightly different rates, one picture every ~6 s stayed up for two refreshes.
-    // A hair above 60 Hz, so that the screen holds the game back rather than the game falling
-    // behind.
-    constexpr double screen_hz = 60.005;
-    values.frame_limit = 100.0 * screen_hz * static_cast<double>(VideoCore::FRAME_TICKS) /
-                         static_cast<double>(BASE_CLOCK_RATE_ARM11);
-#endif
-    values.resolution_factor = options.resolution;
-    // Phones can't show the 3DS's 3D, so games only draw one picture.
-    values.render_3d = Settings::StereoRenderOption::Off;
-    values.factor_3d = 0;
-    // Nothing shows the right eye, but some games draw it anyway, which doubles the top screen's
-    // cost.
-    values.disable_right_eye_render = true;
-    values.instant_debug_log = true; // A crash shouldn't take the last lines with it.
-
-    auto& input = values.current_input_profile;
-    for (std::size_t i = 0; i < static_cast<std::size_t>(Button::Count); ++i) {
-        input.buttons[i] = fmt::format("engine:honeybee,index:{}", i);
-    }
-    for (std::size_t i = 0; i < g_sticks.size(); ++i) {
-        input.analogs[i] = fmt::format("engine:honeybee,index:{}", i);
-    }
-    input.touch_device = "engine:honeybee";
-    input.motion_device = "engine:honeybee";
 }
 
 void ReportLoading(Listener& listener, VideoCore::LoadCallbackStage stage, std::size_t value,
@@ -679,7 +648,7 @@ std::string Run(const Options& options, Listener& listener) {
 
     if (const auto status = system.Load(*g_window, options.path);
         status != Core::System::ResultStatus::Success) {
-        return Describe(status);
+        return FileUtil::Exists(options.path) ? Describe(status) : "The game's file is missing.";
     }
     GiveMiiToSystem();
 
@@ -694,11 +663,16 @@ std::string Run(const Options& options, Listener& listener) {
         [&listener](VideoCore::LoadCallbackStage stage, std::size_t value, std::size_t total,
                     const std::string&) { ReportLoading(listener, stage, value, total); });
 
+    system.GPU().Renderer().Rasterizer()->LoadShaderList(GetShaderListPath(program_id));
+
     const Stage code = options.use_jit ? Stage::CompilingCode : Stage::DecodingCode;
     system.WaitBootCompile(g_stop, [&listener, code](std::size_t percent) {
         listener.OnProgress(code, percent, 100);
     });
-    system.GPU().Renderer().Rasterizer()->FinishStartupWork(g_stop);
+    system.GPU().Renderer().Rasterizer()->FinishStartupWork(
+        g_stop,
+        [&listener](VideoCore::LoadCallbackStage stage, std::size_t value, std::size_t total,
+                    const std::string&) { ReportLoading(listener, stage, value, total); });
 
     if (g_stop) {
         return {};
@@ -810,6 +784,10 @@ std::string Run(const Options& options, Listener& listener) {
 
 void EmulationThread(const Options& options, Listener& listener) {
     Common::SetCurrentThreadName("Emulation");
+    WaitForScout();
+    if (!g_perf_log.empty()) {
+        VideoCore::RestartPerfLog(std::exchange(g_perf_log, {}));
+    }
     std::string error;
     try {
         error = Run(options, listener);
@@ -834,10 +812,50 @@ void EmulationThread(const Options& options, Listener& listener) {
     }
     TakeInstalledMiiData(); // It may have been a program that installs it.
     LOG_INFO(Frontend, "Game stopped");
+#ifdef ENABLE_METAL
+    Metal::PrepareAhead(); // For the next one
+#endif
+    HoldScouts(false);
     listener.OnStopped(error);
 }
 
 } // Anonymous namespace
+
+void ApplySettings(const Options& options) {
+    auto& values = Settings::values;
+    values.use_cpu_jit = options.use_jit;
+    values.use_shader_jit = options.use_jit;
+#ifdef ENABLE_METAL
+    values.graphics_api = Settings::GraphicsAPI::Metal;
+#else
+    values.graphics_api = Settings::GraphicsAPI::Vulkan;
+#endif
+#ifdef __APPLE__
+    // At the 3DS's 59.83 Hz, a picture would stay for two refreshes of a 60 Hz screen every few
+    // seconds. Slightly above 60 Hz, so that the screen holds the game back. Audio stretching
+    // absorbs the difference.
+    constexpr double screen_hz = 60.005;
+    values.frame_limit = 100.0 * screen_hz * static_cast<double>(VideoCore::FRAME_TICKS) /
+                         static_cast<double>(BASE_CLOCK_RATE_ARM11);
+#endif
+    values.resolution_factor = options.resolution;
+    // Phones can't show the 3DS's 3D, so games only draw one picture.
+    values.render_3d = Settings::StereoRenderOption::Off;
+    values.factor_3d = 0;
+    // Some games draw the right eye anyway.
+    values.disable_right_eye_render = true;
+    values.instant_debug_log = true; // A crash shouldn't take the last lines with it.
+
+    auto& input = values.current_input_profile;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(Button::Count); ++i) {
+        input.buttons[i] = fmt::format("engine:honeybee,index:{}", i);
+    }
+    for (std::size_t i = 0; i < g_sticks.size(); ++i) {
+        input.analogs[i] = fmt::format("engine:honeybee,index:{}", i);
+    }
+    input.touch_device = "engine:honeybee";
+    input.motion_device = "engine:honeybee";
+}
 
 void Initialize(const std::string& user_dir) {
     FileUtil::SetUserPath(user_dir);
@@ -856,6 +874,9 @@ void Initialize(const std::string& user_dir) {
     Input::RegisterFactory<Input::TouchDevice>("honeybee", std::make_shared<TouchFactory>());
     StopMotion();
     TakeInstalledMiiData();
+#ifdef ENABLE_METAL
+    Metal::PrepareAhead();
+#endif
 }
 
 void Log(const std::string& text) {
@@ -877,10 +898,11 @@ bool ReadGameRegisters(std::array<u32, 16>& regs) {
 
 void SetLogFolder(const std::string& dir) {
     Common::Log::SetLogFile(dir + "honeybee_log.txt");
-    VideoCore::RestartPerfLog(dir + "frames.csv");
+    g_perf_log = dir + "frames.csv";
 }
 
 void Start(const Options& options, Listener& listener) {
+    HoldScouts(true); // The game's thread waits for the one that's there.
     g_stop = false;
     {
         std::scoped_lock lock{g_pause_mutex};

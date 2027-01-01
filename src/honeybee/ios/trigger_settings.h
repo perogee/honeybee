@@ -17,6 +17,10 @@
 UIButton* MakeLineWord(NSString* text, bool main);
 /// One that can't
 UILabel* MakeLineLabel(NSString* text);
+/// The color of what's chosen
+UIColor* GetMarkColor();
+/// What it looked like when it was chosen
+UIImage* MakePicture(const Honeybee::GameThing& thing);
 
 /**
  * Settings of something that has behavior triggers: lines like "Show when Items is on". Every word
@@ -46,6 +50,8 @@ UILabel* MakeLineLabel(NSString* text);
 
 /// Adds the section. It needs the three methods below, which subclasses have.
 - (void)addTriggers;
+/// The same for when a touch menu's chosen square is selected
+- (void)addSquareTrigger;
 - (Honeybee::Triggers)triggers;
 - (void)setTriggers:(const Honeybee::Triggers&)triggers;
 /// Whether it can be switched on and off

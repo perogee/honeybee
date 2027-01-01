@@ -10,6 +10,9 @@ FramebufferConfig::FramebufferConfig(const Pica::RegsInternal& regs) {
     const auto& output_merger = regs.framebuffer.output_merger;
     scissor_test_mode.Assign(regs.rasterizer.scissor_test.mode);
     depthmap_enable.Assign(regs.rasterizer.depthmap_enable);
+    if (regs.rasterizer.pixel_mask != Pica::RasterizerRegs::PixelMask::AllToo) {
+        pixel_mask.Assign(regs.rasterizer.pixel_mask);
+    }
     shadow_rendering.Assign(regs.framebuffer.IsShadowRendering());
     alpha_test_func.Assign(output_merger.alpha_test.enable
                                ? output_merger.alpha_test.func.Value()
@@ -49,12 +52,28 @@ void FramebufferConfig::ApplyProfile(const Profile& profile) {
     }
 }
 
+void TextureConfig::FindOneSizeUnits(const Pica::RegsInternal& regs) {
+    const auto units = regs.texturing.GetTextures();
+    const bool levels = regs.rasterizer.texture_levels_enable != 0;
+    u32 found = 0;
+    for (u32 unit = 0; unit < units.size(); unit++) {
+        const auto& config = units[unit].config;
+        if (units[unit].enabled && config.lod.min_level == 0 &&
+            (!levels || (config.lod.max_level == 0 && config.min_filter == config.mag_filter))) {
+            found |= 1 << unit;
+        }
+    }
+    one_size_units.Assign(found);
+}
+
 TextureConfig::TextureConfig(const Pica::TexturingRegs& regs) {
     texture0_type.Assign(regs.texture0.type);
     texture2_use_coord1.Assign(regs.main_config.texture2_use_coord1 != 0);
     combiner_buffer_input.Assign(regs.tev_combiner_buffer_input.update_mask_rgb.Value() |
                                  regs.tev_combiner_buffer_input.update_mask_a.Value() << 4);
-    fog_mode.Assign(regs.fog_mode);
+    // Linear fog has a table too, see RasterizerAccelerated::FillFogTable.
+    using FogMode = Pica::TexturingRegs::FogMode;
+    fog_mode.Assign(regs.fog_mode == FogMode::Linear ? FogMode::Fog : regs.fog_mode.Value());
     fog_flip.Assign(regs.fog_flip != 0);
     shadow_texture_orthographic.Assign(regs.shadow.orthographic != 0);
 
@@ -94,6 +113,68 @@ void TextureConfig::ApplyProfile(const Profile& profile) {
 
         texture_border_color[i].enable_t.Assign(
             requested_wrap[i].t == Pica::TexturingRegs::TextureConfig::WrapMode::ClampToBorder);
+    }
+}
+
+void LightConfig::LeaveOutUnused(const Pica::LightingRegs& regs) {
+    if (!enable) {
+        return;
+    }
+    bool uses_specular_0 = false;
+    bool uses_specular_1 = false;
+    for (u32 i = 0; i < src_num; ++i) {
+        const auto& light = regs.light[lights[i].num];
+        const auto has_color = [](const auto& color) {
+            return color.r != 0 || color.g != 0 || color.b != 0;
+        };
+        uses_specular_0 |= has_color(light.specular_0);
+        uses_specular_1 |= has_color(light.specular_1);
+    }
+    for (u32 i = 0; i < src_num; ++i) {
+        if (!uses_specular_0) {
+            lights[i].geometric_factor_0.Assign(0);
+        }
+        if (!uses_specular_1) {
+            lights[i].geometric_factor_1.Assign(0);
+        }
+    }
+    if (!uses_specular_0) {
+        lut_d0 = {};
+    }
+    if (!uses_specular_1) {
+        lut_d1 = lut_rr = lut_rg = lut_rb = {};
+    }
+    if (!uses_specular_0 && !uses_specular_1) {
+        clamp_highlights.Assign(0);
+    }
+}
+
+void LightConfig::LeaveOutUnread(bool reads_diffuse, bool reads_specular) {
+    if (!reads_diffuse) {
+        enable_primary_alpha.Assign(0);
+        shadow_primary.Assign(0);
+    }
+    if (!reads_specular) {
+        enable_secondary_alpha.Assign(0);
+        shadow_secondary.Assign(0);
+        clamp_highlights.Assign(0);
+        lut_d0 = lut_d1 = lut_rr = lut_rg = lut_rb = {};
+        for (auto& light : lights) {
+            light.geometric_factor_0.Assign(0);
+            light.geometric_factor_1.Assign(0);
+        }
+    }
+    if (!enable_primary_alpha && !enable_secondary_alpha) {
+        lut_fr = {};
+        shadow_alpha.Assign(0);
+    }
+    if (!shadow_primary && !shadow_secondary && !shadow_alpha) {
+        enable_shadow.Assign(0);
+        shadow_invert.Assign(0);
+        shadow_selector.Assign(0);
+        for (auto& light : lights) {
+            light.shadow_enable.Assign(0);
+        }
     }
 }
 
@@ -210,6 +291,174 @@ ProcTexConfig::ProcTexConfig(const Pica::TexturingRegs& regs) {
 
 FSConfig::FSConfig(const Pica::RegsInternal& regs)
     : framebuffer{regs}, texture{regs.texturing}, lighting{regs.lighting}, proctex{regs.texturing} {
+}
+
+namespace {
+using TevStageConfig = Pica::TexturingRegs::TevStageConfig;
+
+/// Which of its three sources an operation uses, a bit each.
+u32 UsedSources(TevStageConfig::Operation operation) {
+    using Operation = TevStageConfig::Operation;
+    switch (operation) {
+    case Operation::Replace:
+        return 0b001;
+    case Operation::Modulate:
+    case Operation::Add:
+    case Operation::AddSigned:
+    case Operation::Subtract:
+    case Operation::Dot3_RGB:
+    case Operation::Dot3_RGBA:
+        return 0b011;
+    default:
+        return 0b111;
+    }
+}
+
+/// Clears what a stage doesn't use.
+/// @return The sources it reads, a bit each.
+u32 LeaveOutUnused(TevStageConfigRaw& raw, bool first) {
+    constexpr u32 Previous = static_cast<u32>(TevStageConfig::Source::Previous);
+    raw.sources_raw &= 0x0FFF0FFF;
+    raw.modifiers_raw &= 0x00777FFF;
+    raw.ops_raw &= 0x000F000F;
+    raw.scales_raw &= 0x00030003;
+    for (const u32 offset : {0u, 16u}) {
+        if (((raw.scales_raw >> offset) & 3) == 3) {
+            raw.scales_raw &= ~(3u << offset); // Both mean 1.
+        }
+    }
+    const TevStageConfig stage = raw;
+    if (stage.color_op == TevStageConfig::Operation::Replace &&
+        stage.alpha_op == TevStageConfig::Operation::Replace &&
+        stage.color_source1 == TevStageConfig::Source::Previous &&
+        stage.alpha_source1 == TevStageConfig::Source::Previous &&
+        stage.color_modifier1 == TevStageConfig::ColorModifier::SourceColor &&
+        stage.alpha_modifier1 == TevStageConfig::AlphaModifier::SourceAlpha &&
+        raw.scales_raw == 0) {
+        raw = {.sources_raw = Previous | Previous << 16};
+        return 0; // It passes on what it gets.
+    }
+    u32 read = 0;
+    const auto leave_out = [&](u32 used, u32 first_source, u32 first_modifier, u32 modifier) {
+        const auto source = [&](u32 index) {
+            return (raw.sources_raw >> (first_source + index * 4)) & 0xF;
+        };
+        // The first stage takes its third source for the previous one.
+        const bool stands_in = first && (((used & 1) != 0 && source(0) == Previous) ||
+                                         ((used & 2) != 0 && source(1) == Previous));
+        for (u32 index = 0; index < 3; ++index) {
+            const bool is_used = (used & (1 << index)) != 0;
+            if (!is_used) {
+                raw.modifiers_raw &= ~(modifier << (first_modifier + index * 4));
+            }
+            if (is_used || (index == 2 && stands_in)) {
+                read |= 1 << source(index);
+            } else {
+                raw.sources_raw &= ~(0xFu << (first_source + index * 4));
+            }
+        }
+    };
+    leave_out(UsedSources(stage.color_op), 0, 0, 0xF);
+    // The dot product gives the alpha too.
+    const bool has_alpha = stage.color_op != TevStageConfig::Operation::Dot3_RGBA;
+    leave_out(has_alpha ? UsedSources(stage.alpha_op) : 0, 16, 12, 0x7);
+    return read;
+}
+} // Anonymous namespace
+
+void FSConfig::LeaveOutUnused(const Profile& profile) {
+    using DepthBuffering = Pica::RasterizerRegs::DepthBuffering;
+    using FogMode = Pica::TexturingRegs::FogMode;
+    using Source = TevStageConfig::Source;
+    using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
+    using WrapMode = Pica::TexturingRegs::TextureConfig::WrapMode;
+
+    ApplyProfile(profile);
+
+    // The pipeline does everything else about blending.
+    if (!framebuffer.requested_rgb_blend.RequiresMinMaxEmulation() &&
+        !framebuffer.requested_alpha_blend.RequiresMinMaxEmulation()) {
+        framebuffer.alphablend_enable.Assign(0);
+        framebuffer.requested_rgb_blend = {};
+        framebuffer.requested_alpha_blend = {};
+        framebuffer.requested_logic_op = framebuffer.logic_op;
+    }
+
+    u32 read = 0;
+    for (u32 index = 0; index < texture.tev_stages.size(); ++index) {
+        read |= Shader::LeaveOutUnused(texture.tev_stages[index], index == 0);
+    }
+    const auto reads = [&read](Source source) {
+        return (read & (1 << static_cast<u32>(source))) != 0;
+    };
+    if (!reads(Source::PreviousBuffer)) {
+        texture.combiner_buffer_input.Assign(0);
+    }
+    if (!reads(Source::PrimaryFragmentColor) && !reads(Source::SecondaryFragmentColor)) {
+        static const LightConfig unlit = [] {
+            Pica::LightingRegs regs{};
+            regs.disable.Assign(1);
+            return LightConfig{regs};
+        }();
+        lighting = unlit;
+    }
+    if (lighting.enable) {
+        lighting.LeaveOutUnread(reads(Source::PrimaryFragmentColor),
+                                reads(Source::SecondaryFragmentColor));
+    }
+    if (!reads(Source::Texture3)) {
+        static const ProcTexConfig unused{Pica::TexturingRegs{}};
+        proctex = unused;
+    }
+
+    u32 units = (read >> static_cast<u32>(Source::Texture0)) & 7;
+    if (lighting.enable && lighting.bump_mode != Pica::LightingRegs::LightingBumpMode::None) {
+        units |= 1 << lighting.bump_selector;
+    }
+    if (lighting.enable && lighting.enable_shadow) {
+        units |= 1 << lighting.shadow_selector;
+    }
+    for (u32 unit = 0; unit < 3; ++unit) {
+        const bool is_used = (units & (1 << unit)) != 0;
+        auto& wrap = texture.requested_wrap[unit];
+        // The sampler does the other modes.
+        if (!is_used || wrap.s != WrapMode::ClampToBorder) {
+            wrap.s = {};
+        }
+        if (!is_used || wrap.t != WrapMode::ClampToBorder) {
+            wrap.t = {};
+        }
+        if (!is_used) {
+            texture.texture_border_color[unit].enable_s.Assign(false);
+            texture.texture_border_color[unit].enable_t.Assign(false);
+            texture.one_size_units.Assign(texture.one_size_units & ~(1 << unit));
+        }
+    }
+    if ((units & 1) == 0) {
+        texture.texture0_type.Assign(TextureType::Texture2D);
+    }
+    if ((units & 4) == 0) {
+        texture.texture2_use_coord1.Assign(0);
+    }
+    if (texture.texture0_type != TextureType::Shadow2D &&
+        texture.texture0_type != TextureType::ShadowCube) {
+        texture.shadow_texture_orthographic.Assign(0);
+    }
+
+    const bool fog = texture.fog_mode != FogMode::None;
+    if (!fog) {
+        texture.fog_flip.Assign(0);
+    }
+    if (framebuffer.no_depth_output && !fog && !framebuffer.shadow_rendering &&
+        profile.has_vertex_depth_range) {
+        // Nothing needs the depth, which is the case with a Z-buffer and no fog anyway.
+        framebuffer.depthmap_enable.Assign(DepthBuffering::ZBuffering);
+    }
+    if (framebuffer.depthmap_enable == DepthBuffering::ZBuffering &&
+        texture.fog_mode != FogMode::Gas && !framebuffer.shadow_rendering &&
+        profile.has_vertex_depth_range) {
+        framebuffer.no_depth_output.Assign(0); // The depth is the triangle's own.
+    }
 }
 
 } // namespace Pica::Shader

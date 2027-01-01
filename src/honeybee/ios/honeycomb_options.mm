@@ -5,8 +5,11 @@
 #include <algorithm>
 #include <string>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "honeybee/ios/dialog.h"
 #import "honeybee/ios/honeycomb_options.h"
+#import "honeybee/ios/look.h"
 #import "honeybee/ios/own_keyboard.h"
+#import "honeybee/ios/sounds.h"
 
 namespace {
 
@@ -314,37 +317,62 @@ void ShareHoneycombFile(UIViewController* from, NSURL* file, UIView* source) {
 }
 
 void AskToDeleteHoneycomb(UIViewController* from, NSString* name, void (^then)(void)) {
-    UIAlertController* const alert = [UIAlertController
-        alertControllerWithTitle:[NSString stringWithFormat:@"Delete \u201C%@\u201D?", name]
-                         message:@"It can't be brought back."
-                  preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Delete"
-                                              style:UIAlertActionStyleDestructive
-                                            handler:^(UIAlertAction*) {
-                                              then();
-                                            }]];
-    [from presentViewController:alert animated:YES completion:nil];
+    ShowDialog(from.view.window, [NSString stringWithFormat:@"Delete \u201C%@\u201D?", name],
+               @"It can't be brought back.", nil,
+               @[
+                   [DialogButton title:@"Delete" style:DialogRed],
+                   [DialogButton title:@"Cancel" style:DialogPlain],
+               ],
+               ^(NSInteger button) {
+                 if (button == 0) {
+                     then();
+                 }
+               });
+}
+
+void AskForArrangement(UIView* host, const Arrangements& models, bool landscape,
+                       void (^then)(std::optional<Honeybee::Arrangement> arrangement)) {
+    UIStackView* const row = [[UIStackView alloc] init];
+    row.spacing = 10;
+    row.distribution = UIStackViewDistributionFillEqually;
+    void (^const chosen)(std::optional<Honeybee::Arrangement>) = [then copy];
+    __block __weak Dialog* dialog = nil;
+    for (std::size_t i = 0; i < models.size(); ++i) {
+        const auto arrangement = static_cast<Honeybee::Arrangement>(i);
+        UIButton* const tile = [UIButton buttonWithType:UIButtonTypeCustom];
+        [tile setImage:PictureOf(models[i]) forState:UIControlStateNormal];
+        tile.tintColor = CreamColor();
+        tile.backgroundColor = BrownColor();
+        tile.layer.cornerRadius = 14;
+        tile.accessibilityLabel = LabelOf(arrangement);
+        tile.enabled = models[i].landscape == landscape;
+        tile.alpha = tile.enabled ? 1 : 0.3;
+        [tile.heightAnchor constraintEqualToConstant:64].active = YES;
+        [tile addAction:[UIAction actionWithHandler:^(UIAction*) {
+                PlaySound(SoundConfirm);
+                [dialog close];
+                chosen(arrangement);
+              }]
+            forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:tile];
+    }
+    dialog = ShowDialog(host, @"Choose Layout", nil, nil, row,
+                        @[ [DialogButton title:@"Cancel" style:DialogPlain] ], ^(NSInteger) {
+                          chosen(std::nullopt);
+                        });
 }
 
 void AskToUseForThisGame(UIViewController* from, void (^then)(void)) {
-    UIAlertController* const alert =
-        [UIAlertController alertControllerWithTitle:@"Made for another game"
-                                            message:@"Use it for this game anyway?"
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
-    UIAlertAction* const use = [UIAlertAction actionWithTitle:@"Use It"
-                                                        style:UIAlertActionStyleDefault
-                                                      handler:^(UIAlertAction*) {
-                                                        then();
-                                                      }];
-    [alert addAction:use];
-    alert.preferredAction = use;
-    [from presentViewController:alert animated:YES completion:nil];
+    ShowDialog(from.view.window, @"Made for another game", @"Use it for this game anyway?", nil,
+               @[
+                   [DialogButton title:@"Use It" style:DialogMain],
+                   [DialogButton title:@"Cancel" style:DialogPlain],
+               ],
+               ^(NSInteger button) {
+                 if (button == 0) {
+                     then();
+                 }
+               });
 }
 
 // ---------------------------------------------------------------------------------------------

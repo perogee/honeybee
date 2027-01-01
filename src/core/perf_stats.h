@@ -201,6 +201,10 @@ public:
     void SetIdleTask(std::function<void(std::chrono::microseconds)> task);
 
 private:
+    /// Lets the emulation get up to a frame ahead of the display, so a frame that takes a bit
+    /// longer isn't late: at once as a game starts, and by running slightly faster after a stall.
+    void GetAhead();
+
     /// Emulated system time (in microseconds) at the last limiter invocation
     std::chrono::microseconds previous_system_time_us{0};
     /// Walltime at the last limiter invocation
@@ -208,6 +212,11 @@ private:
 
     /// Accumulated difference between walltime and emulated time
     std::chrono::microseconds frame_limiting_delta_err{0};
+
+    /// How much of the waiting was left out since the start or the last stall
+    std::chrono::microseconds head_start{0};
+    /// Whether a game just started: nothing moves yet, so the whole head start can go at once.
+    bool is_starting = true;
 
     /// Whether to use frame advancing (i.e. frame by frame)
     std::atomic_bool frame_advancing_enabled;

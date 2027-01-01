@@ -55,6 +55,9 @@ public:
     bool AccelerateFill(const Pica::MemoryFillConfig& config) override;
     bool AccelerateDisplay(const Pica::FramebufferConfig& config, PAddr framebuffer_addr,
                            u32 pixel_stride, ScreenInfo& screen_info);
+    void StretchTextureRow(u32 unit, u32 row, u32 to) override {
+        res_cache.StretchTextureRow(unit, row, to);
+    }
     bool AccelerateDrawBatch(bool is_indexed) override;
 
 private:

@@ -57,7 +57,7 @@ struct RasterizerRegs {
         };
     }
 
-    INSERT_PADDING_WORDS(0x1);
+    BitField<0, 1, u32> depth_transform_enable; // 0: the depth is -z / w
 
     BitField<0, 24, u32> viewport_depth_range;      // float24
     BitField<0, 24, u32> viewport_depth_near_plane; // float24
@@ -118,7 +118,26 @@ struct RasterizerRegs {
         }
     }
 
-    INSERT_PADDING_WORDS(0xe);
+    INSERT_PADDING_WORDS(0x1);
+
+    /// Triangles have one color, the last corner's.
+    BitField<0, 1, u32> flat_shading;
+
+    INSERT_PADDING_WORDS(0x7);
+
+    /// Which pixels of every 2x2 block are drawn
+    enum class PixelMask : u32 {
+        All = 0,
+        EvenX = 1,
+        EvenXOddY = 2,
+        AllToo = 3,
+    };
+    BitField<8, 2, PixelMask> pixel_mask;
+
+    INSERT_PADDING_WORDS(0x3); // Early depth test, which only saves the console work
+
+    /// Whether textures use their smaller sizes, bias and minification filter
+    BitField<0, 1, u32> texture_levels_enable;
 
     enum class ScissorMode : u32 {
         Disabled = 0,

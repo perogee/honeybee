@@ -50,6 +50,11 @@ bool IsSameColor(const std::array<unsigned char, 4>& a, const std::array<unsigne
     return std::ranges::equal(a, b, [](int x, int y) { return std::abs(x - y) <= OtherColor; });
 }
 
+/// Whether the game drew the texture itself, like one with a text or a 3D model
+bool IsDrawn(const TexturePiece& piece) {
+    return piece.texels == TexturePiece::Drawn && !IsPlain(piece);
+}
+
 /// How far the closer one of two ends is from where it was
 float EndDistance(float start, float length, float old_start, float old_length) {
     return std::min(std::abs(start - old_start), std::abs(start + length - old_start - old_length));
@@ -58,11 +63,23 @@ float EndDistance(float start, float length, float old_start, float old_length) 
 /// What has no texture is only recognized where it was.
 bool IsSamePart(const Element& element, const Part& part) {
     const Rect& place = part.place;
-    return element.piece == part.piece &&
-           (!IsPlain(part.piece) ||
-            (IsSameColor(element.color, part.color) &&
-             EndDistance(element.x, element.width, place.x, place.width) <= ShakePlace &&
-             EndDistance(element.y, element.height, place.y, place.height) <= ShakePlace));
+    const auto is_at_its_place = [&] {
+        return EndDistance(element.x, element.width, place.x, place.width) <= ShakePlace &&
+               EndDistance(element.y, element.height, place.y, place.height) <= ShakePlace;
+    };
+    if (IsPlain(part.piece)) {
+        return element.piece == part.piece && IsSameColor(element.color, part.color) &&
+               is_at_its_place();
+    }
+    if (element.piece == part.piece) {
+        return true;
+    }
+    // A text that the game draws has another length every time. Honeycombs of older versions have
+    // no useful hash for it.
+    return IsDrawn(element.piece) && HasSameTexture(element.piece, part.piece) &&
+           is_at_its_place() &&
+           (IsDrawn(part.piece) || (element.piece.width == part.piece.width &&
+                                    element.piece.height == part.piece.height));
 }
 
 bool IsLetter(const TexturePiece& piece, const Rect& rect) {
@@ -175,6 +192,19 @@ bool LooksTheSame(const GameThing& thing, const std::vector<const Element*>& pla
         }
     }
     return true;
+}
+
+/// How far such a place is from where the thing was chosen
+float AwayOf(const GameThing& thing, const std::vector<const Element*>& place) {
+    const Rect& chosen = thing.parts.front().place;
+    return std::hypot(place.front()->x - chosen.x, place.front()->y - chosen.y);
+}
+
+Rect Around(const Rect& a, const Rect& b) {
+    const float x = std::min(a.x, b.x);
+    const float y = std::min(a.y, b.y);
+    return {x, y, std::max(a.x + a.width, b.x + b.width) - x,
+            std::max(a.y + a.height, b.y + b.height) - y};
 }
 
 struct ShownNumber {
@@ -462,6 +492,14 @@ bool CanBeNumber(const GameThing& thing) {
                                std::ranges::all_of(thing.parts, [](const Part& part) {
                                    return IsLetter(part.piece, part.place);
                                }));
+}
+
+/// Whether it's made of letters, however many there are
+static bool IsText(const GameThing& thing) {
+    return !thing.in_memory && !thing.is_pixel && !thing.parts.empty() &&
+           std::ranges::all_of(thing.parts, [](const Part& part) {
+               return IsLetter(part.piece, part.place);
+           });
 }
 
 bool IsSinglePicture(const GameThing& thing) {
@@ -846,6 +884,10 @@ GameReading ReadGameThing(const GameThing& thing, const GameScreen& screen) {
     if (reading.there) {
         reading.same_look = std::ranges::any_of(
             places, [&](const auto& place) { return LooksTheSame(thing, place); });
+        for (const auto& place : places) {
+            const float away = AwayOf(thing, place);
+            reading.away = std::min(reading.away.value_or(away), away);
+        }
     }
     if (const auto shown = ReadNumber(thing, screen)) {
         // It's still the same one when it has changed.
@@ -867,6 +909,110 @@ GameReading ReadGameThing(const GameThing& thing, const GameScreen& screen) {
     return reading;
 }
 
+bool SeenAsset::HasLook() const {
+    return std::ranges::any_of(parts, [](const Part& part) { return part.look.recipe != nullptr; });
+}
+
+std::optional<SeenAsset> FindAssetOn(const GameThing& thing, const GameScreen& screen) {
+    if (screen.pictures == 0 || thing.parts.empty()) {
+        return std::nullopt;
+    }
+    Rect chosen = thing.parts.front().place;
+    for (const Part& part : thing.parts) {
+        chosen = Around(chosen, part.place);
+    }
+    const TexturePiece& piece = thing.parts.front().piece;
+    const bool letters = !IsPlain(piece) && IsText(thing);
+    const auto make = [&screen, letters](const std::vector<std::size_t>& group) {
+        SeenAsset asset;
+        Rect line = RectOf(screen.elements[group.front()]);
+        for (const std::size_t i : group) {
+            line = Around(line, RectOf(screen.elements[i]));
+        }
+        const Element& first = screen.elements[group.front()];
+        // Commas and the like aren't letters, but they're in the line or right after it.
+        const auto is_in_line = [&](const Element& element) {
+            const float more = line.height / 2;
+            const float x = element.x + element.width / 2;
+            const float y = element.y + element.height / 2;
+            return letters && HasSameTexture(element.piece, first.piece) &&
+                   element.is_flat == first.is_flat && element.height <= line.height + 1 &&
+                   x > line.x - more && x < line.x + line.width + more && y > line.y &&
+                   y < line.y + line.height + line.height / 4;
+        };
+        for (std::size_t i = 0; i < screen.elements.size(); ++i) {
+            const Element& element = screen.elements[i];
+            // With its shadow or outline, which is the same again right next to it
+            constexpr float beside = 3;
+            if (std::ranges::any_of(group, [&](std::size_t index) {
+                    const Element& one = screen.elements[index];
+                    return index == i || (one.piece == element.piece && !IsPlain(one.piece) &&
+                                          IsNear(one.x, element.x, beside) &&
+                                          IsNear(one.y, element.y, beside) &&
+                                          IsNear(one.width, element.width, beside) &&
+                                          IsNear(one.height, element.height, beside));
+                }) ||
+                is_in_line(element)) {
+                const Rect rect = RectOf(element);
+                asset.place = asset.parts.empty() ? rect : Around(asset.place, rect);
+                asset.parts.push_back({rect, element.look});
+            }
+        }
+        return asset;
+    };
+    const auto exactly = [&]() -> std::optional<SeenAsset> {
+        const auto places = FindPlaces(thing, screen);
+        if (places.empty()) {
+            return std::nullopt;
+        }
+        const auto& closest = *std::ranges::min_element(
+            places, {}, [&](const auto& place) { return AwayOf(thing, place); });
+        std::vector<std::size_t> group;
+        for (const Element* const element : closest) {
+            group.push_back(static_cast<std::size_t>(element - screen.elements.data()));
+        }
+        // A number can have another number of digits.
+        return make(letters ? FindGroup(screen.elements, group.front()) : group);
+    };
+    const auto at_its_place = [&]() -> std::optional<SeenAsset> {
+        for (std::size_t i = 0; i < screen.elements.size(); ++i) {
+            const Element& element = screen.elements[i];
+            const Rect rect = RectOf(element);
+            if (letters) {
+                const bool touches =
+                    rect.x < chosen.x + chosen.width && chosen.x < rect.x + rect.width &&
+                    rect.y < chosen.y + chosen.height && chosen.y < rect.y + rect.height;
+                if (touches && IsSameFont(element.piece, piece) && IsLetter(element.piece, rect)) {
+                    return make(FindGroup(screen.elements, i));
+                }
+            } else if (HasSameTexture(element.piece, piece) &&
+                       EndDistance(rect.x, rect.width, chosen.x, chosen.width) <= ShakePlace &&
+                       EndDistance(rect.y, rect.height, chosen.y, chosen.height) <= ShakePlace &&
+                       (IsNear(rect.width, chosen.width) || IsNear(rect.height, chosen.height))) {
+                SeenAsset asset = make({i});
+                asset.place = Around(asset.place, chosen); // A bar gets shorter, not bigger.
+                return asset;
+            }
+        }
+        return std::nullopt;
+    };
+    // One or two digits are likely to be in other numbers as well.
+    constexpr std::size_t few = 2;
+    if (letters && thing.parts.size() <= few) {
+        auto asset = at_its_place();
+        return asset ? asset : exactly();
+    }
+    auto asset = exactly();
+    return asset || IsPlain(piece) || (!letters && !IsSinglePicture(thing)) ? asset
+                                                                            : at_its_place();
+}
+
+const SeenAsset* GameThingReader::GetAsset(const std::string& name) const {
+    const auto it = std::ranges::find_if(
+        entries, [&name](const Entry& entry) { return entry.thing.name == name; });
+    return it != entries.end() && it->asset ? &*it->asset : nullptr;
+}
+
 // ---------------------------------------------------------------------------------------------
 
 void GameThingReader::SetHoneycomb(const Honeycomb& honeycomb) {
@@ -876,8 +1022,8 @@ void GameThingReader::SetHoneycomb(const Honeycomb& honeycomb) {
     watched.clear();
     watched_pixels.clear();
     readings.assign(honeycomb.game_things.size(), {});
-    const auto watch = [this](const TexturePiece& piece, bool any_length) {
-        if (const WatchedPiece one{piece, any_length};
+    const auto watch = [this](const TexturePiece& piece, bool any_length, bool with_look = false) {
+        if (const WatchedPiece one{piece, any_length, with_look};
             std::ranges::find(watched, one) == watched.end()) {
             watched.push_back(one);
         }
@@ -900,13 +1046,19 @@ void GameThingReader::SetHoneycomb(const Honeycomb& honeycomb) {
             entries.back().thing = thing;
             readings[i] = old_readings[it->index];
         }
+        entries.back().mirrored =
+            std::ranges::find(honeycomb.cells, thing.name, &Cell::asset) != honeycomb.cells.end();
         if (thing.is_pixel) {
             entries.back().pixel = watched_pixels.size();
             watched_pixels.push_back({thing.top, thing.pixel_x, thing.pixel_y});
             continue;
         }
         for (const Part& part : thing.parts) {
-            watch(part.piece, false);
+            watch(part.piece, false, entries.back().mirrored);
+        }
+        if (entries.back().mirrored && !IsPlain(thing.parts.front().piece) &&
+            (IsText(thing) || IsSinglePicture(thing))) {
+            watch(thing.parts.front().piece, true, true);
         }
         std::set<int> values;
         for (const GameThing::Digit& digit : thing.digits) {
@@ -937,6 +1089,14 @@ void GameThingReader::See(const GameScreens& screens, double now) {
         const GameReading seen = ReadGameThing(entry.thing, screens[entry.thing.top ? 0 : 1]);
         if (!seen.known) {
             continue;
+        }
+        if (entry.mirrored) {
+            if (auto asset = FindAssetOn(entry.thing, screens[entry.thing.top ? 0 : 1])) {
+                entry.asset = std::move(asset);
+                entry.asset_seen = now;
+            } else if (now - entry.asset_seen >= FlashTime) {
+                entry.asset.reset();
+            }
         }
         if (const auto shown = entry.number_id != 0
                                    ? ReadNumber(entry.thing, screens[entry.thing.top ? 0 : 1])
@@ -1002,6 +1162,15 @@ void GameThingReader::Update(double now, bool at_once) {
         const GameReading old = reading;
         if (at_once || !old.known || now - entry.since >= FlashTime) {
             reading = entry.seen;
+        }
+        // It can move all the time.
+        if (reading.there && entry.seen.there) {
+            reading.away = entry.seen.away;
+        }
+        reading.place.reset();
+        reading.has_look = entry.asset && entry.asset->HasLook();
+        if (entry.asset) {
+            reading.place = entry.asset->place;
         }
         // Numbers and bars can change all the time.
         if (old.number && entry.seen.number) {

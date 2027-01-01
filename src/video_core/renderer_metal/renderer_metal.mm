@@ -17,10 +17,14 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/frontend/emu_window.h"
+#include "core/frontend/framebuffer_layout.h"
 #include "core/memory.h"
+#include "video_core/mirror_masks.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/pixel_watch.h"
+#include "video_core/renderer_metal/mtl_awake.h"
 #include "video_core/renderer_metal/mtl_rasterizer.h"
+#include "video_core/renderer_metal/mtl_screen_shaders.h"
 #include "video_core/renderer_metal/renderer_metal.h"
 
 extern "C" void* objc_autoreleasePoolPush(void);
@@ -36,282 +40,13 @@ constexpr std::size_t FramesInFlight = 3;
 constexpr std::array<u32, 2> ScreenWidths{400, 320};
 constexpr u32 ScreenHeight = 240;
 
-/// Of each side of a mirror's mask, as Honeybee::MirrorMaskSize
-constexpr u32 MaskSize = 256;
-constexpr u32 MaskBytes = MaskSize * MaskSize;
-constexpr u32 MaskLayers = 16;
+constexpr u32 MaskSize = VideoCore::MirrorMasks::Size;
+constexpr u32 MaskBytes = VideoCore::MirrorMasks::Bytes;
+constexpr u32 MaskLayers = VideoCore::MirrorMasks::Layers;
 
 constexpr std::size_t PixelCopies = 3;
 constexpr std::size_t MaxPixelSpots = 32;
 constexpr std::size_t PixelSize = 48; ///< Room for one, a multiple of every size
-
-/// The shaders that show the screens: the same as Vulkan's present, mirror, cursor and FSR ones.
-constexpr const char* ShaderSource = R"(
-#include <metal_stdlib>
-using namespace metal;
-
-struct Quad {
-    float4 place; // left, top, right, bottom in clip space
-    float2 uv[4]; // at the top left, top right, bottom left and bottom right corners
-    float4 info;  // For mirrors: width, height, radius, fade
-    float4 more;  // For mirrors: opacity, round, mask layer (or -1)
-    float4 part;  // The whole screen in its texture: left, top, right, bottom
-};
-
-struct Out {
-    float4 position [[position]];
-    float2 uv;
-    float2 place; // In the quad, in the layout's pixels
-};
-
-vertex Out screen_vertex(uint id [[vertex_id]], constant Quad& quad [[buffer(0)]]) {
-    const float2 corner = float2(float(id & 1), float(id >> 1));
-    Out out;
-    out.position = float4(mix(quad.place.xy, quad.place.zw, corner), 0.0, 1.0);
-    out.uv = quad.uv[id];
-    out.place = corner * quad.info.xy;
-    return out;
-}
-
-// More may be stored next to the screen in its texture: its edges must not be mixed with that.
-float4 SampleScreen(texture2d<float> picture, sampler sample, float2 uv, float4 part) {
-    const float2 half_texel = 0.5 / float2(picture.get_width(), picture.get_height());
-    return picture.sample(sample, clamp(uv, part.xy + half_texel, part.zw - half_texel));
-}
-
-fragment float4 screen_fragment(Out in [[stage_in]], constant Quad& quad [[buffer(0)]],
-                                texture2d<float> picture [[texture(0)]],
-                                sampler sample [[sampler(0)]]) {
-    return float4(SampleScreen(picture, sample, in.uv, quad.part).rgb, 1.0);
-}
-
-fragment float4 mirror_fragment(Out in [[stage_in]], constant Quad& quad [[buffer(0)]],
-                                texture2d<float> picture [[texture(0)]],
-                                texture2d_array<float> masks [[texture(1)]],
-                                sampler sample [[sampler(0)]], sampler mask_sample [[sampler(1)]]) {
-    const float2 size = quad.info.xy;
-    const float2 half_size = size * 0.5;
-    const float2 p = in.place - half_size;
-    const float shorter = min(half_size.x, half_size.y);
-    const float radius = clamp(quad.info.z, 0.0, shorter);
-    float dist; // From the edge, below 0 inside
-    if (quad.more.y != 0.0) {
-        dist = (length(p / max(half_size, float2(1e-4))) - 1.0) * shorter;
-    } else {
-        const float2 q = abs(p) - half_size + radius;
-        dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-    }
-    const float edge = clamp(0.5 - dist, 0.0, 1.0);
-    float soft = 1.0;
-    if (radius > 0.0) {
-        const float t = clamp(-dist / radius, 0.0, 1.0);
-        soft = t * t * (3.0 - 2.0 * t);
-    }
-    float alpha = edge * mix(1.0, soft, clamp(quad.info.w, 0.0, 1.0));
-    if (quad.more.z >= 0.0) {
-        alpha *= masks.sample(mask_sample, in.place / size, uint(quad.more.z)).r;
-    }
-    return float4(SampleScreen(picture, sample, in.uv, quad.part).rgb, alpha * quad.more.x);
-}
-
-vertex float4 cursor_vertex(uint id [[vertex_id]], constant float2* points [[buffer(0)]]) {
-    return float4(points[id], 0.0, 1.0);
-}
-
-fragment float4 cursor_fragment() {
-    return float4(1.0);
-}
-
-// FSR 1 (AMD FidelityFX Super Resolution), as vulkan_fsr_easu.frag and vulkan_fsr_rcas.frag.
-vertex float4 fsr_vertex(uint id [[vertex_id]]) {
-    const float x = float((id & 1) << 2);
-    const float y = float((id & 2) << 1);
-    return float4(x - 1.0, y - 1.0, 0.0, 1.0);
-}
-
-struct FsrInfo {
-    float4 input_rect; // Offset and size of the screen in the texture, in pixels
-    float4 sizes;      // Size of the texture, then of the output, in pixels
-};
-
-float ARcpF1(float x) { return 1.0 / x; }
-float ASatF1(float x) { return clamp(x, 0.0, 1.0); }
-float APrxLoRcpF1(float a) { return as_type<float>(0x7ef07ebbu - as_type<uint>(a)); }
-float APrxLoRsqF1(float a) { return as_type<float>(0x5f347d74u - (as_type<uint>(a) >> 1u)); }
-float APrxMedRcpF1(float a) {
-    const float b = as_type<float>(0x7ef19fffu - as_type<uint>(a));
-    return b * (-b * a + 2.0);
-}
-float3 AMin3F3(float3 x, float3 y, float3 z) { return min(x, min(y, z)); }
-float3 AMax3F3(float3 x, float3 y, float3 z) { return max(x, max(y, z)); }
-float AMin3F1(float x, float y, float z) { return min(x, min(y, z)); }
-float AMax3F1(float x, float y, float z) { return max(x, max(y, z)); }
-
-void FsrEasuTapF(thread float3& aC, thread float& aW, float2 off, float2 dir, float2 len,
-                 float lob, float clp, float3 c) {
-    float2 v;
-    v.x = (off.x * (dir.x)) + (off.y * dir.y);
-    v.y = (off.x * (-dir.y)) + (off.y * dir.x);
-    v *= len;
-    float d2 = v.x * v.x + v.y * v.y;
-    d2 = min(d2, clp);
-    float wB = float(2.0 / 5.0) * d2 + -1.0;
-    float wA = lob * d2 + -1.0;
-    wB *= wB;
-    wA *= wA;
-    wB = float(25.0 / 16.0) * wB + float(-(25.0 / 16.0 - 1.0));
-    const float w = wB * wA;
-    aC += c * w;
-    aW += w;
-}
-
-void FsrEasuSetF(thread float2& dir, thread float& len, float2 pp, bool biS, bool biT, bool biU,
-                 bool biV, float lA, float lB, float lC, float lD, float lE) {
-    float w = 0.0;
-    if (biS) w = (1.0 - pp.x) * (1.0 - pp.y);
-    if (biT) w = pp.x * (1.0 - pp.y);
-    if (biU) w = (1.0 - pp.x) * pp.y;
-    if (biV) w = pp.x * pp.y;
-    const float dc = lD - lC;
-    const float cb = lC - lB;
-    float lenX = max(abs(dc), abs(cb));
-    lenX = APrxLoRcpF1(lenX);
-    const float dirX = lD - lB;
-    dir.x += dirX * w;
-    lenX = ASatF1(abs(dirX) * lenX);
-    lenX *= lenX;
-    len += lenX * w;
-    const float ec = lE - lC;
-    const float ca = lC - lA;
-    float lenY = max(abs(ec), abs(ca));
-    lenY = APrxLoRcpF1(lenY);
-    const float dirY = lE - lA;
-    dir.y += dirY * w;
-    lenY = ASatF1(abs(dirY) * lenY);
-    lenY *= lenY;
-    len += lenY * w;
-}
-
-float3 FsrEasuLoadF(texture2d<float> picture, int2 p, int2 first, int2 last) {
-    return picture.read(uint2(clamp(p, first, last))).rgb;
-}
-
-fragment float4 easu_fragment(float4 frag_coord [[position]], constant FsrInfo& info [[buffer(0)]],
-                              texture2d<float> picture [[texture(0)]]) {
-    // FsrEasuConOffset
-    const float4 con0 = float4(info.input_rect.z * ARcpF1(info.sizes.z),
-                               info.input_rect.w * ARcpF1(info.sizes.w),
-                               0.5 * info.input_rect.z * ARcpF1(info.sizes.z) - 0.5 + info.input_rect.x,
-                               0.5 * info.input_rect.w * ARcpF1(info.sizes.w) - 0.5 + info.input_rect.y);
-
-    // FsrEasuF
-    const float2 ip = float2(uint2(frag_coord.xy));
-    float2 pp = ip * con0.xy + con0.zw;
-    const float2 fp = floor(pp);
-    pp -= fp;
-    // The texels around it, only ever the screen's own: more may be stored next to it.
-    const int2 first = int2(round(info.input_rect.xy));
-    const int2 last = int2(round(info.input_rect.xy + info.input_rect.zw)) - 1;
-    const int2 at = int2(fp);
-    const float3 b = FsrEasuLoadF(picture, at + int2(0, -1), first, last);
-    const float3 c = FsrEasuLoadF(picture, at + int2(1, -1), first, last);
-    const float3 e = FsrEasuLoadF(picture, at + int2(-1, 0), first, last);
-    const float3 f = FsrEasuLoadF(picture, at + int2(0, 0), first, last);
-    const float3 g = FsrEasuLoadF(picture, at + int2(1, 0), first, last);
-    const float3 h = FsrEasuLoadF(picture, at + int2(2, 0), first, last);
-    const float3 i = FsrEasuLoadF(picture, at + int2(-1, 1), first, last);
-    const float3 j = FsrEasuLoadF(picture, at + int2(0, 1), first, last);
-    const float3 k = FsrEasuLoadF(picture, at + int2(1, 1), first, last);
-    const float3 l = FsrEasuLoadF(picture, at + int2(2, 1), first, last);
-    const float3 n = FsrEasuLoadF(picture, at + int2(0, 2), first, last);
-    const float3 o = FsrEasuLoadF(picture, at + int2(1, 2), first, last);
-    const float bL = b.b * 0.5 + (b.r * 0.5 + b.g);
-    const float cL = c.b * 0.5 + (c.r * 0.5 + c.g);
-    const float eL = e.b * 0.5 + (e.r * 0.5 + e.g);
-    const float fL = f.b * 0.5 + (f.r * 0.5 + f.g);
-    const float gL = g.b * 0.5 + (g.r * 0.5 + g.g);
-    const float hL = h.b * 0.5 + (h.r * 0.5 + h.g);
-    const float iL = i.b * 0.5 + (i.r * 0.5 + i.g);
-    const float jL = j.b * 0.5 + (j.r * 0.5 + j.g);
-    const float kL = k.b * 0.5 + (k.r * 0.5 + k.g);
-    const float lL = l.b * 0.5 + (l.r * 0.5 + l.g);
-    const float nL = n.b * 0.5 + (n.r * 0.5 + n.g);
-    const float oL = o.b * 0.5 + (o.r * 0.5 + o.g);
-    float2 dir = float2(0.0);
-    float len = 0.0;
-    FsrEasuSetF(dir, len, pp, true, false, false, false, bL, eL, fL, gL, jL);
-    FsrEasuSetF(dir, len, pp, false, true, false, false, cL, fL, gL, hL, kL);
-    FsrEasuSetF(dir, len, pp, false, false, true, false, fL, iL, jL, kL, nL);
-    FsrEasuSetF(dir, len, pp, false, false, false, true, gL, jL, kL, lL, oL);
-    const float2 dir2 = dir * dir;
-    float dirR = dir2.x + dir2.y;
-    const bool zro = dirR < float(1.0 / 32768.0);
-    dirR = APrxLoRsqF1(dirR);
-    dirR = zro ? 1.0 : dirR;
-    dir.x = zro ? 1.0 : dir.x;
-    dir *= float2(dirR);
-    len = len * 0.5;
-    len *= len;
-    const float stretch = (dir.x * dir.x + dir.y * dir.y) * APrxLoRcpF1(max(abs(dir.x), abs(dir.y)));
-    const float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 + -0.5 * len);
-    const float lob = 0.5 + float((1.0 / 4.0 - 0.04) - 0.5) * len;
-    const float clp = APrxLoRcpF1(lob);
-    const float3 min4 = min(AMin3F3(f, g, j), k);
-    const float3 max4 = max(AMax3F3(f, g, j), k);
-    float3 aC = float3(0.0);
-    float aW = 0.0;
-    FsrEasuTapF(aC, aW, float2(0.0, -1.0) - pp, dir, len2, lob, clp, b);
-    FsrEasuTapF(aC, aW, float2(1.0, -1.0) - pp, dir, len2, lob, clp, c);
-    FsrEasuTapF(aC, aW, float2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);
-    FsrEasuTapF(aC, aW, float2(0.0, 1.0) - pp, dir, len2, lob, clp, j);
-    FsrEasuTapF(aC, aW, float2(0.0, 0.0) - pp, dir, len2, lob, clp, f);
-    FsrEasuTapF(aC, aW, float2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);
-    FsrEasuTapF(aC, aW, float2(1.0, 1.0) - pp, dir, len2, lob, clp, k);
-    FsrEasuTapF(aC, aW, float2(2.0, 1.0) - pp, dir, len2, lob, clp, l);
-    FsrEasuTapF(aC, aW, float2(2.0, 0.0) - pp, dir, len2, lob, clp, h);
-    FsrEasuTapF(aC, aW, float2(1.0, 0.0) - pp, dir, len2, lob, clp, g);
-    FsrEasuTapF(aC, aW, float2(1.0, 2.0) - pp, dir, len2, lob, clp, o);
-    FsrEasuTapF(aC, aW, float2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
-    const float3 pix = min(max4, max(min4, aC * float3(ARcpF1(aW))));
-    return float4(pix, 1.0);
-}
-
-float4 FsrRcasLoadF(texture2d<float> picture, int2 p) {
-    const int2 size = int2(picture.get_width(), picture.get_height());
-    return picture.read(uint2(clamp(p, int2(0), size - 1)));
-}
-
-fragment float4 rcas_fragment(Out in [[stage_in]], texture2d<float> picture [[texture(0)]]) {
-    const int2 size = int2(picture.get_width(), picture.get_height());
-    const int2 sp = clamp(int2(in.uv * float2(size)), int2(0), size - 1);
-    const float sharpness = exp2(-0.2);
-    const float3 b = FsrRcasLoadF(picture, sp + int2(0, -1)).rgb;
-    const float3 d = FsrRcasLoadF(picture, sp + int2(-1, 0)).rgb;
-    const float3 e = FsrRcasLoadF(picture, sp).rgb;
-    const float3 f = FsrRcasLoadF(picture, sp + int2(1, 0)).rgb;
-    const float3 h = FsrRcasLoadF(picture, sp + int2(0, 1)).rgb;
-    const float bL = b.b * 0.5 + (b.r * 0.5 + b.g);
-    const float dL = d.b * 0.5 + (d.r * 0.5 + d.g);
-    const float eL = e.b * 0.5 + (e.r * 0.5 + e.g);
-    const float fL = f.b * 0.5 + (f.r * 0.5 + f.g);
-    const float hL = h.b * 0.5 + (h.r * 0.5 + h.g);
-    float nz = 0.25 * bL + 0.25 * dL + 0.25 * fL + 0.25 * hL - eL;
-    nz = ASatF1(abs(nz) * APrxMedRcpF1(AMax3F1(AMax3F1(bL, dL, eL), fL, hL) -
-                                       AMin3F1(AMin3F1(bL, dL, eL), fL, hL)));
-    nz = -0.5 * nz + 1.0;
-    const float3 mn4 = min(AMin3F3(b, d, f), h);
-    const float3 mx4 = max(AMax3F3(b, d, f), h);
-    const float2 peakC = float2(1.0, -1.0 * 4.0);
-    const float3 hitMin = min(mn4, e) * (1.0 / (4.0 * mx4));
-    const float3 hitMax = (peakC.x - max(mx4, e)) * (1.0 / (4.0 * mn4 + peakC.y));
-    const float3 lobe3 = max(-hitMin, hitMax);
-    const float lobe = max(float(-(0.25 - (1.0 / 16.0))), min(AMax3F1(lobe3.r, lobe3.g, lobe3.b), 0.0)) *
-                       sharpness;
-    const float rcpL = APrxMedRcpF1(4.0 * lobe + 1.0);
-    const float3 pix = (lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpL;
-    return float4(pix, 1.0);
-}
-)";
 
 struct Quad {
     float place[4];
@@ -403,48 +138,17 @@ u32 PixelBytes(VideoCore::PixelFormat format) {
     }
 }
 
-bool HasMask(const Layout::FramebufferLayout::Mirror& mirror) {
-    return mirror.mask && mirror.mask->size() == MaskBytes;
-}
-
-} // namespace
-
-struct RendererMetal::State {
-    State(Core::System& system, Pica::PicaCore& pica, VideoCore::RendererBase& renderer)
-        : scheduler{device}, render_manager{scheduler},
-          rasterizer{system.Memory(), pica,          system.CustomTexManager(), renderer, device,
-                     scheduler,       render_manager} {}
-
-    id<MTLRenderPipelineState> MakePipeline(id<MTLLibrary> library, NSString* vertex,
-                                            NSString* fragment, MTLPixelFormat format, int blend);
-
-    Device device;
-    Scheduler scheduler;
-    RenderManager render_manager;
-    RasterizerMetal rasterizer;
-    CAMetalLayer* layer;
+/// What shows the screens. They stay for as long as the app runs.
+struct ScreenPipelines {
     id<MTLRenderPipelineState> present;
     id<MTLRenderPipelineState> present_rcas;
     id<MTLRenderPipelineState> mirror;
     id<MTLRenderPipelineState> cursor;
     id<MTLRenderPipelineState> easu;
-    id<MTLSamplerState> linear;
-    id<MTLSamplerState> nearest;
-    /// Pictures made on the CPU (a color fill), one pair per frame the GPU may still be reading
-    std::array<std::array<id<MTLTexture>, 2>, FramesInFlight> screens;
-    std::array<u64, FramesInFlight> frame_ticks{}; ///< The GPU work of each frame in flight
-    std::size_t frame = 0;
-    std::vector<u8> pixels; ///< One screen, RGBA, rows from the top
-    std::array<FsrTexture, 2> fsr{};
-    id<MTLTexture> masks;
-    std::array<std::shared_ptr<const std::vector<u8>>, MaskLayers> uploaded_masks{};
-    std::array<PixelCopy, PixelCopies> pixel_copies{};
-    id<MTLBuffer> pixel_buffer;
 };
 
-id<MTLRenderPipelineState> RendererMetal::State::MakePipeline(id<MTLLibrary> library,
-                                                              NSString* vertex, NSString* fragment,
-                                                              MTLPixelFormat format, int blend) {
+id<MTLRenderPipelineState> MakePipeline(id<MTLLibrary> library, NSString* vertex,
+                                        NSString* fragment, MTLPixelFormat format, int blend) {
     MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
     desc.vertexFunction = [library newFunctionWithName:vertex];
     desc.fragmentFunction = [library newFunctionWithName:fragment];
@@ -476,14 +180,65 @@ id<MTLRenderPipelineState> RendererMetal::State::MakePipeline(id<MTLLibrary> lib
         break;
     }
     NSError* error = nil;
-    id<MTLRenderPipelineState> state = [device.Get() newRenderPipelineStateWithDescriptor:desc
-                                                                                    error:&error];
+    id<MTLRenderPipelineState> state = [library.device newRenderPipelineStateWithDescriptor:desc
+                                                                                     error:&error];
     if (!state) {
         LOG_CRITICAL(Render, "Metal: a screen pipeline failed: {}",
                      error.localizedDescription.UTF8String);
     }
     return state;
 }
+
+const ScreenPipelines& GetScreenPipelines() {
+    static const ScreenPipelines pipelines = [] {
+        ScreenPipelines made;
+        id<MTLLibrary> library =
+            MakeLibrary(MTLCreateSystemDefaultDevice(), "screens", ScreenShaderSource);
+        if (!library) {
+            LOG_CRITICAL(Render, "Metal: the screen shaders didn't compile");
+            return made;
+        }
+        const MTLPixelFormat bgra = MTLPixelFormatBGRA8Unorm;
+        const MTLPixelFormat rgba = MTLPixelFormatRGBA8Unorm;
+        made.present = MakePipeline(library, @"screen_vertex", @"screen_fragment", bgra, 1);
+        made.present_rcas = MakePipeline(library, @"screen_vertex", @"rcas_fragment", bgra, 1);
+        made.mirror = MakePipeline(library, @"screen_vertex", @"mirror_fragment", bgra, 2);
+        made.cursor = MakePipeline(library, @"cursor_vertex", @"cursor_fragment", bgra, 3);
+        made.easu = MakePipeline(library, @"fsr_vertex", @"easu_fragment", rgba, 0);
+        return made;
+    }();
+    return pipelines;
+}
+
+} // namespace
+
+struct RendererMetal::State {
+    State(Core::System& system, Pica::PicaCore& pica, VideoCore::RendererBase& renderer)
+        : scheduler{device}, render_manager{scheduler},
+          rasterizer{system.Memory(), pica,          system.CustomTexManager(), renderer, device,
+                     scheduler,       render_manager} {}
+
+    Device device;
+    Scheduler scheduler;
+    RenderManager render_manager;
+    RasterizerMetal rasterizer;
+    CAMetalLayer* layer;
+    const ScreenPipelines& made = GetScreenPipelines();
+    id<MTLSamplerState> linear;
+    id<MTLSamplerState> nearest;
+    /// Pictures made on the CPU (a color fill), one pair per frame the GPU may still be reading
+    std::array<std::array<id<MTLTexture>, 2>, FramesInFlight> screens;
+    std::array<u64, FramesInFlight> frame_ticks{}; ///< The GPU work of each frame in flight
+    std::size_t frame = 0;
+    std::vector<u8> pixels; ///< One screen, RGBA, rows from the top
+    std::array<FsrTexture, 2> fsr{};
+    id<MTLTexture> masks;
+    VideoCore::MirrorMasks mirror_masks;
+    std::array<u64, MaskLayers> mask_ticks{}; ///< The last GPU work that reads each one
+    std::array<PixelCopy, PixelCopies> pixel_copies{};
+    id<MTLBuffer> pixel_buffer;
+    GpuAwake awake{device, scheduler};
+};
 
 RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
                              Frontend::EmuWindow& window)
@@ -496,22 +251,6 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
         s.layer.device = device;
         s.layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         s.layer.framebufferOnly = YES;
-
-        NSError* error = nil;
-        id<MTLLibrary> library = [device newLibraryWithSource:@(ShaderSource)
-                                                      options:nil
-                                                        error:&error];
-        if (!library) {
-            LOG_CRITICAL(Render, "Metal: the screen shaders didn't compile: {}",
-                         error.localizedDescription.UTF8String);
-        }
-        const MTLPixelFormat bgra = MTLPixelFormatBGRA8Unorm;
-        s.present = s.MakePipeline(library, @"screen_vertex", @"screen_fragment", bgra, 1);
-        s.present_rcas = s.MakePipeline(library, @"screen_vertex", @"rcas_fragment", bgra, 1);
-        s.mirror = s.MakePipeline(library, @"screen_vertex", @"mirror_fragment", bgra, 2);
-        s.cursor = s.MakePipeline(library, @"cursor_vertex", @"cursor_fragment", bgra, 3);
-        s.easu =
-            s.MakePipeline(library, @"fsr_vertex", @"easu_fragment", MTLPixelFormatRGBA8Unorm, 0);
 
         MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
         sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
@@ -560,6 +299,12 @@ RendererMetal::RendererMetal(Core::System& system_, Pica::PicaCore& pica_,
 
         s.pixels.resize(ScreenWidths[0] * ScreenHeight * 4);
         LOG_INFO(Render, "Metal renderer on {}", device.name.UTF8String);
+    }
+}
+
+void PrepareScreens() {
+    @autoreleasepool {
+        GetScreenPipelines();
     }
 }
 
@@ -644,6 +389,32 @@ MTLRenderPassDescriptor* ClearingPass(id<MTLTexture> target) {
     return pass;
 }
 
+/// The next picture of the display to draw into. While the GPU is behind, that's a long wait, in
+/// which finished shaders are collected to make room for the next ones.
+id<CAMetalDrawable> NextDrawable(RendererMetal::State& s) {
+    PipelineCache& cache = s.rasterizer.GetPipelineCache();
+    if (!cache.IsCompiling()) {
+        return [s.layer nextDrawable];
+    }
+    static dispatch_queue_t const queue = dispatch_queue_create(
+        "honeybee.drawable", dispatch_queue_attr_make_with_qos_class(
+                                 DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    CAMetalLayer* const layer = s.layer;
+    dispatch_semaphore_t const is_there = dispatch_semaphore_create(0);
+    __block id<CAMetalDrawable> drawable = nil;
+    dispatch_async(queue, ^{
+      @autoreleasepool {
+          drawable = [layer nextDrawable];
+      }
+      dispatch_semaphore_signal(is_there);
+    });
+    while (dispatch_semaphore_wait(is_there,
+                                   dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC / 2)) != 0) {
+        cache.CollectWhileWaiting();
+    }
+    return drawable;
+}
+
 /// Draws the screens, mirrors and cursor where `layout` places them, on `width` x `height` pixels.
 void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
                    const Layout::FramebufferLayout& layout, u32 width, u32 height,
@@ -683,11 +454,12 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
             quad.uv[corner][1] = uv[1];
         }
         screen.WritePart(quad);
-        [encoder setRenderPipelineState:screen.rcas ? s.present_rcas : s.present];
+        [encoder setRenderPipelineState:screen.rcas ? s.made.present_rcas : s.made.present];
         [encoder setBlendColorRed:0 green:0 blue:0 alpha:std::clamp(opacity, 0.0f, 1.0f)];
         [encoder setVertexBytes:&quad length:sizeof(quad) atIndex:0];
         [encoder setFragmentBytes:&quad length:sizeof(quad) atIndex:0];
         [encoder setFragmentTexture:screen.texture atIndex:0];
+        s.scheduler.MarkUsed(screen.texture);
         [encoder setFragmentSamplerState:sampler atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     };
@@ -716,44 +488,52 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
         }
     }
 
-    // Mirrors show parts of the bottom screen elsewhere (honeycombs): the picture as it is, not
-    // the one FSR made bigger for the bottom screen's own place.
-    Screen bottom = screens[1];
-    if (bottom.cached.texture) {
-        bottom.texture = bottom.cached.texture;
-        bottom.texcoords = bottom.cached.texcoords;
-        bottom.sideways = true;
+    // Mirrors show parts of the screens elsewhere (honeycombs): the picture as it is, not the one
+    // FSR made bigger for the screen's own place.
+    std::array<Screen, 2> originals = screens;
+    for (Screen& screen : originals) {
+        if (screen.cached.texture) {
+            screen.texture = screen.cached.texture;
+            screen.texcoords = screen.cached.texcoords;
+            screen.sideways = true;
+        }
     }
-    if (bottom.texture && layout.num_mirrors > 0) {
-        [encoder setRenderPipelineState:s.mirror];
-        [encoder setFragmentTexture:bottom.texture atIndex:0];
+    if (!layout.mirrors.empty()) {
+        [encoder setRenderPipelineState:s.made.mirror];
         [encoder setFragmentTexture:s.masks atIndex:1];
         [encoder setFragmentSamplerState:sampler atIndex:0];
         [encoder setFragmentSamplerState:s.linear atIndex:1];
-        for (u32 i = 0; i < layout.num_mirrors; ++i) {
-            const auto& mirror = layout.mirrors[i];
+        for (const auto& mirror : layout.mirrors) {
+            const Screen& screen = originals[mirror.top ? 0 : 1];
+            if (!screen.texture) {
+                continue;
+            }
+            [encoder setFragmentTexture:screen.texture atIndex:0];
+            s.scheduler.MarkUsed(screen.texture);
             Quad quad{};
             place(mirror.place, quad);
-            bottom.WritePart(quad);
+            screen.WritePart(quad);
             const std::array<std::array<float, 2>, 4> corners{{{0, 0}, {1, 0}, {0, 1}, {1, 1}}};
             for (std::size_t corner = 0; corner < 4; ++corner) {
                 const float part_x =
                     std::lerp(mirror.part.left, mirror.part.right, corners[corner][0]);
                 const float part_y =
                     std::lerp(mirror.part.top, mirror.part.bottom, corners[corner][1]);
-                const auto uv = bottom.At(part_x, part_y);
+                const auto uv = screen.At(part_x, part_y);
                 quad.uv[corner][0] = uv[0];
                 quad.uv[corner][1] = uv[1];
             }
-            const bool masked =
-                i < MaskLayers && HasMask(mirror) && s.uploaded_masks[i] == mirror.mask;
+            const std::optional<u32> mask = s.mirror_masks.Find(mirror);
+            if (mask) {
+                s.mask_ticks[*mask] = s.scheduler.CurrentTick();
+            }
             quad.info[0] = static_cast<float>(mirror.place.GetWidth());
             quad.info[1] = static_cast<float>(mirror.place.GetHeight());
             quad.info[2] = mirror.radius;
             quad.info[3] = mirror.fade;
             quad.more[0] = std::clamp(mirror.opacity, 0.0f, 1.0f);
             quad.more[1] = mirror.round ? 1.0f : 0.0f;
-            quad.more[2] = masked ? static_cast<float>(i) : -1.0f;
+            quad.more[2] = mask ? static_cast<float>(*mask) : -1.0f;
             [encoder setVertexBytes:&quad length:sizeof(quad) atIndex:0];
             [encoder setFragmentBytes:&quad length:sizeof(quad) atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
@@ -783,7 +563,7 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
             x(vl), y(vt), x(vr), y(vt), x(vr), y(vb), x(vl), y(vt), x(vr), y(vb), x(vl), y(vb),
             x(hl), y(ht), x(hr), y(ht), x(hr), y(hb), x(hl), y(ht), x(hr), y(hb), x(hl), y(hb),
         };
-        [encoder setRenderPipelineState:s.cursor];
+        [encoder setRenderPipelineState:s.made.cursor];
         [encoder setVertexBytes:points.data() length:sizeof(points) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:12];
     }
@@ -842,9 +622,10 @@ void Upscale(RendererMetal::State& s, Screen& screen, FsrTexture& fsr, u32 width
     pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = s.scheduler.BeginRender(pass);
-    [encoder setRenderPipelineState:s.easu];
+    [encoder setRenderPipelineState:s.made.easu];
     [encoder setFragmentBytes:info.data() length:sizeof(info) atIndex:0];
     [encoder setFragmentTexture:screen.texture atIndex:0];
+    s.scheduler.MarkUsed(screen.texture);
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     s.scheduler.EndEncoding();
 
@@ -859,25 +640,18 @@ void Upscale(RendererMetal::State& s, Screen& screen, FsrTexture& fsr, u32 width
 }
 
 void UploadMirrorMasks(RendererMetal::State& s, const Layout::FramebufferLayout& layout) {
-    bool waited = false;
-    for (u32 i = 0; i < layout.num_mirrors && i < MaskLayers; ++i) {
-        const auto& mirror = layout.mirrors[i];
-        if (!HasMask(mirror) || mirror.mask == s.uploaded_masks[i]) {
-            continue;
-        }
-        if (!waited) {
-            // Earlier frames may still read the masks.
+    for (const u32 i : s.mirror_masks.Update(layout)) {
+        if (!s.scheduler.IsFree(s.mask_ticks[i])) {
+            // An earlier frame still reads it.
             s.render_manager.EndRendering();
             s.scheduler.Finish();
-            waited = true;
         }
         [s.masks replaceRegion:MTLRegionMake2D(0, 0, MaskSize, MaskSize)
                    mipmapLevel:0
                          slice:i
-                     withBytes:mirror.mask->data()
+                     withBytes:s.mirror_masks.Get(i).data()
                    bytesPerRow:MaskSize
                  bytesPerImage:MaskBytes];
-        s.uploaded_masks[i] = mirror.mask;
     }
 }
 
@@ -964,6 +738,7 @@ void RendererMetal::SwapBuffers() {
     system.perf_stats->StartSwap();
     State& s = *state;
     s.rasterizer.FlushSwarm(); // The screens read what they copy
+    s.awake.NextFrame();
     @autoreleasepool {
         // At most FramesInFlight frames ahead of the GPU.
         s.frame = (s.frame + 1) % FramesInFlight;
@@ -1003,6 +778,7 @@ void RendererMetal::SwapBuffers() {
                 screens[i].texture = texture;
             }
         }
+        s.rasterizer.FlushSwarm(); // Finding them can add more.
         s.render_manager.EndRendering();
         ReadPixels(s, screens);
         UploadMirrorMasks(s, window_layout);
@@ -1023,9 +799,11 @@ void RendererMetal::SwapBuffers() {
             s.scheduler.EndEncoding();
         }
 
-        id<CAMetalDrawable> drawable = [s.layer nextDrawable];
-        id<MTLTexture> target = drawable.texture;
-        if (target) {
+        id<CAMetalDrawable> drawable = nil;
+        if (s.layer) { // Otherwise nobody sees it.
+            drawable = NextDrawable(s);
+        }
+        if (id<MTLTexture> target = drawable.texture) {
             const u32 width = static_cast<u32>(target.width);
             const u32 height = static_cast<u32>(target.height);
             // FSR for the window: the screens' places there, in the texture's orientation.
@@ -1068,8 +846,7 @@ void RendererMetal::SwapBuffers() {
     system.perf_stats->EndSwap();
     EndFrame();
 
-    // Drawing makes autoreleased objects (encoders, pass descriptors) on a thread with no pool of
-    // its own: they're let go of once a frame, on the thread that drew them.
+    // The drawing thread has no pool of its own: autoreleased objects are let go of once a frame.
     static thread_local void* frame_pool = nullptr;
     if (frame_pool) {
         objc_autoreleasePoolPop(frame_pool);
