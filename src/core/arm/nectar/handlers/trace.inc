@@ -23,6 +23,15 @@
         DISPATCH();                                                                                \
     } while (0)
 
+// Ticks of handlers that don't always leave: in lean traces, if they don't, the next one that does
+// has them.
+#define LEAVING()                                                                                  \
+    do {                                                                                           \
+        if constexpr (Lean) {                                                                      \
+            executed += inst->ticks;                                                               \
+        }                                                                                          \
+    } while (0)
+
 handle_TEnd:
     executed += inst->ticks;
     SET_PC(inst->imm32);
@@ -53,13 +62,14 @@ handle_TSeamBlx:
 handle_TRet: {
     const u32 target = state_.regs[14];
     state_.thumb_mode = (target & 1) != 0;
-    executed += inst->ticks;
     if constexpr (!Lean) {
+        executed += inst->ticks;
         SET_PC(target & ~1u);
     }
     if (__builtin_expect(target == inst->branch.target, 1)) {
         DISPATCH();
     }
+    LEAVING();
     SET_PC(target & ~1u);
     goto chain_indirect;
 }
@@ -111,8 +121,11 @@ handle_TStale:
 
 #define COND_BRANCH(passed)                                                                        \
     do {                                                                                           \
-        executed += inst->ticks;                                                                   \
+        if constexpr (!Lean) {                                                                     \
+            executed += inst->ticks;                                                               \
+        }                                                                                          \
         if (passed) {                                                                              \
+            LEAVING();                                                                             \
             SET_PC(inst->branch.target);                                                           \
             goto chain;                                                                            \
         }                                                                                          \
@@ -158,6 +171,43 @@ handle_TSkipEq:
     COND_SKIP(state_.lazy_flags.IsZero());
 handle_TSkipNe:
     COND_SKIP(!state_.lazy_flags.IsZero());
+
+// First instruction of guarded traces. If there may not be enough time for all of the trace, short
+// ones run instead: they check it wherever the JIT does.
+handle_TGuard:
+    if (__builtin_expect(executed + inst->imm32 >= budget, 0)) {
+        SLOW_PATH();
+        trace = CarefulTrace(*trace);
+        inst = trace->Ops() + 1; // After TCount
+        goto* dispatch_table[static_cast<size_t>(inst->opcode)];
+    }
+    DISPATCH();
+
+// BLX to a place known now, where the trace goes on
+handle_TCallX:
+    state_.regs[14] = inst->branch.lr;
+    state_.thumb_mode = inst->branch.rm != 0;
+    DISPATCH();
+
+// In guarded traces, like TSkip. The ticks are those that running the instructions takes more.
+#define COND_RUN(passed)                                                                           \
+    do {                                                                                           \
+        if (passed) {                                                                              \
+            executed += inst->ticks;                                                               \
+            DISPATCH();                                                                            \
+        }                                                                                          \
+        inst += inst->skip.count;                                                                  \
+        DISPATCH_ANY();                                                                            \
+    } while (0)
+
+handle_TWhen:
+    COND_RUN(CONDITION_PASSES());
+handle_TWhenP:
+    COND_RUN(CondPassed(inst->cond, state_.lazy_flags.nzcv));
+handle_TWhenEq:
+    COND_RUN(state_.lazy_flags.IsZero());
+handle_TWhenNe:
+    COND_RUN(!state_.lazy_flags.IsZero());
 
 // SUBS Rd, Rd, #1; BNE self: runs all iterations the budget allows at once.
 handle_TDelayLoop: {
@@ -311,13 +361,18 @@ FLAG_HANDLER(Cmp, Sub, Reg, false)
     handle_TCondBS##cond:                                                                          \
     COND_BRANCH(PASSES_##cond(state_.lazy_flags.operand1, state_.lazy_flags.operand2));            \
     handle_TSkipS##cond:                                                                           \
-    COND_SKIP(PASSES_##cond(state_.lazy_flags.operand1, state_.lazy_flags.operand2));
+    COND_SKIP(PASSES_##cond(state_.lazy_flags.operand1, state_.lazy_flags.operand2));              \
+    handle_TWhenS##cond:                                                                           \
+    COND_RUN(PASSES_##cond(state_.lazy_flags.operand1, state_.lazy_flags.operand2));
 FI_CONDS(SUBTRACTION_CONDITION, )
 
 #define FUSED_BRANCH(passed)                                                                       \
     do {                                                                                           \
-        executed += inst->ticks;                                                                   \
+        if constexpr (!Lean) {                                                                     \
+            executed += inst->ticks;                                                               \
+        }                                                                                          \
         if (passed) {                                                                              \
+            LEAVING();                                                                             \
             SET_PC(inst->fused.branch_target);                                                     \
             goto chain;                                                                            \
         }                                                                                          \
@@ -441,20 +496,26 @@ handle_TLdm: {
     ADVANCE_AND_DISPATCH();
 }
 
+#define RETURN_TO(address)                                                                         \
+    do {                                                                                           \
+        const u32 target = (address);                                                              \
+        state_.thumb_mode = (target & 1) != 0;                                                     \
+        if constexpr (!Lean) {                                                                     \
+            executed += inst->ticks;                                                               \
+            SET_PC(target & ~1u);                                                                  \
+        }                                                                                          \
+        if (target == inst->lsm.ret && target != 0) {                                              \
+            DISPATCH(); /* Returns from a call the trace went into. */                             \
+        }                                                                                          \
+        LEAVING();                                                                                 \
+        SET_PC(target & ~1u);                                                                      \
+        goto chain_indirect;                                                                       \
+    } while (0)
+
 handle_TLdmPc: {
     CHECK_COND();
     LOAD_MULTIPLE();
-    const u32 target = state_.regs[15];
-    state_.thumb_mode = (target & 1) != 0;
-    executed += inst->ticks;
-    if constexpr (!Lean) {
-        SET_PC(target & ~1u);
-    }
-    if (target == inst->lsm.ret && target != 0) {
-        DISPATCH(); // Returns from a call the trace went into.
-    }
-    SET_PC(target & ~1u);
-    goto chain_indirect;
+    RETURN_TO(state_.regs[15]);
 }
 
 handle_TStm: {
@@ -485,6 +546,90 @@ handle_TStm: {
     }
     ADVANCE_AND_DISPATCH();
 }
+
+// Lists of registers that follow each other from inst->rd on. `address` is where the first goes.
+#define LOAD_ROW(length, address, more, load_more, load_more_slowly)                               \
+    const u32 addr = (address);                                                                    \
+    const u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS];                          \
+    const u32 offset = addr & NECTAR_PAGE_MASK;                                                \
+    if (__builtin_expect(page != nullptr && offset <= NECTAR_PAGE_MASK + 1 -                   \
+                                                          ((length) + (more)) * 4,                 \
+                         1)) {                                                                     \
+        const u8* const from = page + offset;                                                      \
+        std::memcpy(&state_.regs[inst->rd], from, (length) * 4);                                   \
+        load_more;                                                                                 \
+    } else {                                                                                       \
+        SLOW_PATH();                                                                               \
+        for (u32 i = 0; i < (length); ++i) {                                                       \
+            state_.regs[inst->rd + i] = MemRead32(addr + i * 4);                                   \
+        }                                                                                          \
+        load_more_slowly;                                                                          \
+    }
+#define STORE_ROW(length, address, more, store_more, store_more_slowly)                            \
+    const u32 addr = (address);                                                                    \
+    u8* const page = local_page_ptrs[addr >> NECTAR_PAGE_BITS];                                \
+    const u32 offset = addr & NECTAR_PAGE_MASK;                                                \
+    if (__builtin_expect(page != nullptr && offset <= NECTAR_PAGE_MASK + 1 -                   \
+                                                          ((length) + (more)) * 4,                 \
+                         1)) {                                                                     \
+        u8* const to = page + offset;                                                              \
+        std::memcpy(to, &state_.regs[inst->rd], (length) * 4);                                     \
+        store_more;                                                                                \
+    } else {                                                                                       \
+        SLOW_PATH();                                                                               \
+        for (u32 i = 0; i < (length); ++i) {                                                       \
+            MemWrite32(addr + i * 4, state_.regs[inst->rd + i]);                                   \
+        }                                                                                          \
+        store_more_slowly;                                                                         \
+    }
+
+#define STACK_HANDLERS(length, unused)                                                             \
+    handle_TPush##length : {                                                                       \
+        CHECK_COND();                                                                              \
+        STORE_ROW(length, state_.regs[13] - ((length) + 1) * 4, 1,                                 \
+                  std::memcpy(to + (length) * 4, &state_.regs[14], 4),                             \
+                  MemWrite32(addr + (length) * 4, state_.regs[14]));                               \
+        state_.regs[13] = addr;                                                                    \
+        ADVANCE_AND_DISPATCH();                                                                    \
+    }                                                                                              \
+    handle_TPopLr##length : {                                                                      \
+        CHECK_COND();                                                                              \
+        LOAD_ROW(length, state_.regs[13], 1,                                                       \
+                 std::memcpy(&state_.regs[14], from + (length) * 4, 4),                            \
+                 state_.regs[14] = MemRead32(addr + (length) * 4));                                \
+        state_.regs[13] = addr + ((length) + 1) * 4;                                               \
+        ADVANCE_AND_DISPATCH();                                                                    \
+    }                                                                                              \
+    handle_TPopPc##length : {                                                                      \
+        CHECK_COND();                                                                              \
+        u32 to_pc;                                                                                 \
+        LOAD_ROW(length, state_.regs[13], 1, std::memcpy(&to_pc, from + (length) * 4, 4),          \
+                 to_pc = MemRead32(addr + (length) * 4));                                          \
+        state_.regs[13] = addr + ((length) + 1) * 4;                                               \
+        RETURN_TO(to_pc);                                                                          \
+    }
+FI_LIST_LENGTHS(STACK_HANDLERS, )
+
+#define ROW_HANDLERS(length)                                                                       \
+    handle_TLdmRow##length : {                                                                     \
+        CHECK_COND();                                                                              \
+        LOAD_ROW(length, state_.regs[inst->lsm.rn], 0, , );                                        \
+        if (inst->lsm.flags & 1) {                                                                 \
+            state_.regs[inst->lsm.rn] = addr + (length) * 4;                                       \
+        }                                                                                          \
+        ADVANCE_AND_DISPATCH();                                                                    \
+    }                                                                                              \
+    handle_TStmRow##length : {                                                                     \
+        CHECK_COND();                                                                              \
+        STORE_ROW(length, state_.regs[inst->lsm.rn], 0, , );                                       \
+        if (inst->lsm.flags & 1) {                                                                 \
+            state_.regs[inst->lsm.rn] = addr + (length) * 4;                                       \
+        }                                                                                          \
+        ADVANCE_AND_DISPATCH();                                                                    \
+    }
+ROW_HANDLERS(2)
+ROW_HANDLERS(3)
+ROW_HANDLERS(4)
 
 // VLDM/VSTM: vfp.sd = first register and vfp.sn = count, both in words.
 #define VFP_MULTIPLE(fast_copy, slow_copy)                                                         \

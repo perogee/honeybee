@@ -17,9 +17,9 @@ namespace Core::Nectar {
 std::string BusyCodePath(u64 program_id);
 
 /**
- * Remembers which code of a program gets busy, so the next time it's rebuilt as fast traces while
- * the program loads. These are only addresses: the traces are always made from the code that is
- * there, so a wrong one costs a little time and nothing else.
+ * Remembers which code of a program gets busy and where its branches mostly go, so the next time
+ * it's rebuilt as fast traces while the program loads. These are only addresses: the traces are
+ * always made from the code that is there, so a wrong one costs a little time and nothing else.
  */
 class BusyCode {
 public:
@@ -35,6 +35,10 @@ public:
         return known.contains(key);
     }
     void Add(u32 key);
+    /// Blocks that end with a branch that is mostly taken; see TraceStore::RememberTaken.
+    std::unordered_set<u32>& Taken() {
+        return taken;
+    }
     /// Writes what is new now and then, on another thread.
     void SaveSometimes();
 
@@ -47,6 +51,7 @@ private:
     std::unordered_set<u32> known; ///< Those in remembered
     std::vector<u32> busy;         ///< In this run, in the order they were rebuilt
     std::unordered_set<u32> added; ///< Those in busy
+    std::unordered_set<u32> taken;
     std::size_t saved = 0;         ///< How many of busy are in the file
     std::chrono::steady_clock::time_point last_save = std::chrono::steady_clock::now();
     std::thread writer;

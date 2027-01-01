@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include "common/atomic_ops.h"
 #include "common/logging/log.h"
 #include "core/arm/dynarmic/arm_aot.h"
@@ -71,11 +72,16 @@ Trace* ARM_Nectar::FindTrace(u32 key) {
     return store_->Build(CodeReader{state_.page_pointers, &memory_}, key, false);
 }
 
+Trace* ARM_Nectar::CarefulTrace(Trace& trace) {
+    return &store_->Careful(CodeReader{state_.page_pointers, &memory_}, trace);
+}
+
 Trace* ARM_Nectar::BuildHotTrace(u32 key) {
     // A new scene makes hundreds of traces hot at once. Building one takes as long as running it
     // hundreds of times, so only those that go on being busy are built while the game waits.
     if (Trace* const trace = store_->Find(key);
         trace_options_.put_off && trace && !trace->hot && !trace->put_off) {
+        store_->FindDirection(*trace);
         trace->put_off = true;
         trace->Ops()->imm32 = PutOffEntryCount;
         put_off_.push_back(key);
@@ -165,6 +171,7 @@ void ARM_Nectar::RunTraces() {
         const u64 executed = trace_options_.pieces ? ExecutePieces(trace, budget)
                              : trace_options_.lean ? ExecuteTrace<true>(trace, budget)
                                                    : ExecuteTrace<false>(trace, budget);
+        VideoCore::Bump(VideoCore::g_perf_counters.nectar_lookups, std::exchange(lookups_, 0));
         if (executed > 0) {
             timer->AddTicks(executed);
         }
@@ -211,7 +218,11 @@ bool ARM_Nectar::StartBootCompile() {
         boot_build_->queue.push_back(seed.pc | (seed.thumb ? 1 : 0));
     }
     if (trace_options_.remember) {
+        for (const auto& store : stores_) {
+            store->RememberTaken(nullptr); // That goes with the old one.
+        }
         busy_code_ = std::make_unique<BusyCode>(process->codeset->program_id, code.size);
+        boot_build_->store.RememberTaken(&busy_code_->Taken());
         busy_table_ = table;
         boot_build_->busy_count = busy_code_->Remembered().size();
     }

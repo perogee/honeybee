@@ -32,6 +32,19 @@
 
 #define FI_COND_ONE(cond, X, name) X(T##name##cond)
 
+// Lengths of the register lists that functions save and restore
+#define FI_LIST_LENGTHS(X, ...)                                                                    \
+    X(1, __VA_ARGS__)                                                                              \
+    X(2, __VA_ARGS__)                                                                              \
+    X(3, __VA_ARGS__)                                                                              \
+    X(4, __VA_ARGS__)                                                                              \
+    X(5, __VA_ARGS__)                                                                              \
+    X(6, __VA_ARGS__)                                                                              \
+    X(7, __VA_ARGS__)                                                                              \
+    X(8, __VA_ARGS__)                                                                              \
+    X(9, __VA_ARGS__)
+#define FI_LIST_ONE(length, X, name) X(T##name##length)
+
 #define NECTAR_TRACE_OPCODES(X)                                                                \
     /* Control. Seam: a branch or block boundary inside the trace. */                              \
     X(TEnd)                                                                                        \
@@ -57,4 +70,11 @@
                                 the flags */                                                       \
         FI_CONDS(FI_CMPB_ONE, X, CmpImm) FI_CONDS(FI_CMPB_ONE, X, CmpReg)                          \
             FI_CONDS(FI_CMPB_ONE, X, SubsImm) FI_CONDS(FI_CMPB_ONE, X, SubsReg) X(TTstImmBEq)      \
-                X(TTstImmBNe) X(TTstRegBEq) X(TTstRegBNe)
+                X(TTstImmBNe) X(TTstRegBEq) X(TTstRegBNe) /* Guarded traces: the time is checked   \
+                                                             once, ahead of everything else */     \
+        X(TGuard) X(TCallX) X(TWhen) X(TWhenEq) X(TWhenNe) X(TWhenP)                               \
+            FI_CONDS(FI_COND_ONE, X, WhenS) /* Registers that follow each other, and LR or PC,     \
+                                               on the stack */                                     \
+        FI_LIST_LENGTHS(FI_LIST_ONE, X, Push) FI_LIST_LENGTHS(FI_LIST_ONE, X, PopPc)               \
+            FI_LIST_LENGTHS(FI_LIST_ONE, X, PopLr) /* and anywhere */                              \
+        X(TLdmRow2) X(TLdmRow3) X(TLdmRow4) X(TStmRow2) X(TStmRow3) X(TStmRow4)

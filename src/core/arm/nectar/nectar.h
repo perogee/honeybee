@@ -94,6 +94,9 @@ private:
     /// The trace at a key (guest address | Thumb bit), built if needed; null if it's unmapped.
     Trace* FindTrace(u32 key);
 
+    /// See TraceStore::Careful.
+    Trace* CarefulTrace(Trace& trace);
+
     /// Replaces the trace at `key` by an optimized one.
     Trace* BuildHotTrace(u32 key);
     /// Builds an optimized trace and notes where it leads.
@@ -132,6 +135,7 @@ private:
     bool returned_from_svc_{false};   ///< ExecuteTrace stopped because of an SVC.
     u32 marked_ticks_ = 0;            ///< ExecutePieces: see TMark.
     Trace::Link* last_link_{nullptr}; ///< ExecutePieces: the link execution came through.
+    u64 lookups_ = 0;                 ///< ExecutePieces: exits that weren't linked to their trace
     u64 host_fp_mode_ = 0;            ///< The host's floating-point mode outside guest code.
     std::unique_ptr<TraceBootBuild> boot_build_;
     std::unique_ptr<BusyCode> busy_code_;    ///< The game's; only the first core has it.

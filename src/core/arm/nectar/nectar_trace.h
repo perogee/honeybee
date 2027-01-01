@@ -8,6 +8,7 @@
 #include <chrono>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "common/common_types.h"
 #include "core/arm/nectar/nectar_decode.h"
@@ -35,7 +36,6 @@ namespace Core::Nectar {
 struct TraceOptions {
     bool enabled = true;
     bool predecode = true; ///< Decode the game's code during the loading screen.
-    bool link = true;      ///< Exits remember the trace they led to.
     bool traces = true;    ///< Hot code continues through branches, calls and returns.
     bool special = true;   ///< Handlers specialized by operand form and branch condition.
     bool memory = true;    ///< Transfers that share a page lookup, faster block transfers.
@@ -59,8 +59,23 @@ constexpr u8 LAST_SKIPPED = 0x10;
 struct Trace {
     /// The trace an exit led to last time. Static exits always lead to the same one.
     struct Link {
+        /// A branch is only linked after this many passes: more than half of HotEntryCount.
+        static constexpr u32 EnoughPasses = 33;
+
         u32 key = ~0u;
+        u32 passes = EnoughPasses;
         Trace* target = nullptr;
+
+        void Set(Trace& trace) {
+            key = trace.key;
+            target = &trace;
+        }
+    };
+    /// Where the branch at the end of the first block goes most of the time.
+    enum class Direction : u8 {
+        Unknown,
+        On,     ///< It isn't taken.
+        Target, ///< It's taken.
     };
     /// Guest code the trace was made from (or relies on): [begin, end).
     struct Range {
@@ -75,6 +90,8 @@ struct Trace {
     bool hot;
     bool dead;    ///< Replaced or invalidated: ops[0] is TStale.
     bool put_off; ///< To be rebuilt in idle time, unless it's so busy that it can't wait
+    Direction direction;
+    Trace* careful; ///< The short trace to run instead of a guarded one (TGuard), once there is one
     Link* links;
     Range* ranges;
 
@@ -84,10 +101,13 @@ struct Trace {
 };
 static_assert(sizeof(Trace) % 8 == 0);
 
+class TraceStore;
+
 /// Turns guest code into the instructions of one trace. Reusable; keeps its buffers.
 class TraceBuilder {
 public:
-    explicit TraceBuilder(const TraceOptions& options_) : options{options_} {}
+    TraceBuilder(const TraceOptions& options_, TraceStore& store_)
+        : options{options_}, store{store_} {}
 
     /// Builds the trace at `key` into the buffers below.
     void Build(const CodeReader& code, u32 key, bool hot);
@@ -109,6 +129,7 @@ private:
         bool thumb;
         bool flags_live;          ///< Compare+branch: something may read the flags afterwards.
         bool writes_cpsr = false; ///< As decoded, whether or not the flags turn out to be dead.
+        bool turned = false; ///< Branch: it's taken if its condition fails.
     };
     struct LiveIn {
         u8 mask;
@@ -123,9 +144,10 @@ private:
     const LiveIn& FindLiveIn(const CodeReader& code, u32 key, int depth);
     void Specialize();
     void CombineTransfers();
-    void Emit(bool count_entries);
+    void Emit(bool hot);
 
     const TraceOptions& options;
+    TraceStore& store;
     std::vector<Item> items;
     std::unordered_map<u32, LiveIn> live_in;
     FusionStats stats;
@@ -149,6 +171,9 @@ public:
 
     /// Builds the trace at `key`, replacing the one there. Null if its page isn't mapped.
     Trace* Build(const CodeReader& code, u32 key, bool hot);
+
+    /// The short trace that runs instead of a guarded one when time is nearly up
+    Trace& Careful(const CodeReader& code, Trace& trace);
 
     /// Find, or build a short trace.
     Trace* Get(const CodeReader& code, u32 key) {
@@ -175,6 +200,15 @@ public:
         return page_table.expired();
     }
 
+    /// Whether the block at `key` ends with a branch that is taken most of the time.
+    bool IsMostlyTaken(u32 key);
+    /// Decides that from how often a short trace was left through its branch.
+    void FindDirection(Trace& trace);
+    /// Blocks known to end with such a branch, from earlier runs too; found ones are added.
+    void RememberTaken(std::unordered_set<u32>* keys) {
+        taken = keys;
+    }
+
     /// Where the last trace built can continue.
     const std::vector<u32>& LastExits() const {
         return builder.exits;
@@ -193,10 +227,13 @@ private:
     };
 
     void* Allocate(std::size_t size);
+    /// A trace from what the builder made
+    Trace* Create(u32 key, bool hot);
     void Kill(Trace& trace);
 
     std::weak_ptr<Memory::PageTable> page_table;
     TraceBuilder builder;
+    std::unordered_set<u32>* taken = nullptr;
 
     std::unique_ptr<Page*[], FreeDeleter> pages; ///< By page number; zero-filled by the OS.
     std::vector<std::unique_ptr<Page>> page_storage;

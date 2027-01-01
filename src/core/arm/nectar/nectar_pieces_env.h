@@ -57,6 +57,8 @@ extern const TraceHandler trace_handlers[];
 struct TraceHandlers {
     /// Finds the trace for the current PC, after an exit that isn't linked to it.
     static u64 FI_ABI Enter(FI_PARAMETERS);
+    /// Likewise if there isn't one yet
+    static u64 FI_ABI EnterNew(FI_PARAMETERS);
 
     // Like the lambdas in nectar_env.inc.
     [[gnu::always_inline]] static u32 Operand2(ARM_Nectar* self, const DecodedInst* inst,
@@ -179,5 +181,6 @@ struct TraceHandlers {
 #define ExecuteVectorVfp self->ExecuteVectorVfp
 #define FindTrace self->FindTrace
 #define BuildHotTrace self->BuildHotTrace
+#define CarefulTrace self->CarefulTrace
 
 } // namespace Core::Nectar

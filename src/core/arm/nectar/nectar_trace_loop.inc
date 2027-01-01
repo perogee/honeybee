@@ -94,7 +94,7 @@
             goto done;                                                                             \
         }                                                                                          \
         if (last_link) {                                                                           \
-            *last_link = {trace->key, trace};                                                      \
+            last_link->Set(*trace);                                                                \
         }                                                                                          \
         inst = trace->Ops();                                                                       \
         goto* dispatch_table[static_cast<size_t>(inst->opcode)];                                   \
@@ -137,7 +137,8 @@ chain_indirect:
             inst = trace->Ops();
             goto* dispatch_table[static_cast<size_t>(inst->opcode)];
         }
-        last_link = trace_options_.link ? &link : nullptr;
+        last_link = link.passes >= Trace::Link::EnoughPasses ? &link : nullptr;
+        link.passes += last_link == nullptr;
         ENTER_TRACE(FindTrace(key));
     }
 

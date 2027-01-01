@@ -21,8 +21,8 @@ namespace {
 constexpr u8 Always = 0xE;
 
 /// Limits of hot traces.
-constexpr std::size_t MaxSegments = 10;
-constexpr std::size_t MaxItems = 112;
+constexpr std::size_t MaxSegments = 24;
+constexpr std::size_t MaxItems = 256;
 /// Limit of straight-line code in any trace.
 constexpr std::size_t MaxStraightItems = 2000;
 
@@ -54,6 +54,11 @@ bool IsSpecializedCompareBranch(Opcode op) {
 /// Conditional branch by what set the flags.
 bool IsKnownConditionBranch(Opcode op) {
     return op == Opcode::TCondBP || (op >= Opcode::TCondBSEq && op <= Opcode::TCondBSLe);
+}
+
+/// Loads the PC from a list on the stack.
+bool IsPopPc(Opcode op) {
+    return op == Opcode::TLdmPc || (op >= Opcode::TPopPc1 && op <= Opcode::TPopPc9);
 }
 
 bool IsSeam(Opcode op) {
@@ -98,7 +103,7 @@ bool CanExit(const DecodedInst& op) {
         return op.rd == 15;
     }
     if (IsFusedBranch(op.opcode) || IsSpecializedCompareBranch(op.opcode) ||
-        IsKnownConditionBranch(op.opcode)) {
+        IsKnownConditionBranch(op.opcode) || IsPopPc(op.opcode)) {
         return true;
     }
     switch (op.opcode) {
@@ -109,7 +114,6 @@ bool CanExit(const DecodedInst& op) {
     case Opcode::TCondBEq:
     case Opcode::TCondBNe:
     case Opcode::TDivide:
-    case Opcode::TLdmPc:
     case Opcode::B:
     case Opcode::Bl:
     case Opcode::Bx:
@@ -160,6 +164,13 @@ bool ChargesTicks(const DecodedInst& op) {
     }
 }
 
+/// Of those, the ones that only add them if they leave. If not, the next one that does has them.
+bool ChargesLeavingOnly(const DecodedInst& op) {
+    return IsSpecializedCompareBranch(op.opcode) || IsKnownConditionBranch(op.opcode) ||
+           op.opcode == Opcode::TCondB || op.opcode == Opcode::TCondBEq ||
+           op.opcode == Opcode::TCondBNe || op.opcode == Opcode::TRet || IsPopPc(op.opcode);
+}
+
 /// Execution never reaches the instruction after this one.
 bool NeverFallsThrough(const DecodedInst& op) {
     switch (op.opcode) {
@@ -183,7 +194,32 @@ bool NeverFallsThrough(const DecodedInst& op) {
 
 bool IsSkip(Opcode op) {
     return op == Opcode::TSkip || op == Opcode::TSkipEq || op == Opcode::TSkipNe ||
-           op == Opcode::TSkipP || (op >= Opcode::TSkipSEq && op <= Opcode::TSkipSLe);
+           op == Opcode::TSkipP || (op >= Opcode::TSkipSEq && op <= Opcode::TSkipSLe) ||
+           (op >= Opcode::TWhen && op <= Opcode::TWhenSLe);
+}
+
+/// Whether r14 is certain to be the same after the instruction.
+bool KeepsLinkRegister(const DecodedInst& op) {
+    const Opcode code = op.opcode;
+    if (IsSpecializedCompareBranch(code) || IsKnownConditionBranch(code) || code == Opcode::TSeam ||
+        code == Opcode::Nop || code == Opcode::TCondB || code == Opcode::TCondBEq ||
+        code == Opcode::TCondBNe || code == Opcode::TCmpImm || code == Opcode::TCmpReg ||
+        (code >= Opcode::TPush1 && code <= Opcode::TPush9)) {
+        return true;
+    }
+    if (code >= Opcode::TLdmRow2 && code <= Opcode::TStmRow4) {
+        return op.lsm.rn != 14; // The lists never have it.
+    }
+    if (code >= Opcode::TAddImm && code <= Opcode::TSubSReg) {
+        return op.rd != 14;
+    }
+    if ((code >= Opcode::TLdrLsl && code <= Opcode::TLdrSHImm) || code == Opcode::LdrImm ||
+        code == Opcode::LdrBImm || code == Opcode::LdrHImm || code == Opcode::StrImm ||
+        code == Opcode::StrBImm || code == Opcode::StrHImm ||
+        (code >= Opcode::TLdrRun2 && code <= Opcode::TStrRun4)) {
+        return op.rd != 14 && op.ls.rn != 14;
+    }
+    return code == Opcode::LdrLit && op.rd != 14;
 }
 
 /// The handler decides on op.cond itself instead of being skipped.
@@ -299,6 +335,16 @@ u8 FlagsKeptByFused(const DecodedInst& op) {
     return arm_immediate && op.fused.rm == 0xFE ? FLAG_V : u8{FLAG_V | FLAG_C};
 }
 
+/// A branch with a condition that the trace can continue on either side of
+bool IsTwoWayBranch(const DecodedInst& op) {
+    return IsFusedBranch(op.opcode) || op.opcode == Opcode::ThumbBCond ||
+           (op.opcode == Opcode::B && op.cond < Always);
+}
+
+u32 BranchTarget(const DecodedInst& op) {
+    return IsFusedBranch(op.opcode) ? op.fused.branch_target : op.branch.target;
+}
+
 DecodedInst MakeOp(Opcode opcode, u32 imm32 = 0) {
     DecodedInst op;
     std::memset(&op, 0, sizeof(op));
@@ -352,7 +398,7 @@ void TraceBuilder::Build(const CodeReader& code, u32 key, bool hot) {
     if (options.memory) {
         CombineTransfers();
     }
-    Emit(!hot && options.traces);
+    Emit(hot);
 }
 
 void TraceBuilder::Decode(const CodeReader& code, u32 key, bool hot) {
@@ -360,23 +406,40 @@ void TraceBuilder::Decode(const CodeReader& code, u32 key, bool hot) {
     ranges.clear();
     exits.clear();
     const std::size_t max_segments = hot && options.traces ? MaxSegments : 1;
-    std::array<u32, MaxSegments> segments;
     std::size_t segment_count = 0;
-    std::array<u32, MaxSegments> return_keys; // Of the calls the trace went into.
-    std::size_t return_count = 0;
+    // Where the segments start, except those of calls that have returned: these can come again.
+    std::array<u32, MaxSegments> open;
+    std::size_t open_count = 0;
+    struct Call {
+        u32 return_key;
+        std::size_t open_count; ///< As it was before the call
+    };
+    std::array<Call, MaxSegments> calls; // Those the trace went into
+    std::size_t call_count = 0;
 
     const auto can_continue = [&](u32 target) {
-        const auto seen = segments.begin() + segment_count;
+        const auto end = open.begin() + open_count;
         return segment_count < max_segments && items.size() + MAX_BLOCK_SIZE + 1 <= MaxItems &&
-               std::find(segments.begin(), seen, target) == seen && code.IsMapped(target);
+               std::find(open.begin(), end, target) == end && code.IsMapped(target);
+    };
+    const auto can_return = [&] {
+        return call_count != 0 && can_continue(calls[call_count - 1].return_key);
+    };
+    const auto take_return = [&] {
+        const Call& call = calls[--call_count];
+        open_count = call.open_count;
+        return call.return_key;
     };
 
     bool continues_block = false;
+    u32 block_key = key;
     while (true) {
         const u32 thumb = key & 1;
         const u32 start = key & ~1u;
         if (!continues_block) {
-            segments[segment_count++] = key;
+            ++segment_count;
+            open[open_count++] = key;
+            block_key = key;
             if (options.special && thumb == 0) {
                 PushRoutine(code, start);
             }
@@ -438,7 +501,7 @@ void TraceBuilder::Decode(const CodeReader& code, u32 key, bool hot) {
             }
             last.opcode = switches ? Opcode::TSeamBlx : Opcode::TSeamBl;
             last.branch.rm = static_cast<u8>(target_thumb);
-            return_keys[return_count++] = last.branch.lr;
+            calls[call_count++] = {last.branch.lr, open_count};
             key = target;
             continue;
         }
@@ -448,10 +511,10 @@ void TraceBuilder::Decode(const CodeReader& code, u32 key, bool hot) {
             if (!always) {
                 break;
             }
-            if (rm != 14 || return_count == 0 || !can_continue(return_keys[return_count - 1])) {
+            if (rm != 14 || !can_return()) {
                 return;
             }
-            key = return_keys[--return_count];
+            key = take_return();
             last.opcode = Opcode::TRet;
             last.branch.target = key;
             continue;
@@ -462,10 +525,10 @@ void TraceBuilder::Decode(const CodeReader& code, u32 key, bool hot) {
                 break;
             }
             last.lsm.ret = 0;
-            if (return_count == 0 || !can_continue(return_keys[return_count - 1])) {
+            if (!can_return()) {
                 return;
             }
-            key = return_keys[--return_count];
+            key = take_return();
             last.lsm.ret = key;
             continue;
         case Opcode::Swi:
@@ -492,6 +555,22 @@ void TraceBuilder::Decode(const CodeReader& code, u32 key, bool hot) {
             // where they start matters for the guest's timing (TSwi).
             continues_block = true;
             key = next;
+            continue;
+        }
+        if (const u32 target = BranchTarget(last) | thumb;
+            hot && options.lean && IsTwoWayBranch(last) && target != (items.back().pc | thumb) &&
+            store.IsMostlyTaken(block_key) && can_continue(target)) {
+            // It leaves where it went on so far, and the trace goes on where it led.
+            if (IsFusedBranch(last.opcode)) {
+                last.fused.branch_cond ^= 1;
+                last.fused.branch_target = end;
+            } else {
+                last.branch.target = end;
+                items.back().turned = true;
+            }
+            exits.push_back(next);
+            items.push_back({MakeOp(Opcode::TSeam, target & ~1u), target & ~1u, thumb != 0, true});
+            key = target;
             continue;
         }
         // The JIT checks the cycle count after branches it doesn't take.
@@ -862,6 +941,41 @@ void TraceBuilder::Specialize() {
 }
 
 void TraceBuilder::CombineTransfers() {
+    // Lists of registers that follow each other, which is nearly all of them
+    const auto use_row = [](DecodedInst& op) {
+        constexpr u32 Link = 1u << 14;
+        constexpr u32 Pc = 1u << 15;
+        const u32 list = op.lsm.reg_list;
+        const u32 row = list & ~(Link | Pc);
+        const int first = std::countr_zero(row);
+        const int length = std::popcount(row);
+        if (row == 0 || (row >> first) != (1u << length) - 1 || first + length > 13 ||
+            (list & (1u << op.lsm.rn)) != 0) {
+            return;
+        }
+        const bool writes_back = (op.lsm.flags & 1) != 0;
+        const bool stores = op.opcode == Opcode::TStm;
+        if ((list & (Link | Pc)) == 0) {
+            if (length >= 2 && length <= 4 && op.lsm.base_off == 0 &&
+                (!writes_back || op.lsm.wb_delta == length * 4)) {
+                op.opcode = Plus(stores ? Opcode::TStmRow2 : Opcode::TLdmRow2, length - 2);
+                op.rd = static_cast<u8>(first);
+            }
+            return;
+        }
+        const int size = (length + 1) * 4;
+        if (length > 9 || list == (row | Link | Pc) || op.lsm.rn != 13 || !writes_back) {
+            return;
+        }
+        if (stores && (list & Link) != 0 && op.lsm.base_off == -size && op.lsm.wb_delta == -size) {
+            op.opcode = Plus(Opcode::TPush1, length - 1);
+        } else if (!stores && op.lsm.base_off == 0 && op.lsm.wb_delta == size) {
+            op.opcode = Plus((list & Pc) != 0 ? Opcode::TPopPc1 : Opcode::TPopLr1, length - 1);
+        } else {
+            return;
+        }
+        op.rd = static_cast<u8>(first);
+    };
     for (Item& item : items) {
         DecodedInst& op = item.op;
         switch (op.opcode) {
@@ -874,22 +988,26 @@ void TraceBuilder::CombineTransfers() {
             } else if (op.lsm.reg_list != 0) {
                 op.opcode = Opcode::TLdm;
             }
+            use_row(op);
             break;
         case Opcode::Stm:
             if (op.lsm.reg_list != 0) {
                 op.opcode = Opcode::TStm;
             }
+            use_row(op);
             break;
         case Opcode::ThumbPush:
             op.opcode = Opcode::TStm;
             op.lsm.rn = 13;
             op.lsm.flags = 1; // Writeback
+            use_row(op);
             break;
         case Opcode::ThumbPop:
             op.opcode = (op.lsm.reg_list & 0x8000) ? Opcode::TLdmPc : Opcode::TLdm;
             op.lsm.rn = 13;
             op.lsm.flags = 1;
             op.lsm.base_off = 0;
+            use_row(op);
             break;
         case Opcode::VldmD:
         case Opcode::VstmD:
@@ -957,13 +1075,29 @@ void TraceBuilder::CombineTransfers() {
     }
 }
 
-void TraceBuilder::Emit(bool count_entries) {
+void TraceBuilder::Emit(bool hot) {
     ops.clear();
-    if (count_entries) {
+    // Guarded: with enough time for all of it from the start, nothing in between has to check.
+    const bool guarded = hot && options.lean &&
+                         std::none_of(items.begin(), items.end(), [](const Item& item) {
+                             return item.op.opcode == Opcode::TDelayLoop ||
+                                    item.op.opcode == Opcode::TDivide ||
+                                    item.op.opcode == Opcode::TFillRandom;
+                         });
+    if (guarded) {
+        u32 most_ticks = 0;
+        for (const Item& item : items) {
+            most_ticks += std::max<u32>(item.op.ticks, 1);
+        }
+        ops.push_back(MakeOp(Opcode::TGuard, most_ticks));
+    } else if (!hot && options.traces) {
         ops.push_back(MakeOp(Opcode::TCount, HotEntryCount));
     }
 
-    u32 pending = 0;     // Lean: ticks of instructions that don't add their own.
+    // Lean: ticks of instructions that don't add their own. Guarded: also of skipped ones, as if
+    // they had been skipped.
+    u32 pending = 0;
+    u32 known_return = 0; // What's in r14, if not 0
     u32 block_ticks = 0; // Ticks since the JIT would have started a block.
     // Conditional instructions that this block starts with if they aren't skipped.
     struct {
@@ -989,6 +1123,34 @@ void TraceBuilder::Emit(bool count_entries) {
         DecodedInst op = item.op;
         op.cond = cond;
         block_ticks += op.ticks;
+        if (guarded) {
+            if (op.opcode == Opcode::TSeam) {
+                pending += op.ticks;
+                return;
+            }
+            if (op.opcode == Opcode::TSeamBl) {
+                const u32 ticks = op.ticks;
+                known_return = op.branch.lr;
+                op = MakeOp(Opcode::TMovImm);
+                op.rd = 14;
+                op.dp.rm = 0xFF;
+                op.dp.rs = 0xFF;
+                op.dp.imm = known_return;
+                ops.push_back(op);
+                pending += ticks;
+                return;
+            }
+            if (op.opcode == Opcode::TSeamBlx) {
+                op.opcode = Opcode::TCallX;
+            } else if (op.opcode == Opcode::TRet && op.branch.target == known_return &&
+                       (known_return & 1) == (item.thumb ? 1 : 0)) {
+                pending += op.ticks;
+                return;
+            }
+            if (!KeepsLinkRegister(op)) {
+                known_return = 0;
+            }
+        }
         if (options.lean && op.opcode == Opcode::Nop) {
             pending += charged ? 0 : op.ticks;
             return;
@@ -1018,8 +1180,12 @@ void TraceBuilder::Emit(bool count_entries) {
             if (options.lean) {
                 // Lean handlers don't track the PC, but these use it.
                 ops.push_back(MakeOp(Opcode::TPcSync, item.pc));
-                ops.back().ticks = static_cast<u16>(pending);
-                pending = 0;
+                if (!charged) {
+                    ops.back().ticks = static_cast<u16>(pending);
+                    pending = 0;
+                } else if (op.opcode == Opcode::TInvalid) {
+                    ops.back().ticks = static_cast<u16>(pending);
+                }
             }
             break;
         default:
@@ -1031,16 +1197,40 @@ void TraceBuilder::Emit(bool count_entries) {
         }
         pending += charged ? 0 : op.ticks;
         ops.back().ticks = 0;
-        if (ChargesTicks(op)) {
-            ops.back().ticks = static_cast<u16>(pending);
+        if (!ChargesTicks(op)) {
+            return;
+        }
+        if (charged) {
+            // If it's skipped, the code after it has the ticks.
+            if (CanExit(op) || op.opcode == Opcode::TSwi) {
+                ops.back().ticks = static_cast<u16>(pending);
+            }
+            return;
+        }
+        ops.back().ticks = static_cast<u16>(pending);
+        if (!ChargesLeavingOnly(op)) {
             pending = 0;
         }
+    };
+
+    const auto branch_by_condition = [&](u8 cond) {
+        return by_flag_state(cond == 0   ? Opcode::TCondBEq
+                             : cond == 1 ? Opcode::TCondBNe
+                                         : Opcode::TCondB,
+                             Opcode::TCondBP, Opcode::TCondBSEq, cond);
     };
 
     for (std::size_t i = 0; i < items.size();) {
         const u8 cond = items[i].op.cond;
         if (cond >= Always || HandlesOwnCondition(items[i].op.opcode)) {
             Item& item = items[i++];
+            if (item.turned) {
+                item.op.opcode = branch_by_condition(cond ^ 1);
+                emit(item, cond ^ 1, false);
+                block_ticks = 0;
+                start.active = false;
+                continue;
+            }
             if (HandlesOwnCondition(item.op.opcode)) {
                 item.op.opcode =
                     by_flag_state(item.op.opcode, Opcode::TCondBP, Opcode::TCondBSEq, cond);
@@ -1075,21 +1265,45 @@ void TraceBuilder::Emit(bool count_entries) {
         start.active = false;
         const std::size_t position = ops.size();
         const bool block_continues = !items[end - 1].writes_cpsr && !CanExit(items[end - 1].op);
-        if (!options.lean) {
+        if (items[end - 1].turned) {
+            // Leaves if the condition fails, for one tick each like a skip. The instructions before
+            // the branch only run if the trace goes on.
+            const auto count = static_cast<u32>(end - i);
+            DecodedInst leave = items[end - 1].op;
+            leave.cond = cond ^ 1;
+            leave.opcode = branch_by_condition(leave.cond);
+            leave.ticks = static_cast<u16>(pending + count);
+            ops.push_back(leave);
+            pending += group_ticks;
+            for (; i < end - 1; ++i) {
+                emit(items[i], Always, true);
+            }
+            ++i;
+        } else if (!options.lean) {
             for (; i < end; ++i) {
                 emit(items[i], i + 1 == end ? cond | LAST_SKIPPED : cond, false);
             }
         } else {
             const std::size_t skip = ops.size();
-            ops.push_back(MakeOp(by_flag_state(cond == 0   ? Opcode::TSkipEq
-                                               : cond == 1 ? Opcode::TSkipNe
-                                                           : Opcode::TSkip,
-                                               Opcode::TSkipP, Opcode::TSkipSEq, cond)));
+            const auto count = static_cast<u32>(end - i);
+            if (guarded) {
+                ops.push_back(MakeOp(by_flag_state(cond == 0   ? Opcode::TWhenEq
+                                                   : cond == 1 ? Opcode::TWhenNe
+                                                               : Opcode::TWhen,
+                                                   Opcode::TWhenP, Opcode::TWhenSEq, cond)));
+                ops.back().ticks = static_cast<u16>(group_ticks - count);
+                pending += count;
+            } else {
+                ops.push_back(MakeOp(by_flag_state(cond == 0   ? Opcode::TSkipEq
+                                                   : cond == 1 ? Opcode::TSkipNe
+                                                               : Opcode::TSkip,
+                                                   Opcode::TSkipP, Opcode::TSkipSEq, cond)));
+                ops.back().ticks = static_cast<u16>(pending + group_ticks);
+                ops.back().skip.fail_ticks = static_cast<u16>(pending + count);
+                pending = 0;
+            }
             ops.back().cond = cond;
-            ops.back().ticks = static_cast<u16>(pending + group_ticks);
-            ops.back().skip.fail_ticks = static_cast<u16>(pending + (end - i));
             ops.back().skip.next_pc = items[end - 1].pc + items[end - 1].op.inst_size;
-            pending = 0;
             for (; i < end; ++i) {
                 emit(items[i], Always, true);
             }
@@ -1106,6 +1320,7 @@ void TraceBuilder::Emit(bool count_entries) {
     for (std::size_t i = 0; i < ops.size(); ++i) {
         if (IsSkip(ops[i].opcode) && i + 1 + ops[i].skip.count == ops.size()) {
             ops.push_back(MakeOp(Opcode::TEnd, ops[i].skip.next_pc));
+            ops.back().ticks = static_cast<u16>(pending);
             break;
         }
     }
@@ -1141,7 +1356,7 @@ void TraceStore::FreeDeleter::operator()(void* p) const {
 }
 
 TraceStore::TraceStore(const TraceOptions& options, std::weak_ptr<Memory::PageTable> page_table_)
-    : page_table{std::move(page_table_)}, builder{options},
+    : page_table{std::move(page_table_)}, builder{options, *this},
       pages{static_cast<Page**>(std::calloc(PageCount, sizeof(Page*)))} {
     ASSERT(pages);
 }
@@ -1170,7 +1385,45 @@ Trace* TraceStore::Build(const CodeReader& code, u32 key, bool hot) {
         clear_requested = true;
     }
     builder.Build(code, key, hot);
+    Trace* const trace = Create(key, hot);
 
+    Page*& page = pages[key >> NECTAR_PAGE_BITS];
+    if (!page) {
+        page_storage.push_back(std::make_unique<Page>());
+        page = page_storage.back().get();
+        memory_used += sizeof(Page);
+    }
+    Trace*& entry = (*page)[(key & NECTAR_PAGE_MASK) >> 1];
+    if (entry) {
+        trace->direction = entry->direction;
+        trace->careful = entry->hot ? entry->careful : entry;
+        Kill(*entry);
+    }
+    (*page)[(key & NECTAR_PAGE_MASK) >> 1] = trace;
+    ++trace_count;
+
+    for (const Trace::Range& range : builder.ranges) {
+        const u32 last = (std::max(range.end, range.begin + 1) - 1) >> NECTAR_PAGE_BITS;
+        for (u32 number = range.begin >> NECTAR_PAGE_BITS; number <= last; ++number) {
+            std::vector<Trace*>& list = traces_by_page[number];
+            if (list.empty() || list.back() != trace) {
+                list.push_back(trace);
+            }
+        }
+    }
+    return trace;
+}
+
+Trace& TraceStore::Careful(const CodeReader& code, Trace& trace) {
+    if (!trace.careful) {
+        // Only this trace leads to it, so it's valid for as long.
+        builder.Build(code, trace.key, false);
+        trace.careful = Create(trace.key, false);
+    }
+    return *trace.careful;
+}
+
+Trace* TraceStore::Create(u32 key, bool hot) {
     // One allocation: the trace, its instructions, its links, its ranges.
     const std::size_t ops_size = (builder.ops.size() * sizeof(DecodedInst) + 7) & ~std::size_t{7};
     const std::size_t links_size = builder.link_count * sizeof(Trace::Link);
@@ -1187,31 +1440,40 @@ Trace* TraceStore::Build(const CodeReader& code, u32 key, bool hot) {
     std::memcpy(static_cast<void*>(trace->Ops()), builder.ops.data(),
                 builder.ops.size() * sizeof(DecodedInst));
     std::uninitialized_fill_n(trace->links, builder.link_count, Trace::Link{});
+    if (!hot && builder.link_count >= 2) {
+        // The branch that ends the block, if it does; the last exit is for when it isn't taken.
+        trace->links[builder.link_count - 2].passes = 0;
+    }
     std::memcpy(trace->ranges, builder.ranges.data(), ranges_size);
+    return trace;
+}
 
-    Page*& page = pages[key >> NECTAR_PAGE_BITS];
-    if (!page) {
-        page_storage.push_back(std::make_unique<Page>());
-        page = page_storage.back().get();
-        memory_used += sizeof(Page);
+void TraceStore::FindDirection(Trace& trace) {
+    constexpr u32 EnoughEntries = 16;
+    const DecodedInst& count = *trace.Ops();
+    if (trace.direction != Trace::Direction::Unknown || trace.link_count < 2 || trace.put_off ||
+        count.opcode != Opcode::TCount) {
+        return;
     }
-    Trace*& entry = (*page)[(key & NECTAR_PAGE_MASK) >> 1];
-    if (entry) {
-        Kill(*entry);
+    const u32 entries = HotEntryCount - count.imm32;
+    if (entries < EnoughEntries) {
+        return;
     }
-    (*page)[(key & NECTAR_PAGE_MASK) >> 1] = trace;
-    ++trace_count;
+    const bool is_taken = trace.links[trace.link_count - 2].passes * 2 > entries;
+    trace.direction = is_taken ? Trace::Direction::Target : Trace::Direction::On;
+    if (is_taken && taken) {
+        taken->insert(trace.key);
+    }
+}
 
-    for (const Trace::Range& range : builder.ranges) {
-        const u32 last = (std::max(range.end, range.begin + 1) - 1) >> NECTAR_PAGE_BITS;
-        for (u32 number = range.begin >> NECTAR_PAGE_BITS; number <= last; ++number) {
-            std::vector<Trace*>& list = traces_by_page[number];
-            if (list.empty() || list.back() != trace) {
-                list.push_back(trace);
-            }
+bool TraceStore::IsMostlyTaken(u32 key) {
+    if (Trace* const trace = Find(key)) {
+        FindDirection(*trace);
+        if (trace->direction != Trace::Direction::Unknown) {
+            return trace->direction == Trace::Direction::Target;
         }
     }
-    return trace;
+    return taken && taken->contains(key);
 }
 
 void TraceStore::Kill(Trace& trace) {

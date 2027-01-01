@@ -35,16 +35,27 @@ u64 ARM_Nectar::ExecutePieces(Trace* trace, u64 budget) {
 }
 
 u64 FI_ABI TraceHandlers::Enter(FI_PARAMETERS) {
-    VideoCore::Bump(VideoCore::g_perf_counters.nectar_lookups);
+    ++self->lookups_;
+    trace = self->store_->Find(state_.PC() | static_cast<u32>(state_.thumb_mode));
+    if (__builtin_expect(!trace, 0)) {
+        FI_TAIL(TraceHandlers::EnterNew);
+    }
+    if (__builtin_expect(last_link->passes < Trace::Link::EnoughPasses, 0)) {
+        ++last_link->passes;
+        last_link = nullptr;
+    } else {
+        last_link->Set(*trace);
+    }
+    inst = trace->Ops();
+    FI_DISPATCH();
+}
+
+u64 FI_ABI TraceHandlers::EnterNew(FI_PARAMETERS) {
     trace = FindTrace(state_.PC() | static_cast<u32>(state_.thumb_mode));
     if (!trace) {
         return executed;
     }
-    if (self->trace_options_.link) {
-        *last_link = {trace->key, trace};
-    } else {
-        last_link = nullptr;
-    }
+    last_link = nullptr;
     inst = trace->Ops();
     FI_DISPATCH();
 }
