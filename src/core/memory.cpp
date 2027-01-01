@@ -19,6 +19,7 @@
 #include "common/optional_helper.h"
 #include "common/settings.h"
 #include "common/swap.h"
+#include "common/zeroed_memory.h"
 #include "core/arm/arm_interface.h"
 #include "core/arm/exception_handler.h"
 #include "core/core.h"
@@ -105,11 +106,10 @@ private:
 
 class MemorySystem::Impl {
 public:
-    // Visual Studio would try to allocate these on compile time
-    // if they are std::array which would exceed the memory limit.
-    std::unique_ptr<u8[]> fcram = std::make_unique<u8[]>(Memory::FCRAM_N3DS_SIZE);
-    std::unique_ptr<u8[]> vram = std::make_unique<u8[]>(Memory::VRAM_SIZE);
-    std::unique_ptr<u8[]> n3ds_extra_ram = std::make_unique<u8[]>(Memory::N3DS_EXTRA_RAM_SIZE);
+    // Most games leave a large part of these alone.
+    Common::ZeroedMemory fcram{Memory::FCRAM_N3DS_SIZE};
+    Common::ZeroedMemory vram{Memory::VRAM_SIZE};
+    Common::ZeroedMemory n3ds_extra_ram{Memory::N3DS_EXTRA_RAM_SIZE};
     std::unique_ptr<u8[]> dsp_ram = std::make_unique<u8[]>(Memory::DSP_RAM_SIZE);
 
     Core::System& system;
@@ -447,6 +447,7 @@ private:
             fcram.get(), save_n3ds_ram ? Memory::FCRAM_N3DS_SIZE : Memory::FCRAM_SIZE);
         ar& boost::serialization::make_binary_object(
             n3ds_extra_ram.get(), save_n3ds_ram ? Memory::N3DS_EXTRA_RAM_SIZE : 0);
+        fcram.GiveBackZeros();
         ar& boost::serialization::make_binary_object(dsp_ram.get(), Memory::DSP_RAM_SIZE);
         ar & cache_marker;
         ar & page_table_list;
@@ -1414,6 +1415,11 @@ void MemorySystem::CopyBlock(const Kernel::Process& dest_process,
 u32 MemorySystem::GetFCRAMOffset(const u8* pointer) const {
     ASSERT(pointer >= impl->fcram.get() && pointer <= impl->fcram.get() + Memory::FCRAM_N3DS_SIZE);
     return static_cast<u32>(pointer - impl->fcram.get());
+}
+
+void MemorySystem::ClearFCRAM(std::size_t offset, std::size_t size) {
+    ASSERT(offset + size <= Memory::FCRAM_N3DS_SIZE);
+    impl->fcram.Clear(offset, size);
 }
 
 u8* MemorySystem::GetFCRAMPointer(std::size_t offset) {

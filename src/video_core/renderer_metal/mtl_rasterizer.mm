@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
+#include <fmt/format.h>
 #include "common/alignment.h"
 #include "common/hash.h"
 #include "common/literals.h"
@@ -150,6 +151,13 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     }
 }
 
+std::string RasterizerMetal::DescribeLaps() {
+    const auto [uploads, downloads] = runtime.Laps();
+    return fmt::format("vertices {}, proctex {}, lighting {}, uploads {}, downloads {}",
+                       vertex_buffer.Lap(), texture_buffer.Lap(), texture_lf_buffer.Lap(), uploads,
+                       downloads);
+}
+
 RasterizerMetal::~RasterizerMetal() {
     scheduler.Finish();
     KeepPipelineCache(std::move(own_pipeline_cache));
@@ -273,11 +281,13 @@ void RasterizerMetal::LookAhead(u32 scale) {
                 known = own;
             }
         }
+        // Its target may have half the columns.
+        const double columns = res_cache.TargetHasHalfWidth(draw.framebuffer) ? scale / 2.0 : scale;
         // One that was never drawn has a stand-in for sure.
         const double share =
             known ? known->share
                   : pipeline_cache.ExpectedShare(config, uses_depth).value_or(usual_share);
-        const double work = Pixels(static_cast<double>(right - left) * scale,
+        const double work = Pixels(static_cast<double>(right - left) * columns,
                                    static_cast<double>(top - bottom) * scale) *
                             share;
         const double time = work * (!known || known->is_new ? new_time : uber_time);
@@ -291,7 +301,7 @@ void RasterizerMetal::LookAhead(u32 scale) {
             (can_discard || outputs_depth) && use_large_blocks && pipeline_cache.UsesPollen();
         const bool can_leave_out =
             (by_itself || (!can_discard && !outputs_depth && !merger.stencil_test.enable)) &&
-            static_cast<double>(width) * height * scale * scale >= SmallestPicture;
+            width * columns * height * scale >= SmallestPicture;
         if (can_leave_out) {
             (by_itself ? ahead.rest.back().by_itself : ahead.rest.back().divisible) = time;
             ahead.into[target.GetColorBufferPhysicalAddress()] += work;

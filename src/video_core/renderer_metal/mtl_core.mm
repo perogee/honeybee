@@ -12,6 +12,8 @@
 #include <thread>
 #include <vector>
 #include <fmt/format.h>
+#include <mach/mach.h>
+#include <malloc/malloc.h>
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -22,6 +24,20 @@
 #include "video_core/renderer_metal/mtl_pass_timer.h"
 
 namespace Metal {
+
+std::string DescribeMemory() {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) !=
+        KERN_SUCCESS) {
+        return "unknown memory";
+    }
+    malloc_statistics_t heap{};
+    malloc_zone_statistics(nullptr, &heap);
+    return fmt::format("{} MB ({} graphics, {} heap, {} compressed)", info.phys_footprint >> 20,
+                       info.ledger_tag_graphics_footprint >> 20, heap.size_in_use >> 20,
+                       info.compressed >> 20);
+}
 
 namespace {
 std::vector<u8> ReadAll(NSString* path) {

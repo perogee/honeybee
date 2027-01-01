@@ -861,6 +861,14 @@ void RendererMetal::SwapBuffers() {
             }
         }
 
+        // For tests: HONEYBEE_MEMORY_LOG=1
+        static const bool logs_memory = std::getenv("HONEYBEE_MEMORY_LOG") != nullptr;
+        if (const u64 picture = VideoCore::g_perf_counters.frames_presented.load();
+            logs_memory && picture % 300 == 0) {
+            LOG_INFO(Render, "Metal: picture {}: {}, laps: {}", picture, DescribeMemory(),
+                     s.rasterizer.DescribeLaps());
+        }
+
         id<CAMetalDrawable> drawable = nil;
         id<MTLTexture> target = nil;
         // For tests without a speed limit: pictures that come faster than the screen can show them

@@ -1463,7 +1463,7 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
             .src_level = upload.texture_level,
             .dst_level = upload.texture_level,
             .src_rect = upload.texture_rect,
-            .dst_rect = upload.texture_rect * res_scale,
+            .dst_rect = ScaleRect(upload.texture_rect),
         };
         BlitScale(blit, true);
     }
@@ -1533,7 +1533,7 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
         const VideoCore::TextureBlit blit = {
             .src_level = download.texture_level,
             .dst_level = download.texture_level,
-            .src_rect = download.texture_rect * res_scale,
+            .src_rect = ScaleRect(download.texture_rect),
             .dst_rect = download.texture_rect,
         };
         // The copies that wait first: only this one has nothing new (the scaled copy's contents),

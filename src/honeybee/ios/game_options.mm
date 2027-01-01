@@ -2,6 +2,8 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -72,10 +74,23 @@ NSString* NameOfResolution(NSInteger resolution) {
 
 } // Anonymous namespace
 
+NSInteger MostResolution() {
+    // In MB, for 4x and up. The ones below fit everywhere.
+    constexpr NSInteger AlwaysFits = 3;
+    constexpr std::array<unsigned, MaxResolution - AlwaysFits> Needed = {1600, 1800, 2000, 2400,
+                                                                         2800, 3200, 3700};
+    const unsigned allowed = MemoryAllowed();
+    if (allowed == 0) {
+        return MaxResolution;
+    }
+    return AlwaysFits + (std::ranges::upper_bound(Needed, allowed) - Needed.begin());
+}
+
 NSInteger ResolutionOf(NSString* game) {
     NSNumber* chosen = [NSUserDefaults.standardUserDefaults dictionaryForKey:ResolutionsKey][game];
-    return [chosen isKindOfClass:NSNumber.class] ? MAX(0, MIN(chosen.integerValue, MaxResolution))
-                                                 : 0;
+    return [chosen isKindOfClass:NSNumber.class]
+               ? std::clamp<NSInteger>(chosen.integerValue, 0, MostResolution())
+               : 0;
 }
 
 namespace {
@@ -624,16 +639,23 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
     return MaxResolution + 1;
 }
 
-- (NSString*)pickerView:(UIPickerView*)pickerView
-            titleForRow:(NSInteger)row
-           forComponent:(NSInteger)component {
-    return NameOfResolution(row);
+- (NSAttributedString*)pickerView:(UIPickerView*)pickerView
+            attributedTitleForRow:(NSInteger)row
+                     forComponent:(NSInteger)component {
+    UIColor* const color =
+        row > MostResolution() ? UIColor.tertiaryLabelColor : UIColor.labelColor;
+    return [[NSAttributedString alloc] initWithString:NameOfResolution(row)
+                                           attributes:@{NSForegroundColorAttributeName : color}];
 }
 
 - (void)pickerView:(UIPickerView*)pickerView
       didSelectRow:(NSInteger)row
        inComponent:(NSInteger)component {
     PlaySound(SoundDial);
+    if (const NSInteger most = MostResolution(); row > most) {
+        row = most;
+        [pickerView selectRow:row inComponent:component animated:YES];
+    }
     SetResolution(_game, row);
     NSIndexPath* const place = [NSIndexPath indexPathForRow:0 inSection:ResolutionSection];
     [self.tableView reloadRowsAtIndexPaths:@[ place ]

@@ -69,6 +69,10 @@ private:
     FormatTraits null_traits{};
 };
 
+/// For the log: the memory iOS counts against the app, and how much of it is for graphics and how
+/// much the app's own
+std::string DescribeMemory();
+
 /// By their place in Libraries::FinishedGroups
 using Archives = std::array<id<MTL4Archive>, 8>;
 

@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -91,6 +92,9 @@ public:
     /// The cached picture of a screen's framebuffer, if there is one (or can be made).
     bool AccelerateDisplay(const Pica::FramebufferConfig& config, PAddr framebuffer_addr,
                            u32 pixel_stride, ScreenTexture& screen);
+
+    /// For tests: how many times each buffer that draws fill in turn was filled
+    std::string DescribeLaps();
 
     PipelineCache& GetPipelineCache() {
         return pipeline_cache;

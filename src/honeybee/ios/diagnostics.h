@@ -26,5 +26,8 @@ void ShareGameLogs(UIViewController* from, UIView* source, NSString* game);
 /// Memory iOS counts against the app, in MB.
 unsigned MemoryUsed();
 
+/// The most memory iOS lets the app have on this device, in MB, or 0 if it doesn't say.
+unsigned MemoryAllowed();
+
 /// "normal", "warm", "hot" or "too hot".
 NSString* HeatName();

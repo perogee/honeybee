@@ -130,6 +130,9 @@ public:
         return std::exchange(row_limit, limit) != limit;
     }
 
+    /// Whether the draw's color target has half the columns, see SurfaceParams
+    bool TargetHasHalfWidth(const Pica::FramebufferRegs& framebuffer) const;
+
     /// Copies a row of a texture over another one next to it, see RasterizerInterface.
     void StretchTextureRow(u32 unit, u32 row, u32 to);
 
@@ -232,6 +235,15 @@ private:
     /// Unregisters all surfaces from the cache
     void UnregisterAll();
 
+    /// The place of a target among those that were read by halving copies
+    static u64 TargetKey(const SurfaceParams& params);
+
+    /// A copy that averages pairs of columns read this target.
+    void OnHalvingCopy(const SurfaceParams& target);
+
+    /// Something else read it, so it needs all of its columns.
+    void OnOtherRead(const SurfaceParams& target);
+
     /// Increase/decrease the number of surface in pages touching the specified region
     void UpdatePagesCachedCount(PAddr addr, u32 size, int delta);
 
@@ -253,6 +265,9 @@ private:
     SurfaceMap dirty_regions;
     PageMap cached_pages;
     u32 resolution_scale_factor;
+    /// Targets read by halving copies: how many more it takes until they have half the columns
+    std::unordered_map<u64, u32> halved_targets;
+    bool halves_targets = true;
     FramebufferParams fb_params;
     Settings::TextureFilter filter;
     bool dump_textures;

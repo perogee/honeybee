@@ -704,6 +704,7 @@ private:
     bool ready_found = false;      ///< What came with the app is here.
     bool pollen_glue = true;
     bool pollen_call = true;
+    bool outputs_ahead = false; ///< For tests: every ready one's outputs at the start
     u64 pollen_missing = 0; ///< For tests: every so many ready ones don't count as fitting.
     /// Whether the open pipelines of those are all made, or there won't be any
     bool HasReadyPollen() const;

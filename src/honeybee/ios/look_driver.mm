@@ -208,6 +208,13 @@ void Do(NSString* what, NSString* with) {
                 [NSURL fileURLWithPath:[documents stringByAppendingPathComponent:with]];
             [page documentPicker:picker didPickDocumentsAtURLs:@[ file ]];
         }
+    } else if ([what isEqualToString:@"wheel"]) {
+        // To a row of a picker
+        UIPickerView* const picker = static_cast<UIPickerView*>(Find(window, ^bool(UIView* view) {
+          return [view isKindOfClass:UIPickerView.class];
+        }));
+        [picker selectRow:with.integerValue inComponent:0 animated:YES];
+        [picker.delegate pickerView:picker didSelectRow:with.integerValue inComponent:0];
     } else if ([what isEqualToString:@"turn"]) {
         // The right stick for half a second
         UIViewController<PadPage>* const page =

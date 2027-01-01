@@ -365,6 +365,11 @@ public:
         return render_manager;
     }
 
+    /// For tests: of uploads and downloads, see RasterizerMetal::DescribeLaps
+    std::pair<u64, u64> Laps() const {
+        return {upload_buffer.Lap(), download_buffer.Lap()};
+    }
+
     BlitHelper& GetBlitHelper() {
         return blit_helper;
     }

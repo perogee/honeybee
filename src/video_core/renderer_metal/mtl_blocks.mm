@@ -7,7 +7,6 @@
 #include <numeric>
 #include <string>
 #include <fmt/format.h>
-#include <os/proc.h>
 #include "common/logging/log.h"
 #include "video_core/renderer_metal/mtl_blocks.h"
 #include "video_core/renderer_metal/mtl_libraries.h"
@@ -282,7 +281,6 @@ MTL4RenderPipelineDynamicLinkingDescriptor* CallerLinking() {
 void BlockStore::WarmUp(NSArray<MTL4RenderPipelineDescriptor*>* all_callers,
                         NSArray<MTL4RenderPipelineDescriptor*>* outputs) {
     const auto start = std::chrono::steady_clock::now();
-    const std::size_t memory = os_proc_available_memory();
     std::size_t blocks = 0;
     for (std::size_t i = 0; i < std::min(BlocksPerFile, order.size()); ++i) {
         @autoreleasepool {
@@ -305,12 +303,11 @@ void BlockStore::WarmUp(NSArray<MTL4RenderPipelineDescriptor*>* all_callers,
         }
     }
     warm_callers = found;
-    const std::size_t now = os_proc_available_memory();
     LOG_INFO(Render,
              "Metal: {} blocks ready to be called after {:.0f} ms, {} of {} callers after {:.0f}, "
-             "with {} MB",
+             "{}",
              blocks, taken, static_cast<std::size_t>(found.count), count, MsSince(start),
-             memory > now ? (memory - now) >> 20 : 0);
+             DescribeMemory());
 }
 
 void BlockStore::Finish(NSArray<MTL4RenderPipelineDescriptor*>* all_callers,

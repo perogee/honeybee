@@ -709,6 +709,9 @@ public:
     /// Gets offset in FCRAM from a pointer inside FCRAM range
     u32 GetFCRAMOffset(const u8* pointer) const;
 
+    /// Fills a part of FCRAM with zeros
+    void ClearFCRAM(std::size_t offset, std::size_t size);
+
     /// Gets pointer in FCRAM with given offset
     u8* GetFCRAMPointer(std::size_t offset);
 

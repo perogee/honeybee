@@ -9,6 +9,9 @@
 /// Times the 3DS's own, or 0 to choose one for the screen
 NSInteger ResolutionOf(NSString* game);
 
+/// The highest one that fits in the memory iOS lets the app have
+NSInteger MostResolution();
+
 /// Asks first. `game` is its file's name.
 void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(void));
 

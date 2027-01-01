@@ -97,8 +97,17 @@ Common::Rectangle<u32> SurfaceParams::GetSubRect(const SurfaceParams& sub_surfac
     return {x0, y0 + sub_surface.height, x0 + sub_surface.width, y0};
 }
 
+Common::Rectangle<u32> SurfaceParams::ScaleRect(const Common::Rectangle<u32>& rect) const {
+    Common::Rectangle<u32> scaled = rect * res_scale;
+    if (half_width) {
+        scaled.left /= 2;
+        scaled.right /= 2;
+    }
+    return scaled;
+}
+
 Common::Rectangle<u32> SurfaceParams::GetScaledSubRect(const SurfaceParams& sub_surface) const {
-    return GetSubRect(sub_surface) * res_scale;
+    return ScaleRect(GetSubRect(sub_surface));
 }
 
 SurfaceParams SurfaceParams::FromInterval(SurfaceInterval interval) const {

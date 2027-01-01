@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdlib>
 #include <type_traits>
 #include <boost/container/small_vector.hpp>
 #include <boost/range/iterator_range.hpp>
@@ -43,6 +44,10 @@ RasterizerCache<T>::RasterizerCache(Memory::MemorySystem& memory_,
       dump_textures{Settings::values.dump_textures.GetValue()},
       use_custom_textures{Settings::values.custom_textures.GetValue()} {
     using TextureConfig = Pica::TexturingRegs::TextureConfig;
+
+    if (const char* value = std::getenv("HONEYBEE_HALF_WIDTH"); value && *value == '0') {
+        halves_targets = false;
+    }
 
     // Create null handles for all cached resources
     void(slot_surfaces.insert(runtime, SurfaceParams{
@@ -234,7 +239,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
 
     const SurfaceParams src_info = slot_surfaces[src_surface_id];
     if (output_gap != 0 &&
-        (output_width != src_info.BytesInPixels(src_rect.GetWidth() / src_info.res_scale) *
+        (output_width != src_info.BytesInPixels(src_info.UnscaledColumns(src_rect.GetWidth())) *
                              (src_info.is_tiled ? 8 : 1) ||
          output_gap % src_info.BytesInPixels(src_info.is_tiled ? 64 : 1) != 0)) {
         return false;
@@ -242,12 +247,14 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
 
     SurfaceParams dst_params = src_info;
     dst_params.addr = config.GetPhysicalOutputAddress();
-    dst_params.width = src_rect.GetWidth() / src_info.res_scale;
+    dst_params.width = src_info.UnscaledColumns(src_rect.GetWidth());
     dst_params.stride =
         dst_params.width + src_info.PixelsInBytes(src_info.is_tiled ? output_gap / 8 : output_gap);
     dst_params.height = src_rect.GetHeight() / src_info.res_scale;
     dst_params.res_scale = src_info.res_scale;
+    dst_params.half_width = false;
     dst_params.UpdateParams();
+    OnOtherRead(src_info);
 
     // Since we are going to invalidate the gap if there is one, we will have to load it first
     const bool load_gap = output_gap != 0;
@@ -263,6 +270,18 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
     if (dst_surface.type == SurfaceType::Texture ||
         !CheckFormatsBlittable(src_surface.pixel_format, dst_surface.pixel_format)) {
         return false;
+    }
+
+    if (src_surface.half_width != dst_surface.half_width) {
+        const TextureBlit texture_blit = {
+            .src_level = src_surface.LevelOf(src_params.addr),
+            .dst_level = dst_surface.LevelOf(dst_params.addr),
+            .src_rect = src_rect,
+            .dst_rect = dst_rect,
+        };
+        runtime.BlitTextures(src_surface, dst_surface, texture_blit);
+        InvalidateRegion(dst_params.addr, dst_params.size, dst_surface_id);
+        return true;
     }
 
     if (src_rect.GetWidth() != dst_rect.GetWidth()) {
@@ -323,6 +342,11 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
     }
 
     dst_params.res_scale = slot_surfaces[src_surface_id].res_scale;
+    if (config.scaling != config.NoScale) {
+        OnHalvingCopy(slot_surfaces[src_surface_id]);
+    } else {
+        OnOtherRead(slot_surfaces[src_surface_id]);
+    }
 
     const auto [dst_surface_id, dst_rect] =
         GetSurfaceSubRect(dst_params, ScaleMatch::Upscale, false);
@@ -459,9 +483,14 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
         dst_surface.ScaleUp(src_scale);
     }
 
+    const SurfaceParams& src_params = src_surface;
+    if (!(src_params == dst_surface)) {
+        OnOtherRead(src_surface);
+    }
+
     const auto src_rect = src_surface.GetScaledSubRect(subrect_params);
     const auto dst_rect = dst_surface.GetScaledSubRect(subrect_params);
-    if (src_scale == dst_scale) {
+    if (src_scale == dst_scale && src_surface.half_width == dst_surface.half_width) {
         const TextureCopy copy = {
             .src_level = src_surface.LevelOf(copy_addr),
             .dst_level = dst_surface.LevelOf(copy_addr),
@@ -525,6 +554,7 @@ typename RasterizerCache<T>::SurfaceRect_Tuple RasterizerCache<T>::GetSurfaceSub
         if (surface_id) {
             SurfaceParams new_params = slot_surfaces[surface_id];
             new_params.res_scale = params.res_scale;
+            new_params.half_width = params.half_width;
 
             surface_id = CreateSurface(new_params, create_initial_flags);
             RegisterSurface(surface_id);
@@ -624,7 +654,11 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
     }
 
     SurfaceId surface_id = GetSurface(params, ScaleMatch::Ignore, true, initial_flags);
-    return surface_id ? surface_id : NULL_SURFACE_ID;
+    if (!surface_id) {
+        return NULL_SURFACE_ID;
+    }
+    OnOtherRead(slot_surfaces[surface_id]);
+    return surface_id;
 }
 
 template <class T>
@@ -763,6 +797,8 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
     color_params.addr = config.GetColorBufferPhysicalAddress();
     color_params.pixel_format = PixelFormatFromColorFormat(config.color_format);
     color_params.UpdateParams();
+    color_params.half_width = TargetHasHalfWidth(regs.framebuffer);
+    depth_params.half_width = color_params.half_width;
 
     depth_params.addr = config.GetDepthBufferPhysicalAddress();
     depth_params.pixel_format = PixelFormatFromDepthFormat(config.depth_format);
@@ -830,7 +866,55 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
 
     return FramebufferHelper<T>{this, &slot_framebuffers[it->second],
                                 regs.framebuffer.framebuffer.IsFlipped(), regs.rasterizer, fb_rect,
-                                row_limit};
+                                row_limit, color_params.half_width};
+}
+
+template <class T>
+u64 RasterizerCache<T>::TargetKey(const SurfaceParams& params) {
+    return static_cast<u64>(params.addr) << 32 | params.width << 20 | params.height << 8 |
+           static_cast<u64>(params.pixel_format);
+}
+
+template <class T>
+bool RasterizerCache<T>::TargetHasHalfWidth(const Pica::FramebufferRegs& framebuffer) const {
+    // Below this the average shows: it's what smooths the edges.
+    constexpr u32 LeastScale = 4;
+    if (!halves_targets || resolution_scale_factor < LeastScale || halved_targets.empty() ||
+        framebuffer.IsShadowRendering()) {
+        return false;
+    }
+    const auto& config = framebuffer.framebuffer;
+    SurfaceParams params;
+    params.addr = config.GetColorBufferPhysicalAddress();
+    params.width = config.GetWidth();
+    params.height = config.GetHeight();
+    params.pixel_format = PixelFormatFromColorFormat(config.color_format);
+    const auto target = halved_targets.find(TargetKey(params));
+    return target != halved_targets.end() && target->second == 0;
+}
+
+template <class T>
+void RasterizerCache<T>::OnHalvingCopy(const SurfaceParams& target) {
+    // So that other reads in the same picture are seen first
+    constexpr u32 First = 8;
+    if (target.type != SurfaceType::Color || !target.is_tiled) {
+        return;
+    }
+    const auto [it, is_new] = halved_targets.try_emplace(TargetKey(target), First);
+    if (it->second != 0) {
+        --it->second;
+    }
+}
+
+template <class T>
+void RasterizerCache<T>::OnOtherRead(const SurfaceParams& target) {
+    constexpr u32 Rest = 600;
+    if (halved_targets.empty()) {
+        return;
+    }
+    if (const auto it = halved_targets.find(TargetKey(target)); it != halved_targets.end()) {
+        it->second = Rest;
+    }
 }
 
 template <class T>
@@ -916,7 +1000,8 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch 
 
     ForEachSurfaceInRegion(params.addr, params.size, [&](SurfaceId surface_id, Surface& surface) {
         const bool res_scale_matched = match_scale_type == ScaleMatch::Exact
-                                           ? (params.res_scale == surface.res_scale)
+                                           ? (params.res_scale == surface.res_scale &&
+                                              params.half_width == surface.half_width)
                                            : (params.res_scale <= surface.res_scale);
         const bool is_valid =
             True(find_flags & MatchFlags::Copy)
@@ -1244,6 +1329,12 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
         if (boost::icl::is_empty(copy_interval & interval)) {
             return false;
         }
+        OnOtherRead(src_surface);
+        if (src_surface.half_width || surface.half_width) {
+            // Through the console's memory. The next ones have all of their columns.
+            OnOtherRead(surface);
+            return false;
+        }
         const u32 res_scale = src_surface.res_scale;
         if (res_scale > surface.res_scale) {
             surface.ScaleUp(res_scale);
@@ -1337,6 +1428,7 @@ void RasterizerCache<T>::CopyFromOtherStrides(Surface& surface, const SurfaceInt
             continue;
         }
         const u32 scale = surface.res_scale;
+        OnOtherRead(owner);
 
         copies.clear();
         while (tile_addr + tile_size <= end_addr) {
@@ -1351,7 +1443,21 @@ void RasterizerCache<T>::CopyFromOtherStrides(Surface& surface, const SurfaceInt
             // The end of a row can be outside of the image, when the stride is wider.
             const u32 visible = std::min({tiles * 8, owner.width - std::min(owner.width, src_x * 8),
                                           surface.width - std::min(surface.width, dst_x * 8)});
-            if (visible != 0 && src_y <= owner.height && dst_y <= surface.height) {
+            if (visible == 0 || src_y > owner.height || dst_y > surface.height) {
+                // Nothing of it is in both.
+            } else if (owner.half_width || surface.half_width) {
+                const auto place = [&](const Surface& image, u32 x, u32 y) {
+                    return image.ScaleRect({x * 8, image.height - y + 8, x * 8 + visible,
+                                            image.height - y});
+                };
+                runtime.BlitTextures(owner, surface,
+                                     TextureBlit{
+                                         .src_level = 0,
+                                         .dst_level = 0,
+                                         .src_rect = place(owner, src_x, src_y),
+                                         .dst_rect = place(surface, dst_x, dst_y),
+                                     });
+            } else {
                 copies.push_back({
                     .src_level = 0,
                     .dst_level = 0,
@@ -1513,6 +1619,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
                    // Only recycle the texture if its resolution scale is equal or less than the
                    // incoming texture
                    (slot_surfaces[pair.first].res_scale <= params.res_scale) &&
+                   slot_surfaces[pair.first].half_width == params.half_width &&
                    // Only recycle the texture if the texture runtime is completely done with it
                    (resource_free_tick > pair.second);
         });

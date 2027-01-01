@@ -235,6 +235,10 @@ PipelineCache::PipelineCache() : finished{std::make_shared<Finished>()} {
     if (const char* missing = std::getenv("HONEYBEE_POLLEN_MISSING"); missing && *missing) {
         pollen_missing = static_cast<u64>(std::atoi(missing));
     }
+    // For tests: HONEYBEE_OUTPUTS_AHEAD=1 finishes every ready one's outputs at the start.
+    if (const char* ahead = std::getenv("HONEYBEE_OUTPUTS_AHEAD"); ahead && *ahead == '1') {
+        outputs_ahead = true;
+    }
     if ([device.Get() supportsFamily:MTLGPUFamilyMetal4]) {
         NSError* error = nil;
         MTL4CompilerDescriptor* compiling = [MTL4CompilerDescriptor new];
@@ -523,10 +527,12 @@ void PipelineCache::StartReadyPollen() {
               }
           }
       }
-      LOG_INFO(Render, "Metal: {} of Pollen's {} pipelines came with the app, loaded in {:.0f} ms",
+      LOG_INFO(Render,
+               "Metal: {} of Pollen's {} pipelines came with the app, loaded in {:.0f} ms, {}",
                found.size(), wanted->size(),
                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-                   .count());
+                   .count(),
+               DescribeMemory());
       std::scoped_lock lock{shared->mutex};
       shared->ready_bases = std::move(found);
       shared->ready_found = true;
@@ -800,28 +806,31 @@ void PipelineCache::FinishReadyPollen() {
         }
     };
     const auto& finishes = Pollen::ReadyFinishes();
-    for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
-        if (finishes[minis[i].finish].self_blend) {
-            add(i, formats);
-        }
-    }
-    for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
+    for (std::size_t i = 0; outputs_ahead && i < ready_pollen.size(); ++i) {
         const Pollen::Finish& finish = finishes[minis[i].finish];
-        if (!finish.self_blend) {
+        if (finish.self_blend) {
+            add(i, formats);
+        } else {
             add(i, finish.simple ? std::span{outputs} : std::span{outputs}.first(MostFrequent));
         }
     }
+    // Only one shader of each finish has all of them: Metal makes what an output needs for it, and
+    // the others, which a draw then asks for, take it from there at once.
+    const auto add_ones = [&](std::span<const PipelineKey> simple,
+                              std::span<const PipelineKey> self_blending) {
+        std::vector<bool> has_one(finishes.size());
+        for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
+            const u32 finish = minis[i].finish;
+            if (minis[i].color && !has_one[finish]) {
+                has_one[finish] = true;
+                add(i, finishes[finish].self_blend ? self_blending : simple);
+            }
+        }
+    };
+    add_ones(outputs, formats);
     FinishInBackground(std::move(waiters), Finishing::First);
     waiters.clear();
-    std::vector<bool> has_one(finishes.size());
-    for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
-        const u32 finish = minis[i].finish;
-        if (!finishes[finish].self_blend && minis[i].color && !has_one[finish]) {
-            has_one[finish] = true;
-            add(i, outputs);
-            add(i, rare);
-        }
-    }
+    add_ones(rare, {});
     FinishInBackground(std::move(waiters), Finishing::Ahead);
 }
 
@@ -889,8 +898,8 @@ void PipelineCache::FinishInBackground(std::vector<PetalWaiter> waiters, Finishi
       const std::chrono::duration<double, std::milli> time =
           std::chrono::steady_clock::now() - start;
       if (are_first) {
-          LOG_INFO(Render, "Metal: {} outputs finished for Pollen in {:.0f} ms", states.size(),
-                   time.count());
+          LOG_INFO(Render, "Metal: {} outputs finished for Pollen in {:.0f} ms, {}", states.size(),
+                   time.count(), DescribeMemory());
       } else if (time.count() > 8.0) {
           LOG_INFO(Render, "Metal: finishing {} for a draw took {:.1f} ms", states.size(),
                    time.count());
@@ -2984,9 +2993,10 @@ void PipelineCache::FinishStartupWork(
         MeasureCosts([&stop] { return stop.load(); }, true);
     }
     LOG_INFO(
-        Render, "Metal: loading waited {:.0f} ms for {} listed shaders and the ubershaders ({})",
+        Render,
+        "Metal: loading waited {:.0f} ms for {} listed shaders and the ubershaders ({}), {}",
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
-        listed, rest_done && !in_list ? "ready" : "time limit");
+        listed, rest_done && !in_list ? "ready" : "time limit", DescribeMemory());
 }
 
 void PipelineCache::ForgetGame() {
