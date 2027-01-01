@@ -814,6 +814,7 @@ void RendererMetal::SwapBuffers() {
                 screens[i].texture = texture;
             }
         }
+        s.rasterizer.FlushSwarm(); // Finding them can add more.
         s.render_manager.EndRendering();
         ReadPixels(s, screens);
         UploadMirrorMasks(s, window_layout);

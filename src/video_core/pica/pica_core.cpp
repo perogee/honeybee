@@ -1100,7 +1100,10 @@ bool HasAlpha(const TexturingRegs& regs, bool full, bool vertices_have) {
         const bool first = has(stage.alpha_source1, stage.alpha_modifier1);
         const bool second = has(stage.alpha_source2, stage.alpha_modifier2);
         const auto operation = stage.alpha_op.Value();
-        previous = operation == Stage::Operation::Replace ? first
+        // That one puts its color into the alpha.
+        const bool is_color = stage.color_op == Stage::Operation::Dot3_RGBA;
+        previous = is_color                                  ? false
+                   : operation == Stage::Operation::Replace  ? first
                    : operation != Stage::Operation::Modulate ? false
                    : full                                    ? first && second
                                                              : first || second;
@@ -1339,9 +1342,11 @@ ColorCover PicaCore::GetColorCover(bool is_indexed) {
     const auto& merger = regs.internal.framebuffer.output_merger;
     const auto& blending = merger.alpha_blending;
     const auto always = FramebufferRegs::CompareFunc::Always;
+    using PixelMask = RasterizerRegs::PixelMask;
+    const PixelMask mask = regs.internal.rasterizer.pixel_mask;
     if (merger.fragment_operation_mode != FramebufferRegs::FragmentOperationMode::Default ||
         (merger.alpha_test.enable != 0 && merger.alpha_test.func != always) ||
-        merger.stencil_test.enable != 0 ||
+        merger.stencil_test.enable != 0 || (mask != PixelMask::All && mask != PixelMask::AllToo) ||
         (merger.depth_test_enable != 0 && merger.depth_test_func != always) ||
         merger.red_enable == 0 || merger.green_enable == 0 || merger.blue_enable == 0) {
         return ColorCover::None;
@@ -1525,7 +1530,9 @@ void PicaCore::PredictDrawRegions(bool arrays, bool is_indexed) {
         cover_boxes.clear();
         cover_keeps_alpha = false;
         const auto cover = arrays ? GetColorCover(is_indexed) : ColorCover::None;
-        fate = draw_plans->emplace_back(plan_draw(cover, arrays, is_indexed)).fate;
+        DrawPlan& plan = draw_plans->emplace_back(plan_draw(cover, arrays, is_indexed));
+        plan.arrays = arrays;
+        fate = plan.fate;
     }
     if (sent_draw && fate != DrawFate::LeaveOut) {
         sent_draw(arrays);
@@ -1718,6 +1725,9 @@ PicaCore::ReadAhead PicaCore::LookAhead(
             break;
         case PICA_REG_INDEX(pipeline.trigger_draw):
         case PICA_REG_INDEX(pipeline.trigger_draw_indexed): {
+            while (plans && plan < plans->size() && !(*plans)[plan].arrays) {
+                ++plan;
+            }
             draw(next, drawn && (!plans || plan >= plans->size() ||
                                  (*plans)[plan].fate != DrawFate::LeaveOut));
             ++plan;
@@ -1793,7 +1803,7 @@ void PicaCore::DrawArrays(bool is_indexed) {
         Memory::MemorySystem::SetGpuReadOverlay(&(*draw_copies_in)[draw_copy_next++]);
     }
     SCOPE_EXIT({ Memory::MemorySystem::SetGpuReadOverlay(nullptr); });
-    const auto [fate, first_row, last_row, stretches] = NextPlan();
+    const auto [fate, arrays, first_row, last_row, stretches] = NextPlan();
     if (fate == DrawFate::LeaveOut) {
         VideoCore::Bump(VideoCore::g_perf_counters.eye_draws);
         delay_generator.AddVertices(regs.internal.pipeline.num_vertices,

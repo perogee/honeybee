@@ -243,7 +243,7 @@ void Process::Run(s32 main_thread_priority, u32 stack_size) {
     MapSegment(codeset->CodeSegment(), VMAPermission::ReadExecute, MemoryState::Code);
     MapSegment(codeset->RODataSegment(), VMAPermission::Read, MemoryState::Code);
     MapSegment(codeset->DataSegment(), VMAPermission::ReadWrite, MemoryState::Private);
-    codeset->memory = {}; // The process has its own.
+    codeset->memory = std::vector<u8>{}; // The process has its own. Only `{}` would keep the space.
 
     // Allocate and map stack
     HeapAllocate(std::addressof(out_addr), Memory::HEAP_VADDR_END - stack_size, stack_size,

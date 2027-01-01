@@ -239,6 +239,7 @@ id<MTL4Archive> BlockStore::MakeFile(
         NSURL* url = [NSURL fileURLWithPath:PathOf(what)];
         NSURL* part = [NSURL fileURLWithPath:PathOf([what stringByAppendingString:@"-part"])];
         NSError* error = nil;
+        [NSFileManager.defaultManager removeItemAtURL:part error:nil];
         if (![kept serializeAsArchiveAndFlushToURL:part error:&error] ||
             ![NSFileManager.defaultManager moveItemAtURL:part toURL:url error:&error]) {
             LOG_ERROR(Render, "Metal: blocks {} couldn't be kept: {}", what.UTF8String,

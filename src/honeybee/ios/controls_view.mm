@@ -38,6 +38,7 @@ struct CellViews {
     std::string asset;
     CALayer* picture = nil; ///< In the frame, as big as it fits
     std::shared_ptr<const Pica::ElementPicture> shown;
+    std::shared_ptr<const Pica::ElementPicture> old; ///< From before it was gone
 };
 
 UIImage* MakeImage(const std::shared_ptr<const Pica::ElementPicture>& picture) {
@@ -543,10 +544,13 @@ std::uintptr_t IdOf(UITouch* touch) {
             _painter.Show(cell.asset, *asset);
         }
         const auto picture = _painter.Get(cell.asset);
-        // While it's edited, it can always be seen what it is.
-        // One that comes back doesn't show for a moment what it was before.
-        const bool hidden = !picture || (!has_look && !_editing) ||
-                            (cell.picture.hidden && !_painter.IsCurrent(cell.asset));
+        if (!has_look) {
+            cell.old = picture;
+        }
+        // One that comes back must not show its old picture first.
+        const bool hidden =
+            !picture || (!has_look && !_editing) ||
+            (cell.picture.hidden && picture == cell.old && !_painter.IsCurrent(cell.asset));
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         cell.picture.hidden = hidden;

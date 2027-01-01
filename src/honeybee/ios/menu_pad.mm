@@ -110,6 +110,8 @@ UIView* FirstResponderIn(UIView* view) {
 - (instancetype)initWithWindow:(UIWindow*)window;
 - (void)press:(PadButton)button;
 - (void)wake;
+/// For good
+- (void)stop;
 @end
 
 @implementation MenuPad {
@@ -166,6 +168,12 @@ UIView* FirstResponderIn(UIView* view) {
         _link = nil;
         [self putAway];
     }
+}
+
+- (void)stop {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [_link invalidate];
+    _link = nil;
 }
 
 - (void)wake {
@@ -539,6 +547,7 @@ MenuPad* g_pad;
 } // Anonymous namespace
 
 void StartMenuPad(UIWindow* window) {
+    [g_pad stop]; // Of a window that's gone
     g_pad = [[MenuPad alloc] initWithWindow:window];
 }
 

@@ -1023,7 +1023,7 @@ Common::Vec4<u8> ElementFinder::GetFillColor(const MemoryFillConfig& config,
     Texture::TextureInfo info{};
     info.width = 8;
     info.height = 8;
-    const u32 pixel_size = surface.size / (surface.width * surface.height);
+    const u32 pixel_size = surface.size / std::max(surface.width * surface.height, 1u);
     const u32 value = config.value_32bit;
     const u32 fill_size = config.fill_32bit ? 4 : config.fill_24bit ? 3 : 2;
     info.format = surface.format;
@@ -1075,9 +1075,9 @@ void ElementFinder::OnTransfer(const DisplayTransferConfig& config) {
     u32 height = source->height;
     u32 size = source->size;
     if (!config.is_texture_copy) {
-        const u32 pixel_size = source->size / (source->width * source->height);
-        const auto first_row =
-            static_cast<float>((from - source->address) / (source->width * pixel_size));
+        const u32 pixel_size = source->size / std::max(source->width * source->height, 1u);
+        const auto first_row = static_cast<float>((from - source->address) /
+                                                  std::max(source->width * pixel_size, 1u));
         const u32 shift_x = config.scaling != DisplayTransferConfig::NoScale ? 1 : 0;
         const u32 shift_y = config.scaling == DisplayTransferConfig::ScaleXY ? 1 : 0;
         width = config.output_width >> shift_x;

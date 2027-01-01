@@ -551,6 +551,7 @@ void PipelineCache::PrepareEverything() {
         return; // The ubershaders are everything there is.
     }
     auto work = std::make_shared<Work>();
+    bool is_missing = false;
     for (const u64 hash : ready_pollen) {
         const auto shader = pollen_shaders.find(hash);
         if (shader == pollen_shaders.end()) {
@@ -558,12 +559,14 @@ void PipelineCache::PrepareEverything() {
         }
         for (const u64 base_hash : shader->second.ready_bases) {
             const auto base = petal_bases.find(base_hash);
-            if (base != petal_bases.end() && !base->second.state && !base->second.building) {
+            if (base != petal_bases.end() && !base->second.building) {
+                // Those that are there, too: the archive is written whole.
                 work->wanted.emplace_back(base_hash, base->second.desc);
+                is_missing |= base->second.state == nil;
             }
         }
     }
-    if (work->wanted.empty()) {
+    if (!is_missing) {
         return;
     }
     work->states.resize(work->wanted.size());
@@ -1892,17 +1895,7 @@ void PipelineCache::CollectFinished() {
     for (auto& [hash, state] : built) {
         pipelines.insert_or_assign(hash, Pipeline{state, false});
         prewarming.erase(hash);
-        if (rest_in_flight.erase(hash) && rest_in_flight.empty() && rest_queue.empty()) {
-            rest_done = true;
-            LOG_INFO(Render,
-                     "Metal: {} more ubershader pipelines ready after {:.0f} ms, {} open ones came "
-                     "with the app, {} didn't",
-                     rest_total,
-                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
-                                                               created)
-                         .count(),
-                     finished_found, finished_missing);
-        }
+        rest_in_flight.erase(hash);
     }
     const auto interpreter = vertex_shaders.find(InterpreterHash);
     const bool have_interpreter =
@@ -1931,6 +1924,13 @@ void PipelineCache::CollectFinished() {
     }
     if (!rest_queue.empty()) {
         PumpUberRest();
+    }
+    if (rest_prewarmed && !rest_done && rest_queue.empty() && rest_in_flight.empty()) {
+        rest_done = true;
+        LOG_INFO(Render,
+                 "Metal: {} more ubershader pipelines ready after {:.0f} ms, {} open ones came "
+                 "with the app, {} didn't",
+                 rest_total, MsSince(created), finished_found, finished_missing);
     }
     if (petal_script && IsPrepared()) {
         SavePipelineScript();
@@ -2993,7 +2993,7 @@ void PipelineCache::FinishStartupWork(
         std::this_thread::sleep_for(std::chrono::milliseconds{2});
         CollectFinished();
         in_list = ContinueLoading();
-        if (in_list && progress && loading->next == listed) {
+        if (in_list && progress && loading->next == listed && !loading->pipelines.empty()) {
             const std::size_t made = loading->made * listed / loading->pipelines.size();
             if (made != told) {
                 told = made;
@@ -3027,6 +3027,10 @@ void PipelineCache::ForgetGame() {
     queen_vs_draws.clear();
     noted.reset();
     loading.reset();
+    queen_held = false;
+    for (auto& [hash, shader] : fragment_shaders) {
+        shader.first_frame.reset(); // The next game counts from zero.
+    }
 }
 
 void PipelineCache::StartShaderList() {
@@ -3057,6 +3061,7 @@ void PipelineCache::SaveShaderList(const std::string& path, const std::atomic_bo
     // The system keeps what's made, so the game's start only has to look it up.
     constexpr std::chrono::seconds Longest{60};
     const auto start = std::chrono::steady_clock::now();
+    ReleaseQueen(); // The last draw may have ended early.
     CollectFinished();
     while (IsCompiling() && !stop && std::chrono::steady_clock::now() - start < Longest) {
         std::this_thread::sleep_for(std::chrono::milliseconds{2});

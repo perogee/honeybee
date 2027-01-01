@@ -117,14 +117,16 @@ void Question(UIView* host, NSString* message, void (^then)(bool allowed), void 
         buttons = [buttons arrayByAddingObject:[DialogButton title:@"More Info"
                                                              style:DialogPlain]];
     }
-    ShowDialog(host, @"Activate online features?", message, nil, buttons, ^(NSInteger button) {
-      if (button == 2) {
-          more();
-          return;
-      }
-      SetOnlineAllowed(button == 0);
-      then(button == 0);
-    });
+    Dialog* const dialog = ShowDialog(
+        host, @"Activate online features?", message, nil, buttons, ^(NSInteger button) {
+          if (button == 2) {
+              more();
+              return;
+          }
+          SetOnlineAllowed(button == 0);
+          then(button == 0);
+        });
+    dialog.cancelButton = 1;
 }
 
 } // Anonymous namespace

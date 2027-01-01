@@ -215,16 +215,6 @@ bool ARM_Nectar::StartBootCompile() {
         boot_build_->busy_count = busy_code_->Remembered().size();
     }
     boot_build_->spent = std::chrono::steady_clock::now() - start;
-    if (trace_options_.put_off) {
-        system_.frame_limiter.SetIdleTask([this](std::chrono::microseconds budget) {
-            const auto end = std::chrono::steady_clock::now() + budget;
-            for (u32 core = 0; core < system_.GetNumCores(); ++core) {
-                const auto left = std::chrono::duration_cast<std::chrono::microseconds>(
-                    end - std::chrono::steady_clock::now());
-                system_.GetCore(core).WorkAhead(left);
-            }
-        });
-    }
     return true;
 }
 

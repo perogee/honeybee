@@ -212,7 +212,7 @@ void Play(const ScoutOptions& options, Unseen& window) {
     };
     LOG_INFO(Frontend, "Scouted {:.1f} s of the game in {:.1f} s",
              std::chrono::duration<double>(length - (end - time)).count(), seconds_since(began));
-    if (program_id != 0) {
+    if (program_id != 0 && FileUtil::Exists(options.path)) { // It can be deleted by now.
         const auto waited = std::chrono::steady_clock::now();
         const std::string path = GetShaderListPath(program_id);
         FileUtil::CreateFullPath(path);
@@ -278,7 +278,14 @@ bool Scout(const ScoutOptions& options, std::function<void(bool)> done) {
         Input::RegisterFactory<Input::ButtonDevice>("honeybee_scout",
                                                     std::make_shared<ButtonFactory>());
     });
-    Common::WorkThread{[options, done = std::move(done)] { ScoutThread(options, done); }}.Detach();
+    Common::WorkThread thread{[options, done = std::move(done)] { ScoutThread(options, done); }};
+    if (!thread) {
+        std::scoped_lock lock{g_mutex};
+        g_scouting = false;
+        g_changed.notify_all();
+        return false;
+    }
+    thread.Detach();
     return true;
 }
 

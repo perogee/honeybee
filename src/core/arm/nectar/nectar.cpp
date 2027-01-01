@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -44,6 +45,16 @@ ARM_Nectar::ARM_Nectar(Core::System& system, Memory::MemorySystem& memory, u32 i
     state_.fpexc = 0;
     state_.thumb_mode = false;
     state_.page_pointers = empty_page_table; // Never null
+    if (trace_options_.put_off && id == 0) {
+        system_.frame_limiter.SetIdleTask([this](std::chrono::microseconds budget) {
+            const auto end = std::chrono::steady_clock::now() + budget;
+            for (u32 core = 0; core < system_.GetNumCores(); ++core) {
+                const auto left = std::chrono::duration_cast<std::chrono::microseconds>(
+                    end - std::chrono::steady_clock::now());
+                system_.GetCore(core).WorkAhead(left);
+            }
+        });
+    }
 }
 
 ARM_Nectar::~ARM_Nectar() {

@@ -50,6 +50,9 @@ library() {
 export -f library
 export work out
 time find "$work" -maxdepth 1 -name '*.metal' -print0 | xargs -0 -P 3 -I {} bash -c 'library "$1"' _ {}
+for source in "$work"/*.metal; do
+    [ -s "$out/$(basename "$source" .metal).metallib" ] || echo "$(basename "$source") has no library"
+done
 # How the compiler writes their names (Pollen::LinkedSteps, LinkedLights)
 xcrun -sdk iphoneos metal-nm "$work/frame_0.air" "$work/frame_4.air" | grep linked_ || true
 ls -la "$out"
@@ -115,8 +118,10 @@ finished() {
     # The vertex functions are the same files for every group, whenever that was made.
     vertex=vertex-$(name_of "$work"/vs_{trivial,interpreter}.hash)
     if [ ! -d "$libraries/$vertex" ]; then
-        mkdir "$libraries/$vertex"
-        cp "$out"/vs_{trivial,interpreter}.metallib "$libraries/$vertex/"
+        rm -rf "$work/new"
+        mkdir "$work/new"
+        cp "$out"/vs_{trivial,interpreter}.metallib "$work/new/"
+        mv "$work/new" "$libraries/$vertex"
     fi
     cp "$libraries/$vertex"/*.metallib "$out/"
     used=" $vertex "
@@ -131,11 +136,13 @@ finished() {
         key=$(echo "$vertex" | name_of "${sums[@]}" "$work/$group.mtl4-json" -)
         folder=$group-$key
         if [ ! -d "$libraries/$folder" ]; then
-            mkdir "$libraries/$folder"
+            rm -rf "$work/new"
+            mkdir "$work/new"
             for name in "${names[@]}"; do
-                cp "$out/$name.metallib" "$libraries/$folder/"
+                cp "$out/$name.metallib" "$work/new/"
             done
-            cp "$work/$group.mtl4-json" "$libraries/$folder/pipelines.mtl4-json"
+            cp "$work/$group.mtl4-json" "$work/new/pipelines.mtl4-json"
+            mv "$work/new" "$libraries/$folder"
         fi
         for name in "${names[@]}"; do
             cp "$libraries/$folder/$name.metallib" "$out/"
@@ -159,7 +166,6 @@ finished() {
     done >"$out/finished/bases"
     ls -la "$out/finished"
 }
-# The app makes them itself if this fails.
 (finished) || echo "no finished pipelines"
 
 # The libraries as one file: they have much in common. The app unpacks it (UnpackLibraries).
@@ -203,4 +209,11 @@ mini() {
 }
 set +e
 [ -z "${MINI_TEST:-}" ] || (mini)
-exit 0
+
+# The app gets by without them, but far more slowly.
+wanted=$(($(wc -l <"$work/groups") * $(echo $gpus | wc -w)))
+found=$(find "$out/finished" -name '*.zst' | wc -l)
+if [ "$found" -ne "$wanted" ] || [ ! -s "$out/libraries.key" ]; then
+    echo "error: $((found)) of $wanted finished pipelines, libraries: $(cat "$out/libraries.key")"
+    exit 1
+fi

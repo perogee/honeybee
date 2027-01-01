@@ -905,6 +905,8 @@ void BlitHelper::Execute(const PendingBlit& blit) {
     const bool linear = blit.linear;
     Overwritten(dest);
     render_manager.EndRendering();
+    scheduler.MarkUsed(source); // It can have been queued in an earlier command buffer.
+    scheduler.MarkUsed(dest);
     @autoreleasepool {
         const MTLPixelFormat format = dest.pixelFormat;
         const bool is_depth = format == MTLPixelFormatDepth32Float ||
@@ -1510,17 +1512,17 @@ void Surface::UploadCustom(const VideoCore::Material* mat, u32 level) {
         if (!texture || !Texture(kind)) {
             return;
         }
+        runtime->render_manager.EndRendering();
+        runtime->blit_helper.FlushIfTouches(Texture(kind));
         const u32 size = static_cast<u32>(texture->data.size());
         auto mapping = runtime->upload_buffer.Map(size, 16);
         std::memcpy(mapping.data, texture->data.data(), size);
         runtime->upload_buffer.Commit(size);
-        runtime->render_manager.EndRendering();
         @autoreleasepool {
             const bool compressed = VideoCore::IsCustomFormatCompressed(custom_format);
             // Compressed rows count blocks of 4 pixels.
             const u32 row =
                 compressed ? size / std::max<u32>((mat_height + 3) / 4, 1) : mat_width * 4;
-            runtime->blit_helper.FlushIfTouches(Texture(kind));
             runtime->scheduler.MarkWritten(Texture(kind));
             [runtime->scheduler.UploadEncoder() copyFromBuffer:runtime->upload_buffer.Handle()
                                                   sourceOffset:mapping.offset

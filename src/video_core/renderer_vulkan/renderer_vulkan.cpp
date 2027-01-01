@@ -453,7 +453,9 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
 
 void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                                     bool flipped) {
-    if (!render_window.GetWindowInfo().render_surface) {
+    const auto& window_info = render_window.GetWindowInfo();
+    if (!window_info.render_surface &&
+        window_info.type != Frontend::WindowSystemType::LibRetro) {
         return; // Nobody sees it.
     }
     if (!Settings::values.use_skip_duplicate_frames.GetValue() ||

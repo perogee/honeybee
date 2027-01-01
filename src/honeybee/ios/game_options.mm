@@ -99,6 +99,18 @@ std::string PathOf(NSString* game) {
     return [GamesFolder() stringByAppendingPathComponent:game].fileSystemRepresentation;
 }
 
+/// Whether another file in Games is the same game
+bool HasTwin(NSString* game, u64 identifier) {
+    for (NSString* name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:GamesFolder()
+                                                                             error:nil]) {
+        if (identifier != 0 && IsGame(name) && ![name isEqualToString:game] &&
+            Honeybee::ReadGameId(PathOf(name)) == identifier) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// What the game saved by itself
 void DeleteSaves(NSString* game) {
     std::vector<std::string> others;
@@ -147,7 +159,8 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
                  }
                  // What belongs to the game is read from its file, so that goes last.
                  const u64 identifier = Honeybee::ReadGameId(PathOf(game));
-                 if (button == Everything) {
+                 const bool has_twin = HasTwin(game, identifier); // It keeps what both use.
+                 if (button == Everything && !has_twin) {
                      DeleteSaves(game);
                      DeleteStates(identifier);
                      if (identifier != 0) {
@@ -159,9 +172,11 @@ void AskToDeleteGame(UIViewController* from, NSString* game, void (^deleted)(voi
                                 error:nil];
                  DeleteGameLogs(game);
                  DontScout(game);
-                 for (const std::string& path : {Honeybee::GetShaderListPath(identifier),
-                                                 Core::Nectar::BusyCodePath(identifier)}) {
-                     [NSFileManager.defaultManager removeItemAtPath:@(path.c_str()) error:nil];
+                 if (!has_twin) {
+                     for (const std::string& path : {Honeybee::GetShaderListPath(identifier),
+                                                     Core::Nectar::BusyCodePath(identifier)}) {
+                         [NSFileManager.defaultManager removeItemAtPath:@(path.c_str()) error:nil];
+                     }
                  }
                  deleted();
                });

@@ -150,6 +150,7 @@ enum class DrawFate : u8 {
 
 struct DrawPlan {
     DrawFate fate = DrawFate::Draw;
+    bool arrays = true; ///< Rather than vertices given one by one
     /// The rows of the framebuffer (as in the viewport) to draw, others aren't used.
     u32 first_row = 0;
     u32 last_row = ~0u;

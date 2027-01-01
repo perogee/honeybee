@@ -173,8 +173,13 @@ bool WriteCheats(u64 game, const std::vector<CheatEntry>& cheats) {
         text += cheat.code + "\n\n";
     }
     const std::string path = CheatPath(game);
-    return FileUtil::CreateFullPath(path) &&
-           FileUtil::WriteStringToFile(true, path, text) == text.size();
+    const std::string whole = path + ".new";
+    if (!FileUtil::CreateFullPath(path) ||
+        FileUtil::WriteStringToFile(true, whole, text) != text.size()) {
+        FileUtil::Delete(whole);
+        return false;
+    }
+    return FileUtil::Rename(whole, path);
 }
 
 void DeleteCheats(u64 game) {
@@ -205,7 +210,8 @@ std::optional<std::vector<CheatEntry>> ParseCheats(const std::string& text) {
         return std::nullopt;
     }
     auto cheats = Parse(text, true);
-    if (!cheats || cheats->empty()) {
+    if (!cheats || cheats->empty() ||
+        std::ranges::any_of(*cheats, [](const auto& cheat) { return cheat.name.empty(); })) {
         return std::nullopt;
     }
     for (CheatEntry& cheat : *cheats) {

@@ -203,6 +203,7 @@ void KeepPipelineCache(std::unique_ptr<PipelineCache> cache) {
     // More than any one game has. They'd only take up memory.
     constexpr std::size_t MostShaders = 2000;
     std::scoped_lock lock{g_mutex};
+    cache->CollectWhileWaiting(); // What just finished doesn't count as compiling.
     if (!IsOn() || g_thread || g_cache || !cache->IsPrepared() || cache->IsCompiling() ||
         cache->NumShaders() > MostShaders) {
         return;

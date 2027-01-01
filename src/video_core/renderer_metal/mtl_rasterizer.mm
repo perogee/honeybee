@@ -1675,12 +1675,12 @@ bool RasterizerMetal::Draw(bool accelerate) {
             const std::size_t size =
                 numbers ? numbers->slots.size() * sizeof(numbers->slots[0]) : 0;
             if (size > MostBytes) {
-                const auto mapping = vertex_buffer.Map(static_cast<u32>(size), 32);
-                std::memcpy(mapping.data, numbers->slots.data(), size);
-                vertex_buffer.Commit(static_cast<u32>(size));
-                [encoder setFragmentBuffer:vertex_buffer.Handle()
-                                    offset:mapping.offset
-                                   atIndex:Binding::WideSlots];
+                // Not from a stream buffer: making room there can end the encoder.
+                id<MTLBuffer> slots =
+                    [encoder.device newBufferWithBytes:numbers->slots.data()
+                                                length:size
+                                               options:MTLResourceStorageModeShared];
+                [encoder setFragmentBuffer:slots offset:0 atIndex:Binding::WideSlots];
             } else if (size != 0) {
                 [encoder setFragmentBytes:numbers->slots.data()
                                    length:size
