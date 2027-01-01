@@ -519,7 +519,11 @@ std::optional<Look> TakeLook() {
             break;
         }
     }
-    return Look{GetScreensWithElements(), {ReadScreen(0), ReadScreen(1)}};
+    Look look{GetScreensWithElements(), {ReadScreen(0), ReadScreen(1)}};
+    // While the game goes on, only what the honeycomb needs counts again.
+    std::scoped_lock lock{g_elements_mutex};
+    WatchPieces();
+    return look;
 }
 
 std::string Describe(Core::System::ResultStatus status) {

@@ -494,6 +494,14 @@ bool CanBeNumber(const GameThing& thing) {
                                }));
 }
 
+/// Whether it's made of letters, however many there are
+static bool IsText(const GameThing& thing) {
+    return !thing.in_memory && !thing.is_pixel && !thing.parts.empty() &&
+           std::ranges::all_of(thing.parts, [](const Part& part) {
+               return IsLetter(part.piece, part.place);
+           });
+}
+
 bool IsSinglePicture(const GameThing& thing) {
     return !thing.in_memory && thing.parts.size() == 1;
 }
@@ -914,7 +922,7 @@ std::optional<SeenAsset> FindAssetOn(const GameThing& thing, const GameScreen& s
         chosen = Around(chosen, part.place);
     }
     const TexturePiece& piece = thing.parts.front().piece;
-    const bool letters = !IsPlain(piece) && CanBeNumber(thing);
+    const bool letters = !IsPlain(piece) && IsText(thing);
     const auto make = [&screen, letters](const std::vector<std::size_t>& group) {
         SeenAsset asset;
         Rect line = RectOf(screen.elements[group.front()]);
@@ -1049,7 +1057,7 @@ void GameThingReader::SetHoneycomb(const Honeycomb& honeycomb) {
             watch(part.piece, false, entries.back().mirrored);
         }
         if (entries.back().mirrored && !IsPlain(thing.parts.front().piece) &&
-            (CanBeNumber(thing) || IsSinglePicture(thing))) {
+            (IsText(thing) || IsSinglePicture(thing))) {
             watch(thing.parts.front().piece, true, true); // See FindAssetOn
         }
         std::set<int> values;

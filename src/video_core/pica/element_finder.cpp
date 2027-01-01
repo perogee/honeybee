@@ -694,7 +694,16 @@ void ElementFinder::AddQuad(Surface& target, const std::array<const Vertex*, 4>&
                          element.texture_y,
                          std::move(look)});
         }
-        return;
+        // Letters that were drawn on it can be wanted as well as all of it, as one picture.
+        const auto& whole = pica.regs.internal.texturing.GetTextures()[0];
+        if (all || std::ranges::none_of(wanted, [&whole](const WantedPiece& one) {
+                return one.piece.texels == TexturePiece::Drawn &&
+                       one.piece.format == static_cast<u32>(whole.format) &&
+                       one.piece.texture_width == whole.config.width &&
+                       one.piece.texture_height == whole.config.height;
+            })) {
+            return;
+        }
     }
 
     const auto texture = pica.regs.internal.texturing.GetTextures()[0];

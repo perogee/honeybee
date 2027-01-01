@@ -14,7 +14,9 @@ namespace Metal {
 
 namespace {
 
-constexpr double JobTime = 0.5; // Milliseconds: what the game draws waits for one at the most.
+// Milliseconds: what the game draws waits for one at the most. Much shorter ones leave gaps in which
+// the GPU slows down again.
+constexpr double JobTime = 3.0;
 
 constexpr const char* Source = R"(
 #include <metal_stdlib>
@@ -35,11 +37,9 @@ kernel void awake(constant uint& rounds [[buffer(0)]], device float* result [[bu
 
 GpuAwake::GpuAwake(Device& device_, const Scheduler& scheduler_)
     : device{device_}, scheduler{scheduler_} {
-    // For tests: HONEYBEE_GPU_AWAKE=1 does it before scenes, 2 whenever the GPU has little to do,
-    // with longer jobs. Off without it: short jobs didn't make the GPU faster.
-    mode = Mode::Off;
+    // For tests: HONEYBEE_GPU_AWAKE=0 never does it, 2 whenever the GPU has little to do.
     if (const char* value = std::getenv("HONEYBEE_GPU_AWAKE")) {
-        mode = *value == '1' ? Mode::Scenes : *value == '2' ? Mode::Always : Mode::Off;
+        mode = *value == '0' ? Mode::Off : *value == '2' ? Mode::Always : Mode::Scenes;
     }
     last_bytes = VideoCore::g_perf_counters.file_bytes.load(std::memory_order_relaxed);
     if (mode != Mode::Off) {
@@ -112,8 +112,7 @@ bool GpuAwake::Work(id<MTLCommandQueue> queue, id<MTLComputePipelineState> state
         const double time = (commands.GPUEndTime - commands.GPUStartTime) * 1e3;
         VideoCore::Bump(VideoCore::g_perf_counters.awake_us, static_cast<u64>(time * 1e3));
         if (time > 0.0) {
-            const double job_time = mode == Mode::Always ? 3.0 : JobTime;
-            const double wanted = rounds * std::clamp(job_time / time, 0.5, 2.0);
+            const double wanted = rounds * std::clamp(JobTime / time, 0.5, 2.0);
             rounds = static_cast<u32>(std::clamp(wanted, 100.0, 1000000.0));
         }
         return true;
