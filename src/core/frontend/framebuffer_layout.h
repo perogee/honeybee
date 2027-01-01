@@ -57,8 +57,7 @@ struct FramebufferLayout {
         /// Square, row by row from the top left: 255 shows it all. Empty: none.
         std::shared_ptr<const std::vector<u8>> mask;
     };
-    std::array<Mirror, 16> mirrors{};
-    u32 num_mirrors = 0;
+    std::vector<Mirror> mirrors{};
 
     /**
      * Returns the ratio of pixel size of the top screen, compared to the native size of the 3DS

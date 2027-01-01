@@ -7,6 +7,7 @@
 #include <optional>
 #include "common/common_types.h"
 #include "common/math_util.h"
+#include "video_core/mirror_masks.h"
 #include "video_core/renderer_base.h"
 #ifdef HAVE_LIBRETRO
 #include "honeybee_libretro/libretro_vk.h"
@@ -189,9 +190,9 @@ private:
     vk::Pipeline cursor_pipeline{};
     vk::UniquePipelineLayout cursor_pipeline_layout{};
 
-    /// Mirrors with soft edges or a mask. Each mirror has a layer of the masks.
+    /// Mirrors with soft edges or a mask. Each mask has a layer.
     void UploadMirrorMasks(const Layout::FramebufferLayout& layout);
-    static constexpr u32 MaskLayers = 16;
+    static constexpr u32 MaskLayers = VideoCore::MirrorMasks::Layers;
     vk::ShaderModule mirror_vertex_shader{};
     vk::ShaderModule mirror_fragment_shader{};
     vk::Pipeline mirror_pipeline{};
@@ -201,7 +202,7 @@ private:
     vk::Buffer mask_buffer{}; ///< For uploads
     VmaAllocation mask_buffer_allocation{};
     u8* mask_data = nullptr;
-    std::array<std::shared_ptr<const std::vector<u8>>, MaskLayers> uploaded_masks{};
+    VideoCore::MirrorMasks mirror_masks;
     bool isSecondaryWindow;
     bool secondaryWindowEnabled;
     bool screenRendered;

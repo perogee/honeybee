@@ -129,6 +129,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     texture/etc1.h
     texture/texture_decode.cpp
     texture/texture_decode.h
+    mirror_masks.h
     perf_counters.h
     utils.h
     video_core.cpp

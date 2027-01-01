@@ -78,7 +78,7 @@ NSArray<UIAction*>* MakeTypeActions(const Editor& editor,
         if (@available(iOS 15.0, *)) {
             action.subtitle = info.about;
         }
-        if (!editor.HasRoomFor(type)) {
+        if (!editor.HasRoomFor()) {
             action.attributes = UIMenuElementAttributesDisabled;
         }
         [actions addObject:action];

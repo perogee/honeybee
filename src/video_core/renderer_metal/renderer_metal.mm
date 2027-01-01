@@ -22,6 +22,7 @@
 #include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "core/memory.h"
+#include "video_core/mirror_masks.h"
 #include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/pixel_watch.h"
@@ -44,10 +45,9 @@ constexpr std::size_t FramesInFlight = 3;
 constexpr std::array<u32, 2> ScreenWidths{400, 320};
 constexpr u32 ScreenHeight = 240;
 
-/// Of each side of a mirror's mask, as Honeybee::MirrorMaskSize
-constexpr u32 MaskSize = 256;
-constexpr u32 MaskBytes = MaskSize * MaskSize;
-constexpr u32 MaskLayers = 16;
+constexpr u32 MaskSize = VideoCore::MirrorMasks::Size;
+constexpr u32 MaskBytes = VideoCore::MirrorMasks::Bytes;
+constexpr u32 MaskLayers = VideoCore::MirrorMasks::Layers;
 
 constexpr std::size_t PixelCopies = 3;
 constexpr std::size_t MaxPixelSpots = 32;
@@ -141,10 +141,6 @@ u32 PixelBytes(VideoCore::PixelFormat format) {
     default:
         return 0;
     }
-}
-
-bool HasMask(const Layout::FramebufferLayout::Mirror& mirror) {
-    return mirror.mask && mirror.mask->size() == MaskBytes;
 }
 
 /// What shows the screens. They stay for as long as the app runs.
@@ -242,7 +238,8 @@ struct RendererMetal::State {
     std::vector<u8> pixels; ///< One screen, RGBA, rows from the top
     std::array<FsrTexture, 2> fsr{};
     id<MTLTexture> masks;
-    std::array<std::shared_ptr<const std::vector<u8>>, MaskLayers> uploaded_masks{};
+    VideoCore::MirrorMasks mirror_masks;
+    std::array<u64, MaskLayers> mask_ticks{}; ///< The last GPU work that reads each one
     std::array<PixelCopy, PixelCopies> pixel_copies{};
     id<MTLBuffer> pixel_buffer;
     id<MTLTexture> unseen; ///< As big as the screen's pictures
@@ -537,13 +534,12 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
             screen.sideways = true;
         }
     }
-    if (layout.num_mirrors > 0) {
+    if (!layout.mirrors.empty()) {
         [encoder setRenderPipelineState:s.made.mirror];
         [encoder setFragmentTexture:s.masks atIndex:1];
         [encoder setFragmentSamplerState:sampler atIndex:0];
         [encoder setFragmentSamplerState:s.linear atIndex:1];
-        for (u32 i = 0; i < layout.num_mirrors; ++i) {
-            const auto& mirror = layout.mirrors[i];
+        for (const auto& mirror : layout.mirrors) {
             const Screen& screen = originals[mirror.top ? 0 : 1];
             if (!screen.texture) {
                 continue;
@@ -563,15 +559,17 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
                 quad.uv[corner][0] = uv[0];
                 quad.uv[corner][1] = uv[1];
             }
-            const bool masked =
-                i < MaskLayers && HasMask(mirror) && s.uploaded_masks[i] == mirror.mask;
+            const std::optional<u32> mask = s.mirror_masks.Find(mirror);
+            if (mask) {
+                s.mask_ticks[*mask] = s.scheduler.CurrentTick();
+            }
             quad.info[0] = static_cast<float>(mirror.place.GetWidth());
             quad.info[1] = static_cast<float>(mirror.place.GetHeight());
             quad.info[2] = mirror.radius;
             quad.info[3] = mirror.fade;
             quad.more[0] = std::clamp(mirror.opacity, 0.0f, 1.0f);
             quad.more[1] = mirror.round ? 1.0f : 0.0f;
-            quad.more[2] = masked ? static_cast<float>(i) : -1.0f;
+            quad.more[2] = mask ? static_cast<float>(*mask) : -1.0f;
             [encoder setVertexBytes:&quad length:sizeof(quad) atIndex:0];
             [encoder setFragmentBytes:&quad length:sizeof(quad) atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
@@ -678,25 +676,18 @@ void Upscale(RendererMetal::State& s, Screen& screen, FsrTexture& fsr, u32 width
 }
 
 void UploadMirrorMasks(RendererMetal::State& s, const Layout::FramebufferLayout& layout) {
-    bool waited = false;
-    for (u32 i = 0; i < layout.num_mirrors && i < MaskLayers; ++i) {
-        const auto& mirror = layout.mirrors[i];
-        if (!HasMask(mirror) || mirror.mask == s.uploaded_masks[i]) {
-            continue;
-        }
-        if (!waited) {
-            // Earlier frames may still read the masks.
+    for (const u32 i : s.mirror_masks.Update(layout)) {
+        if (!s.scheduler.IsFree(s.mask_ticks[i])) {
+            // An earlier frame still reads it.
             s.render_manager.EndRendering();
             s.scheduler.Finish();
-            waited = true;
         }
         [s.masks replaceRegion:MTLRegionMake2D(0, 0, MaskSize, MaskSize)
                    mipmapLevel:0
                          slice:i
-                     withBytes:mirror.mask->data()
+                     withBytes:s.mirror_masks.Get(i).data()
                    bytesPerRow:MaskSize
                  bytesPerImage:MaskBytes];
-        s.uploaded_masks[i] = mirror.mask;
     }
 }
 

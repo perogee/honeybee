@@ -179,10 +179,7 @@ public:
         place(screens.top, layout.top_screen_enabled, layout.top_screen);
         place(screens.bottom, layout.bottom_screen_enabled, layout.bottom_screen);
         for (const Screens::Mirror& mirror : screens.mirrors) {
-            if (layout.num_mirrors == layout.mirrors.size()) {
-                break;
-            }
-            auto& added = layout.mirrors[layout.num_mirrors++];
+            auto& added = layout.mirrors.emplace_back();
             bool enabled{};
             place(mirror.box, enabled, added.place);
             added.part = {mirror.part[0], mirror.part[1], mirror.part[2], mirror.part[3]};

@@ -1288,10 +1288,6 @@ void ReadLayout(const Json& json, Honeycomb& honeycomb) {
     }
 
     ReadCells(Get(json, "cells"), std::nullopt, 0, honeycomb);
-    if (std::ranges::count_if(honeycomb.cells, IsMirror, &Cell::type) >
-        static_cast<std::ptrdiff_t>(Screens::MaxMirrors)) {
-        throw Problem{"There are too many mirrors."};
-    }
 }
 
 Honeycomb Read(const std::string& bytes) {
@@ -2362,8 +2358,17 @@ Surface PlaceScreens(const Honeycomb& honeycomb, const Sheet& sheet, float densi
     if (honeycomb.bottom_screen) {
         screens.bottom = box(*honeycomb.bottom_screen);
     }
+    // The others are below those.
+    std::size_t first_mirror = honeycomb.cells.size();
+    for (std::size_t count = 0; first_mirror > 0 && count < MaxShownMirrors;) {
+        --first_mirror;
+        count += honeycomb.cells[first_mirror].type == CellType::Mirror && is_shown(first_mirror);
+    }
     for (std::size_t i = 0; i < honeycomb.cells.size(); ++i) {
         const Cell& cell = honeycomb.cells[i];
+        if (cell.type == CellType::Mirror && i < first_mirror) {
+            continue;
+        }
         if (IsMirror(cell.type) && is_shown(i)) {
             // While a honeycomb is edited, one has to see where it is.
             const float opacity =

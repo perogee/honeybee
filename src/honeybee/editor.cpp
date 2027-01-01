@@ -2199,15 +2199,12 @@ void Editor::ChangeTriggers(const Triggers& triggers) {
 
 // Add, copy and delete ------------------------------------------------------------------------
 
-bool Editor::HasRoomFor(CellType type, std::size_t count) const {
-    const auto mirrors = static_cast<std::size_t>(
-        std::ranges::count_if(honeycomb.cells, IsMirror, &Cell::type));
-    return honeycomb.cells.size() + count <= MaxCells &&
-           (!IsMirror(type) || mirrors + count <= Screens::MaxMirrors);
+bool Editor::HasRoomFor(std::size_t count) const {
+    return honeycomb.cells.size() + count <= MaxCells;
 }
 
 void Editor::Add(CellType type, bool invisible) {
-    if (!HasRoomFor(type)) {
+    if (!HasRoomFor()) {
         return;
     }
     LetGo();
@@ -2239,7 +2236,7 @@ void Editor::AddFont(const std::string& name, const std::string& font) {
 }
 
 void Editor::AddImage(const std::string& image) {
-    if (HasRoomFor(CellType::Image)) {
+    if (HasRoomFor()) {
         Add(CellType::Image);
         honeycomb.cells[selection[0]].image = StoreImage(image);
     }
@@ -2271,19 +2268,16 @@ bool Editor::CanCopy() const {
         return false;
     }
     std::size_t cells = 0;
-    std::size_t mirrors = 0;
     std::size_t stacks = honeycomb.stacks.size();
     for (std::size_t i = 0; i < honeycomb.cells.size(); ++i) {
         if (IsSelectedWithStack({false, i})) {
             ++cells;
-            mirrors += IsMirror(honeycomb.cells[i].type) ? 1 : 0;
         }
     }
     for (std::size_t i = 0; i < honeycomb.stacks.size(); ++i) {
         stacks += IsSelectedWithStack({true, i}) ? 1 : 0;
     }
-    return HasRoomFor(CellType::Button, cells) && stacks <= MaxStacks &&
-           (mirrors == 0 || HasRoomFor(CellType::Mirror, mirrors));
+    return HasRoomFor(cells) && stacks <= MaxStacks;
 }
 
 void Editor::Copy() {

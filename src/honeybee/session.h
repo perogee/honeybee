@@ -76,7 +76,6 @@ struct Screens {
         std::shared_ptr<const std::vector<u8>> mask;
         bool operator==(const Mirror&) const = default;
     };
-    static constexpr std::size_t MaxMirrors = 16;
     std::vector<Mirror> mirrors;
 
     bool operator==(const Screens&) const = default;

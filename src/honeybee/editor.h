@@ -343,8 +343,8 @@ public:
     /// Moves the selection over the next cell that it touches, or below it.
     void ChangeLayer(bool up);
 
-    /// False if there are too many cells, or too many mirrors.
-    bool HasRoomFor(CellType type, std::size_t count = 1) const;
+    /// False if there are too many cells.
+    bool HasRoomFor(std::size_t count = 1) const;
     /**
      * Puts a new cell in the middle, on top of all others, and selects it. If a stack is open,
      * that's its middle and its top.

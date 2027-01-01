@@ -589,6 +589,14 @@ std::uintptr_t IdOf(UITouch* touch) {
             }
         }
     }
+    // The same ones as in PlaceScreens
+    std::size_t count = 0;
+    for (std::size_t i = mirrors.size(); i-- > 0;) {
+        if (mirrors[i] && _cells[i].type == CellType::Mirror &&
+            ++count > Honeybee::MaxShownMirrors) {
+            mirrors[i].reset();
+        }
+    }
     return mirrors;
 }
 

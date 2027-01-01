@@ -310,6 +310,9 @@ constexpr float TopScreenWidth = 400;
 constexpr float BottomScreenWidth = 320;
 constexpr float ScreenHeight = 240;
 
+/// Mirrors at the same time, without asset mirrors. If there are more, those on top are shown.
+constexpr std::size_t MaxShownMirrors = 16;
+
 /// More can't be saved.
 constexpr std::size_t MaxDescription = 300; ///< Characters
 constexpr std::size_t MaxCells = 500;
@@ -317,7 +320,7 @@ constexpr std::size_t MaxRoots = 16;    ///< Of one interaction, also checks of 
 constexpr std::size_t MaxTriggers = 16; ///< Of one cell
 constexpr std::size_t MaxStacks = 100;
 constexpr std::size_t MaxDepth = 8; ///< Of stacks in each other
-constexpr std::size_t MaxGameThings = 200;
+constexpr std::size_t MaxGameThings = MaxCells + 200; ///< Every asset mirror can have its own.
 constexpr int MaxSquares = 12; ///< Of a touch menu, in each direction
 constexpr std::size_t MaxParts = 40;       ///< Of one game thing
 constexpr std::size_t MaxKnownDigits = 60; ///< With what stands next to them
