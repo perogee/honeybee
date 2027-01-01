@@ -19,12 +19,12 @@
       "category": "games",
       "versions": [
         {
-          "version": "1.0.27",
-          "buildVersion": "1.0.27",
-          "date": "2026-12-27T01:44:48Z",
-          "localizedDescription": "iPad support, compressed games\n\n- Honeybee fills the screen on iPads. Menus stay upright, and games turn the way their honeycomb needs it\n- More games fit next to each other on bigger screens\n- Games can be compressed: zcci, zcxi, z3dsx, zcia and z3ds files work like the ones they were made from, and stay small on the device\n- Damaged or cut off files are turned away instead of stopping the import",
-          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.27/Honeybee.ipa",
-          "size": 16434824,
+          "version": "1.0.28",
+          "buildVersion": "1.0.28",
+          "date": "2027-01-01T13:16:30Z",
+          "localizedDescription": "Honeybee: 1.0.28 release!\n\n- Various GPU frametime improvements and optimizations\n- New prebuilt shader library \"Pollen\" introduced: app size increased for more perf + less stutter in higher resolutions!\n- Improvements on Nectar tracing behavior\n- Added restrictions to max resolution depending on RAM\n- New cell - Asset Mirror: Mirrors picked element directly\n- New cell - Touch Menu: Smart menu interactions via D-pad input emulation\n- Reworked Mirror limits to visible instances\n- Added Cheats menu in Options\n- Added Delete Game, Save Data & Save States in Options\n- Added controller support for main interface + Mii Editor\n- Added orientation detection to Honeycombs",
+          "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.28/Honeybee.ipa",
+          "size": 66147866,
           "minOSVersion": "27.0"
         }
       ],
@@ -32,11 +32,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "1.0.27",
-      "versionDate": "2026-12-27T01:44:48Z",
-      "versionDescription": "iPad support, compressed games\n\n- Honeybee fills the screen on iPads. Menus stay upright, and games turn the way their honeycomb needs it\n- More games fit next to each other on bigger screens\n- Games can be compressed: zcci, zcxi, z3dsx, zcia and z3ds files work like the ones they were made from, and stay small on the device\n- Damaged or cut off files are turned away instead of stopping the import",
-      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.27/Honeybee.ipa",
-      "size": 16434824
+      "version": "1.0.28",
+      "versionDate": "2027-01-01T13:16:30Z",
+      "versionDescription": "Honeybee: 1.0.28 release!\n\n- Various GPU frametime improvements and optimizations\n- New prebuilt shader library \"Pollen\" introduced: app size increased for more perf + less stutter in higher resolutions!\n- Improvements on Nectar tracing behavior\n- Added restrictions to max resolution depending on RAM\n- New cell - Asset Mirror: Mirrors picked element directly\n- New cell - Touch Menu: Smart menu interactions via D-pad input emulation\n- Reworked Mirror limits to visible instances\n- Added Cheats menu in Options\n- Added Delete Game, Save Data & Save States in Options\n- Added controller support for main interface + Mii Editor\n- Added orientation detection to Honeycombs",
+      "downloadURL": "https://github.com/perogee/honeybee/releases/download/v1.0.28/Honeybee.ipa",
+      "size": 66147866
     }
   ],
   "news": []
