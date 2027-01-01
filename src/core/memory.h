@@ -5,6 +5,7 @@
 #pragma once
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -15,6 +16,7 @@
 #include "common/common_types.h"
 #include "common/memory_ref.h"
 #include "common/swap.h"
+#include "common/zeroed_memory.h"
 
 namespace Kernel {
 class Process;
@@ -62,6 +64,14 @@ enum class PageType : u8 {
  * requires an indexed fetch and a check for NULL.
  */
 struct PageTable {
+private:
+    // A game only uses few of all the pages there could be, so what's kept for each only takes room
+    // where it's used. All of it begins as zeros.
+    Common::ZeroedMemory raw_memory{sizeof(u8*) * PAGE_TABLE_NUM_ENTRIES};
+    Common::ZeroedMemory attribute_memory{sizeof(PageType) * PAGE_TABLE_NUM_ENTRIES};
+    static_assert(static_cast<u8>(PageType::Unmapped) == 0);
+
+public:
     /**
      * Array of memory pointers backing each page. An entry can only be non-null if the
      * corresponding entry in the `attributes` array is of type `Memory`.
@@ -70,13 +80,17 @@ struct PageTable {
     // The reason for this rigmarole is to keep the 'raw' and 'refs' arrays in sync.
     // We need 'raw' for dynarmic and 'refs' for serialization
     struct Pointers {
+        explicit Pointers(u8* memory)
+            : raw{*reinterpret_cast<std::array<u8*, PAGE_TABLE_NUM_ENTRIES>*>(memory)} {}
 
         struct Entry {
             Entry(Pointers& pointers_, VAddr idx_) : pointers(pointers_), idx(idx_) {}
 
             Entry& operator=(MemoryRef value) {
-                pointers.raw[idx] = value.GetPtr();
-                pointers.refs[idx] = std::move(value);
+                if (pointers.raw[idx] != value.GetPtr()) {
+                    pointers.raw[idx] = value.GetPtr();
+                }
+                pointers.SetRef(idx, std::move(value));
                 return *this;
             }
 
@@ -93,23 +107,40 @@ struct PageTable {
             return Entry(*this, static_cast<VAddr>(idx));
         }
 
-        const MemoryRef& Ref(std::size_t idx) {
-            return refs[idx];
+        const MemoryRef& Ref(std::size_t idx) const {
+            static const MemoryRef nothing;
+            const auto& part = refs[idx / RefsPerPart];
+            return part ? (*part)[idx % RefsPerPart] : nothing;
         }
 
     private:
-        std::array<u8*, PAGE_TABLE_NUM_ENTRIES> raw;
-        std::array<MemoryRef, PAGE_TABLE_NUM_ENTRIES> refs;
+        static constexpr std::size_t RefsPerPart = 1024;
+        using RefPart = std::array<MemoryRef, RefsPerPart>;
+
+        void SetRef(std::size_t idx, MemoryRef value) {
+            auto& part = refs[idx / RefsPerPart];
+            if (!part) {
+                if (!value) {
+                    return;
+                }
+                part = std::make_unique<RefPart>();
+            }
+            (*part)[idx % RefsPerPart] = std::move(value);
+        }
+
+        std::array<u8*, PAGE_TABLE_NUM_ENTRIES>& raw;
+        std::array<std::unique_ptr<RefPart>, PAGE_TABLE_NUM_ENTRIES / RefsPerPart> refs;
         friend struct PageTable;
     };
 
-    Pointers pointers;
+    Pointers pointers{raw_memory.get()};
 
     /**
      * Array of fine grained page attributes. If it is set to any value other than `Memory`, then
      * the corresponding entry in `pointers` MUST be set to null.
      */
-    std::array<PageType, PAGE_TABLE_NUM_ENTRIES> attributes;
+    std::array<PageType, PAGE_TABLE_NUM_ENTRIES>& attributes{
+        *reinterpret_cast<std::array<PageType, PAGE_TABLE_NUM_ENTRIES>*>(attribute_memory.get())};
 
     std::array<u8*, PAGE_TABLE_NUM_ENTRIES>& GetPointerArray() {
         return pointers.raw;
@@ -136,11 +167,22 @@ struct PageTable {
 private:
     template <class Archive>
     void serialize(Archive& ar, const unsigned int) {
-        ar & pointers.refs;
+        // (All of them, as states have always had it)
+        auto refs = std::make_unique<std::array<MemoryRef, PAGE_TABLE_NUM_ENTRIES>>();
+        if constexpr (Archive::is_saving::value) {
+            for (std::size_t i = 0; i < PAGE_TABLE_NUM_ENTRIES; ++i) {
+                (*refs)[i] = pointers.Ref(i);
+            }
+        }
+        ar&* refs;
         ar & attributes;
         ar & watchpoint_pages_map;
-        for (std::size_t i = 0; i < PAGE_TABLE_NUM_ENTRIES; i++) {
-            pointers.raw[i] = pointers.refs[i].GetPtr();
+        if constexpr (Archive::is_loading::value) {
+            for (std::size_t i = 0; i < PAGE_TABLE_NUM_ENTRIES; ++i) {
+                if ((*refs)[i] || pointers.Ref(i)) {
+                    pointers[i] = std::move((*refs)[i]);
+                }
+            }
         }
     }
     friend class boost::serialization::access;

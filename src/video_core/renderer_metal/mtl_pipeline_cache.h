@@ -618,7 +618,9 @@ private:
     /// @param fits Whether it does no more than the draw needs
     PollenShader* FindReadyPollen(const PipelineKey& key, bool self_blend, bool* fits = nullptr);
     /// The pipeline with that, nil if its output isn't finished yet (which this starts).
-    id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key, PollenShader& shader);
+    /// @param is_drawn A draw needs it now, so it can wait a little.
+    id<MTLRenderPipelineState> GetReadyPollen(PipelineKey key, PollenShader& shader,
+                                              bool is_drawn = true);
     /// The same with one joined for the current shader, nil while it's made (which this starts).
     id<MTLRenderPipelineState> GetJoinedPollen(PipelineKey key);
     /// The same, but one that calls blocks. That's there almost at once, but slower to draw with

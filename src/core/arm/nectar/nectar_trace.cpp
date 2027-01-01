@@ -320,12 +320,14 @@ Opcode Plus(Opcode base, int offset) {
 const TraceOptions& TraceOptions::Get() {
     static const TraceOptions options = [] {
         TraceOptions out{};
-        // For tests, HONEYBEE_TRACES_AHEAD: letters of what's on (p, l, r), or 0 for nothing
+        // For tests, HONEYBEE_TRACES_AHEAD: letters of what's on (p, l, r), or 0 for nothing,
+        // and n if the game's code isn't decoded before it starts
         if (const char* set = std::getenv("HONEYBEE_TRACES_AHEAD")) {
             const std::string_view on{set};
             out.put_off = on.find('p') != on.npos;
             out.look_ahead = on.find('l') != on.npos;
             out.remember = on.find('r') != on.npos;
+            out.predecode = on.find('n') == on.npos;
         }
         return out;
     }();

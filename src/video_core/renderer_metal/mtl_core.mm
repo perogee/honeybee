@@ -16,6 +16,7 @@
 #include <malloc/malloc.h>
 #include "common/alignment.h"
 #include "common/assert.h"
+#include "common/literals.h"
 #include "common/logging/log.h"
 #include "common/zstd_compression.h"
 #include "video_core/perf_counters.h"
@@ -770,21 +771,58 @@ void Scheduler::WaitWhile(u64 tick, const std::function<void()>& meanwhile) {
 
 // StreamBuffer -------------------------------------------------------------------------------
 
-StreamBuffer::StreamBuffer(Device& device, Scheduler& scheduler_, u32 size, std::string_view label)
-    : scheduler{scheduler_}, total_size{size}, region_size{size / NumRegions} {
-    @autoreleasepool {
-        buffer = [device.Get() newBufferWithLength:size options:MTLResourceStorageModeShared];
-        buffer.label = [NSString stringWithUTF8String:std::string{label}.c_str()];
-        data = static_cast<u8*>(buffer.contents);
-    }
+StreamBuffer::StreamBuffer(Device& device_, Scheduler& scheduler_, u32 size,
+                           std::string_view label_, bool grows_)
+    : device{device_}, scheduler{scheduler_}, label{label_}, grows{grows_} {
+    Allocate(size);
 }
 
 StreamBuffer::~StreamBuffer() = default;
 
+void StreamBuffer::Allocate(u32 size) {
+    @autoreleasepool {
+        // (The GPU's work keeps the one before for as long as it needs it.)
+        buffer = [device.Get() newBufferWithLength:size options:MTLResourceStorageModeShared];
+        buffer.label = [NSString stringWithUTF8String:label.c_str()];
+        data = static_cast<u8*>(buffer.contents);
+    }
+    total_size = size;
+    region_size = size / NumRegions;
+    region_ticks = {};
+    region_laps = {};
+    cursor = 0;
+}
+
+bool StreamBuffer::IsInUse(u32 offset, u32 size, u64 for_lap) const {
+    const u32 first = offset / region_size;
+    const u32 last = std::min((offset + std::max(size, 1U) - 1) / region_size, NumRegions - 1);
+    for (u32 region = first; region <= last; ++region) {
+        if (region_laps[region] != for_lap && region_ticks[region] != 0 &&
+            !scheduler.IsFree(region_ticks[region])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 StreamBuffer::Mapping StreamBuffer::Map(u32 size, u32 alignment) {
-    ASSERT_MSG(size <= total_size, "Stream buffer request too big");
     u32 offset = alignment > 1 ? Common::AlignUp(cursor, alignment) : cursor;
     bool invalidate = false;
+    if (grows) {
+        using namespace Common::Literals;
+        constexpr u32 MostToAvoidWaits = 64_MiB;
+        const bool starts_over = offset + size > total_size;
+        const bool is_too_small = size > total_size;
+        if (is_too_small || (total_size < MostToAvoidWaits &&
+                             IsInUse(starts_over ? 0 : offset, size, lap + starts_over))) {
+            Allocate(is_too_small ? Common::AlignUp(size, static_cast<u32>(1_MiB))
+                                  : total_size * 2);
+            offset = 0;
+            invalidate = true;
+            ++lap;
+        }
+    }
+    ASSERT_MSG(size <= total_size, "Stream buffer request too big");
     if (offset + size > total_size) {
         offset = 0;
         invalidate = true;

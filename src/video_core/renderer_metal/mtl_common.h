@@ -308,7 +308,10 @@ public:
         bool invalidate; ///< It started over from the beginning.
     };
 
-    StreamBuffer(Device& device, Scheduler& scheduler, u32 size, std::string_view label);
+    /// @param grows It becomes larger when something doesn't fit, or would have to wait for the
+    /// GPU. Handle() can then be another one after each Map, and Reuse finds nothing from before.
+    StreamBuffer(Device& device, Scheduler& scheduler, u32 size, std::string_view label,
+                 bool grows = false);
     ~StreamBuffer();
 
     Mapping Map(u32 size, u32 alignment);
@@ -333,7 +336,14 @@ public:
 private:
     static constexpr u32 NumRegions = 64;
 
+    void Allocate(u32 size);
+    /// Whether the GPU may still read what was there before this lap.
+    bool IsInUse(u32 offset, u32 size, u64 for_lap) const;
+
+    Device& device;
     Scheduler& scheduler;
+    std::string label;
+    bool grows;
     id<MTLBuffer> buffer;
     u8* data{};
     u32 total_size{};

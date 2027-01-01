@@ -806,31 +806,30 @@ void PipelineCache::FinishReadyPollen() {
         }
     };
     const auto& finishes = Pollen::ReadyFinishes();
-    for (std::size_t i = 0; outputs_ahead && i < ready_pollen.size(); ++i) {
+    for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
         const Pollen::Finish& finish = finishes[minis[i].finish];
         if (finish.self_blend) {
-            add(i, formats);
-        } else {
+            add(i, formats); // What draws have until their own is finished: always there
+        } else if (outputs_ahead) {
             add(i, finish.simple ? std::span{outputs} : std::span{outputs}.first(MostFrequent));
         }
     }
-    // Only one shader of each finish has all of them: Metal makes what an output needs for it, and
-    // the others, which a draw then asks for, take it from there at once.
-    const auto add_ones = [&](std::span<const PipelineKey> simple,
-                              std::span<const PipelineKey> self_blending) {
+    // Of the others, only one shader of each finish has all of them: Metal makes what an output
+    // needs for it, and the rest, which a draw then asks for, take it from there at once.
+    const auto add_ones = [&](std::span<const PipelineKey> keys) {
         std::vector<bool> has_one(finishes.size());
         for (std::size_t i = 0; i < ready_pollen.size(); ++i) {
             const u32 finish = minis[i].finish;
-            if (minis[i].color && !has_one[finish]) {
+            if (!finishes[finish].self_blend && minis[i].color && !has_one[finish]) {
                 has_one[finish] = true;
-                add(i, finishes[finish].self_blend ? self_blending : simple);
+                add(i, keys);
             }
         }
     };
-    add_ones(outputs, formats);
+    add_ones(outputs);
     FinishInBackground(std::move(waiters), Finishing::First);
     waiters.clear();
-    add_ones(rare, {});
+    add_ones(rare);
     FinishInBackground(std::move(waiters), Finishing::Ahead);
 }
 
@@ -984,7 +983,8 @@ id<MTLRenderPipelineState> PipelineCache::UsePollen(const PollenShader& shader, 
     return state;
 }
 
-id<MTLRenderPipelineState> PipelineCache::GetReadyPollen(PipelineKey key, PollenShader& shader) {
+id<MTLRenderPipelineState> PipelineCache::GetReadyPollen(PipelineKey key, PollenShader& shader,
+                                                         bool is_drawn) {
     key.fs_hash = shader.hash;
     const PetalBase& base = petal_bases.at(shader.ready_bases[*ReadyBase(key)]);
     if (*ReadyBase(key) < 2) { // No color output: the open pipeline is the draw's own.
@@ -1003,7 +1003,9 @@ id<MTLRenderPipelineState> PipelineCache::GetReadyPollen(PipelineKey key, Pollen
     }
     const u64 hash = Common::ComputeHash64(&key, sizeof(key));
     const auto [it, is_new] = pipelines.try_emplace(hash, Pipeline{nil, true});
-    if (is_new) {
+    if (is_new && !is_drawn) {
+        FinishInBackground({PetalWaiter{hash, key, shader.whole}}, Finishing::Draw);
+    } else if (is_new) {
         if (id<MTLRenderPipelineState> state = FinishForDraw({hash, key, shader.whole})) {
             it->second = Pipeline{state, false};
         }
@@ -2372,7 +2374,8 @@ void PipelineCache::PrepareDraw(const Pica::Shader::FSConfig& config, PipelineKe
         key.vs_hash = InterpreterHash;
     }
     bool fits = false;
-    if (FindReadyPollen(key, false, &fits) && fits) {
+    if (PollenShader* const ready = FindReadyPollen(key, false, &fits); ready && fits) {
+        GetReadyPollen(key, *ready, false); // Its output, if no other draw had the same
         return;
     }
     GetJoinedPollen(key);

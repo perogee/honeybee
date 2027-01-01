@@ -24,8 +24,8 @@ using VideoCore::SurfaceType;
 using VideoCore::TextureType;
 using namespace Common::Literals;
 
-constexpr u32 UploadBufferSize = 64_MiB;
-constexpr u32 DownloadBufferSize = 16_MiB;
+constexpr u32 UploadBufferSize = 16_MiB;
+constexpr u32 DownloadBufferSize = 4_MiB;
 
 /// A 2D view of one level and slice of a texture.
 id<MTLTexture> LevelView(id<MTLTexture> texture, u32 level, u32 slice, MTLPixelFormat format) {
@@ -1121,8 +1121,8 @@ TextureRuntime::TextureRuntime(Device& device_, Scheduler& scheduler_,
                                RenderManager& render_manager_)
     : device{device_}, scheduler{scheduler_}, render_manager{render_manager_},
       blit_helper{device_, scheduler_, render_manager_},
-      upload_buffer{device_, scheduler_, UploadBufferSize, "Uploads"},
-      download_buffer{device_, scheduler_, DownloadBufferSize, "Downloads"} {}
+      upload_buffer{device_, scheduler_, UploadBufferSize, "Uploads", true},
+      download_buffer{device_, scheduler_, DownloadBufferSize, "Downloads", true} {}
 
 TextureRuntime::~TextureRuntime() = default;
 

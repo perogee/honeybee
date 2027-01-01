@@ -33,8 +33,9 @@ using VideoCore::PixelFormat;
 using VideoCore::SurfaceType;
 namespace Binding = Pica::Shader::Generator::MSL::Binding;
 
-constexpr u32 VertexBufferSize = 64_MiB;
-constexpr u32 TextureBufferSize = 16_MiB;
+constexpr u32 VertexBufferSize = 32_MiB;
+constexpr u32 TextureBufferSize = 4_MiB;
+constexpr u32 LightingBufferSize = 8_MiB;
 /// Milliseconds of ubershader work in a frame that aren't worth leaving pixels out for
 constexpr double LittleTime = 4.0;
 // Pixels of the smallest picture that detail is lowered in
@@ -103,7 +104,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
       res_cache{memory, custom_tex_manager, runtime, regs, renderer},
       vertex_buffer{device_, scheduler_, VertexBufferSize, "Vertices"},
       texture_buffer{device_, scheduler_, TextureBufferSize, "Proctex tables"},
-      texture_lf_buffer{device_, scheduler_, TextureBufferSize, "Lighting tables"} {
+      texture_lf_buffer{device_, scheduler_, LightingBufferSize, "Lighting tables"} {
     uber_time = FirstUberTime();
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
     scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) {

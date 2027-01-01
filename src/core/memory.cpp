@@ -51,9 +51,9 @@ namespace Memory {
 thread_local const MemorySystem::GpuReadOverlay* t_gpu_read_overlay = nullptr;
 
 void PageTable::Clear() {
-    pointers.raw.fill(nullptr);
-    pointers.refs.fill(MemoryRef());
-    attributes.fill(PageType::Unmapped);
+    raw_memory.Clear(0, sizeof(pointers.raw));
+    pointers.refs = {};
+    attribute_memory.Clear(0, sizeof(attributes));
 }
 
 class RasterizerCacheMarker {
