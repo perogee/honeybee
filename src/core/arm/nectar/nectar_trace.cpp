@@ -10,6 +10,7 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/arm/nectar/nectar_pieces.h"
+#include "core/arm/nectar/nectar_routines.h"
 #include "core/arm/nectar/nectar_trace.h"
 #include "core/memory.h"
 
@@ -107,6 +108,7 @@ bool CanExit(const DecodedInst& op) {
     case Opcode::TCondB:
     case Opcode::TCondBEq:
     case Opcode::TCondBNe:
+    case Opcode::TDivide:
     case Opcode::TLdmPc:
     case Opcode::B:
     case Opcode::Bl:
@@ -146,6 +148,7 @@ bool ChargesTicks(const DecodedInst& op) {
     switch (op.opcode) {
     case Opcode::TSwi:
     case Opcode::TDelayLoop:
+    case Opcode::TFillRandom:
     // These handlers add their ticks before checking whether they loaded the PC.
     case Opcode::Ldr:
     case Opcode::LdrLit:
@@ -374,6 +377,9 @@ void TraceBuilder::Decode(const CodeReader& code, u32 key, bool hot) {
         const u32 start = key & ~1u;
         if (!continues_block) {
             segments[segment_count++] = key;
+            if (options.special && thumb == 0) {
+                PushRoutine(code, start);
+            }
         }
         continues_block = false;
         BlockDecoder{code, thumb != 0, stats}.DecodeBlockInto(&block, start);
@@ -503,6 +509,15 @@ void TraceBuilder::Decode(const CodeReader& code, u32 key, bool hot) {
         items.push_back(
             {MakeOp(checked ? Opcode::TEnd : Opcode::TEndFast, end), end, thumb != 0, true});
         return;
+    }
+}
+
+void TraceBuilder::PushRoutine(const CodeReader& code, u32 pc) {
+    if (IsDivision(code, pc)) {
+        items.push_back({MakeOp(Opcode::TDivide), pc, false, true});
+        ranges.push_back({pc, pc + DivisionSize});
+    } else if (const auto fill = MatchRandomFill(code, pc)) {
+        items.push_back({*fill, pc, false, true});
     }
 }
 

@@ -581,6 +581,8 @@ if (NOT MSVC)
         arm/nectar/nectar_pieces.cpp
         arm/nectar/nectar_pieces.h
         arm/nectar/nectar_pieces_env.h
+        arm/nectar/nectar_routines.cpp
+        arm/nectar/nectar_routines.h
         arm/nectar/nectar_trace.cpp
         arm/nectar/nectar_trace.h
         arm/nectar/nectar_trace_exec.cpp

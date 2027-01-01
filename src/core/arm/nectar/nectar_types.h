@@ -585,6 +585,17 @@ struct DecodedInst {
             u16 late_ticks; // Part of the ticks before and of the SVC that is charged after it
         } svc;
 
+        // Trace TFillRandom: registers and constants of the loop (nectar_routines.h)
+        struct {
+            u8 base;
+            u8 index;
+            u8 count;
+            u8 value;
+            u16 offset;
+            u16 ticks; // Of one iteration
+            u32 multiplier;
+        } fill;
+
         // Generic 32-bit immediate
         u32 imm32;
     };

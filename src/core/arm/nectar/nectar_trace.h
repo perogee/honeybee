@@ -116,6 +116,8 @@ private:
     };
 
     void Decode(const CodeReader& code, u32 key, bool hot);
+    /// Puts the instruction for a known routine ahead of its code, if that's what is at `pc`.
+    void PushRoutine(const CodeReader& code, u32 pc);
     void PropagateFlags(const CodeReader& code);
     u8 FlagsReadAt(const CodeReader& code, u32 pc, bool thumb);
     const LiveIn& FindLiveIn(const CodeReader& code, u32 key, int depth);

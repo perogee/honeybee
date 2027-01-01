@@ -21,6 +21,7 @@
 #include "common/logging/log.h"
 #include "core/arm/nectar/nectar.h"
 #include "core/arm/nectar/nectar_fpu.h"
+#include "core/arm/nectar/nectar_routines.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"

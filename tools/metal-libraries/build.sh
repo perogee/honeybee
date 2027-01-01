@@ -51,7 +51,11 @@ export -f library
 export work out
 time find "$work" -maxdepth 1 -name '*.metal' -print0 | xargs -0 -P 3 -I {} bash -c 'library "$1"' _ {}
 for source in "$work"/*.metal; do
-    [ -s "$out/$(basename "$source" .metal).metallib" ] || echo "$(basename "$source") has no library"
+    name=$(basename "$source" .metal)
+    if [[ $name != frame_* ]] && [ ! -s "$out/$name.metallib" ]; then
+        echo "error: $name has no library"
+        exit 1
+    fi
 done
 # How the compiler writes their names (Pollen::LinkedSteps, LinkedLights)
 xcrun -sdk iphoneos metal-nm "$work/frame_0.air" "$work/frame_4.air" | grep linked_ || true

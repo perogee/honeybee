@@ -37,8 +37,9 @@
     X(TEnd)                                                                                        \
     X(TEndFast) X(TSeam) X(TSeamBl) X(TSeamBlx) X(TPcSync) X(TInvalid) X(TSwi) X(TMark) X(TStale)  \
         X(TCount) X(TRet) X(TCondB) X(TCondBEq) X(TCondBNe) X(TSkip) X(TSkipEq) X(TSkipNe)         \
-            X(TDelayLoop) /* Conditions where it's known what set the flags: a float compare (P)   \
-                             or a subtraction (S) */                                               \
+            X(TDelayLoop) /* Ahead of routines that can run natively (nectar_routines.h) */        \
+        X(TDivide) X(TFillRandom) /* Conditions where it's known what set the flags: a float       \
+                                     compare (P) or a subtraction (S) */                           \
         X(TCondBP) X(TSkipP) FI_CONDS(FI_COND_ONE, X, CondBS)                                      \
             FI_CONDS(FI_COND_ONE, X, SkipS) /* ALU */                                              \
         FI_ALU_FORMS(X, Add) FI_ALU_FORMS(X, Sub) FI_ALU_FORMS(X, Rsb) FI_ALU_FORMS(X, And)        \

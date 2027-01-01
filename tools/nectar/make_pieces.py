@@ -34,7 +34,7 @@ def write(name, text):
 
 
 def expand_handlers(build):
-    command = subprocess.run(["ninja", "-C", build, "-t", "commands", "bin/Release/honeybee.exe"],
+    command = subprocess.run(["ninja", "-C", build, "-t", "commands"],
                              capture_output=True, text=True, check=True).stdout
     line = next(l for l in command.splitlines() if l.endswith('nectar_trace_exec.cpp"'))
     args = shlex.split(line.replace("\\", "/"))

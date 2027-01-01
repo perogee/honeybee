@@ -183,6 +183,20 @@ handle_TDelayLoop: {
     DISPATCH();
 }
 
+// Routines that run natively if they can (nectar_routines.h); otherwise their code follows.
+handle_TDivide:
+    executed += inst->ticks;
+    if (RunDivision(state_, executed, budget)) {
+        SET_PC(state_.regs[15]);
+        goto chain_indirect;
+    }
+    DISPATCH();
+
+handle_TFillRandom:
+    executed += inst->ticks;
+    RunRandomFill(state_, *inst, executed, budget);
+    DISPATCH();
+
 // ----------------------------------------------------------------------------
 // ALU, by form of operand 2
 // ----------------------------------------------------------------------------

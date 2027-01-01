@@ -38,6 +38,20 @@ NSString* CallerFileName(bool rare) {
 u32 RankOf(const Pollen::Mini& block) {
     return block.count > 1 ? 1 : block.steps[0].wide ? 2 : 0;
 }
+
+/// Whether it's what Metal was writing when the app was closed: it gives such files random names
+/// until they're whole.
+bool IsAbandoned(NSString* path) {
+    constexpr NSTimeInterval LongestWrite = 600;
+    if (![path.pathExtension isEqualToString:@"metallib"] ||
+        ![[NSUUID alloc]
+            initWithUUIDString:path.lastPathComponent.stringByDeletingPathExtension]) {
+        return false;
+    }
+    NSDate* changed =
+        [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileModificationDate;
+    return changed && -changed.timeIntervalSinceNow > LongestWrite;
+}
 } // Anonymous namespace
 
 BlockStore& BlockStore::Get() {
@@ -96,8 +110,9 @@ void BlockStore::Load(id<MTLDevice> device_, const Pica::Shader::Profile& profil
         NSFileManager* names = NSFileManager.defaultManager;
         NSString* mine = [NSString stringWithFormat:@"blocks-%@-", key];
         for (NSString* old in [names contentsOfDirectoryAtPath:folder error:nil]) {
-            if ([old hasPrefix:@"blocks-"] && ![old hasPrefix:mine]) {
-                [names removeItemAtPath:[folder stringByAppendingPathComponent:old] error:nil];
+            NSString* path = [folder stringByAppendingPathComponent:old];
+            if (([old hasPrefix:@"blocks-"] && ![old hasPrefix:mine]) || IsAbandoned(path)) {
+                [names removeItemAtPath:path error:nil];
             }
         }
         const auto open = [&](NSString* what) -> id<MTL4Archive> {
