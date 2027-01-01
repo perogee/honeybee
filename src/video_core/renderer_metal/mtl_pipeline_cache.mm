@@ -749,6 +749,8 @@ Outputs MakeOutputs() {
         output(PixelFormat::RGBA8, All, Factor::SourceAlpha, Factor::One),
         output(PixelFormat::RGB565, All),
         output(PixelFormat::RGB565, All, Factor::SourceAlpha, Factor::OneMinusSourceAlpha),
+        output(PixelFormat::RGBA8, 0), // Only depth or stencil, next to colors that stay
+        output(PixelFormat::RGB565, 0),
     };
     const auto apart = [&](u8 write_mask, Factor src_color, Factor dst_color, Factor src_alpha,
                            Factor dst_alpha) {
@@ -850,7 +852,10 @@ void PipelineCache::FinishInBackground(std::vector<PetalWaiter> waiters, Finishi
         jobs->push_back({waiter.hash, desc, base.state});
     }
     std::shared_ptr<Finished> shared = finished;
-    id<MTL4Compiler> compiler = finish_compiler;
+    // A picture waits for those of its draws: side by side, none behind one that takes long.
+    const bool for_draw = what == Finishing::Draw;
+    id<MTL4Compiler> compiler =
+        for_draw ? call_compilers[call_next++ % call_compilers.size()] : finish_compiler;
     if (what == Finishing::Ahead) {
         // Those of draws go in between.
         dispatch_queue_t queue = finish_queue;
@@ -876,7 +881,7 @@ void PipelineCache::FinishInBackground(std::vector<PetalWaiter> waiters, Finishi
         return;
     }
     const bool are_first = what == Finishing::First;
-    dispatch_async(finish_queue, ^{
+    dispatch_async(for_draw ? call_queue : finish_queue, ^{
       const auto start = std::chrono::steady_clock::now();
       std::vector<std::pair<u64, id<MTLRenderPipelineState>>> states;
       states.reserve(jobs->size());
@@ -944,9 +949,14 @@ id<MTLRenderPipelineState> PipelineCache::FinishForDraw(const PetalWaiter& waite
     soon->done = dispatch_semaphore_create(0);
     FinishInBackground({waiter}, Finishing::Draw, soon);
     if (!WaitFor(soon->done, Longest)) {
-        LOG_INFO(Render, "Metal: a draw's output isn't there at once: format {}, mask {}, blend {}",
-                 static_cast<u32>(waiter.key.color), waiter.key.write_mask,
-                 waiter.key.blend_enable != 0);
+        const PipelineKey& key = waiter.key;
+        LOG_INFO(Render,
+                 "Metal: a draw's output isn't there at once: format {}, mask {}, blend {} {} {} "
+                 "{} {} {} {}",
+                 static_cast<u32>(key.color), key.write_mask, key.blend_enable != 0,
+                 static_cast<u32>(key.src_color), static_cast<u32>(key.dst_color),
+                 static_cast<u32>(key.src_alpha), static_cast<u32>(key.dst_alpha),
+                 static_cast<u32>(key.color_eq), static_cast<u32>(key.alpha_eq));
         return nil;
     }
     return soon->state;

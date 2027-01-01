@@ -1707,6 +1707,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
     for (u32 i = 0; i < textures.size(); ++i) {
         if (textures[i] && textures[i] != bound.textures[i]) {
             [encoder setFragmentTexture:textures[i] atIndex:i];
+            scheduler.MarkUsed(textures[i]);
             bound.textures[i] = textures[i];
         }
     }

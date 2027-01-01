@@ -53,6 +53,9 @@ public:
     void Push(std::function<void()> work, JobKind kind = JobKind::Normal,
               std::shared_ptr<const Pica::WaitingList> list = {});
 
+    /// Lets the small jobs pushed so far run now.
+    void StartSmall();
+
     /// The lists that wait to run before the end of the current frame. Returns whether that has
     /// been pushed, too.
     bool GetWaitingLists(Pica::WaitingLists& out);

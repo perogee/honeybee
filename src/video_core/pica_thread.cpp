@@ -84,6 +84,21 @@ void PicaThread::Push(std::function<void()> work, JobKind kind,
     }
 }
 
+void PicaThread::StartSmall() {
+    if (pending.empty()) {
+        return;
+    }
+    bool wake;
+    {
+        std::scoped_lock lock{mutex};
+        TakePending();
+        wake = sleeping;
+    }
+    if (wake) {
+        work_ready.notify_one();
+    }
+}
+
 bool PicaThread::GetWaitingLists(Pica::WaitingLists& out) {
     std::scoped_lock lock{mutex};
     for (const Work& work : queue) {

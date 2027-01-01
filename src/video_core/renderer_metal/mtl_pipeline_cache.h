@@ -694,7 +694,7 @@ private:
         return join_compilers[join_next++ % join_compilers.size()];
     }
     dispatch_queue_t join_queue; ///< One after another: side by side, each takes longer.
-    /// Only for those that call blocks: what's joined takes much longer.
+    /// For those that call blocks and the outputs of draws: what's joined takes much longer.
     dispatch_queue_t call_queue;
     std::vector<id<MTL4Compiler>> call_compilers;
     std::size_t call_next = 0;

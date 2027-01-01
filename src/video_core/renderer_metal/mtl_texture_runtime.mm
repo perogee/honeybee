@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include "common/alignment.h"
@@ -1122,7 +1123,11 @@ TextureRuntime::TextureRuntime(Device& device_, Scheduler& scheduler_,
     : device{device_}, scheduler{scheduler_}, render_manager{render_manager_},
       blit_helper{device_, scheduler_, render_manager_},
       upload_buffer{device_, scheduler_, UploadBufferSize, "Uploads", true},
-      download_buffer{device_, scheduler_, DownloadBufferSize, "Downloads", true} {}
+      download_buffer{device_, scheduler_, DownloadBufferSize, "Downloads", true} {
+    // For tests: HONEYBEE_EARLY_UPLOADS=0 sends every upload where it comes.
+    const char* const value = std::getenv("HONEYBEE_EARLY_UPLOADS");
+    uploads_ahead = !value || *value != '0';
+}
 
 TextureRuntime::~TextureRuntime() = default;
 
@@ -1395,8 +1400,37 @@ id<MTLTexture> Surface::CopyTexture() {
     return copy;
 }
 
+bool Surface::MayGoAhead() const {
+    id<MTLTexture> base = (*textures)[static_cast<u32>(TextureKind::Base)];
+    return runtime->uploads_ahead && runtime->scheduler.RenderEncoder() &&
+           res_scale == 1 && !traits.is_depth && textures.use_count() == 1 &&
+           used_tick != runtime->scheduler.CurrentTick() && !runtime->scheduler.IsUsed(base) &&
+           !runtime->scheduler.ClearPending(base) &&
+           !runtime->blit_helper.Touches(base) && !runtime->blit_helper.HasGaps(base);
+}
+
 void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
                      const VideoCore::StagingData& staging) {
+    if (MayGoAhead()) {
+        id<MTLTexture> base = (*textures)[static_cast<u32>(TextureKind::Base)];
+        runtime->scheduler.MarkWritten(base);
+        const auto& rect = upload.texture_rect;
+        const u32 row = rect.GetWidth() * traits.bytes_per_pixel;
+        @autoreleasepool {
+            [runtime->scheduler.EarlyEncoder()
+                     copyFromBuffer:runtime->upload_buffer.Handle()
+                       sourceOffset:upload.buffer_offset
+                  sourceBytesPerRow:row
+                sourceBytesPerImage:row * rect.GetHeight()
+                         sourceSize:MTLSizeMake(rect.GetWidth(), rect.GetHeight(), 1)
+                          toTexture:base
+                   destinationSlice:0
+                   destinationLevel:upload.texture_level
+                  destinationOrigin:MTLOriginMake(rect.left, std::min(rect.bottom, rect.top), 0)];
+        }
+        runtime->upload_buffer.Commit(staging.size);
+        return;
+    }
     runtime->blit_helper.FlushIfTouches(Texture(TextureKind::Base), Texture());
     runtime->blit_helper.Overwritten(Texture(TextureKind::Base));
     runtime->scheduler.MarkWritten(Texture(TextureKind::Base));

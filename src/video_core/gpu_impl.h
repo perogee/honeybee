@@ -71,6 +71,8 @@ struct GPU::Impl {
 
     /// Leaves out pictures that never reach the screen (null without a PICA thread, like the next).
     std::unique_ptr<SwarmHold> swarm_hold;
+    u32 small_writes = 0; ///< To memory the texture cache has something of
+    bool small_writes_start = true;
     /// Shares the copies of vertices and indices that stay the same.
     std::unique_ptr<Pica::DrawDataKeeper> data_keeper;
     /// What the draw being read uses, while the pictures' contents are followed

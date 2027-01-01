@@ -396,6 +396,7 @@ private:
     Scheduler& scheduler;
     RenderManager& render_manager;
     BlitHelper blit_helper;
+    bool uploads_ahead = true;
     StreamBuffer upload_buffer;
     StreamBuffer download_buffer;
 };
@@ -430,11 +431,18 @@ public:
 
     /// The texture drawing uses (scaled if the surface is).
     id<MTLTexture> Texture() const {
-        return (*textures)[static_cast<u32>(current)];
+        return Texture(current);
     }
 
     id<MTLTexture> Texture(TextureKind kind) const {
+        MarkUsed();
         return (*textures)[static_cast<u32>(kind)];
+    }
+
+    /// Whoever asks for a texture may use it in the command buffer being recorded. A draw that
+    /// keeps one from before says so itself.
+    void MarkUsed() const {
+        used_tick = runtime->GetScheduler().CurrentTick();
     }
 
     /**
@@ -476,7 +484,12 @@ private:
     }
     void BlitScale(const VideoCore::TextureBlit& blit, bool up_scale);
 
+    /// Swarm: whether an upload can go to the GPU before everything in the current command
+    /// buffer. Nothing in there has used the texture, and it's none that is drawn to.
+    bool MayGoAhead() const;
+
     TextureRuntime* runtime;
+    mutable u64 used_tick = 0; ///< The command buffer that may use it
     FormatTraits traits;
     std::shared_ptr<SurfaceTextures> textures = std::make_shared<SurfaceTextures>();
     id<MTLTexture> storage_view;

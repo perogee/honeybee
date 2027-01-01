@@ -482,6 +482,21 @@ Scheduler::~Scheduler() {
     Finish();
 }
 
+namespace {
+/// Counts the time of a finished command buffer, in seconds. They can overlap on the GPU: only
+/// what isn't counted yet. Handlers of one queue run in order, on one thread at a time.
+double CountGpuTime(id<MTLCommandBuffer> buffer) {
+    static double last_end = 0.0;
+    const double time = buffer.GPUEndTime - std::max(buffer.GPUStartTime, last_end);
+    if (time <= 0.0) {
+        return 0.0;
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.gpu_us, static_cast<u64>(time * 1e6));
+    last_end = buffer.GPUEndTime;
+    return time;
+}
+} // Anonymous namespace
+
 id<MTLCommandBuffer> Scheduler::CommandBuffer() {
     if (!command_buffer) {
         @autoreleasepool {
@@ -490,21 +505,11 @@ id<MTLCommandBuffer> Scheduler::CommandBuffer() {
             std::atomic<u64>* const done = &gpu_tick;
             std::atomic<double>* const time = &gpu_times[tick % KeptTimes];
             [command_buffer addCompletedHandler:^(id<MTLCommandBuffer> buffer) {
-              // Command buffers can overlap on the GPU: only time not counted yet (as Vulkan).
-              // Handlers of one queue run in order, on one thread at a time.
-              static double last_end = 0.0;
-              const double start = std::max(buffer.GPUStartTime, last_end);
-              time->store(std::max(buffer.GPUEndTime - start, 0.0) * 1e3,
-                          std::memory_order_relaxed);
+              time->store(CountGpuTime(buffer) * 1e3, std::memory_order_relaxed);
               // Command buffers on one queue finish in order.
               u64 known = done->load(std::memory_order_relaxed);
               while (known < tick &&
                      !done->compare_exchange_weak(known, tick, std::memory_order_release)) {
-              }
-              if (buffer.GPUEndTime > start) {
-                  VideoCore::Bump(VideoCore::g_perf_counters.gpu_us,
-                                  static_cast<u64>((buffer.GPUEndTime - start) * 1e6));
-                  last_end = buffer.GPUEndTime;
               }
               if (buffer.status == MTLCommandBufferStatusError) {
                   LOG_ERROR(Render, "Metal: GPU work failed: {}",
@@ -662,6 +667,28 @@ id<MTLBlitCommandEncoder> Scheduler::UploadEncoder(const Where& where) {
     return blit_encoder;
 }
 
+id<MTLBlitCommandEncoder> Scheduler::EarlyEncoder(const Where& where) {
+    if (!early_encoder) {
+        @autoreleasepool {
+            early_buffer = [device.Queue() commandBuffer];
+            [early_buffer addCompletedHandler:^(id<MTLCommandBuffer> buffer) {
+              CountGpuTime(buffer);
+              if (buffer.status == MTLCommandBufferStatusError) {
+                  LOG_ERROR(Render, "Metal: uploads failed: {}",
+                            buffer.error.localizedDescription.UTF8String);
+              }
+            }];
+            MTLBlitPassDescriptor* pass = [MTLBlitPassDescriptor blitPassDescriptor];
+            if (timer) {
+                timer->Time(pass, where);
+            }
+            early_encoder = [early_buffer blitCommandEncoderWithDescriptor:pass];
+        }
+    }
+    VideoCore::Bump(VideoCore::g_perf_counters.uploads_ahead);
+    return early_encoder;
+}
+
 id<MTLComputeCommandEncoder> Scheduler::ComputeEncoder(const Where& where) {
     if (!compute_encoder) {
         if (before_encoder) {
@@ -714,6 +741,12 @@ void Scheduler::Flush() {
         // Nothing recorded: the tick is done as soon as everything before it is.
         CommandBuffer();
     }
+    if (early_buffer) { // (What draws with its textures waits for them: Metal keeps track.)
+        [early_encoder endEncoding];
+        [early_buffer commit];
+        early_encoder = nil;
+        early_buffer = nil;
+    }
     @autoreleasepool {
         for (const auto& callback : on_submit) {
             callback(command_buffer);
@@ -725,6 +758,8 @@ void Scheduler::Flush() {
     }
     last_committed = command_buffer;
     command_buffer = nil;
+    used.clear();
+    last_sent.store(current_tick, std::memory_order_relaxed);
     ++current_tick;
 }
 

@@ -25,6 +25,7 @@
 #include "video_core/perf_counters.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/pixel_watch.h"
+#include "video_core/renderer_metal/mtl_awake.h"
 #include "video_core/renderer_metal/mtl_rasterizer.h"
 #include "video_core/renderer_metal/mtl_recorder.h"
 #include "video_core/renderer_metal/mtl_screen_shaders.h"
@@ -246,6 +247,7 @@ struct RendererMetal::State {
     id<MTLBuffer> pixel_buffer;
     id<MTLTexture> unseen; ///< As big as the screen's pictures
     std::chrono::steady_clock::time_point last_shown{};
+    GpuAwake awake{device, scheduler};
     bool recorder_tried = false;
     std::unique_ptr<Recorder> recorder;
     Layout::FramebufferLayout recorded_layout{}; ///< The same for the whole recording
@@ -496,6 +498,7 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
         [encoder setVertexBytes:&quad length:sizeof(quad) atIndex:0];
         [encoder setFragmentBytes:&quad length:sizeof(quad) atIndex:0];
         [encoder setFragmentTexture:screen.texture atIndex:0];
+        s.scheduler.MarkUsed(screen.texture);
         [encoder setFragmentSamplerState:sampler atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     };
@@ -546,6 +549,7 @@ void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
                 continue;
             }
             [encoder setFragmentTexture:screen.texture atIndex:0];
+            s.scheduler.MarkUsed(screen.texture);
             Quad quad{};
             place(mirror.place, quad);
             screen.WritePart(quad);
@@ -659,6 +663,7 @@ void Upscale(RendererMetal::State& s, Screen& screen, FsrTexture& fsr, u32 width
     [encoder setRenderPipelineState:s.made.easu];
     [encoder setFragmentBytes:info.data() length:sizeof(info) atIndex:0];
     [encoder setFragmentTexture:screen.texture atIndex:0];
+    s.scheduler.MarkUsed(screen.texture);
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     s.scheduler.EndEncoding();
 
@@ -778,6 +783,7 @@ void RendererMetal::SwapBuffers() {
     system.perf_stats->StartSwap();
     State& s = *state;
     s.rasterizer.FlushSwarm(); // The screens read what they copy
+    s.awake.NextFrame();
     @autoreleasepool {
         // At most FramesInFlight frames ahead of the GPU.
         s.frame = (s.frame + 1) % FramesInFlight;

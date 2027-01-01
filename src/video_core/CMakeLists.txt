@@ -155,6 +155,8 @@ if (ENABLE_METAL)
     target_sources(video_core PRIVATE
         renderer_metal/mtl_ahead.h
         renderer_metal/mtl_ahead.mm
+        renderer_metal/mtl_awake.h
+        renderer_metal/mtl_awake.mm
         renderer_metal/mtl_blocks.h
         renderer_metal/mtl_blocks.mm
         renderer_metal/mtl_common.h
@@ -181,6 +183,7 @@ if (ENABLE_METAL)
     )
     set_source_files_properties(
         renderer_metal/mtl_ahead.mm
+        renderer_metal/mtl_awake.mm
         renderer_metal/mtl_blocks.mm
         renderer_metal/mtl_core.mm
         renderer_metal/mtl_measure.mm

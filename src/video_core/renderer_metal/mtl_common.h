@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "common/common_types.h"
 #include "video_core/custom_textures/custom_format.h"
@@ -116,6 +117,21 @@ public:
     /// The same for copies from buffers: no picture is read, so none has to be complete.
     id<MTLBlitCommandEncoder> UploadEncoder(const Where& where = Where::current());
 
+    /**
+     * Swarm: one for copies into textures that nothing in the current command buffer has used yet
+     * (Surface::MayGoAhead). They go to the GPU right before it, so the open pass goes on.
+     */
+    id<MTLBlitCommandEncoder> EarlyEncoder(const Where& where = Where::current());
+
+    /// A draw in the current command buffer reads this texture (a view counts for the texture it is
+    /// of), whenever it was asked for.
+    void MarkUsed(id<MTLTexture> texture) {
+        used.insert((__bridge const void*)BaseOf(texture));
+    }
+    bool IsUsed(id<MTLTexture> texture) const {
+        return used.contains((__bridge const void*)BaseOf(texture));
+    }
+
     /// A compute encoder in the current command buffer.
     id<MTLComputeCommandEncoder> ComputeEncoder(const Where& where = Where::current());
 
@@ -156,6 +172,11 @@ public:
     /// The tick of the command buffer being recorded.
     u64 CurrentTick() const {
         return current_tick;
+    }
+
+    /// The newest tick handed over. From any thread.
+    u64 LastSent() const {
+        return last_sent.load(std::memory_order_relaxed);
     }
 
     /// The newest tick the GPU has finished.
@@ -274,6 +295,15 @@ private:
     Device& device;
     id<MTLCommandBuffer> command_buffer;
     id<MTLCommandBuffer> last_committed;
+    id<MTLCommandBuffer> early_buffer; ///< Handed over before command_buffer
+    id<MTLBlitCommandEncoder> early_encoder;
+    std::unordered_set<const void*> used; ///< Textures that draws in the current one read
+    static id<MTLTexture> BaseOf(id<MTLTexture> texture) {
+        while (texture.parentTexture) {
+            texture = texture.parentTexture;
+        }
+        return texture;
+    }
     id<MTLRenderCommandEncoder> render_encoder;
     id<MTLBlitCommandEncoder> blit_encoder;
     id<MTLComputeCommandEncoder> compute_encoder;
@@ -292,6 +322,7 @@ private:
     std::unordered_map<const void*, u64> write_counts;
     u64 write_serial = 0;
     std::atomic<u64> gpu_tick{0};
+    std::atomic<u64> last_sent{0};
     static constexpr std::size_t KeptTimes = 256;
     std::array<std::atomic<double>, KeptTimes> gpu_times{};
 };

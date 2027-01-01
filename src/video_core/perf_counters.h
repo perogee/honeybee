@@ -93,6 +93,12 @@ struct PerfCounters {
     std::atomic<u64> upload_us{0};
     /// Number of surface uploads.
     std::atomic<u64> uploads{0};
+    /// Of those, the ones that went to the GPU before the drawing (Swarm)
+    std::atomic<u64> uploads_ahead{0};
+    /// What the game read from its files, in bytes: a lot of it comes before new scenes.
+    std::atomic<u64> file_bytes{0};
+    /// What the GPU did only to stay awake (Metal::GpuAwake). Not in gpu_us.
+    std::atomic<u64> awake_us{0};
     /// Emulation-thread time (us) spent in surface downloads, including the GPU wait.
     std::atomic<u64> download_us{0};
     /// Emulation-thread time (us) spent in display transfers / texture copies / fills.
@@ -246,6 +252,9 @@ void ForEachCounter(Func&& func) {
     HONEYBEE_PERF_COUNTER(cpu_instructions);
     HONEYBEE_PERF_COUNTER(upload_us);
     HONEYBEE_PERF_COUNTER(uploads);
+    HONEYBEE_PERF_COUNTER(uploads_ahead);
+    HONEYBEE_PERF_COUNTER(file_bytes);
+    HONEYBEE_PERF_COUNTER(awake_us);
     HONEYBEE_PERF_COUNTER(download_us);
     HONEYBEE_PERF_COUNTER(transfer_us);
     HONEYBEE_PERF_COUNTER(gs_draws);

@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 #include "common/archives.h"
 #include "common/hash.h"
@@ -103,6 +104,10 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
     impl->pica.BindRasterizer(impl->rasterizer);
     // The front copy tells the right-eye skip about draws and textures, when they're sent.
     impl->front.eye_watch = right_eye_disabler.get();
+    // For tests: HONEYBEE_SMALL_WRITES=0 leaves them until the next list.
+    if (const char* value = std::getenv("HONEYBEE_SMALL_WRITES"); value && *value == '0') {
+        impl->small_writes_start = false;
+    }
     if (impl->pica_thread->IsOn()) {
         impl->memory.SetGpuThread(impl->pica_thread->Id());
         impl->renderer->SetFrameEndElsewhere(true);
@@ -227,6 +232,13 @@ void GPU::CpuAccess(PAddr addr, u32 size, Memory::FlushMode mode, bool hold_only
             if (!hold_only) {
                 PushWork([rasterizer, addr, size] { rasterizer->InvalidateRegion(addr, size); },
                          JobKind::Small);
+                // The cache lets go of what small writes touch, so that the pages are ordinary
+                // ones again. A loop that writes a lot gets there soon, not with the next list.
+                constexpr u32 Row = 32;
+                if (size <= 8 && impl->small_writes_start && ++impl->small_writes % Row == 0) {
+                    impl->pica_thread->StartSmall();
+                    impl->memory.ApplyDeferredMarks();
+                }
             }
             return;
         }
