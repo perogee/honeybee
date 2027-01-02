@@ -145,6 +145,7 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     use_sent = !is_off("HONEYBEE_SENT");
     learns_from_frames = !is_off("HONEYBEE_LEARN_FRAMES");
     use_large_blocks = !is_off("HONEYBEE_LARGE_BLOCKS");
+    use_deadline = !is_off("HONEYBEE_DEADLINE");
     if (!is_off("HONEYBEE_STAGE_SEARCH")) {
         const std::size_t size =
             Settings::values.is_new_3ds.GetValue() ? Memory::FCRAM_N3DS_SIZE : Memory::FCRAM_SIZE;
@@ -389,7 +390,7 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) 
         std::min(rest, std::max({work.by_itself, by_itself ? now : 0.0,
                                  knows_all ? 0.0 : last_itself_time - frame_itself_time}));
     const double left =
-        std::max(TimeForFrame() - plain_time - frame_uber_time - work.fixed, 0.0);
+        std::max(TimeForStandIns() - plain_time - frame_uber_time - work.fixed, 0.0);
     u32 wanted = std::max(least_halvings, frame_halvings);
     if (frame_uber_time + work.fixed + rest > LittleTime) {
         const auto after = [&](u32 halved) {
@@ -435,6 +436,39 @@ double RasterizerMetal::TimeForFrame() const {
     constexpr double PerFrame = 13.0; // Milliseconds
     // Games draw every frame or every other one. More between two is only a pause.
     return PerFrame * static_cast<double>(std::clamp<u64>(frame_number - last_drawn_frame, 1, 2));
+}
+
+double RasterizerMetal::TimeForStandIns() {
+    if (due_frame == frame_number) {
+        return due_time;
+    }
+    due_frame = frame_number;
+    due_time = TimeForFrame();
+    // The GPU does everything in order: what's drawn now is done before the next picture is shown,
+    // also if it's for a later one.
+    const auto left = scheduler.Display()->TimeLeft(CACurrentMediaTime());
+    if (!left) {
+        return due_time;
+    }
+    constexpr double Spare = 2.0; // Milliseconds, for showing it
+    constexpr double Least = 3.0; // With less it's late anyway.
+    const double until_due = *left * 1000.0 - TimeAhead() - Spare;
+    if (use_deadline) {
+        due_time = std::min(due_time, std::max(until_due, Least));
+    }
+    // For tests: HONEYBEE_PLAN_LOG=<file> gets frame, milliseconds until it's due, those it gets.
+    static std::FILE* const log = [] {
+        const char* path = std::getenv("HONEYBEE_PLAN_LOG");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    if (log) {
+        std::fprintf(log, "%llu,%.3f,%.3f,%.3f\n",
+                     static_cast<unsigned long long>(
+                         VideoCore::g_perf_counters.frames_presented.load() + 1),
+                     until_due, due_time, plain_time);
+        std::fflush(log);
+    }
+    return due_time;
 }
 
 void RasterizerMetal::MeasureFrames() {

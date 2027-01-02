@@ -452,6 +452,27 @@ void LogWhenShown(id<CAMetalDrawable> drawable) {
     }];
 }
 
+/// Tells the clock when the display shows what the current command buffer hands it.
+void TimePicture(Scheduler& scheduler, id<CAMetalDrawable> drawable) {
+    // For tests: HONEYBEE_DEADLINE_LOG=<file> gets what it's told: picture, shown, finished.
+    static std::FILE* const log = [] {
+        const char* path = std::getenv("HONEYBEE_DEADLINE_LOG");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    const std::shared_ptr<DisplayClock> clock = scheduler.Display();
+    const u64 picture = clock->Send();
+    const u64 row = VideoCore::g_perf_counters.frames_presented.load(std::memory_order_relaxed) + 1;
+    id<MTLCommandBuffer> const buffer = scheduler.CommandBuffer();
+    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+      clock->Shown(picture, shown.presentedTime, buffer.GPUEndTime);
+      if (log) {
+          std::fprintf(log, "%llu,%.6f,%.6f,%.6f\n", static_cast<unsigned long long>(row),
+                       shown.presentedTime, buffer.GPUEndTime, clock->Lead());
+          std::fflush(log);
+      }
+    }];
+}
+
 void EncodePresent(RendererMetal::State& s, id<MTLRenderCommandEncoder> encoder,
                    const Layout::FramebufferLayout& layout, u32 width, u32 height,
                    const std::array<Screen, 2>& screens, const Frontend::EmuWindow& window) {
@@ -920,6 +941,11 @@ void RendererMetal::SwapBuffers() {
             s.scheduler.EndEncoding();
             if (drawable) {
                 LogWhenShown(drawable);
+                if (Settings::GetFrameLimit() == 100) {
+                    TimePicture(s.scheduler, drawable);
+                } else {
+                    s.scheduler.Display()->Forget();
+                }
                 [s.scheduler.CommandBuffer() presentDrawable:drawable];
             }
         }

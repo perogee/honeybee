@@ -26,6 +26,7 @@
 #include "common/common_types.h"
 #include "video_core/custom_textures/custom_format.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
+#include "video_core/renderer_metal/mtl_deadline.h"
 
 namespace Metal {
 
@@ -193,6 +194,11 @@ public:
         return gpu_times[tick % KeptTimes].load(std::memory_order_relaxed);
     }
 
+    /// When the next picture is due. Those that tell it hear from the display later.
+    const std::shared_ptr<DisplayClock>& Display() const {
+        return display_clock;
+    }
+
     /// A clear of a whole texture (level 0, slice 0).
     struct Clear {
         id<MTLTexture> texture;
@@ -325,6 +331,7 @@ private:
     std::atomic<u64> last_sent{0};
     static constexpr std::size_t KeptTimes = 256;
     std::array<std::atomic<double>, KeptTimes> gpu_times{};
+    std::shared_ptr<DisplayClock> display_clock = std::make_shared<DisplayClock>();
 };
 
 /**

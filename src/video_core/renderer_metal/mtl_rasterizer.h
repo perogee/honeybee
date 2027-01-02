@@ -248,6 +248,8 @@ private:
     /// Learns how much longer the ubershaders make a frame, for HalvingsFor.
     void MeasureFrames();
     double TimeForFrame() const; ///< That the GPU has for this frame's picture (milliseconds)
+    /// What's left of it at the frame's first stand-in, if the display needs a picture earlier
+    double TimeForStandIns();
     double TimeAhead() const; ///< Of the ubershader work the GPU still has (milliseconds)
 
     /**
@@ -375,6 +377,9 @@ private:
     };
     std::deque<FrameTime> frame_times; ///< Frames with draws the GPU isn't known to have finished
     u64 frame_tick = 0;                ///< This frame's first
+    u64 due_frame = ~0ULL;             ///< The one that due_time is for
+    double due_time = 0.0;             ///< See TimeForStandIns
+    bool use_deadline = true;          ///< For tests
     u64 last_drawn_frame = 0;
     bool frame_draws = false;
     bool frame_ubershaders = false;
