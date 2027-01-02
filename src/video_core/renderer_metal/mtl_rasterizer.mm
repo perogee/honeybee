@@ -301,9 +301,12 @@ void RasterizerMetal::LookAhead(u32 scale) {
             draw.rasterizer.depthmap_enable == Pica::RasterizerRegs::DepthBuffering::WBuffering;
         const bool by_itself =
             (can_discard || outputs_depth) && use_large_blocks && pipeline_cache.UsesPollen();
-        const bool can_leave_out =
-            (by_itself || (!can_discard && !outputs_depth && !merger.stencil_test.enable)) &&
-            width * columns * height * scale >= SmallestPicture;
+        using CompareFunc = Pica::FramebufferRegs::CompareFunc;
+        const bool can_mark = !merger.stencil_test.enable ||
+                              merger.stencil_test.func == CompareFunc::Always ||
+                              merger.stencil_test.func == CompareFunc::Equal;
+        const bool can_leave_out = (by_itself || (!can_discard && !outputs_depth && can_mark)) &&
+                                   width * columns * height * scale >= SmallestPicture;
         if (can_leave_out) {
             (by_itself ? ahead.rest.back().by_itself : ahead.rest.back().divisible) = time;
             ahead.into[target.GetColorBufferPhysicalAddress()] += work;
@@ -350,7 +353,7 @@ void RasterizerMetal::ChooseBlocks(u32 scale, double pixels) {
     runtime.GetBlitHelper().UseBlocks(large ? BlitHelper::LargeBlocks : BlitHelper::SmallBlocks);
 }
 
-u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) {
+u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, u32 most_marks) {
     using VideoCore::SurfaceType;
     // Blocks have to be finer than the console's pixels, and filling them in costs something too.
     if (framebuffer.shadow_rendering || framebuffer.Scale() < 2 ||
@@ -371,7 +374,8 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels) 
     constexpr u32 LargePixels = BlitHelper::LargeBlocks * BlitHelper::LargeBlocks;
     const u32 blocks = large ? scale * scale * 4 / LargePixels : scale * scale;
     const u32 most =
-        std::min(most_halvings, static_cast<u32>(std::bit_width(std::max(blocks, 1u))) - 1);
+        std::min({most_halvings, static_cast<u32>(std::bit_width(std::max(blocks, 1u))) - 1,
+                  by_itself ? BlitHelper::MostHalvings : most_marks});
     if (halvings_set) {
         return std::min(*halvings_set, most);
     }
@@ -447,7 +451,7 @@ double RasterizerMetal::TimeForStandIns() {
     // The GPU does everything in order: what's drawn now is done before the next picture is shown,
     // also if it's for a later one.
     const auto left = scheduler.Display()->TimeLeft(CACurrentMediaTime());
-    if (!left) {
+    if (!left || Settings::GetFrameLimit() == 0) { // Without a limit, nothing is due.
         return due_time;
     }
     constexpr double Spare = 2.0; // Milliseconds, for showing it
@@ -761,7 +765,10 @@ void RasterizerMetal::SyncDrawState() {
                                   stencil_test.action_depth_fail != StencilAction::Keep ||
                                   stencil_test.action_depth_pass != StencilAction::Keep);
     DepthStencilKey& ds = state.depth_stencil;
-    ds.stencil_test = has_stencil_buffer && (stencil_test.enable || changes_stencil);
+    // One that always passes and changes nothing isn't one.
+    const bool tests_stencil =
+        stencil_test.enable && stencil_test.func != Pica::FramebufferRegs::CompareFunc::Always;
+    ds.stencil_test = has_stencil_buffer && (tests_stencil || changes_stencil);
     ds.stencil_fail = stencil_test.action_stencil_fail;
     ds.depth_pass = stencil_test.action_depth_pass;
     ds.depth_fail = stencil_test.action_depth_fail;
@@ -1379,25 +1386,16 @@ bool RasterizerMetal::Draw(bool accelerate) {
         pipeline_key.dst_alpha = {};
         pipeline_cache.SetBlendState(pipeline_key, Pica::FramebufferRegs::LogicOp::Copy);
     }
-    // If an ubershader draws this one. The marks need bits that the game doesn't use.
-    constexpr u64 StencilUnused = 300;
     draw_is_new = pipeline_cache.IsNew(frame_number);
     if (begins_stand_ins && !pipeline_cache.HasOwnPipeline(pipeline_key)) {
         BeginStandIns();
     }
     draw_time = draw_is_new ? std::max(uber_time, NewUberTime()) : uber_time;
-    const bool stencil_test = ds.stencil_test && !shadow_rendering &&
-                              framebuffer->Attachment(SurfaceType::DepthStencil);
     if (pipeline_key.write_mask != 0 &&
         static_cast<double>(framebuffer->Width()) * framebuffer->Height() >= SmallestPicture &&
         !pipeline_cache.HasOwnPipeline(pipeline_key)) {
         LookAhead(framebuffer->Scale());
     }
-    const bool can_mark = framebuffer->Attachment(SurfaceType::DepthStencil) &&
-                          framebuffer->HasStencil() && !merged &&
-                          frame_number >= stencil_frame + StencilUnused;
-    const bool own_marks =
-        !framebuffer->Attachment(SurfaceType::DepthStencil) && most_halvings > 1;
     id<MTLRenderPipelineState> pipeline = pipeline_cache.GetPipeline(pipeline_key);
     if (!pipeline) {
         return false;
@@ -1421,20 +1419,39 @@ bool RasterizerMetal::Draw(bool accelerate) {
     BlitHelper& blit_helper = runtime.GetBlitHelper();
     id<MTLTexture> color_target = framebuffer->Attachment(SurfaceType::Color);
     id<MTLTexture> depth_stencil_target = framebuffer->Attachment(SurfaceType::DepthStencil);
-    if (ds_key.stencil_test) {
-        stencil_frame = frame_number;
-    }
+    u8 stencil_reference = state.stencil_reference;
+    const u8 stencil_needed = ds_key.BitsNeeded(stencil_reference);
+    const u8 stencil_written = ds_key.BitsWritten();
+    const bool reads_depth =
+        (ds_key.depth_test && ds_key.depth_func != Pica::FramebufferRegs::CompareFunc::Always) ||
+        (ds_key.stencil_test && ds_key.stencil_func != Pica::FramebufferRegs::CompareFunc::Always);
+    stencil_use.Use(stencil_needed, frame_number);
     // Such a shader needs no marks, so the game can have the stencil buffer.
     const bool by_itself = pipeline_cache.LeavesOutItself();
+    const bool can_mark =
+        framebuffer->Attachment(SurfaceType::DepthStencil) && framebuffer->HasStencil() && !merged;
+    const bool own_marks = !framebuffer->Attachment(SurfaceType::DepthStencil) && most_halvings > 1;
+    u32 most_marks = 0;
+    if (own_marks) {
+        most_marks = BlitHelper::MostHalvings;
+    } else if (can_mark) {
+        most_marks = std::min(stencil_use.FreeBits(frame_number), BlitHelper::MostHalvings);
+    }
+    const u8 mark_bits = BlitHelper::MarkBits(most_marks);
+    const auto can_share = [&] {
+        DepthStencilKey both = ds_key;
+        u8 reference = stencil_reference;
+        return both.LeaveOutMarked(BlitHelper::LeftOutBit(1), mark_bits, reference);
+    };
     const bool can_halve =
         CanLeaveOut() && pipeline_key.write_mask != 0 &&
-        (by_itself || (pipeline_cache.UbershaderTestsFirst() && !stencil_test &&
-                       (can_mark || own_marks)));
+        (by_itself || (pipeline_cache.UbershaderTestsFirst() && most_marks != 0 && can_share()));
     halvings = 0;
     if (can_halve) {
-        halvings =
-            HalvingsFor(*framebuffer, Pixels(static_cast<double>(scissor_rect.GetWidth()),
-                                             static_cast<double>(scissor_rect.GetHeight())));
+        halvings = HalvingsFor(*framebuffer,
+                               Pixels(static_cast<double>(scissor_rect.GetWidth()),
+                                      static_cast<double>(scissor_rect.GetHeight())),
+                               most_marks);
     }
     target_work = &target_works[(__bridge const void*)color_target];
     if (target_work->frame != frame_number) {
@@ -1478,13 +1495,9 @@ bool RasterizerMetal::Draw(bool accelerate) {
         }
     }
     frame_halvings = std::max(frame_halvings, halvings);
-    u8 stencil_reference = state.stencil_reference;
     const bool uses_marks = halvings != 0 && !by_itself;
     if (uses_marks) {
-        ds_key.stencil_test = 1;
-        ds_key.read_mask = static_cast<u8>(BlitHelper::LeftOutBit(halvings));
-        ds_key.stencil_func = Pica::FramebufferRegs::CompareFunc::Equal;
-        stencil_reference = 0;
+        ds_key.LeaveOutMarked(BlitHelper::LeftOutBit(halvings), mark_bits, stencil_reference);
     }
     if (halvings != 0) {
         VideoCore::Bump(VideoCore::g_perf_counters.checkered_draws);
@@ -1548,18 +1561,20 @@ bool RasterizerMetal::Draw(bool accelerate) {
     } else {
         render_manager.BeginRendering(framebuffer, scissor_right, scissor_bottom, merged);
     }
-    if (uses_marks) {
-        blit_helper.MarkBlocks(marks ? marks : depth_stencil_target);
-    } else if (ds_key.stencil_test && color_target) {
+    const u8 marked = blit_helper.MarkedBits(depth_stencil_target);
+    if ((stencil_needed & marked) != 0 && color_target) {
         blit_helper.UnmarkBlocks(depth_stencil_target);
+    } else if ((stencil_written & marked) != 0) {
+        blit_helper.ForgetMarks(); // It wipes them.
     }
-    if (halvings != 0 && (ds_key.depth_write || (by_itself && ds_key.stencil_test))) {
+    if (uses_marks) {
+        blit_helper.MarkBlocks(marks ? marks : depth_stencil_target, mark_bits);
+    }
+    if (halvings != 0 && (ds_key.depth_write || stencil_written != 0)) {
         blit_helper.LeftDepthGaps(depth_stencil_target, scissor_right, scissor_bottom, halvings);
     }
-    const u32 gaps = std::max(
-        halvings, ds_key.depth_test || ds_key.stencil_test
-                      ? blit_helper.DepthGaps(depth_stencil_target)
-                      : 0u);
+    const u32 gaps =
+        std::max(halvings, reads_depth ? blit_helper.DepthGaps(depth_stencil_target) : 0u);
     if (color_target && gaps != 0) {
         if (!blit_helper.HasGaps(color_target)) {
             ++target_work->fills;

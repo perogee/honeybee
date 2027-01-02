@@ -23,6 +23,7 @@
 #include "video_core/renderer_metal/mtl_common.h"
 #include "video_core/renderer_metal/mtl_libraries.h"
 #include "video_core/renderer_metal/mtl_shader_list.h"
+#include "video_core/renderer_metal/mtl_stencil_use.h"
 #include "video_core/shader/generator/glsl_fs_uber_shader_gen.h"
 #include "video_core/shader/generator/msl_pollen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
@@ -34,23 +35,6 @@ struct ShaderSetup;
 }
 
 namespace Metal {
-
-/// The depth and stencil tests, which Metal keeps in an object of their own.
-struct DepthStencilKey { // No padding: hashed as bytes
-    u8 depth_test = 0;   ///< Off means always passing and never writing.
-    u8 depth_write = 0;
-    u8 stencil_test = 0;
-    u8 read_mask = 0;
-    u8 write_mask = 0;
-    u8 pad[3]{};
-    Pica::FramebufferRegs::CompareFunc depth_func{};
-    Pica::FramebufferRegs::CompareFunc stencil_func{};
-    Pica::FramebufferRegs::StencilAction stencil_fail{};
-    Pica::FramebufferRegs::StencilAction depth_fail{};
-    Pica::FramebufferRegs::StencilAction depth_pass{};
-
-    bool operator==(const DepthStencilKey&) const = default;
-};
 
 /**
  * Compiles the MSL shaders for the PICA's configurations and makes the pipelines that draw with

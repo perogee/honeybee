@@ -178,6 +178,7 @@ if (ENABLE_METAL)
         renderer_metal/mtl_screen_shaders.h
         renderer_metal/mtl_shader_list.cpp
         renderer_metal/mtl_shader_list.h
+        renderer_metal/mtl_stencil_use.h
         renderer_metal/mtl_texture_runtime.h
         renderer_metal/mtl_texture_runtime.mm
         renderer_metal/renderer_metal.h

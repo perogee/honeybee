@@ -215,11 +215,14 @@ public:
      * before anything reads the picture. The rasterizer says which pictures its draws read
      * (FillIfRead); anything else but an upload may read all of them.
      */
-    static constexpr u32 LeftOutBits = 0xFC;
     static constexpr u32 MostHalvings = 6;
     /// The mark of the blocks left out when the pixels are halved this many times (1 to 6)
-    static constexpr u32 LeftOutBit(u32 halvings) {
-        return 0x100 >> halvings;
+    static constexpr u8 LeftOutBit(u32 halvings) {
+        return static_cast<u8>(0x100 >> halvings);
+    }
+    /// Those for up to this many
+    static constexpr u8 MarkBits(u32 halvings) {
+        return static_cast<u8>(0xFF00 >> halvings);
     }
     static constexpr u32 SmallBlocks = 2;
     static constexpr u32 LargeBlocks = 8;
@@ -229,12 +232,17 @@ public:
     bool HasLargeBlocks() const {
         return block_width == LargeBlocks;
     }
-    /// Marks the blocks to leave out in the open pass, if they aren't yet.
-    void MarkBlocks(id<MTLTexture> depth);
+    /// Marks the blocks to leave out in the open pass, if they aren't yet, with these bits of the
+    /// stencil buffer (MarkBits).
+    void MarkBlocks(id<MTLTexture> depth, u8 bits);
+    /// The bits that mark blocks in this one
+    u8 MarkedBits(id<MTLTexture> depth) const {
+        return depth && marked_depth == depth ? marked_bits : 0;
+    }
     /// For draws without a depth buffer: a stencil buffer for the marks, that only exists within a
     /// pass.
     id<MTLTexture> MarksFor(id<MTLTexture> color);
-    /// A pass with that one began.
+    /// A pass with that one began, or a draw overwrites the marks.
     void ForgetMarks() {
         marked_depth = nil;
     }
@@ -280,7 +288,7 @@ private:
                    MTLPixelFormat depth_format, bool pass_stencil, u32 pass_width, u32 pass_height,
                    u32 width, u32 height, const Scheduler::Clear& clear);
 
-    void DrawMarks(bool marks);
+    void DrawMarks(bool marks, u8 bits);
     /// Where draws left blocks out: from the top left up to right and bottom
     struct Gaps {
         id<MTLTexture> color;
@@ -303,6 +311,7 @@ private:
     id<MTLTexture> marked_depth = nil; ///< Its blocks are marked,
     u32 marked_width = 0;              ///< from the top left up to here.
     u32 marked_height = 0;
+    u8 marked_bits = 0;
     id<MTLTexture> gap_depth = nil;
     u32 gap_depth_right = 0;
     u32 gap_depth_bottom = 0;
@@ -312,7 +321,7 @@ private:
     id<MTLTexture> gap_source = nil; ///< The picture with its gaps, to fill them from
     id<MTLTexture> gap_blocks = nil; ///< Only the blocks that were drawn, a pixel each
     u32 frames_without_gaps = 0;
-    id<MTLDepthStencilState> write_marks;
+    std::array<id<MTLDepthStencilState>, MostHalvings> write_marks; ///< By how many bits they have
 
     struct PendingBlit {
         id<MTLTexture> source;

@@ -257,7 +257,7 @@ private:
      * GPU to be done in time, with what the frame's stand-ins still to come may need.
      * @param pixels Millions of pixels the draw may cover
      */
-    u32 HalvingsFor(const Framebuffer& framebuffer, double pixels);
+    u32 HalvingsFor(const Framebuffer& framebuffer, double pixels, u32 most_marks);
     /// Picks the blocks that suit most of the picture's work, as long as none were left out yet.
     void ChooseBlocks(u32 scale, double pixels);
     /// The shaders' configuration for registers, without what the depth buffer decides
@@ -364,7 +364,7 @@ private:
     bool use_shape_detail = true;
     bool use_pollen_detail = true;
     bool use_large_blocks = true;
-    u64 stencil_frame = 0;                ///< When the game used the stencil buffer last
+    StencilUse stencil_use;
     u32 light_frames = 0;                 ///< In a row, with little for the ubershaders
     struct FrameTime {
         u64 begin; ///< Its first tick

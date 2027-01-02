@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -341,10 +342,12 @@ BlitHelper::BlitHelper(Device& device_, Scheduler& scheduler_, RenderManager& re
         depth.backFaceStencil = nil;
         write_depth = [device.Get() newDepthStencilStateWithDescriptor:depth];
         MTLDepthStencilDescriptor* marks = [MTLDepthStencilDescriptor new];
-        stencil.writeMask = LeftOutBits;
-        marks.frontFaceStencil = stencil;
-        marks.backFaceStencil = stencil;
-        write_marks = [device.Get() newDepthStencilStateWithDescriptor:marks];
+        for (u32 bits = 1; bits <= MostHalvings; ++bits) {
+            stencil.writeMask = MarkBits(bits);
+            marks.frontFaceStencil = stencil;
+            marks.backFaceStencil = stencil;
+            write_marks[bits - 1] = [device.Get() newDepthStencilStateWithDescriptor:marks];
+        }
         no_depth =
             [device.Get() newDepthStencilStateWithDescriptor:[MTLDepthStencilDescriptor new]];
     }
@@ -586,12 +589,13 @@ id<MTLRenderPipelineState> BlitPipelines::FillPipeline(MTLPixelFormat format, Fi
     }
 }
 
-void BlitHelper::MarkBlocks(id<MTLTexture> depth) {
-    if (marked_depth == depth && render_manager.Width() <= marked_width &&
+void BlitHelper::MarkBlocks(id<MTLTexture> depth, u8 bits) {
+    if ((MarkedBits(depth) & bits) == bits && render_manager.Width() <= marked_width &&
         render_manager.Height() <= marked_height) {
         return;
     }
-    DrawMarks(true);
+    DrawMarks(true, bits);
+    marked_bits = bits;
     marked_depth = depth;
     marked_width = render_manager.Width();
     marked_height = render_manager.Height();
@@ -616,7 +620,7 @@ id<MTLTexture> BlitHelper::MarksFor(id<MTLTexture> color) {
 
 void BlitHelper::UnmarkBlocks(id<MTLTexture> depth) {
     if (depth && marked_depth == depth) {
-        DrawMarks(false);
+        DrawMarks(false, marked_bits);
         marked_depth = nil;
     }
 }
@@ -629,15 +633,15 @@ bool BlitHelper::UseBlocks(u32 width) {
     return width == block_width;
 }
 
-void BlitHelper::DrawMarks(bool marks) {
+void BlitHelper::DrawMarks(bool marks, u8 bits) {
     constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-    const std::array<u32, 2> settings = {marks ? LeftOutBits : 0, block_width};
+    const std::array<u32, 2> settings = {marks ? bits : 0u, block_width};
     const u32 width = render_manager.Width();
     const u32 height = render_manager.Height();
     id<MTLRenderCommandEncoder> encoder = render_manager.Encoder();
     [encoder setRenderPipelineState:made.MarkPipeline(render_manager.ColorFormat(),
                                                       render_manager.DepthFormat())];
-    [encoder setDepthStencilState:write_marks];
+    [encoder setDepthStencilState:write_marks[std::popcount(bits) - 1]];
     [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(width),
                                      static_cast<double>(height), 0.0, 1.0}];
     [encoder setScissorRect:MTLScissorRect{0, 0, width, height}];
