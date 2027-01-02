@@ -38,8 +38,8 @@ constexpr u32 TextureBufferSize = 4_MiB;
 constexpr u32 LightingBufferSize = 8_MiB;
 /// Milliseconds of ubershader work in a frame that aren't worth leaving pixels out for
 constexpr double LittleTime = 4.0;
-// Pixels of the smallest picture that detail is lowered in
-constexpr double SmallestPicture = 1e6;
+/// The console's pixels in the smallest picture that detail is lowered in
+constexpr double SmallestPicture = 240.0 * 160.0;
 /// What filling in a pixel costs, as a share of the wide ubershaders' time for one
 constexpr double FillShare = 0.4;
 
@@ -227,6 +227,12 @@ Pica::Shader::FSConfig RasterizerMetal::MakeConfig(const Pica::RegsInternal& fro
     return config;
 }
 
+bool RasterizerMetal::IsPicture(const Framebuffer& framebuffer) {
+    const double scale = framebuffer.Scale();
+    return static_cast<double>(framebuffer.Width()) * framebuffer.Height() >=
+           SmallestPicture * scale * scale;
+}
+
 void RasterizerMetal::LookAhead(u32 scale) {
     const u64 list = pica.ListNumber();
     if (!ahead.use || ahead.list == list || (ahead.complete && KnowsAhead())) {
@@ -306,7 +312,7 @@ void RasterizerMetal::LookAhead(u32 scale) {
                               merger.stencil_test.func == CompareFunc::Always ||
                               merger.stencil_test.func == CompareFunc::Equal;
         const bool can_leave_out = (by_itself || (!can_discard && !outputs_depth && can_mark)) &&
-                                   width * columns * height * scale >= SmallestPicture;
+                                   width * columns * height >= SmallestPicture * scale;
         if (can_leave_out) {
             (by_itself ? ahead.rest.back().by_itself : ahead.rest.back().divisible) = time;
             ahead.into[target.GetColorBufferPhysicalAddress()] += work;
@@ -337,9 +343,7 @@ RasterizerMetal::Ahead::Work RasterizerMetal::WorkAhead() const {
     return KnowsAhead() ? ahead.rest[pica.DrawNumber() - ahead.first] : Ahead::Work{};
 }
 
-void RasterizerMetal::ChooseBlocks(u32 scale, double pixels) {
-    // Two of the console's pixels are the most that may lie between large ones.
-    constexpr u32 LeastScale = 6;
+void RasterizerMetal::ChooseBlocks(double pixels) {
     const Ahead::Work work = WorkAhead();
     const double now = pixels * draw_time;
     const double all = last_uber_pixels * uber_time;
@@ -349,33 +353,25 @@ void RasterizerMetal::ChooseBlocks(u32 scale, double pixels) {
                              all - last_itself_time - (done - frame_itself_time));
     double& mine = pipeline_cache.LeavesOutItself() ? by_itself : others;
     mine = std::max(mine, now);
-    const bool large = use_large_blocks && scale >= LeastScale && by_itself > others;
+    const bool large = use_large_blocks && by_itself > others;
     runtime.GetBlitHelper().UseBlocks(large ? BlitHelper::LargeBlocks : BlitHelper::SmallBlocks);
 }
 
 u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, u32 most_marks) {
     using VideoCore::SurfaceType;
-    // Blocks have to be finer than the console's pixels, and filling them in costs something too.
-    if (framebuffer.shadow_rendering || framebuffer.Scale() < 2 ||
-        framebuffer.color_level != 0 || framebuffer.depth_level != 0 ||
-        !framebuffer.Attachment(SurfaceType::Color) ||
-        static_cast<double>(framebuffer.Width()) * framebuffer.Height() < SmallestPicture) {
+    if (framebuffer.shadow_rendering || framebuffer.color_level != 0 ||
+        framebuffer.depth_level != 0 || !framebuffer.Attachment(SurfaceType::Color) ||
+        !IsPicture(framebuffer)) {
         return 0;
     }
     const u32 scale = framebuffer.Scale();
-    ChooseBlocks(scale, pixels);
+    ChooseBlocks(pixels);
     const bool large = runtime.GetBlitHelper().HasLargeBlocks();
     const bool by_itself = pipeline_cache.LeavesOutItself();
     if (by_itself && !large) {
         return 0;
     }
-    // As many pixels as the console has are always left. Large blocks have at most two of the
-    // console's pixels between them.
-    constexpr u32 LargePixels = BlitHelper::LargeBlocks * BlitHelper::LargeBlocks;
-    const u32 blocks = large ? scale * scale * 4 / LargePixels : scale * scale;
-    const u32 most =
-        std::min({most_halvings, static_cast<u32>(std::bit_width(std::max(blocks, 1u))) - 1,
-                  by_itself ? BlitHelper::MostHalvings : most_marks});
+    const u32 most = std::min(most_halvings, by_itself ? BlitHelper::MostHalvings : most_marks);
     if (halvings_set) {
         return std::min(*halvings_set, most);
     }
@@ -395,17 +391,30 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, 
                                  knows_all ? 0.0 : last_itself_time - frame_itself_time}));
     const double left =
         std::max(TimeForStandIns() - plain_time - frame_uber_time - work.fixed, 0.0);
-    u32 wanted = std::max(least_halvings, frame_halvings);
+    // What's expected is often too much. So that alone leaves as many pixels as the console has, or
+    // a quarter of them. Fewer only if the GPU's times say so (least_halvings), and if the picture
+    // can be there in time at all.
+    constexpr u32 LargePixels = BlitHelper::LargeBlocks * BlitHelper::LargeBlocks;
+    const u32 blocks = large ? scale * scale * 4 / LargePixels : scale * scale;
+    const u32 expected_most =
+        std::min(most, std::max(static_cast<u32>(std::bit_width(std::max(blocks, 1u))) - 1, 2u));
+    u32 wanted = std::min(std::max(least_halvings, frame_halvings),
+                          plain_time < TimeForFrame() ? most : expected_most);
     if (frame_uber_time + work.fixed + rest > LittleTime) {
         const auto after = [&](u32 halved) {
             return (rest - itself) * pipeline_cache.ShareLeft(halved, false) +
                    itself * (large ? pipeline_cache.ShareLeft(halved, true) : 1.0);
         };
-        while (wanted < most && after(wanted) > left) {
+        while (wanted < expected_most && after(wanted) > left) {
             ++wanted;
         }
+        // Large blocks cost something even when they're left out.
+        constexpr double Worthwhile = 0.5; // Milliseconds
+        while (wanted > expected_most && after(wanted - 1) - after(wanted) < Worthwhile) {
+            --wanted;
+        }
     }
-    return std::min(wanted, most);
+    return wanted;
 }
 
 void RasterizerMetal::LearnPieces() {
@@ -1391,8 +1400,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         BeginStandIns();
     }
     draw_time = draw_is_new ? std::max(uber_time, NewUberTime()) : uber_time;
-    if (pipeline_key.write_mask != 0 &&
-        static_cast<double>(framebuffer->Width()) * framebuffer->Height() >= SmallestPicture &&
+    if (pipeline_key.write_mask != 0 && IsPicture(*framebuffer) &&
         !pipeline_cache.HasOwnPipeline(pipeline_key)) {
         LookAhead(framebuffer->Scale());
     }

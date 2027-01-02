@@ -259,7 +259,7 @@ private:
      */
     u32 HalvingsFor(const Framebuffer& framebuffer, double pixels, u32 most_marks);
     /// Picks the blocks that suit most of the picture's work, as long as none were left out yet.
-    void ChooseBlocks(u32 scale, double pixels);
+    void ChooseBlocks(double pixels);
     /// The shaders' configuration for registers, without what the depth buffer decides
     Pica::Shader::FSConfig MakeConfig(const Pica::RegsInternal& from, bool no_depth_output) const;
 
@@ -282,6 +282,8 @@ private:
     };
     Ahead ahead;
     double usual_share = 0.3; ///< PipelineCache::UbershaderShare, of the last stand-ins
+    /// Whether it's large enough to be (a good part of) what a screen shows
+    static bool IsPicture(const Framebuffer& framebuffer);
     /// Reads the current list to its end, and those after it, if that hasn't happened yet.
     void LookAhead(u32 scale);
     /// Whether the current draw is one of those that were read.
