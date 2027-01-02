@@ -941,7 +941,8 @@ void RendererMetal::SwapBuffers() {
             s.scheduler.EndEncoding();
             if (drawable) {
                 LogWhenShown(drawable);
-                if (Settings::GetFrameLimit() == 100) {
+                // (Full speed is a bit more than 100 to keep up with the display.)
+                if (std::abs(Settings::GetFrameLimit() - 100.0) < 1.0) {
                     TimePicture(s.scheduler, drawable);
                 } else {
                     s.scheduler.Display()->Forget();
