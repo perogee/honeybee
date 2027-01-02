@@ -162,7 +162,9 @@ if (ENABLE_METAL)
         renderer_metal/mtl_blocks.mm
         renderer_metal/mtl_common.h
         renderer_metal/mtl_core.mm
+        renderer_metal/mtl_costs.h
         renderer_metal/mtl_deadline.h
+        renderer_metal/mtl_pixel_count.h
         renderer_metal/mtl_helper_shaders.h
         renderer_metal/mtl_libraries.h
         renderer_metal/mtl_measure.mm

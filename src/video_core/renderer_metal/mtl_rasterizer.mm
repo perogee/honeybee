@@ -42,6 +42,8 @@ constexpr double LittleTime = 4.0;
 constexpr double SmallestPicture = 240.0 * 160.0;
 /// What filling in a pixel costs, as a share of the wide ubershaders' time for one
 constexpr double FillShare = 0.4;
+/// How much of their rectangles draws cover, before anything is known about them
+constexpr double UsuallyCovered = 0.1;
 
 /// Registers that only choose vertices, start something, or load data that is compared by itself:
 /// the rest is a draw's setup.
@@ -105,6 +107,19 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
       vertex_buffer{device_, scheduler_, VertexBufferSize, "Vertices"},
       texture_buffer{device_, scheduler_, TextureBufferSize, "Proctex tables"},
       texture_lf_buffer{device_, scheduler_, LightingBufferSize, "Lighting tables"} {
+    const auto is_off = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value && *value == '0';
+    };
+    // For tests, HONEYBEE_COSTS=0: everything a picture takes counts for its pixels
+    use_costs = !is_off("HONEYBEE_COSTS");
+    usually_covered = {UsuallyCovered * 1e6, 1e6};
+    if (use_costs && !is_off("HONEYBEE_COUNT")) {
+        pixel_counter.emplace(device_, scheduler_);
+        render_manager.before_draw_pass = [this](MTLRenderPassDescriptor* pass) {
+            pixel_counter->Attach(pass);
+        };
+    }
     uber_time = FirstUberTime();
     vertex_depth_range = pipeline_cache.GetProfile().has_vertex_depth_range;
     scheduler.AddOnSubmit([this](id<MTLCommandBuffer>) {
@@ -129,10 +144,6 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
     if (const char* value = std::getenv("HONEYBEE_CHECKERBOARD"); value && *value) {
         halvings_set = std::min<u32>(std::atoi(value), BlitHelper::MostHalvings);
     }
-    const auto is_off = [](const char* name) {
-        const char* value = std::getenv(name);
-        return value && *value == '0';
-    };
     if (is_off("HONEYBEE_DETAIL")) {
         most_halvings = 1; // Only the checkerboard, and only with the game's depth buffer
     }
@@ -163,6 +174,7 @@ std::string RasterizerMetal::DescribeLaps() {
 
 RasterizerMetal::~RasterizerMetal() {
     scheduler.Finish();
+    render_manager.before_draw_pass = {};
     KeepPipelineCache(std::move(own_pipeline_cache));
 }
 
@@ -174,6 +186,7 @@ void RasterizerMetal::FlushSwarm() {
 void RasterizerMetal::CountWork() {
     // The same draw covers less than its rectangle, but the measured speed goes by that too.
     frame_draws = true;
+    ++frame_num_draws;
     frame_ubershaders |= pipeline_cache.UsingUberConfig();
     const double pixels = Pixels(static_cast<double>(bound.scissor.width),
                                  static_cast<double>(bound.scissor.height));
@@ -182,7 +195,7 @@ void RasterizerMetal::CountWork() {
         constexpr double Newest = 0.1;
         usual_share += (share - usual_share) * Newest;
         const bool by_itself = pipeline_cache.LeavesOutItself();
-        const double work = pixels * share;
+        const double work = pixels * DrawShare();
         const double drawn = work * pipeline_cache.ShareLeft(halvings, by_itself);
         frame_uber_pixels += work;
         frame_drawn_pixels += drawn;
@@ -245,13 +258,18 @@ void RasterizerMetal::LookAhead(u32 scale) {
     ahead.first = pica.DrawNumber();
     ahead.rest.clear();
     ahead.into.clear();
-    const double new_time = std::max(uber_time, NewUberTime());
+    const double new_time = NewUberTime();
+    PAddr last_target = 0;
     const auto add = [&](const Pica::RegsInternal& draw, bool drawn) {
         ahead.rest.push_back({});
         const auto& target = draw.framebuffer.framebuffer;
         const auto& merger = draw.framebuffer.output_merger;
         if (!drawn || draw.framebuffer.IsShadowRendering()) {
             return;
+        }
+        if (std::exchange(last_target, target.GetColorBufferPhysicalAddress()) !=
+            target.GetColorBufferPhysicalAddress()) {
+            ahead.rest.back().passes = 1.0;
         }
         const s32 width = static_cast<s32>(target.GetWidth());
         const s32 height = static_cast<s32>(target.GetHeight());
@@ -299,7 +317,7 @@ void RasterizerMetal::LookAhead(u32 scale) {
                   : pipeline_cache.ExpectedShare(config, uses_depth).value_or(usual_share);
         const double work = Pixels(static_cast<double>(right - left) * columns,
                                    static_cast<double>(top - bottom) * scale) *
-                            share;
+                            share * (pixel_counter ? CoveredBy(config.Hash()) : 1.0);
         const double time = work * (!known || known->is_new ? new_time : uber_time);
         const bool can_discard =
             merger.alpha_test.enable &&
@@ -330,6 +348,7 @@ void RasterizerMetal::LookAhead(u32 scale) {
         ahead.rest[i].divisible += ahead.rest[i + 1].divisible;
         ahead.rest[i].by_itself += ahead.rest[i + 1].by_itself;
         ahead.rest[i].fixed += ahead.rest[i + 1].fixed;
+        ahead.rest[i].passes += ahead.rest[i + 1].passes;
     }
     VideoCore::Bump(VideoCore::g_perf_counters.lists_ahead);
     VideoCore::Bump(VideoCore::g_perf_counters.lists_waiting, read.waiting);
@@ -391,8 +410,8 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, 
     const double itself =
         std::min(rest, std::max({work.by_itself, by_itself ? now : 0.0,
                                  knows_all ? 0.0 : last_itself_time - frame_itself_time}));
-    const double left =
-        std::max(TimeForStandIns() - plain_time - frame_uber_time - work.fixed, 0.0);
+    const double plain = RestTime();
+    const double left = std::max(TimeForStandIns() - plain - frame_uber_time - work.fixed, 0.0);
     // What's expected is often too much. So that alone leaves as many pixels as the console has, or
     // a quarter of them. Fewer only if the GPU's times say so, and if the picture can be there in
     // time at all.
@@ -401,7 +420,7 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, 
     u32 expected_most =
         std::min(most, std::max(static_cast<u32>(std::bit_width(std::max(blocks, 1u))) - 1, 2u));
     u32 wanted = std::min(std::max(measured_detail.Least(), frame_halvings),
-                          plain_time < TimeForFrame() ? most : expected_most);
+                          plain < TimeForFrame() ? most : expected_most);
     if (frame_uber_time + work.fixed + rest > LittleTime) {
         const auto after = [&](u32 halved) {
             return (rest - itself) * pipeline_cache.ShareLeft(halved, false) +
@@ -428,7 +447,7 @@ void RasterizerMetal::LearnPieces() {
         const double time = scheduler.GpuTime(piece.tick);
         // Only from pieces that are mostly ubershaders: the time is that of all of it. Older ones
         // count less, and small ones too: much of their time goes to beginning and ending.
-        if (time > 0.0 && piece.uber_pixels >= piece.other_pixels) {
+        if (!costs.IsStarted() && time > 0.0 && piece.uber_pixels >= piece.other_pixels) {
             Learn(time, piece.uber_pixels, piece.lowered);
         }
         pieces.pop_front();
@@ -451,9 +470,67 @@ void RasterizerMetal::BeginStandIns() {
         return;
     }
     measured_detail.Forget();
-    if (learns_from_frames) {
+    if (learns_from_frames && !costs.IsStarted()) {
         uber_time = std::max(uber_time, FirstUberTime());
     }
+}
+
+PictureWork RasterizerMetal::WorkSoFar() const {
+    return {static_cast<double>(scheduler.NumPasses() - frame_first_pass),
+            static_cast<double>(frame_num_draws), frame_drawn_pixels};
+}
+
+PictureWork RasterizerMetal::ExpectedWork() const {
+    PictureWork work = WorkSoFar();
+    if (ahead.complete && KnowsAhead()) {
+        const std::size_t next = pica.DrawNumber() - ahead.first;
+        work.passes += ahead.rest[next].passes;
+        work.draws += static_cast<double>(ahead.rest.size() - next);
+    } else {
+        work.passes = std::max(work.passes, last_work.passes);
+        work.draws = std::max(work.draws, last_work.draws);
+    }
+    return work;
+}
+
+double RasterizerMetal::RestTime() const {
+    return costs.IsStarted() ? costs.Rest(ExpectedWork()) : plain_time;
+}
+
+double RasterizerMetal::CoveredBy(u64 config) const {
+    const auto it = covered.find(config);
+    return it != covered.end() ? it->second.Part() : usually_covered.Part();
+}
+
+double RasterizerMetal::DrawShare() const {
+    return pipeline_cache.UbershaderShare() *
+           (pixel_counter ? CoveredBy(pipeline_cache.ConfigHash()) : 1.0);
+}
+
+void RasterizerMetal::BeginCount(id<MTLRenderCommandEncoder> encoder) {
+    if (pixel_counter && CanLeaveOut()) {
+        pixel_counter->Begin(encoder, pipeline_cache.ConfigHash(),
+                             static_cast<double>(bound.scissor.width * bound.scissor.height) /
+                                 (1u << halvings));
+    }
+}
+
+void RasterizerMetal::EndCount(id<MTLRenderCommandEncoder> encoder) {
+    if (pixel_counter) {
+        pixel_counter->End(encoder);
+    }
+}
+
+void RasterizerMetal::LearnCovered() {
+    if (!pixel_counter) {
+        return;
+    }
+    pixel_counter->Collect([this](u64 config, double pixels, double counted) {
+        if (pixels > 0.0) {
+            covered.try_emplace(config).first->second.Add(counted, pixels, 0.8);
+            usually_covered.Add(counted, pixels, 0.99);
+        }
+    });
 }
 
 double RasterizerMetal::TimeForFrame() const {
@@ -505,7 +582,8 @@ void RasterizerMetal::MeasureFrames() {
             due_frame == frame_number ? std::max(due_time, TimeForFrame()) : TimeForFrame();
         frame_times.push_back({frame_tick, scheduler.CurrentTick(), available, frame_ubershaders,
                                frame_halvings, frame_uber_pixels * uber_time > LittleTime,
-                               frame_drawn_pixels});
+                               frame_drawn_pixels, WorkSoFar(), frame_fill_time, frame_number});
+        last_work = WorkSoFar();
         if (frame_new_time > LittleTime) {
             scene_tick = frame_tick; // The times for the scene before say nothing about this one.
             measured_detail.Forget();
@@ -516,6 +594,9 @@ void RasterizerMetal::MeasureFrames() {
         begins_stand_ins = frame_uber_pixels == 0.0;
     }
     frame_draws = frame_ubershaders = false;
+    frame_num_draws = 0;
+    frame_first_pass = scheduler.NumPasses();
+    frame_fill_time = 0.0;
     frame_tick = scheduler.CurrentTick();
     while (!frame_times.empty() && scheduler.IsFree(frame_times.front().end - 1)) {
         const FrameTime& frame = frame_times.front();
@@ -530,8 +611,10 @@ void RasterizerMetal::MeasureFrames() {
         // covers isn't known, so this says more than any guess.
         const double longer = time - plain_time;
         constexpr double FewPixels = 5.0; // Their part in it would be lost in the rest.
-        if (learns_from_frames && plain_time > 0.0 && frame.uber_pixels > FewPixels &&
-            pipeline_cache.UbershaderTime() > 0.0) {
+        if (costs.IsStarted()) {
+            LearnCosts(frame, time);
+        } else if (learns_from_frames && plain_time > 0.0 && frame.uber_pixels > FewPixels &&
+                   pipeline_cache.UbershaderTime() > 0.0) {
             // Drawing all their rectangles whole on a hot GPU is the most it can be.
             constexpr double Slowest = 2.5;
             Learn(std::clamp(longer, 0.0,
@@ -547,6 +630,28 @@ void RasterizerMetal::MeasureFrames() {
             }
         }
         frame_times.pop_front();
+    }
+}
+
+void RasterizerMetal::LearnCosts(const FrameTime& frame, double time) {
+    // For tests: HONEYBEE_COSTS_LOG=<file> gets frame, passes, draws, stand-ins' pixels, halvings,
+    // milliseconds to fill in, milliseconds expected and measured, and the costs.
+    static std::FILE* const log = [] {
+        const char* path = std::getenv("HONEYBEE_COSTS_LOG");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    if (log) {
+        const auto& all = costs.All();
+        std::fprintf(log, "%llu,%.0f,%.0f,%.3f,%u,%.3f,%.3f,%.3f,%.4f,%.4f,%.5f,%.5f,%.3f\n",
+                     static_cast<unsigned long long>(frame.number), frame.work.passes,
+                     frame.work.draws, frame.work.pixels, frame.halvings, frame.fill_time,
+                     costs.Time(frame.work) + frame.fill_time, time, all[0], all[1], all[2], all[3],
+                     usually_covered.Part());
+        std::fflush(log);
+    }
+    if (time > 0.0) {
+        costs.Learn(frame.work, std::max(time - frame.fill_time, 0.0));
+        uber_time = costs.PerPixels();
     }
 }
 
@@ -659,6 +764,7 @@ void RasterizerMetal::TickFrame() {
     PrepareFoundStages();
     repeat.valid = false;
     LearnPieces();
+    LearnCovered();
     MeasureFrames();
     VideoCore::Bump(VideoCore::g_perf_counters.uber_kpixels,
                     static_cast<u64>(frame_uber_pixels * 1000.0));
@@ -933,7 +1039,9 @@ void RasterizerMetal::RepeatDraw() {
     if (ProgramUniformsChanged()) {
         BindProgramUniforms(encoder);
     }
+    BeginCount(encoder);
     EncodeDraw(encoder);
+    EndCount(encoder);
     CountWork();
 }
 
@@ -1420,7 +1528,15 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (begins_stand_ins && !pipeline_cache.HasOwnPipeline(pipeline_key)) {
         BeginStandIns();
     }
-    draw_time = draw_is_new ? std::max(uber_time, NewUberTime()) : uber_time;
+    draw_time = draw_is_new ? NewUberTime() : uber_time;
+    if (use_costs && !costs.IsStarted() && pipeline_cache.UbershaderTime() > 0.0 &&
+        IsPicture(*framebuffer)) {
+        const double pixels = Pixels(framebuffer->Width(), framebuffer->Height());
+        const double whole = pixels * pipeline_cache.UbershaderTime();
+        costs.Start(pixels * pipeline_cache.PassTime(), FirstUberTime(), whole,
+                    whole * UsuallyCovered);
+        uber_time = costs.PerPixels();
+    }
     if (pipeline_key.write_mask != 0 && IsPicture(*framebuffer) &&
         !pipeline_cache.HasOwnPipeline(pipeline_key)) {
         LookAhead(framebuffer->Scale());
@@ -1479,7 +1595,8 @@ bool RasterizerMetal::Draw(bool accelerate) {
     if (can_halve) {
         halvings = HalvingsFor(*framebuffer,
                                Pixels(static_cast<double>(scissor_rect.GetWidth()),
-                                      static_cast<double>(scissor_rect.GetHeight())),
+                                      static_cast<double>(scissor_rect.GetHeight())) *
+                                   (costs.IsStarted() ? DrawShare() : 1.0),
                                most_marks);
     }
     target_work = &target_works[(__bridge const void*)color_target];
@@ -1502,7 +1619,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         // Only if all that's drawn into it saves more than filling it in takes
         const double pixels = Pixels(static_cast<double>(scissor_rect.GetWidth()),
                                      static_cast<double>(scissor_rect.GetHeight()));
-        const double now = target_work->now + pixels * pipeline_cache.UbershaderShare();
+        const double now = target_work->now + pixels * DrawShare();
         const double work = std::max({target_work->before, target_work->ahead, now});
         const double filled = Pixels(static_cast<double>(scissor_rect.right),
                                      static_cast<double>(scissor_rect.top)) *
@@ -1608,9 +1725,11 @@ bool RasterizerMetal::Draw(bool accelerate) {
         if (!blit_helper.HasGaps(color_target)) {
             ++target_work->fills;
             // Time that the pictures' other draws don't have
-            frame_uber_time += Pixels(static_cast<double>(scissor_right),
-                                      static_cast<double>(scissor_bottom)) *
-                               FillShare * pipeline_cache.UbershaderTime();
+            const double fill_time =
+                Pixels(static_cast<double>(scissor_right), static_cast<double>(scissor_bottom)) *
+                FillShare * pipeline_cache.UbershaderTime();
+            frame_uber_time += fill_time;
+            frame_fill_time += fill_time;
         }
         blit_helper.LeftGaps(color_target, scissor_right, scissor_bottom, gaps);
     }
@@ -1799,11 +1918,13 @@ bool RasterizerMetal::Draw(bool accelerate) {
     fs_data_dirty = false;
     CountWork();
 
-    if (!accelerate) {
+    BeginCount(encoder);
+    if (accelerate) {
+        EncodeDraw(encoder);
+    } else {
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertex_count];
-        return true;
     }
-    EncodeDraw(encoder);
+    EndCount(encoder);
     return true;
 }
 
@@ -1870,15 +1991,17 @@ void RasterizerMetal::FinishStartupWork(const std::atomic_bool& stop_loading,
 }
 
 double RasterizerMetal::FirstUberTime() const {
-    // That test fills everything, while draws cover little of the rectangles that are counted.
-    constexpr double Covered = 0.1;
-    return pipeline_cache.UbershaderTime() * Covered;
+    // That test fills everything.
+    return pipeline_cache.UbershaderTime() * (pixel_counter ? 1.0 : UsuallyCovered);
 }
 
 double RasterizerMetal::NewUberTime() const {
+    if (costs.IsStarted()) {
+        return uber_time;
+    }
     // The last scene's speed says little about a new one, which can cover far more, even all of its
     // rectangles more than once. Expecting too much only takes detail from its first pictures.
-    return pipeline_cache.UbershaderTime();
+    return std::max(uber_time, pipeline_cache.UbershaderTime());
 }
 
 void RasterizerMetal::StartShaderList() {

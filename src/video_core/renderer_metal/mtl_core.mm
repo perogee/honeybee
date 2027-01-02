@@ -713,6 +713,7 @@ id<MTLRenderCommandEncoder> Scheduler::BeginRender(MTLRenderPassDescriptor* pass
         before_encoder(pass);
     }
     VideoCore::Bump(VideoCore::g_perf_counters.render_passes);
+    ++num_passes;
     EndEncoding();
     for (u32 i = 0; i < 4; ++i) {
         MarkWritten(pass.colorAttachments[i].texture);

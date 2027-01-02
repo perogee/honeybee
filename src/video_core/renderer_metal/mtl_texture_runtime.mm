@@ -260,6 +260,9 @@ MTLPixelFormat RenderManager::DepthFormat() const {
 }
 
 void RenderManager::BeginPass(MTLRenderPassDescriptor* pass) {
+    if (before_draw_pass) {
+        before_draw_pass(pass);
+    }
     begins_draws = true;
     scheduler.BeginRender(pass);
     begins_draws = false;

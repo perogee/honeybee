@@ -15,7 +15,9 @@
 #include <unordered_set>
 #include <vector>
 #include "video_core/rasterizer_accelerated.h"
+#include "video_core/renderer_metal/mtl_costs.h"
 #include "video_core/renderer_metal/mtl_pipeline_cache.h"
+#include "video_core/renderer_metal/mtl_pixel_count.h"
 #include "video_core/renderer_metal/mtl_texture_runtime.h"
 #include "video_core/shader/stage_search.h"
 
@@ -271,6 +273,7 @@ private:
             double divisible = 0.0; ///< By leaving out blocks
             double by_itself = 0.0; ///< If those are large (PipelineCache::LeavesOutItself)
             double fixed = 0.0;
+            double passes = 0.0;
         };
         u64 list = 0;          ///< PicaCore::ListNumber where it was read,
         u64 last = 0;          ///< and of the last one that was.
@@ -350,6 +353,43 @@ private:
     double frame_uber_time = 0.0; ///< What this frame's take by draw_time, without what's left out
     double frame_new_time = 0.0;  ///< Of new configurations, with what was left out
     double draw_time = 0.0;       ///< uber_time for the current draw
+
+    /// What the GPU takes for each kind of work, learned from whole pictures
+    PictureCosts costs;
+    bool use_costs = true;
+    PictureWork WorkSoFar() const;
+    /// With what's still to come, as far as that's known, but without the stand-ins' pixels
+    PictureWork ExpectedWork() const;
+    /// Milliseconds for this picture without the stand-ins' pixels
+    double RestTime() const;
+    u32 frame_num_draws = 0;
+    u64 frame_first_pass = 0;
+    double frame_fill_time = 0.0; ///< For what was left out
+    PictureWork last_work;        ///< The last picture's that had draws
+
+    /// How much draws cover of their rectangles, nothing without counting
+    std::optional<PixelCounter> pixel_counter;
+    struct Covered {
+        double counted;
+        double pixels; ///< Of the rectangles
+
+        void Add(double new_counted, double new_pixels, double kept) {
+            counted = counted * kept + new_counted;
+            pixels = pixels * kept + new_pixels;
+        }
+        double Part() const {
+            return counted / pixels;
+        }
+    };
+    std::unordered_map<u64, Covered> covered; ///< By PipelineCache::ConfigHash
+    Covered usually_covered;                  ///< By all of them
+    double CoveredBy(u64 config) const;
+    /// What a pixel of the current draw's rectangle costs, as a share of a wide shader's
+    double DrawShare() const;
+    /// Around a draw
+    void BeginCount(id<MTLRenderCommandEncoder> encoder);
+    void EndCount(id<MTLRenderCommandEncoder> encoder);
+    void LearnCovered();
     bool draw_is_new = false;     ///< See PipelineCache::IsNew
     double frame_itself_time = 0.0; ///< Of draws that leave out pixels by themselves, with those
     double last_itself_time = 0.0;  ///< In the last frame that drew something
@@ -378,7 +418,11 @@ private:
         u32 halvings;     ///< The most a draw had
         bool could_halve; ///< Ubershaders had a good part in it.
         double uber_pixels; ///< Of those, without what was left out
+        PictureWork work;
+        double fill_time;
+        u64 number;
     };
+    void LearnCosts(const FrameTime& frame, double time);
     std::deque<FrameTime> frame_times; ///< Frames with draws the GPU isn't known to have finished
     u64 frame_tick = 0;                ///< This frame's first
     u64 due_frame = ~0ULL;             ///< The one that due_time is for

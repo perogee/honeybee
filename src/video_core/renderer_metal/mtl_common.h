@@ -140,6 +140,11 @@ public:
     id<MTLRenderCommandEncoder> BeginRender(MTLRenderPassDescriptor* pass,
                                             const Where& where = Where::current());
 
+    /// How many render encoders there were.
+    u64 NumPasses() const {
+        return num_passes;
+    }
+
     /// The render encoder that is open, if one is.
     id<MTLRenderCommandEncoder> RenderEncoder() const {
         return render_encoder;
@@ -315,6 +320,7 @@ private:
     id<MTLComputeCommandEncoder> compute_encoder;
     std::function<void()> on_end_render;
     std::function<void(MTLRenderPassDescriptor*)> before_encoder;
+    u64 num_passes = 0;
     std::vector<std::function<void(id<MTLCommandBuffer>)>> on_submit;
     std::vector<Clear> pending_clears;
     std::unique_ptr<PassTimer> timer;

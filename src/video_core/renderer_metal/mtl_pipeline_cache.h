@@ -89,6 +89,14 @@ public:
     double UbershaderTime() const {
         return uber_time;
     }
+    /// Milliseconds for a pass that goes on with a picture of a million pixels, 0 if not known
+    double PassTime() const {
+        return pass_time;
+    }
+    /// What the last configuration is known by
+    u64 ConfigHash() const {
+        return current_hash;
+    }
     /// What belongs to the game that drew with it, but not its shaders
     void ForgetGame();
     std::size_t NumShaders() const {
@@ -813,6 +821,7 @@ private:
     static u32 MaterialLibrary(
         u32 bloom_index, const Pica::Shader::Generator::GLSL::UberFSConfigData& config);
     double uber_time = 0.0; ///< UbershaderTime
+    double pass_time = 0.0; ///< PassTime
     /// What Queen expects Pollen's shaders to take
     Pica::Shader::Generator::MSL::Pollen::Costs costs{};
     bool costs_known = false; ///< They're this device's.

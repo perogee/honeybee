@@ -163,6 +163,32 @@ public:
         }
     }
 
+    /// Milliseconds to begin and end a pass that goes on with a picture of a million pixels
+    std::optional<double> TimePass(id<MTLRenderPipelineState> state) {
+        constexpr int Passes = 16;
+        @autoreleasepool {
+            id<MTLCommandBuffer> commands = [queue commandBuffer];
+            for (int i = 0; i < Passes; ++i) {
+                MTLRenderPassDescriptor* const pass =
+                    [MTLRenderPassDescriptor renderPassDescriptor];
+                pass.colorAttachments[0].texture = target;
+                pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                id<MTLRenderCommandEncoder> encoder =
+                    [commands renderCommandEncoderWithDescriptor:pass];
+                [encoder setRenderPipelineState:state];
+                [encoder endEncoding];
+            }
+            [commands commit];
+            [commands waitUntilCompleted];
+            if (commands.status != MTLCommandBufferStatusCompleted) {
+                return std::nullopt;
+            }
+            return (commands.GPUEndTime - commands.GPUStartTime) * 1000.0 / Passes /
+                   (static_cast<double>(Width * Height) / 1e6);
+        }
+    }
+
 private:
     static constexpr NSUInteger Width = 2048;
     static constexpr NSUInteger Height = 1024;
@@ -218,15 +244,16 @@ void PipelineCache::LoadCosts() {
     @autoreleasepool {
         NSUserDefaults* const defaults = NSUserDefaults.standardUserDefaults;
         NSArray<NSNumber*>* const numbers = [defaults arrayForKey:CostsKey];
-        if (numbers.count != Costs::NumValues + 1 ||
+        if (numbers.count != Costs::NumValues + 2 ||
             ![[defaults stringForKey:CostsForKey] isEqualToString:CostsFor(device.Get())]) {
             return;
         }
         std::array<double, Costs::NumValues> values{};
         for (std::size_t i = 0; i < values.size(); ++i) {
-            values[i] = numbers[i + 1].doubleValue;
+            values[i] = numbers[i + 2].doubleValue;
         }
         uber_time = numbers[0].doubleValue;
+        pass_time = numbers[1].doubleValue;
         costs = Costs::FromValues(values);
         costs_known = true;
     }
@@ -374,7 +401,17 @@ void PipelineCache::MeasureCosts(const std::function<bool()>& stop, bool only_ub
             return;
         }
         uber_time = times[0];
-        LOG_INFO(Render, "Metal: a million pixels with an ubershader take {:.3f} ms", uber_time);
+        for (int round = 0; round < Rounds; ++round) {
+            const auto time = stop() ? std::nullopt : timer.TimePass(uber.state);
+            if (!time) {
+                return;
+            }
+            pass_time = round == 0 ? *time : std::min(pass_time, *time);
+        }
+        LOG_INFO(
+            Render,
+            "Metal: a million pixels with an ubershader take {:.3f} ms, a pass with them {:.3f}",
+            uber_time, pass_time);
         if (!all) {
             return;
         }
@@ -401,7 +438,8 @@ void PipelineCache::MeasureCosts(const std::function<bool()>& stop, bool only_ub
         }
         UseCosts(*found);
         const auto values = found->Values();
-        NSMutableArray<NSNumber*>* const numbers = [NSMutableArray arrayWithObject:@(uber_time)];
+        NSMutableArray<NSNumber*>* const numbers =
+            [NSMutableArray arrayWithObjects:@(uber_time), @(pass_time), nil];
         for (const double value : values) {
             [numbers addObject:@(value)];
         }

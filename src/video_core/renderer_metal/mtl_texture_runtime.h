@@ -109,6 +109,9 @@ public:
     /// Runs as a new pass is about to begin (Swarm's delayed copies go out then).
     std::function<void()> before_new_pass;
 
+    /// Runs with each pass for a game's draws before it begins.
+    std::function<void(MTLRenderPassDescriptor*)> before_draw_pass;
+
     /// Whether the pass that is about to begin is for a game's draws
     bool BeginsDraws() const {
         return begins_draws;
