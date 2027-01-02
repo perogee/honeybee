@@ -1710,8 +1710,8 @@ bool RasterizerMetal::Draw(bool accelerate) {
     const u8 marked = blit_helper.MarkedBits(depth_stencil_target);
     if ((stencil_needed & marked) != 0 && color_target) {
         blit_helper.UnmarkBlocks(depth_stencil_target);
-    } else if ((stencil_written & marked) != 0) {
-        blit_helper.ForgetMarks(); // It wipes them.
+    } else if ((stencil_written & blit_helper.KeptMarks(depth_stencil_target)) != 0) {
+        blit_helper.OverwroteMarks();
     }
     if (uses_marks) {
         blit_helper.MarkBlocks(marks ? marks : depth_stencil_target, mark_bits);

@@ -600,6 +600,10 @@ void BlitHelper::MarkBlocks(id<MTLTexture> depth, u8 bits) {
     DrawMarks(true, bits);
     marked_bits = bits;
     marked_depth = depth;
+    if (depth != pass_marks) {
+        const void* const key = (__bridge const void*)depth;
+        kept_marks = {key, bits, key == cleared_depth ? cleared_stencil : u8{0}};
+    }
     marked_width = render_manager.Width();
     marked_height = render_manager.Height();
 }
@@ -624,7 +628,20 @@ id<MTLTexture> BlitHelper::MarksFor(id<MTLTexture> color) {
 void BlitHelper::UnmarkBlocks(id<MTLTexture> depth) {
     if (depth && marked_depth == depth) {
         DrawMarks(false, marked_bits);
-        marked_depth = nil;
+        OverwroteMarks();
+    }
+}
+
+void BlitHelper::MovedDepth(id<MTLTexture> from, id<MTLTexture> to) {
+    for (__strong id<MTLTexture>* const depth : {&marked_depth, &gap_depth}) {
+        if (*depth && *depth == from) {
+            *depth = to;
+        }
+    }
+    for (const void** const depth : {&kept_marks.depth, &cleared_depth}) {
+        if (*depth && *depth == (__bridge const void*)from) {
+            *depth = (__bridge const void*)to;
+        }
     }
 }
 
@@ -1007,6 +1024,13 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
         if (texture == marked_depth) {
             marked_depth = nil;
         }
+        if (is_depth && has_stencil && whole) {
+            cleared_depth = (__bridge const void*)texture;
+            cleared_stencil = value.stencil;
+            if (kept_marks.depth == cleared_depth) {
+                kept_marks = {};
+            }
+        }
         const Scheduler::Clear clear{
             .texture = texture,
             .depth = is_depth,
@@ -1106,14 +1130,26 @@ void BlitHelper::ConvertD24S8ToRGBA8(id<MTLTexture> depth_stencil, id<MTLTexture
         const auto place = ClipRect(rect, width, height);
         const std::array<float, 8> rects = {place[0], place[1], place[2], place[3],
                                             0.0f,     0.0f,     1.0f,     1.0f};
-        const std::array<s32, 2> offset = {
-            static_cast<s32>(copy.src_offset.x) - static_cast<s32>(copy.dst_offset.x),
-            static_cast<s32>(copy.src_offset.y) - static_cast<s32>(copy.dst_offset.y),
+        struct {
+            std::array<s32, 2> offset;
+            std::array<u32, 2> gaps;
+            u32 halvings;
+            u32 block;
+            u32 marks;
+            u32 under;
+        } const settings{
+            .offset = {static_cast<s32>(copy.src_offset.x) - static_cast<s32>(copy.dst_offset.x),
+                       static_cast<s32>(copy.src_offset.y) - static_cast<s32>(copy.dst_offset.y)},
+            .gaps = {gap_depth_right, gap_depth_bottom},
+            .halvings = copy.src_level == 0 ? DepthGaps(depth_stencil) : 0,
+            .block = block_width,
+            .marks = copy.src_level == 0 ? KeptMarks(depth_stencil) : u32{0},
+            .under = kept_marks.under,
         };
         [encoder setRenderPipelineState:made.ConvertPipeline(color.pixelFormat)];
         [encoder setDepthStencilState:no_depth];
         [encoder setVertexBytes:rects.data() length:sizeof(rects) atIndex:0];
-        [encoder setFragmentBytes:offset.data() length:sizeof(offset) atIndex:0];
+        [encoder setFragmentBytes:&settings length:sizeof(settings) atIndex:0];
         [encoder setFragmentTexture:LevelView(depth_stencil, copy.src_level, 0,
                                               MTLPixelFormatDepth32Float_Stencil8)
                             atIndex:0];
@@ -1364,6 +1400,7 @@ void Surface::AllowViews(TextureKind kind) {
                         old.label.UTF8String, true);
         [runtime->scheduler.BlitEncoder() copyFromTexture:old toTexture:made];
         TextureOf(kind) = made;
+        runtime->blit_helper.MovedDepth(old, made);
     }
     storage_view = nil;
     stencil_view = nil;

@@ -245,9 +245,20 @@ public:
     /// For draws without a depth buffer: a stencil buffer for the marks, that only exists within a
     /// pass.
     id<MTLTexture> MarksFor(id<MTLTexture> color);
-    /// A pass with that one began, or a draw overwrites the marks.
+    /// A pass with that one began.
     void ForgetMarks() {
         marked_depth = nil;
+    }
+    /// The same after that, as long as they're still there
+    u8 KeptMarks(id<MTLTexture> depth) const {
+        return depth && kept_marks.depth == (__bridge const void*)depth ? kept_marks.bits : 0;
+    }
+    /// Another texture has all of a depth buffer's contents from now on.
+    void MovedDepth(id<MTLTexture> from, id<MTLTexture> to);
+    /// A draw overwrites them.
+    void OverwroteMarks() {
+        marked_depth = nil;
+        kept_marks = {};
     }
     /// Takes the marks away again, for a game's own use of the stencil buffer.
     void UnmarkBlocks(id<MTLTexture> depth);
@@ -315,6 +326,14 @@ private:
     u32 marked_width = 0;              ///< from the top left up to here.
     u32 marked_height = 0;
     u8 marked_bits = 0;
+    /// In a game's own stencil buffer
+    struct {
+        const void* depth = nullptr;
+        u8 bits = 0;
+        u8 under = 0; ///< What the last clear left there
+    } kept_marks;
+    const void* cleared_depth = nullptr;
+    u8 cleared_stencil = 0;
     id<MTLTexture> gap_depth = nil;
     u32 gap_depth_right = 0;
     u32 gap_depth_bottom = 0;

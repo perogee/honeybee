@@ -171,13 +171,39 @@ fragment float4 fill_gaps(BlitOut in [[stage_in]], texture2d<float> source [[tex
     return mix(mix(top, bottom, place.y), mix(left, right, place.x), share);
 }
 
-// See Vulkan's vulkan_d24s8_to_rgba8.comp. offset: from where it's drawn to where it's read.
+// The nearest block that wasn't left out, if there's one to the left and above
+uint2 drawn_block(uint2 block, uint halvings) {
+    const uint apart = halvings / 2;
+    uint2 found = block >> apart;
+    if ((halvings & 1) != 0 && ((found.x + found.y) & 1) != 0) {
+        found.x = found.x != 0 ? found.x - 1 : found.x + 1;
+    }
+    return found << apart;
+}
+
+struct ConvertSettings {
+    int2 offset;     // From where it's drawn to where it's read
+    uint2 gaps;      // As far as blocks were left out,
+    uint halvings;   // how often the pixels were halved then,
+    uint block;      // and the width of a block
+    uint marks;      // The stencil buffer's bits that mark blocks,
+    uint under;      // and what they would be without that
+};
+
+// See Vulkan's vulkan_d24s8_to_rgba8.comp. What was left out has no depth: it gets a neighbor's.
 fragment float4 d24s8_to_rgba8(BlitOut in [[stage_in]], texture2d<float> depth [[texture(0)]],
                                texture2d<uint> stencil [[texture(1)]],
-                               constant int2& offset [[buffer(0)]]) {
-    const uint2 at = uint2(int2(in.position.xy) + offset);
+                               constant ConvertSettings& settings [[buffer(0)]]) {
+    uint2 at = uint2(int2(in.position.xy) + settings.offset);
+    const uint2 block = at / settings.block;
+    if (settings.halvings != 0 && all(at < settings.gaps) && left_out(block, settings.halvings)) {
+        const uint2 near = drawn_block(block, settings.halvings) * settings.block +
+                           at % settings.block;
+        at = all(near < settings.gaps) ? near : at;
+    }
     const uint depth_value = uint(depth.read(at).x * 4294967295.0);
-    const uint stencil_value = stencil.read(at).x;
+    const uint stencil_value =
+        (stencil.read(at).x & ~settings.marks) | (settings.under & settings.marks);
     const uint4 components =
         uint4(stencil_value, (uint3(depth_value) >> uint3(24u, 16u, 8u)) & 0xFFu);
     return float4(components) / 255.0;
