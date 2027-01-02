@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -143,15 +144,17 @@ public:
     bool UsesPollen() const {
         return use_pollen;
     }
-    /// Whether the last pipeline's shader leaves out pixels by itself, in blocks of 8x8: those of
-    /// Pollen that don't test first
+    /// Whether the last pipeline's shader leaves out pixels by itself, in blocks: those of Pollen
+    /// that don't test first
     bool LeavesOutItself() const {
         return using_pollen && !using_pollen->tests_first && !using_pollen->finish.shadow;
     }
-    /// The part of the work that's left after halving the pixels that often
-    double ShareLeft(u32 halvings, bool by_itself) const {
+    /// The part of the work that's left after halving the pixels that often, in blocks that are 2,
+    /// 4 or 8 pixels wide
+    double ShareLeft(u32 halvings, bool by_itself, u32 block_width) const {
         const double drawn = 1.0 / static_cast<double>(1u << halvings);
-        return by_itself ? drawn + (1.0 - drawn) * costs.left_out : drawn;
+        return by_itself ? drawn + (1.0 - drawn) * costs.left_out[std::bit_width(block_width) - 2]
+                         : drawn;
     }
 
     /**

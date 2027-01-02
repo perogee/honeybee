@@ -1459,8 +1459,9 @@ double CallsShare(const BlockCalls& calls, const Finish& finish, const Costs& co
 }
 
 std::array<double, Costs::NumValues> Costs::Values() const {
-    return {base,      work,      wide_read, lights[0], lights[1], lights[2], lights[3],
-            call,      kept[0],   kept[1],   kept[2],   kept[3],   kept[4],   left_out};
+    return {base,      work,        wide_read,   lights[0],  lights[1], lights[2],
+            lights[3], call,        kept[0],     kept[1],    kept[2],   kept[3],
+            kept[4],   left_out[0], left_out[1], left_out[2]};
 }
 
 Costs Costs::FromValues(const std::array<double, NumValues>& v) {
@@ -1470,7 +1471,7 @@ Costs Costs::FromValues(const std::array<double, NumValues>& v) {
             .lights = {v[3], v[4], v[5], v[6]},
             .call = v[7],
             .kept = {v[8], v[9], v[10], v[11], v[12]},
-            .left_out = v[13]};
+            .left_out = {v[13], v[14], v[15]}};
 }
 
 FSUniformData CostSettings() {

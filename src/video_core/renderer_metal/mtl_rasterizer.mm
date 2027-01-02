@@ -190,13 +190,14 @@ void RasterizerMetal::CountWork() {
     frame_ubershaders |= pipeline_cache.UsingUberConfig();
     const double pixels = Pixels(static_cast<double>(bound.scissor.width),
                                  static_cast<double>(bound.scissor.height));
+    const u32 block_width = runtime.GetBlitHelper().BlockWidth();
     const double share = CanLeaveOut() ? pipeline_cache.UbershaderShare() : 0.0;
     if (share > 0.0) {
         constexpr double Newest = 0.1;
         usual_share += (share - usual_share) * Newest;
         const bool by_itself = pipeline_cache.LeavesOutItself();
         const double work = pixels * DrawShare();
-        const double drawn = work * pipeline_cache.ShareLeft(halvings, by_itself);
+        const double drawn = work * pipeline_cache.ShareLeft(halvings, by_itself, block_width);
         frame_uber_pixels += work;
         frame_drawn_pixels += drawn;
         frame_uber_time += drawn * draw_time;
@@ -364,7 +365,7 @@ RasterizerMetal::Ahead::Work RasterizerMetal::WorkAhead() const {
     return KnowsAhead() ? ahead.rest[pica.DrawNumber() - ahead.first] : Ahead::Work{};
 }
 
-void RasterizerMetal::ChooseBlocks(double pixels) {
+void RasterizerMetal::ChooseBlocks(double pixels, u32 scale) {
     const Ahead::Work work = WorkAhead();
     const double now = pixels * draw_time;
     const double all = last_uber_pixels * uber_time;
@@ -374,8 +375,8 @@ void RasterizerMetal::ChooseBlocks(double pixels) {
                              all - last_itself_time - (done - frame_itself_time));
     double& mine = pipeline_cache.LeavesOutItself() ? by_itself : others;
     mine = std::max(mine, now);
-    const bool large = use_large_blocks && by_itself > others;
-    runtime.GetBlitHelper().UseBlocks(large ? BlitHelper::LargeBlocks : BlitHelper::SmallBlocks);
+    const bool own = use_large_blocks && by_itself > others;
+    runtime.GetBlitHelper().UseBlocks(own ? OwnBlocks(scale) : BlitHelper::SmallBlocks);
 }
 
 u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, u32 most_marks) {
@@ -386,10 +387,11 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, 
         return 0;
     }
     const u32 scale = framebuffer.Scale();
-    ChooseBlocks(pixels);
-    const bool large = runtime.GetBlitHelper().HasLargeBlocks();
+    ChooseBlocks(pixels, scale);
+    const u32 block_width = runtime.GetBlitHelper().BlockWidth();
+    const bool own_blocks = use_large_blocks && block_width == OwnBlocks(scale);
     const bool by_itself = pipeline_cache.LeavesOutItself();
-    if (by_itself && !large) {
+    if (by_itself && !own_blocks) {
         return 0;
     }
     const u32 most = std::min(most_halvings, by_itself ? BlitHelper::MostHalvings : most_marks);
@@ -415,18 +417,19 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, 
     // What's expected is often too much. So that alone leaves as many pixels as the console has, or
     // a quarter of them. Fewer only if the GPU's times say so, and if the picture can be there in
     // time at all.
-    constexpr u32 LargePixels = BlitHelper::LargeBlocks * BlitHelper::LargeBlocks;
-    const u32 blocks = large ? scale * scale * 4 / LargePixels : scale * scale;
+    constexpr u32 SmallPixels = BlitHelper::SmallBlocks * BlitHelper::SmallBlocks;
+    const u32 blocks = scale * scale * SmallPixels / (block_width * block_width);
     u32 expected_most =
         std::min(most, std::max(static_cast<u32>(std::bit_width(std::max(blocks, 1u))) - 1, 2u));
     u32 wanted = std::min(std::max(measured_detail.Least(), frame_halvings),
                           plain < TimeForFrame() ? most : expected_most);
     if (frame_uber_time + work.fixed + rest > LittleTime) {
         const auto after = [&](u32 halved) {
-            return (rest - itself) * pipeline_cache.ShareLeft(halved, false) +
-                   itself * (large ? pipeline_cache.ShareLeft(halved, true) : 1.0);
+            return (rest - itself) * pipeline_cache.ShareLeft(halved, false, block_width) +
+                   itself *
+                       (own_blocks ? pipeline_cache.ShareLeft(halved, true, block_width) : 1.0);
         };
-        // Large blocks cost something even when they're left out.
+        // Blocks cost something even when a shader leaves them out.
         constexpr double Worthwhile = 0.5; // Milliseconds
         while (wanted > expected_most && after(wanted - 1) - after(wanted) < Worthwhile) {
             --wanted;
@@ -1626,7 +1629,8 @@ bool RasterizerMetal::Draw(bool accelerate) {
                               FillShare;
         // As often as in the last picture: each time something reads it in between
         const u32 fills = std::max(target_work->fills_before, target_work->fills + 1);
-        if (work * (1.0 - pipeline_cache.ShareLeft(halvings, by_itself)) <= filled * fills) {
+        const double left = pipeline_cache.ShareLeft(halvings, by_itself, blit_helper.BlockWidth());
+        if (work * (1.0 - left) <= filled * fills) {
             halvings = 0;
         }
     }
@@ -1854,11 +1858,16 @@ bool RasterizerMetal::Draw(bool accelerate) {
     const std::optional<u32> shape = pipeline_cache.UsingShape();
     u64 pollen_id = 0;
     const auto* const mini = pipeline_cache.UsingPollen(pollen_id);
-    const u32 own_halvings = by_itself ? halvings : 0;
+    const std::array<f32, 2> own_blocks =
+        by_itself && halvings != 0
+            ? std::array{static_cast<f32>(halvings),
+                         static_cast<f32>(std::countr_zero(blit_helper.BlockWidth()))}
+            : std::array<f32, 2>{};
     if (uses_uber && (!bound.uber || bound.uber_shape != shape || bound.uber_pollen != pollen_id ||
-                      bound.uber_halvings != own_halvings || !same_bytes(uber, bound.uber_data))) {
+                      bound.uber_blocks != own_blocks || !same_bytes(uber, bound.uber_data))) {
         auto prepared = uber;
-        prepared.proctex_lod[2] = static_cast<f32>(own_halvings);
+        prepared.proctex_lod[2] = own_blocks[0];
+        prepared.proctex_lod[3] = own_blocks[1];
         auto draw = Pica::Shader::Generator::MSL::PrepareUberDraw(prepared, fs_data, shape);
         if (mini) {
             const auto numbers =
@@ -1886,7 +1895,7 @@ bool RasterizerMetal::Draw(bool accelerate) {
         }
         bound.uber_shape = shape;
         bound.uber_pollen = pollen_id;
-        bound.uber_halvings = own_halvings;
+        bound.uber_blocks = own_blocks;
         [encoder setFragmentBytes:&prepared length:sizeof(prepared) atIndex:Binding::UberConfig];
         [encoder setFragmentBytes:&draw length:sizeof(draw) atIndex:Binding::UberDraw];
         bound.uber_data = uber;

@@ -232,8 +232,8 @@ public:
     /// Has the blocks this wide from now on, unless some that were left out aren't filled in yet.
     /// Returns whether they are.
     bool UseBlocks(u32 width);
-    bool HasLargeBlocks() const {
-        return block_width == LargeBlocks;
+    u32 BlockWidth() const {
+        return block_width;
     }
     /// Marks the blocks to leave out in the open pass, if they aren't yet, with these bits of the
     /// stencil buffer (MarkBits).
@@ -312,6 +312,7 @@ private:
         u32 block_width = SmallBlocks;
     };
     std::vector<Gaps> gaps; ///< To be filled in
+    std::vector<const void*> filled; ///< Textures that had some in this frame
     u32 block_width = SmallBlocks;
     bool filling = false;
     /// Fills in all but those of one texture.

@@ -738,6 +738,14 @@ void BlitHelper::Fill(const Gaps& gap) {
     VideoCore::Bump(VideoCore::g_perf_counters.gap_fills);
     render_manager.EndRendering();
     filling = true; // Its own encoders only read this one.
+    // Where few blocks were drawn, or large ones, those are smoothed too, or they'd stand out as
+    // dots. But only once: a game that reads its picture many times would get a blurred one.
+    const void* const key = (__bridge const void*)color;
+    const bool again = std::ranges::find(filled, key) != filled.end();
+    if (!again) {
+        filled.push_back(key);
+    }
+    const bool keeps = again || (gap.halvings < 4 && gap.block_width == SmallBlocks);
     const auto draw = [&](id<MTLTexture> source, id<MTLTexture> dest, u32 dest_width,
                           u32 dest_height, FillStep step, MTLLoadAction load) {
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -748,7 +756,8 @@ void BlitHelper::Fill(const Gaps& gap) {
         pass.renderTargetHeight = dest_height;
         id<MTLRenderCommandEncoder> encoder = scheduler.BeginRender(pass);
         constexpr std::array<float, 8> rects = {-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
-        const std::array<u32, 4> settings = {width, height, gap.halvings, gap.block_width};
+        const std::array<u32, 6> settings = {width,           height, gap.halvings,
+                                             gap.block_width, keeps,  0};
         [encoder setRenderPipelineState:made.FillPipeline(format, step)];
         [encoder setDepthStencilState:no_depth];
         [encoder setViewport:MTLViewport{0.0, 0.0, static_cast<double>(dest_width),
@@ -770,7 +779,7 @@ void BlitHelper::Fill(const Gaps& gap) {
                  MTLLoadActionDontCare);
             // Then every pixel is replaced. The pass only leaves whole tiles alone.
             constexpr u32 Tile = 32;
-            const bool whole = gap.halvings >= 4 && (width % Tile == 0 || width == color.width) &&
+            const bool whole = !keeps && (width % Tile == 0 || width == color.width) &&
                                (height % Tile == 0 || height == color.height);
             draw(gap_blocks, color, width, height, FillStep::Wide,
                  whole ? MTLLoadActionDontCare : MTLLoadActionLoad);
@@ -799,6 +808,7 @@ void BlitHelper::Overwritten(id<MTLTexture> texture) {
 }
 
 void BlitHelper::TickFrame() {
+    filled.clear();
     // A picture's depth is only used for that one, even if the game doesn't clear it.
     constexpr u32 LongestPicture = 4;
     if (++gap_depth_frames >= LongestPicture) {
@@ -1015,6 +1025,9 @@ void BlitHelper::Clear(id<MTLTexture> texture, u32 level, u32 slice,
                    std::max(rect.left, rect.right) >= right &&
                    std::max(rect.bottom, rect.top) >= bottom;
         };
+        if (!is_depth && whole) {
+            std::erase(filled, (__bridge const void*)texture);
+        }
         std::erase_if(gaps, [&](const Gaps& gap) {
             return gap.color == texture && covers(gap.right, gap.bottom);
         });

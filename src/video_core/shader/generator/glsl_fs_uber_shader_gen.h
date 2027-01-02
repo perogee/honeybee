@@ -27,7 +27,7 @@ struct UberFSConfigData {
     std::array<std::array<f32, 4>, 2> lut_scale; // d0 d1 sp fr | rr rg rb -
     std::array<std::array<s32, 4>, 8> lights;    // num, directional, two_sided_diffuse, flags
     std::array<std::array<s32, 4>, 4> proctex;   // see PackUberFSConfig
-    std::array<f32, 4> proctex_lod;              // lod_min, lod_max, halvings (Metal), -
+    std::array<f32, 4> proctex_lod; // lod_min, lod_max; Metal: halvings, log2 of a block's width
     std::array<s32, 4> fb2;                      // shadow_rendering, shadow_orthographic,
                                                  // blend state (PackSelfBlendState), tev stages
 

@@ -89,12 +89,19 @@ fragment StencilOut mark_blocks(BlitOut in [[stage_in]], constant uint2& setting
     return out;
 }
 
-// The blocks that were drawn, each as one pixel: the average of its own. settings: see fill_gaps.
+struct FillSettings {
+    uint2 size;
+    uint halvings; // How often the pixels were halved
+    uint block;    // The width of a block
+    uint keeps;    // Whether the blocks that were drawn stay as they are
+};
+
+// The blocks that were drawn, each as one pixel: the average of its own
 fragment float4 gather_blocks(BlitOut in [[stage_in]], texture2d<float> source [[texture(0)]],
-                              constant uint4& settings [[buffer(0)]]) {
+                              constant FillSettings& settings [[buffer(0)]]) {
     constexpr sampler average(coord::pixel, filter::linear, address::clamp_to_edge);
-    const uint size = settings.w;
-    const float2 corner = floor(in.position.xy) * float(size << (settings.z / 2));
+    const uint size = settings.block;
+    const float2 corner = floor(in.position.xy) * float(size << (settings.halvings / 2));
     float4 sum = 0.0;
     for (uint y = 1; y < size; y += 2) {
         for (uint x = 1; x < size; x += 2) {
@@ -107,17 +114,16 @@ fragment float4 gather_blocks(BlitOut in [[stage_in]], texture2d<float> source [
 // After more than one halving, from the four blocks around it in what gather_blocks drew. They're
 // on a grid, which is turned by 45 degrees after an odd number of halvings.
 fragment float4 fill_wide(BlitOut in [[stage_in]], texture2d<float> blocks [[texture(0)]],
-                          constant uint4& settings [[buffer(0)]]) {
+                          constant FillSettings& settings [[buffer(0)]]) {
     const uint2 at = uint2(in.position.xy);
-    const uint2 size = settings.xy;
-    const uint halvings = settings.z;
-    // Where few were drawn, or large ones, those are smoothed too, or they'd stand out as dots.
-    if (halvings < 4 && settings.w == 2 && !left_out(at / settings.w, halvings)) {
+    const uint2 size = settings.size;
+    const uint halvings = settings.halvings;
+    if (settings.keeps != 0 && !left_out(at / settings.block, halvings)) {
         discard_fragment();
     }
     const float apart = float(1u << (halvings / 2));
     const bool turned = (halvings & 1) != 0;
-    const float width = float(settings.w);
+    const float width = float(settings.block);
     float2 place = ((float2(at) + 0.5) / width - 0.5) / apart;
     if (turned) {
         place = float2(place.x + place.y, place.x - place.y) / 2.0;
@@ -141,17 +147,16 @@ fragment float4 fill_wide(BlitOut in [[stage_in]], texture2d<float> blocks [[tex
         sum += weight > 0.0 ? blocks.read(uint2(found)) * weight : float4(0.0);
         total += weight;
     }
-    return total > 0.0 ? sum / total : blocks.read(at / (settings.w << (halvings / 2)));
+    return total > 0.0 ? sum / total : blocks.read(at / (settings.block << (halvings / 2)));
 }
 
-// After one halving. settings: width and height, how often the pixels were halved, and the width of
-// a block. For every other block: from those to the sides, or above and below, rather those that
-// are more alike, so edges stay whole.
+// After one halving. For every other block: from those to the sides, or above and below, rather those
+// that are more alike, so edges stay whole.
 fragment float4 fill_gaps(BlitOut in [[stage_in]], texture2d<float> source [[texture(0)]],
-                          constant uint4& settings [[buffer(0)]]) {
+                          constant FillSettings& settings [[buffer(0)]]) {
     const uint2 at = uint2(in.position.xy);
-    const uint2 size = settings.xy;
-    const uint width = settings.w;
+    const uint2 size = settings.size;
+    const uint width = settings.block;
     if (!left_out(at / width, 1)) {
         discard_fragment();
     }

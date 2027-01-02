@@ -2436,13 +2436,13 @@ UberDraw PrepareUberDraw(GLSL::UberFSConfigData& config, const FSUniformData& fs
     return out;
 }
 
-/// Leaves out a draw's blocks of 8x8 pixels before anything is worked out for them, by the pattern
+/// Leaves out a draw's blocks of pixels before anything is worked out for them, by the pattern
 /// in left_out (mtl_helper_shaders.h). The GPU shades pixels in groups of a few quads, and a group
 /// only ends early if all of it does.
 constexpr std::string_view LeaveOut = R"(
     const uint halvings = uint(u_proctex_lod.z);
     if (halvings != 0u) {
-        const uint2 block = uint2(in.i_position.xy) / 8u;
+        const uint2 block = uint2(in.i_position.xy) >> uint(u_proctex_lod.w);
         const uint apart = halvings / 2u;
         if (((block.x | block.y) & ((1u << apart) - 1u)) != 0u ||
             ((halvings & 1u) != 0u && (((block.x + block.y) >> apart) & 1u) != 0u)) {

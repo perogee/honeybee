@@ -4,10 +4,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <chrono>
+#include <cstdlib>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 #include <fmt/format.h>
@@ -372,8 +373,9 @@ void PipelineCache::MeasureCosts(const std::function<bool()>& stop, bool only_ub
             }
         }
 
-        // One with all of its pixels, then with a quarter of them
+        // One with all of its pixels, then with a quarter of them in blocks of each width
         constexpr u32 Halvings = 2;
+        constexpr u32 Widths = std::tuple_size_v<decltype(Costs::left_out)>;
         std::size_t left_out = 0;
         const auto partly = all ? Pollen::LeftOutDraw(profile) : std::nullopt;
         if (const auto shader =
@@ -391,7 +393,10 @@ void PipelineCache::MeasureCosts(const std::function<bool()>& stop, bool only_ub
                 left_out = draws.size();
                 draws.push_back(draw);
                 draw.config.proctex_lod[2] = static_cast<f32>(Halvings);
-                draws.push_back(std::move(draw));
+                for (u32 width = 0; width < Widths; ++width) {
+                    draw.config.proctex_lod[3] = static_cast<f32>(width + 1);
+                    draws.push_back(draw);
+                }
             }
         }
 
@@ -430,11 +435,14 @@ void PipelineCache::MeasureCosts(const std::function<bool()>& stop, bool only_ub
         }
         if (left_out != 0) {
             constexpr double Drawn = 1.0 / (1u << Halvings);
-            const double part = times[left_out + 1] / times[left_out];
-            found->left_out = std::clamp((part - Drawn) / (1.0 - Drawn), 0.0, 1.0);
+            const auto quarters = std::span(times).subspan(left_out + 1, Widths);
+            for (u32 width = 0; width < Widths; ++width) {
+                const double part = quarters[width] / times[left_out];
+                found->left_out[width] = std::clamp((part - Drawn) / (1.0 - Drawn), 0.0, 1.0);
+            }
             LOG_INFO(Render, "Metal: {} {} takes {:.3f} ms, with a quarter of its pixels {:.3f}",
                      partly->finish.Name(), partly->mini.Name(), times[left_out],
-                     times[left_out + 1]);
+                     fmt::join(quarters, ", "));
         }
         UseCosts(*found);
         const auto values = found->Values();

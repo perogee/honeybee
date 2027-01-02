@@ -4,7 +4,10 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <deque>
 #include <memory>
@@ -261,7 +264,7 @@ private:
      */
     u32 HalvingsFor(const Framebuffer& framebuffer, double pixels, u32 most_marks);
     /// Picks the blocks that suit most of the picture's work, as long as none were left out yet.
-    void ChooseBlocks(double pixels);
+    void ChooseBlocks(double pixels, u32 scale);
     /// The shaders' configuration for registers, without what the depth buffer decides
     Pica::Shader::FSConfig MakeConfig(const Pica::RegsInternal& from, bool no_depth_output) const;
 
@@ -271,7 +274,7 @@ private:
         /// Milliseconds with all pixels
         struct Work {
             double divisible = 0.0; ///< By leaving out blocks
-            double by_itself = 0.0; ///< If those are large (PipelineCache::LeavesOutItself)
+            double by_itself = 0.0; ///< If those are OwnBlocks (PipelineCache::LeavesOutItself)
             double fixed = 0.0;
             double passes = 0.0;
         };
@@ -284,6 +287,12 @@ private:
         bool use = true;                        ///< For tests
     };
     Ahead ahead;
+    /// How wide the blocks are that stand-ins leave out by themselves. A block should stay about as
+    /// small as the console's pixels, but small ones save less.
+    static constexpr u32 OwnBlocks(u32 scale) {
+        return std::clamp(std::bit_floor(scale * 4 / 3), BlitHelper::SmallBlocks,
+                          BlitHelper::LargeBlocks);
+    }
     double usual_share = 0.3; ///< PipelineCache::UbershaderShare, of the last stand-ins
     /// Whether it's large enough to be (a good part of) what a screen shows
     static bool IsPicture(const Framebuffer& framebuffer);
@@ -466,7 +475,7 @@ private:
         bool uber = false;
         std::optional<u32> uber_shape; ///< The shape of layers its numbers are for
         u64 uber_pollen = 0;           ///< Or the mini shader
-        u32 uber_halvings = 0;         ///< For a shader that leaves out pixels by itself
+        std::array<f32, 2> uber_blocks{}; ///< For a shader that leaves out pixels by itself
         const void* blocks = nullptr;  ///< Its table of blocks
         bool luts = false;
         bool vertex_data = false; ///< The interpreter's

@@ -163,10 +163,11 @@ struct Costs {
     double call = 0.4; ///< Each block that's called
     /// What a shader takes longer just because it calls some: without lights, then by LightsTier
     std::array<double, 5> kept{0.0, 2.4, 0.4, 0.4, 0.4};
-    /// The part of its time that a pixel still takes where a shader leaves it out by itself
-    double left_out = 0.25;
+    /// The part of its time that a pixel still takes where a shader leaves it out by itself,
+    /// in blocks that are 2, 4 and 8 pixels wide
+    std::array<double, 3> left_out{1.0, 0.5, 0.25};
 
-    static constexpr std::size_t NumValues = 14;
+    static constexpr std::size_t NumValues = 16;
     std::array<double, NumValues> Values() const;
     static Costs FromValues(const std::array<double, NumValues>& values);
 };
