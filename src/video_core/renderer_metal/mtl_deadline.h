@@ -76,4 +76,47 @@ private:
     double pace = 0.0; ///< Usually
 };
 
+/**
+ * How often the stand-ins' pixels have to be halved, by the GPU's times for the last pictures.
+ * Part of a picture's time doesn't depend on its pixels, and how much isn't known. So one that was
+ * halved only says how long it takes at most with twice as many.
+ */
+class MeasuredDetail {
+public:
+    /// The GPU is done with a picture.
+    /// @param halvings Of its stand-ins
+    /// @param plain Milliseconds for the rest of the picture
+    /// @param stand_ins Those for the stand-ins
+    /// @param available Those it had
+    void Add(u32 halvings, double plain, double stand_ins, double available) {
+        if (plain + stand_ins > available) {
+            least = halvings + 1;
+            enough.reset();
+            return;
+        }
+        const bool fits_with_more = plain + stand_ins * 2.0 <= available;
+        least = halvings != 0 && fits_with_more ? halvings - 1 : halvings;
+        enough = least;
+    }
+
+    /// Another scene begins.
+    void Forget() {
+        least = 0;
+        enough.reset();
+    }
+
+    u32 Least() const {
+        return least;
+    }
+
+    /// More aren't needed as long as the scene is the same. Nothing if that isn't known.
+    std::optional<u32> Enough() const {
+        return enough;
+    }
+
+private:
+    u32 least = 0;
+    std::optional<u32> enough;
+};
+
 } // namespace Metal

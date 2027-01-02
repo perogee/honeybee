@@ -113,9 +113,10 @@ RasterizerMetal::RasterizerMetal(Memory::MemorySystem& memory, Pica::PicaCore& p
             if (pieces.empty()) {
                 front_since = std::chrono::steady_clock::now();
             }
-            pieces.push_back({scheduler.CurrentTick(), uber_pixels, other_pixels});
+            pieces.push_back({scheduler.CurrentTick(), uber_pixels, other_pixels, has_lowered});
         }
         uber_pixels = other_pixels = 0.0;
+        has_lowered = false;
     });
     // For tests, HONEYBEE_LIST_AHEAD=0: doesn't read command lists ahead
     if (const char* value = std::getenv("HONEYBEE_LIST_AHEAD"); value && *value == '0') {
@@ -190,6 +191,7 @@ void RasterizerMetal::CountWork() {
             frame_new_time += work * draw_time;
         }
         uber_pixels += drawn;
+        has_lowered |= halvings != 0;
         if (by_itself) {
             frame_itself_time += work * draw_time;
         }
@@ -392,26 +394,29 @@ u32 RasterizerMetal::HalvingsFor(const Framebuffer& framebuffer, double pixels, 
     const double left =
         std::max(TimeForStandIns() - plain_time - frame_uber_time - work.fixed, 0.0);
     // What's expected is often too much. So that alone leaves as many pixels as the console has, or
-    // a quarter of them. Fewer only if the GPU's times say so (least_halvings), and if the picture
-    // can be there in time at all.
+    // a quarter of them. Fewer only if the GPU's times say so, and if the picture can be there in
+    // time at all.
     constexpr u32 LargePixels = BlitHelper::LargeBlocks * BlitHelper::LargeBlocks;
     const u32 blocks = large ? scale * scale * 4 / LargePixels : scale * scale;
-    const u32 expected_most =
+    u32 expected_most =
         std::min(most, std::max(static_cast<u32>(std::bit_width(std::max(blocks, 1u))) - 1, 2u));
-    u32 wanted = std::min(std::max(least_halvings, frame_halvings),
+    u32 wanted = std::min(std::max(measured_detail.Least(), frame_halvings),
                           plain_time < TimeForFrame() ? most : expected_most);
     if (frame_uber_time + work.fixed + rest > LittleTime) {
         const auto after = [&](u32 halved) {
             return (rest - itself) * pipeline_cache.ShareLeft(halved, false) +
                    itself * (large ? pipeline_cache.ShareLeft(halved, true) : 1.0);
         };
-        while (wanted < expected_most && after(wanted) > left) {
-            ++wanted;
-        }
         // Large blocks cost something even when they're left out.
         constexpr double Worthwhile = 0.5; // Milliseconds
         while (wanted > expected_most && after(wanted - 1) - after(wanted) < Worthwhile) {
             --wanted;
+        }
+        if (frame_new_time == 0.0 && !draw_is_new) {
+            expected_most = std::min(expected_most, measured_detail.Enough().value_or(most));
+        }
+        while (wanted < expected_most && after(wanted) > left) {
+            ++wanted;
         }
     }
     return wanted;
@@ -424,14 +429,17 @@ void RasterizerMetal::LearnPieces() {
         // Only from pieces that are mostly ubershaders: the time is that of all of it. Older ones
         // count less, and small ones too: much of their time goes to beginning and ending.
         if (time > 0.0 && piece.uber_pixels >= piece.other_pixels) {
-            Learn(time, piece.uber_pixels);
+            Learn(time, piece.uber_pixels, piece.lowered);
         }
         pieces.pop_front();
         front_since = std::chrono::steady_clock::now();
     }
 }
 
-void RasterizerMetal::Learn(double time, double pixels) {
+void RasterizerMetal::Learn(double time, double pixels, bool lowered) {
+    if (lowered && uber_time > 0.0 && time > pixels * uber_time) {
+        return;
+    }
     constexpr double Kept = 0.7;
     learned_time = learned_time * Kept + time;
     learned_pixels = learned_pixels * Kept + pixels;
@@ -439,7 +447,11 @@ void RasterizerMetal::Learn(double time, double pixels) {
 }
 
 void RasterizerMetal::BeginStandIns() {
-    if (std::exchange(begins_stand_ins, false) && learns_from_frames) {
+    if (!std::exchange(begins_stand_ins, false)) {
+        return;
+    }
+    measured_detail.Forget();
+    if (learns_from_frames) {
         uber_time = std::max(uber_time, FirstUberTime());
     }
 }
@@ -456,7 +468,8 @@ double RasterizerMetal::TimeForStandIns() {
         return due_time;
     }
     due_frame = frame_number;
-    due_time = TimeForFrame();
+    const double usual = TimeForFrame();
+    due_time = usual;
     // The GPU does everything in order: what's drawn now is done before the next picture is shown,
     // also if it's for a later one.
     const auto left = scheduler.Display()->TimeLeft(CACurrentMediaTime());
@@ -467,7 +480,9 @@ double RasterizerMetal::TimeForStandIns() {
     constexpr double Least = 3.0; // With less it's late anyway.
     const double until_due = *left * 1000.0 - TimeAhead() - Spare;
     if (use_deadline) {
-        due_time = std::min(due_time, std::max(until_due, Least));
+        // If pictures are finished early, they can use some of that.
+        constexpr double Most = 1.25;
+        due_time = std::clamp(until_due, Least, usual * Most);
     }
     // For tests: HONEYBEE_PLAN_LOG=<file> gets frame, milliseconds until it's due, those it gets.
     static std::FILE* const log = [] {
@@ -485,13 +500,16 @@ double RasterizerMetal::TimeForStandIns() {
 }
 
 void RasterizerMetal::MeasureFrames() {
-    // The next pictures are left alone once there's been little to do for a while.
-    constexpr u32 Enough = 30;
     if (frame_draws) {
-        frame_times.push_back({frame_tick, scheduler.CurrentTick(), TimeForFrame(),
-                               frame_ubershaders, frame_halvings,
-                               frame_uber_pixels * uber_time > LittleTime,
+        const double available =
+            due_frame == frame_number ? std::max(due_time, TimeForFrame()) : TimeForFrame();
+        frame_times.push_back({frame_tick, scheduler.CurrentTick(), available, frame_ubershaders,
+                               frame_halvings, frame_uber_pixels * uber_time > LittleTime,
                                frame_drawn_pixels});
+        if (frame_new_time > LittleTime) {
+            scene_tick = frame_tick; // The times for the scene before say nothing about this one.
+            measured_detail.Forget();
+        }
         last_drawn_frame = frame_number;
         last_uber_pixels = frame_uber_pixels;
         last_itself_time = frame_itself_time;
@@ -518,14 +536,15 @@ void RasterizerMetal::MeasureFrames() {
             constexpr double Slowest = 2.5;
             Learn(std::clamp(longer, 0.0,
                              frame.uber_pixels * pipeline_cache.UbershaderTime() * Slowest),
-                  frame.uber_pixels);
+                  frame.uber_pixels, frame.halvings != 0);
         }
-        if (frame.could_halve && time > frame.available && longer > LittleTime) {
-            least_halvings = std::clamp(frame.halvings + 1, least_halvings, most_halvings);
-        }
-        light_frames = longer < LittleTime ? light_frames + 1 : 0;
-        if (light_frames >= Enough) {
-            least_halvings = 0;
+        if (frame.begin >= scene_tick) {
+            if (frame.halvings != 0 || (frame.could_halve && longer > LittleTime)) {
+                measured_detail.Add(frame.halvings, plain_time, std::max(longer, 0.0),
+                                    frame.available);
+            } else {
+                measured_detail.Forget();
+            }
         }
         frame_times.pop_front();
     }
@@ -562,7 +581,9 @@ void RasterizerMetal::HandOverPiece() {
     FlushSwarm();
     render_manager.EndRendering();
     scheduler.Flush();
-    while (!pieces.empty() && TimeAhead() > MostAhead) {
+    // The GPU keeps at least one to work on: how long they take is only expected. And shortly
+    // before the next picture is due, that one matters more than newer shaders.
+    while (pieces.size() > 1 && TimeAhead() > MostAhead && TimeForStandIns() >= TimeForFrame()) {
         scheduler.WaitWhile(pieces.front().tick, [this] { pipeline_cache.CollectWhileWaiting(); });
         LearnPieces();
     }

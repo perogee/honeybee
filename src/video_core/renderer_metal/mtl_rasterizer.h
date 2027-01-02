@@ -317,10 +317,12 @@ private:
         u64 tick;
         double uber_pixels; ///< Millions of pixels the ubershader draws may cover
         double other_pixels;
+        bool lowered; ///< Some of their pixels were left out.
     };
     std::deque<Piece> pieces; ///< Handed over, not known to be finished
     double uber_pixels = 0.0; ///< Not handed over yet
     double other_pixels = 0.0;
+    bool has_lowered = false;
     double uber_time = 0.0; ///< Milliseconds per million pixels, as measured (0: not yet)
     /// The same before any picture showed it, from the test when the app or the game starts
     double FirstUberTime() const;
@@ -329,7 +331,8 @@ private:
     /// Takes a measured time for some of their pixels into account. That covers how much draws
     /// cover and how fast the GPU is now: a hot one slows down gradually, up to half its speed,
     /// and the system's thermal state doesn't say by how much.
-    void Learn(double time, double pixels);
+    /// @param lowered Some were left out, so much of the time may be that of other things.
+    void Learn(double time, double pixels, bool lowered);
     /// After pictures without any, the last ones say little about these.
     void BeginStandIns();
     bool learns_from_frames = true; ///< For tests
@@ -367,11 +370,10 @@ private:
     bool use_pollen_detail = true;
     bool use_large_blocks = true;
     StencilUse stencil_use;
-    u32 light_frames = 0;                 ///< In a row, with little for the ubershaders
     struct FrameTime {
         u64 begin; ///< Its first tick
         u64 end;
-        double available; ///< TimeForFrame
+        double available; ///< TimeForFrame, or more if the display leaves it
         bool ubershaders; ///< Or materials' shaders
         u32 halvings;     ///< The most a draw had
         bool could_halve; ///< Ubershaders had a good part in it.
@@ -386,7 +388,8 @@ private:
     bool frame_draws = false;
     bool frame_ubershaders = false;
     double plain_time = 0.0; ///< Of the last frame with only its own shaders, in milliseconds
-    u32 least_halvings = 0; ///< The least they need, until the ubershaders have little to do
+    MeasuredDetail measured_detail;
+    u64 scene_tick = 0;     ///< The first of the last frame with many new configurations
     u32 frame_halvings = 0; ///< The most so far: the blocks left out later are left out before too.
     u32 most_halvings = BlitHelper::MostHalvings;
     u32 halvings = 0;                ///< The last draw's
